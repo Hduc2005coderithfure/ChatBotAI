@@ -1,0 +1,225 @@
+{
+  "name": "SieuThiDT - Website MVP (Stage 2 Technical Loop)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "website-mvp",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000001",
+      "name": "Webhook POST Website",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "sieu-thi-dt-website-mvp",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CRED_FASTAPI_HEADER_AUTH",
+          "name": "FastAPI Internal Header Auth (X-Internal-Token)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-session-id",
+              "leftValue": "={{ $json.body.session_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-action",
+              "leftValue": "={{ $json.body.action }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000002",
+      "name": "IF Validate Payload",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-action",
+              "name": "action",
+              "value": "={{ $json.body.action }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-session",
+              "name": "session_id",
+              "value": "={{ $json.body.session_id }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-req-id",
+              "name": "request_id",
+              "value": "={{ $json.body.request_id || 'no-req-id' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-msg",
+              "name": "message",
+              "value": "={{ $json.body.message || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-reason",
+              "name": "reason",
+              "value": "={{ $json.body.reason || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1000001-0000-4000-8000-000000000003",
+      "name": "Edit Fields Normalize",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [700, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst shortSess = String(item.session_id || '').slice(0, 8);\nconst shortReq = String(item.request_id || '').slice(0, 8);\n\nif (item.action === 'handoff') {\n  const supId = `SUP-STAGE2-${shortReq.toUpperCase()}`;\n  return [{\n    json: {\n      status: 'ok',\n      reply: `Dạ [GĐ 2 - Kết nối n8n OK] Hệ thống đã nhận yêu cầu chuyển nhân viên của anh/chị (Phiên: ${shortSess}, Mã kiểm tra: ${supId}). Sang GĐ 4 sẽ ghi trực tiếp vào tab Support ạ.`,\n      business_state: 'STAGE2_HANDOFF_ECHO',\n      reference_id: supId,\n      session_id: item.session_id,\n      handoff: {\n        requested: true,\n        support_id: supId,\n        saved_to_queue: false,\n        staff_notified: false\n      },\n      draft_order: null,\n      integration_mode: 'n8n_stage2_live'\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    status: 'ok',\n    reply: `Dạ [GĐ 2 - Kết nối n8n OK] Em đã nhận tin nhắn \"${item.message}\" từ phiên ${shortSess} (req: ${shortReq}). Ở GĐ 3 luồng này sẽ kết nối Gemini, Postgres Memory và Google Sheets ạ!`,\n    business_state: 'STAGE2_TECHNICAL_OK',\n    reference_id: `REQ-${shortReq.toUpperCase()}`,\n    session_id: item.session_id,\n    handoff: {\n      requested: false,\n      support_id: null,\n      saved_to_queue: false,\n      staff_notified: false\n    },\n    draft_order: null,\n    integration_mode: 'n8n_stage2_live'\n  }\n}];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000004",
+      "name": "Code Stage 2 Technical Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000005",
+      "name": "Respond to Webhook OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    status: 'error',\n    error_code: 'INVALID_N8N_PAYLOAD',\n    message: 'Payload gửi tới n8n thiếu session_id hoặc action.'\n  }\n}];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000006",
+      "name": "Code Error 422",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 420]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000007",
+      "name": "Respond to Webhook 422",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [940, 420]
+    }
+  ],
+  "connections": {
+    "Webhook POST Website": {
+      "main": [
+        [
+          {
+            "node": "IF Validate Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Validate Payload": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code Error 422",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields Normalize": {
+      "main": [
+        [
+          {
+            "node": "Code Stage 2 Technical Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Stage 2 Technical Reply": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Error 422": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook 422",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

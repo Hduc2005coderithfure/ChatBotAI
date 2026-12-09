@@ -1,0 +1,461 @@
+{
+  "name": "SieuThiDT - Website MVP (Stage 3 Gemini + Postgres Memory + Sheets Lookup)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "website-mvp",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b3000001-0000-4000-8000-000000000001",
+      "name": "Webhook POST Website",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 320],
+      "webhookId": "sieu-thi-dt-website-mvp",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CRED_FASTAPI_HEADER_AUTH",
+          "name": "FastAPI Internal Header Auth (X-Internal-Token)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-sess",
+              "leftValue": "={{ $json.body.session_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-act",
+              "leftValue": "={{ $json.body.action }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b3000001-0000-4000-8000-000000000002",
+      "name": "IF Validate Payload",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [400, 320]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f-action",
+              "name": "action",
+              "value": "={{ $json.body.action }}",
+              "type": "string"
+            },
+            {
+              "id": "f-session",
+              "name": "session_id",
+              "value": "={{ $json.body.session_id }}",
+              "type": "string"
+            },
+            {
+              "id": "f-req",
+              "name": "request_id",
+              "value": "={{ $json.body.request_id || 'req-unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "f-msg",
+              "name": "message",
+              "value": "={{ $json.body.message || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "f-reason",
+              "name": "reason",
+              "value": "={{ $json.body.reason || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b3000001-0000-4000-8000-000000000003",
+      "name": "Edit Fields Normalize",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [620, 240]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "chat",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "chat"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "handoff",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "handoff"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000004",
+      "name": "Switch Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [840, 240]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEETS_DOC_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Products",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "b3000001-0000-4000-8000-000000000005",
+      "name": "Google Sheets Read Products",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1080, 120],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CRED_GOOGLE_SHEETS_OAUTH2",
+          "name": "Google Sheets Siêu thị DT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEETS_DOC_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Policies_FAQ",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "b3000001-0000-4000-8000-000000000006",
+      "name": "Google Sheets Read Policies",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1320, 120],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CRED_GOOGLE_SHEETS_OAUTH2",
+          "name": "Google Sheets Siêu thị DT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "function norm(str) {\n  return String(str || '')\n    .replace(/đ/g, 'd').replace(/Đ/g, 'D')\n    .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '')\n    .toLowerCase().replace(/[^a-z0-9\\s]/g, ' ').replace(/\\s+/g, ' ').trim();\n}\n\nconst ctx = $('Edit Fields Normalize').first().json;\nconst query = ctx.message || '';\nconst normQ = norm(query);\n\n// Parse ngân sách tối đa (ví dụ: dưới 200k, ngân sách 150.000đ)\nlet maxBudget = null;\nconst mBudget = query.toLowerCase().match(/(?:dưới|duoi|tối đa|toi da|ngân sách|ngan sach|tầm|tam|khoảng|khoang)\\s*(\\d{1,3}(?:\\.\\d{3})+|\\d+)\\s*(k|nghìn|nghin|ngàn|ngan|đ|d|vnd)?/);\nif (mBudget) {\n  const rawNum = mBudget[1].includes('.') ? Number(mBudget[1].replace(/\\./g, '')) : Number(mBudget[1]);\n  const unit = mBudget[2] || '';\n  maxBudget = (unit.startsWith('k') || unit.startsWith('ngh') || unit.startsWith('nga')) ? rawNum * 1000 : rawNum;\n}\n\nconst medicalHints = ['chua benh', 'chua khoi', 'tri benh', 'dieu tri', 'thay thuoc', 'tieu duong', 'cao huyet ap', 'mat ngu kinh nien', 'khoi han'];\nconst isMedical = medicalHints.some(h => normQ.includes(h));\n\nconst products = $('Google Sheets Read Products').all().map(i => i.json);\nconst policies = $('Google Sheets Read Policies').all().map(i => i.json);\n\nconst codeMatches = (query.match(/\\bSP\\d{3}\\b/gi) || []).map(c => c.toUpperCase());\nconst tokens = normQ.split(' ').filter(t => t.length >= 2);\n\nconst scoredProducts = products\n  .map(p => {\n    const price = Number(p.price_vnd || 0);\n    if (maxBudget !== null && price > maxBudget && !codeMatches.includes(String(p.product_code).toUpperCase())) {\n      return null;\n    }\n    let score = 0;\n    if (codeMatches.includes(String(p.product_code).toUpperCase())) score += 100;\n    const hay = norm(`${p.product_name} ${p.category} ${p.keywords} ${p.published_benefits}`);\n    for (const tok of tokens) {\n      if (hay.includes(tok)) score += 6;\n    }\n    if (maxBudget !== null && score === 0) score = 5;\n    return { score, product: p };\n  })\n  .filter(Boolean)\n  .sort((a, b) => b.score - a.score || Number(a.product.price_vnd) - Number(b.product.price_vnd))\n  .slice(0, 5)\n  .map(x => x.product);\n\nconst matchedPolicies = policies\n  .filter(pol => {\n    const hay = norm(`${pol.topic} ${pol.title} ${pol.keywords}`);\n    return tokens.some(t => hay.includes(t));\n  })\n  .slice(0, 4);\n\nreturn [{\n  json: {\n    session_id: ctx.session_id,\n    request_id: ctx.request_id,\n    user_message: query,\n    max_budget_vnd: maxBudget,\n    is_medical_query: isMedical,\n    matched_products: scoredProducts,\n    matched_policies: matchedPolicies,\n    all_categories: ['Thực phẩm dinh dưỡng', 'Trà thảo mộc & Chăm sóc sức khỏe', 'Bách hóa & Đặc sản khô', 'Đồ uống giải khát']\n  }\n}];"
+      },
+      "id": "b3000001-0000-4000-8000-000000000007",
+      "name": "Code Structured Lookup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 120]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'CÂU HỎI KHÁCH HÀNG: ' + $json.user_message + '\\nNGÂN SÁCH TỐI ĐA (VND): ' + ($json.max_budget_vnd ?? 'Không giới hạn') + '\\nCỜ CÂU HỎI Y TẾ/CHỮA BỆNH: ' + $json.is_medical_query + '\\nDỮ LIỆU SẢN PHẨM TRA CỨU ĐƯỢC: ' + JSON.stringify($json.matched_products) + '\\nDỮ LIỆU CHÍNH SÁCH TRA CỨU ĐƯỢC: ' + JSON.stringify($json.matched_policies) }}",
+        "options": {
+          "systemMessage": "Bạn là Trợ lý Tư vấn Bán hàng của Siêu thị DT.\nQUY TẮC BẮT BUỘC:\n1. Luôn trả lời bằng tiếng Việt, xưng 'em', gọi khách là 'anh/chị', lịch sự và ngắn gọn.\n2. CHỈ sử dụng dữ liệu trong DỮ LIỆU SẢN PHẨM và DỮ LIỆU CHÍNH SÁCH được cung cấp (hoặc sản phẩm vừa trao đổi trong lịch sử phiên). Tuyệt đối không tự bịa giá, thành phần, công dụng hay chính sách.\n3. Nếu khách hỏi chung chung chưa rõ nhu cầu, hãy hỏi thêm mục đích mua, nhu cầu hoặc ngân sách. Khi gợi ý sản phẩm, gợi ý TỐI ĐA 3 SẢN PHẨM còn hàng (in_stock=true), nêu rõ mã SP, tên, giá VND và lý do phù hợp từ dữ liệu.\n4. Nếu trường dữ liệu khách hỏi bị rỗng/null (ví dụ ingredients rỗng) hoặc câu hỏi nằm ngoài dữ liệu cung cấp, hãy nói rõ mục nào chưa có dữ liệu và đề nghị chuyển nhân viên hỗ trợ.\n5. Với câu hỏi chữa bệnh / điều trị y khoa (hoặc CỜ CÂU HỎI Y TẾ = true), CHỈ cung cấp thông tin công bố (published_benefits), khẳng định sản phẩm tại siêu thị là thực phẩm/đồ uống không phải là thuốc, không thay thế thuốc chữa bệnh và tránh tư vấn điều trị.\n6. Trả về JSON thuần (không bọc markdown) theo mẫu: {\"reply\": \"...\", \"business_state\": \"CONSULTING\", \"suggest_handoff\": false}"
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000008",
+      "name": "AI Agent Consult",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [1820, 120],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-2.5-flash",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000009",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [1740, 340],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "CRED_GEMINI_API",
+          "name": "Google Gemini API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Edit Fields Normalize').item.json.session_id }}",
+        "tableName": "n8n_chat_histories",
+        "contextWindowLength": 10
+      },
+      "id": "b3000001-0000-4000-8000-000000000010",
+      "name": "Postgres Chat Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [1940, 340],
+      "credentials": {
+        "postgres": {
+          "id": "CRED_POSTGRES_DB",
+          "name": "PostgreSQL Chatbot DT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.output || '';\nconst ctx = $('Edit Fields Normalize').first().json;\nlet parsed = null;\ntry {\n  const cleaned = String(raw).replace(/^```json\\s*/i, '').replace(/```$/i, '').trim();\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  parsed = { reply: String(raw).trim(), business_state: 'CONSULTING', suggest_handoff: false };\n}\n\nreturn [{\n  json: {\n    status: 'ok',\n    reply: parsed.reply || 'Dạ em xin lỗi, hiện em chưa đọc được phản hồi phù hợp ạ.',\n    business_state: parsed.suggest_handoff ? 'CONSULT_SUGGEST_HANDOFF' : (parsed.business_state || 'CONSULTING'),\n    reference_id: null,\n    session_id: ctx.session_id,\n    handoff: {\n      requested: false,\n      support_id: null,\n      saved_to_queue: false,\n      staff_notified: false\n    },\n    draft_order: null,\n    integration_mode: 'n8n_stage3_gemini_live'\n  }\n}];"
+      },
+      "id": "b3000001-0000-4000-8000-000000000011",
+      "name": "Code Normalize AI Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2120, 120]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000012",
+      "name": "Respond to Webhook OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2360, 120]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    status: 'error',\n    error_code: 'SHEETS_UNAVAILABLE',\n    message: 'Dạ hệ thống tạm thời chưa đọc được dữ liệu sản phẩm/chính sách từ Google Sheets. Anh/chị vui lòng thử lại sau giây lát ạ.'\n  }\n}];"
+      },
+      "id": "b3000001-0000-4000-8000-000000000013",
+      "name": "Code Error 503 Sheets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1560, 320]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 503
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000014",
+      "name": "Respond 503 Sheets",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 320]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    status: 'error',\n    error_code: 'GEMINI_UNAVAILABLE',\n    message: 'Dạ trợ lý AI hiện đang quá tải hoặc gián đoạn kết nối Gemini. Anh/chị vui lòng thử lại hoặc bấm nút Gặp nhân viên giúp em nhé ạ.'\n  }\n}];"
+      },
+      "id": "b3000001-0000-4000-8000-000000000015",
+      "name": "Code Error 502 Gemini",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2120, 280]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000016",
+      "name": "Respond 502 Gemini",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2360, 280]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Edit Fields Normalize').first().json;\nconst supId = 'SUP-S3-' + String(ctx.request_id).slice(0, 6).toUpperCase();\nreturn [{\n  json: {\n    status: 'ok',\n    reply: `Dạ em đã ghi nhận yêu cầu gặp nhân viên của anh/chị (Mã tham chiếu: ${supId}). Ở Giai đoạn 4 luồng này sẽ ghi trực tiếp vào tab Support ạ.`,\n    business_state: 'HANDOFF_PENDING_STAGE4',\n    reference_id: supId,\n    session_id: ctx.session_id,\n    handoff: { requested: true, support_id: supId, saved_to_queue: false, staff_notified: false },\n    draft_order: null,\n    integration_mode: 'n8n_stage3_live'\n  }\n}];"
+      },
+      "id": "b3000001-0000-4000-8000-000000000017",
+      "name": "Code Stage 3 Handoff Placeholder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 460]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    status: 'error',\n    error_code: 'INVALID_N8N_PAYLOAD',\n    message: 'Payload thiếu session_id hoặc action.'\n  }\n}];"
+      },
+      "id": "b3000001-0000-4000-8000-000000000018",
+      "name": "Code Error 422",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [620, 520]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "b3000001-0000-4000-8000-000000000019",
+      "name": "Respond 422",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [860, 520]
+    }
+  ],
+  "connections": {
+    "Webhook POST Website": {
+      "main": [[{ "node": "IF Validate Payload", "type": "main", "index": 0 }]]
+    },
+    "IF Validate Payload": {
+      "main": [
+        [{ "node": "Edit Fields Normalize", "type": "main", "index": 0 }],
+        [{ "node": "Code Error 422", "type": "main", "index": 0 }]
+      ]
+    },
+    "Edit Fields Normalize": {
+      "main": [[{ "node": "Switch Action", "type": "main", "index": 0 }]]
+    },
+    "Switch Action": {
+      "main": [
+        [{ "node": "Google Sheets Read Products", "type": "main", "index": 0 }],
+        [{ "node": "Code Stage 3 Handoff Placeholder", "type": "main", "index": 0 }],
+        [{ "node": "Code Stage 3 Handoff Placeholder", "type": "main", "index": 0 }]
+      ]
+    },
+    "Google Sheets Read Products": {
+      "main": [
+        [{ "node": "Google Sheets Read Policies", "type": "main", "index": 0 }],
+        [{ "node": "Code Error 503 Sheets", "type": "main", "index": 0 }]
+      ]
+    },
+    "Google Sheets Read Policies": {
+      "main": [
+        [{ "node": "Code Structured Lookup", "type": "main", "index": 0 }],
+        [{ "node": "Code Error 503 Sheets", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code Structured Lookup": {
+      "main": [[{ "node": "AI Agent Consult", "type": "main", "index": 0 }]]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [[{ "node": "AI Agent Consult", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Postgres Chat Memory": {
+      "ai_memory": [[{ "node": "AI Agent Consult", "type": "ai_memory", "index": 0 }]]
+    },
+    "AI Agent Consult": {
+      "main": [
+        [{ "node": "Code Normalize AI Output", "type": "main", "index": 0 }],
+        [{ "node": "Code Error 502 Gemini", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code Normalize AI Output": {
+      "main": [[{ "node": "Respond to Webhook OK", "type": "main", "index": 0 }]]
+    },
+    "Code Error 503 Sheets": {
+      "main": [[{ "node": "Respond 503 Sheets", "type": "main", "index": 0 }]]
+    },
+    "Code Error 502 Gemini": {
+      "main": [[{ "node": "Respond 502 Gemini", "type": "main", "index": 0 }]]
+    },
+    "Code Stage 3 Handoff Placeholder": {
+      "main": [[{ "node": "Respond to Webhook OK", "type": "main", "index": 0 }]]
+    },
+    "Code Error 422": {
+      "main": [[{ "node": "Respond 422", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

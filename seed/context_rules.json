@@ -1,0 +1,366 @@
+{
+  "version": "2.3",
+  "description": "Bộ tri thức ngữ cảnh, từ lóng Facebook Messenger, tiếng Anh mua sắm phổ biến và chân dung nhu cầu khách hàng cho Chatbot AI Siêu thị DT (D&T Group).",
+  "slang_abbreviations": {
+    "bn": "bao nhieu tien",
+    "bnhiu": "bao nhieu tien",
+    "bnhieu": "bao nhieu tien",
+    "nhiu": "bao nhieu tien",
+    "gia bn": "gia bao nhieu tien",
+    "ko": "khong",
+    "hok": "khong",
+    "khum": "khong",
+    "hong": "khong",
+    "sp": "san pham",
+    "dc": "duoc",
+    "dk": "duoc",
+    "d/c": "dia chi",
+    "dc shop": "dia chi shop",
+    "fs": "freeship mien phi van chuyen",
+    "freeship": "mien phi van chuyen",
+    "ship": "giao hang",
+    "ck": "chuyen khoan",
+    "cod": "thanh toan khi nhan hang",
+    "ib": "tu van",
+    "inbox": "tu van",
+    "rep": "tu van",
+    "sdt": "so dien thoai",
+    "dt": "dien thoai",
+    "nsx": "quy trinh san xuat",
+    "hsd": "han su dung bao quan",
+    "combo": "hop qua loc 6 hu",
+    "sz": "quy cach",
+    "sl": "so luong",
+    "ad": "shop",
+    "admin": "shop",
+    "how much": "gia bao nhieu tien",
+    "sugar free": "khong duong",
+    "sugar-free": "khong duong",
+    "bird nest": "yen chung",
+    "birds nest": "yen chung",
+    "bird s nest": "yen chung",
+    "gift box": "hop qua",
+    "deliver": "giao hang",
+    "delivery": "giao hang",
+    "ho chi minh city": "ho chi minh toan quoc",
+    "rua": "vay"
+  },
+  "customer_personas": [
+    {
+      "persona_id": "nguoi_an_kieng_kieng_duong",
+      "description": "Người lớn tuổi, ông bà kiêng đường tinh luyện, người ăn kiêng ngọt",
+      "triggers": [
+        "an kieng",
+        "kieng duong",
+        "kieng ngot",
+        "so ngot",
+        "it ngot",
+        "khong duong",
+        "duong an kieng",
+        "isomalt",
+        "nguoi gia an kieng"
+      ],
+      "mapped_keywords": "yen khong duong an kieng isomalt nguoi cao tuoi DT-YKD70 DT-YKD70HQ"
+    },
+    {
+      "persona_id": "tre_em_canxi_chieu_cao",
+      "description": "Trẻ em muốn bổ sung Canxi và phát triển chiều cao",
+      "triggers": [
+        "bo sung canxi",
+        "phat trien chieu cao",
+        "tang chieu cao",
+        "yen canxi cho be"
+      ],
+      "mapped_keywords": "yen tre em canxi vitamin d3 KN-YKC70 KN-YKC70L6 DT-YK70"
+    },
+    {
+      "persona_id": "tre_em_dinh_duong_chieu_cao",
+      "description": "Trẻ nhỏ biếng ăn, chậm tăng cân, cần bữa phụ dinh dưỡng, Taurine, Lysine hoặc quà thiếu nhi",
+      "triggers": [
+        "cho be",
+        "tre em",
+        "tre nho",
+        "con nho",
+        "be nha minh",
+        "bieng an",
+        "cham tang can",
+        "cham lon",
+        "day thang",
+        "thoi noi",
+        "sinh nhat be"
+      ],
+      "mapped_keywords": "yen tre em cho be taurine lysine canxi sua yen baby joy thach thanh rong nho"
+    },
+    {
+      "persona_id": "tham_benh_boi_bo_phuc_hoi",
+      "description": "Đi thăm người ốm, mới ốm dậy, mới phẫu thuật, làm việc mệt mỏi cần bồi bổ thể lực",
+      "triggers": [
+        "tham benh",
+        "tham nguoi om",
+        "moi om day",
+        "phuc hoi suc khoe",
+        "boi bo the luc",
+        "lam viec met moi",
+        "suy nhuoc",
+        "thuc khuya",
+        "tang suc de khang",
+        "mau hoi suc"
+      ],
+      "mapped_keywords": "yen chung dong trung ha thao boi bo tham benh yen chung tu vi hop qua"
+    },
+    {
+      "persona_id": "qua_bieu_vip_doi_tac_ong_ba",
+      "description": "Quà biếu sếp, đối tác doanh nghiệp, lễ Tết, biếu bố mẹ/ông bà sang trọng",
+      "triggers": [
+        "bieu sep",
+        "tang sep",
+        "bieu doi tac",
+        "tang doi tac",
+        "qua vip",
+        "qua doanh nghiep",
+        "qua le tet",
+        "qua tet",
+        "bieu ong ba",
+        "bieu bo me",
+        "qua sang trong"
+      ],
+      "mapped_keywords": "hop qua qua bieu cao cap thuong hang premium hop che yen hop qua dong trung hop qua tu vi"
+    },
+    {
+      "persona_id": "an_chay_eat_clean_healthy",
+      "description": "Khách ăn chay, thực dưỡng, giảm cân, ăn salad xanh giàu khoáng chất và chất xơ",
+      "triggers": [
+        "an chay",
+        "thuc duong",
+        "eat clean",
+        "giam can",
+        "salad",
+        "rau xanh",
+        "mon chay",
+        "giau chat xo"
+      ],
+      "mapped_keywords": "rong nho tach nuoc okinawa khasea huu co sea grapes"
+    },
+    {
+      "persona_id": "an_vat_ngon_mat_gia_dinh",
+      "description": "Đồ ăn vặt mát lạnh cho bé và gia đình, liên hoan, đãi tiệc",
+      "triggers": [
+        "an vat",
+        "do an vat",
+        "lien hoan",
+        "dai tiec",
+        "thach trai cay",
+        "mon trang mieng"
+      ],
+      "mapped_keywords": "thach thanh rong nho thach mem rong nho okinawa an vat"
+    }
+  ],
+  "synonym_groups": [
+    [
+      "doi tra",
+      "doi hang",
+      "tra hang",
+      "hoan tien",
+      "refund",
+      "hang loi",
+      "giao sai",
+      "be vo"
+    ],
+    [
+      "phi ship",
+      "tien ship",
+      "ship bao nhieu",
+      "phi giao hang",
+      "phi van chuyen",
+      "freeship",
+      "mien ship",
+      "mien phi van chuyen",
+      "tien cuoc",
+      "cuoc phi",
+      "cuoc van chuyen",
+      "cuoc ship"
+    ],
+    [
+      "ship hang",
+      "giao hang",
+      "gui hang",
+      "van chuyen",
+      "bao lau nhan",
+      "khi nao toi",
+      "giao toi nha",
+      "ship tinh",
+      "ship toan quoc",
+      "mat may ngay",
+      "gui di tinh",
+      "gui ve tinh",
+      "ship ve tinh"
+    ],
+    [
+      "thanh toan",
+      "tra tien",
+      "tra bang gi",
+      "cod",
+      "thu ho",
+      "chuyen khoan",
+      "so tai khoan",
+      "tien mat",
+      "quet qr"
+    ],
+    [
+      "dia chi shop",
+      "shop o dau",
+      "cua hang o dau",
+      "nha may o dau",
+      "showroom o dau",
+      "hotline",
+      "thong tin lien he"
+    ],
+    [
+      "gio mo cua",
+      "may gio mo",
+      "may gio dong cua",
+      "mo cua den may gio",
+      "mo cua toi may gio",
+      "mo cua may gio",
+      "gio hoat dong",
+      "mo cua luc nao"
+    ],
+    [
+      "tham quan",
+      "di xem nha may",
+      "ghe tham quan",
+      "den nha may",
+      "doan tham quan",
+      "dang ky tham quan",
+      "an thu mien phi",
+      "dung thu tai showroom"
+    ],
+    [
+      "chung nhan",
+      "giay chung nhan",
+      "dat tieu chuan gi",
+      "iso",
+      "haccp",
+      "huu co",
+      "halal",
+      "gmp",
+      "fda",
+      "attp",
+      "ocop",
+      "ocop 4 sao",
+      "ocop 3 sao",
+      "ma so fda"
+    ],
+    [
+      "quy trinh san xuat",
+      "san xuat the nao",
+      "lam ra sao",
+      "cac cong doan",
+      "quy trinh lam yen",
+      "5 cong doan",
+      "nhat long yen"
+    ],
+    [
+      "thanh phan",
+      "nguyen lieu",
+      "lam tu gi",
+      "co nhung gi",
+      "gom nhung gi"
+    ],
+    [
+      "cach dung",
+      "cach su dung",
+      "dung the nao",
+      "uong the nao",
+      "an the nao",
+      "lieu dung",
+      "ngam bao lau"
+    ],
+    [
+      "bao quan",
+      "bao quan sao",
+      "cat giu",
+      "de tu lanh",
+      "giu lanh"
+    ],
+    [
+      "tre em",
+      "tre nho",
+      "cho be",
+      "danh cho be",
+      "be uong",
+      "be an"
+    ],
+    [
+      "qua bieu",
+      "qua tang",
+      "bieu tang",
+      "di tham benh",
+      "tang nguoi than"
+    ],
+    [
+      "rong nho",
+      "rong bien",
+      "sea grapes"
+    ],
+    [
+      "ho so nang luc",
+      "gioi thieu cong ty",
+      "lich su cong ty",
+      "nam thanh lap",
+      "tong giam doc",
+      "cong suat nha may",
+      "quy mo nha may"
+    ],
+    [
+      "ky luc viet nam",
+      "giai thuong",
+      "danh hieu",
+      "thanh tich",
+      "san pham cong nghiep nong thon"
+    ],
+    [
+      "xuat khau",
+      "thi truong quoc te",
+      "xuat khau di nuoc nao",
+      "9 quoc gia",
+      "van phong dai dien"
+    ],
+    [
+      "vung nuoi rong nho",
+      "trang trai rong nho",
+      "nguon goc rong nho",
+      "tieu chuan lua rong",
+      "tach nuoc ly tam"
+    ],
+    [
+      "bao mat thong tin",
+      "chinh sach bao mat",
+      "quyen rieng tu",
+      "thong tin ca nhan",
+      "xoa du lieu ca nhan"
+    ],
+    [
+      "chinh sach bao hanh",
+      "dieu kien bao hanh",
+      "khong duoc bao hanh",
+      "tu choi bao hanh"
+    ],
+    [
+      "chinh sach khieu nai",
+      "chinh sach xu ly khieu nai",
+      "thoi gian giai quyet khieu nai",
+      "giai quyet khieu nai bao lau"
+    ],
+    [
+      "gui xe",
+      "gui xe do",
+      "xe do",
+      "xe khach",
+      "nha xe",
+      "chanh xe",
+      "cuoc nha xe",
+      "phi gui xe"
+    ]
+  ]
+}

@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#075b3d" />
+  <title>Quản trị Hội thoại &amp; Huấn luyện AI | Siêu thị DT</title>
+  <link rel="stylesheet" href="/static/css/admin.css" />
+</head>
+<body>
+  <div class="admin-app">
+    <header class="admin-topbar">
+      <div class="admin-brand">
+        <img src="/static/media/brand/dt-group-logo.png" alt="Logo D&T Group" class="admin-logo" />
+        <div>
+          <div class="admin-eyebrow">D&amp;T GROUP · HỆ THỐNG QUẢN TRỊ TRỢ LÝ AI</div>
+          <h1>Trung tâm Quản lý Câu hỏi Khách hàng &amp; Huấn luyện AI</h1>
+        </div>
+      </div>
+
+      <div class="admin-topbar-right">
+        <span class="engine-pill" id="engine-pill">
+          <span class="engine-dot"></span>
+          <span id="engine-pill-text">Đang kiểm tra điều phối...</span>
+        </span>
+        <button type="button" class="btn btn-ghost" id="btn-refresh-all" title="Làm mới dữ liệu">Làm mới</button>
+        <a href="/demo-6-luong" target="_blank" rel="noopener" class="btn btn-ghost">Sơ đồ &amp; Bản thử</a>
+        <a href="/" target="_blank" rel="noopener" class="btn btn-primary">Mở trang khách hàng</a>
+      </div>
+    </header>
+
+    <section class="kpi-strip" aria-label="Thống kê tổng quan">
+      <div class="kpi-card">
+        <span class="kpi-label">Phiên khách hàng</span>
+        <strong class="kpi-value" id="kpi-sessions">0</strong>
+        <span class="kpi-sub" id="kpi-sessions-sub">0 phiên cần chú ý</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Câu hỏi tiếp nhận</span>
+        <strong class="kpi-value" id="kpi-questions">0</strong>
+        <span class="kpi-sub" id="kpi-takeovers-sub">0 phiên đang tiếp quản</span>
+      </div>
+      <div class="kpi-card kpi-warn">
+        <span class="kpi-label">Chờ bổ sung tri thức</span>
+        <strong class="kpi-value" id="kpi-unanswered">0</strong>
+        <span class="kpi-sub">Câu hỏi thiếu dữ liệu / ngoài phạm vi</span>
+      </div>
+      <div class="kpi-card kpi-success">
+        <span class="kpi-label">Đơn hàng xác nhận</span>
+        <strong class="kpi-value" id="kpi-orders">0</strong>
+        <span class="kpi-sub" id="kpi-revenue-sub">Doanh thu: 0đ</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Kho dữ liệu hoạt động</span>
+        <strong class="kpi-value" id="kpi-knowledge">0 SP</strong>
+        <span class="kpi-sub" id="kpi-policies-sub">0 chính sách &amp; FAQ</span>
+      </div>
+    </section>
+
+    <nav class="admin-tabs" aria-label="Phân hệ quản trị">
+      <button type="button" class="tab-btn active" data-tab="inbox">
+        <span>Hội thoại khách hàng</span>
+        <span class="tab-badge" id="badge-inbox">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="training">
+        <span>Huấn luyện &amp; Prompt AI</span>
+        <span class="tab-badge warn" id="badge-unanswered">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="products">
+        <span>Danh mục sản phẩm</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="orders">
+        <span>Đơn hàng &amp; Phiếu hỗ trợ</span>
+        <span class="tab-badge" id="badge-orders">0</span>
+      </button>
+    </nav>
+
+    <div class="toast hidden" id="admin-toast" role="status"></div>
+
+    <!-- TAB 1: HỘP THƯ HỘI THOẠI & LIVE TAKEOVER -->
+    <main class="tab-panel active" id="tab-inbox">
+      <div class="inbox-grid">
+        <aside class="sessions-sidebar">
+          <div class="sidebar-header">
+            <input type="search" id="session-search" placeholder="Tìm theo nội dung, SĐT, mã phiên..." />
+            <div class="filter-pills" id="session-filters">
+              <button type="button" class="filter-pill active" data-filter="all">Tất cả</button>
+              <button type="button" class="filter-pill" data-filter="attention">Cần chú ý</button>
+              <button type="button" class="filter-pill" data-filter="takeover">Đang tiếp quản</button>
+              <button type="button" class="filter-pill" data-filter="order">Có đơn</button>
+            </div>
+          </div>
+          <div class="session-list" id="session-list"></div>
+        </aside>
+
+        <section class="conversation-stage">
+          <div class="conv-empty" id="conv-empty">
+            <svg class="empty-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h8M8 14h5m-9 6l3.2-2.4A2 2 0 018.4 17H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z" />
+            </svg>
+            <h3>Chọn một phiên hội thoại ở danh sách bên trái</h3>
+            <p>Theo dõi nội dung trao đổi theo thời gian thực, tiếp quản trả lời trực tiếp hoặc bổ sung câu hỏi mới vào kho tri thức.</p>
+          </div>
+
+          <div class="conv-active hidden" id="conv-active">
+            <div class="conv-header">
+              <div>
+                <h2 id="conv-title">Phiên khách hàng</h2>
+                <span class="conv-subtitle" id="conv-subtitle">---</span>
+              </div>
+              <div class="conv-actions">
+                <span class="mode-status-badge ai" id="conv-mode-badge">Chế độ: AI tự động</span>
+                <button type="button" class="btn btn-outline" id="btn-toggle-takeover">
+                  Tiếp quản hội thoại
+                </button>
+              </div>
+            </div>
+
+            <div class="conv-messages" id="conv-messages"></div>
+
+            <form class="admin-reply-box" id="admin-reply-form">
+              <div class="reply-options">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="chk-auto-takeover" checked />
+                  <span>Tự động tạm dừng AI khi quản trị viên gửi phản hồi trực tiếp</span>
+                </label>
+              </div>
+              <div class="quick-macro-bar" id="cnv-quick-macros" aria-label="Mẫu phản hồi nhanh CSKH">
+                <span class="macro-label">Mẫu nhanh:</span>
+                <button type="button" class="macro-chip" data-macro="/chao" title="Lời chào và hỏi nhu cầu">/chao</button>
+                <button type="button" class="macro-chip" data-macro="/baogia" title="Báo giá niêm yết và ưu đãi giao hàng">/baogia</button>
+                <button type="button" class="macro-chip" data-macro="/hethang" title="Thông báo tạm hết hàng và gợi ý thay thế">/hethang</button>
+                <button type="button" class="macro-chip" data-macro="/chedat" title="Giải thích chất lượng và gợi ý dòng tiết kiệm">/chedat</button>
+                <button type="button" class="macro-chip" data-macro="/khieunai" title="Tiếp nhận khiếu nại và hướng xử lý theo chính sách">/khieunai</button>
+                <button type="button" class="macro-chip" data-macro="/chotdon" title="Xác nhận đơn hàng và thời gian giao dự kiến">/chotdon</button>
+                <button type="button" class="macro-chip" data-macro="/camon" title="Cảm ơn khách hàng sau mua">/camon</button>
+              </div>
+              <div class="reply-row">
+                <textarea id="admin-reply-input" rows="2" maxlength="2000" placeholder="Nhập phản hồi trực tiếp hoặc gõ lệnh tắt /chao, /baogia, /hethang, /khieunai... (Enter để gửi)"></textarea>
+                <button type="submit" class="btn btn-primary" id="btn-send-admin-reply">Gửi phản hồi</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <aside class="session-inspector">
+          <h3>Chi tiết phiên &amp; Đơn nháp</h3>
+          <div id="inspector-content" class="inspector-body">
+            <p class="muted-text">Chưa chọn phiên hội thoại.</p>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- TAB 2: HUẤN LUYỆN TRI THỨC & QUY CHUẨN PROMPT AI -->
+    <section class="tab-panel" id="tab-training">
+      <div class="training-layout">
+        <div class="kpi-strip kpi-strip-3">
+          <div class="kpi-card kpi-success">
+            <span class="kpi-label">Cấp 1 · Phản xạ tức thì</span>
+            <strong class="kpi-value" id="tier1-count-val">0 câu</strong>
+            <span class="kpi-sub">Trả lời &lt; 0.03s · Không tiêu hao Token LLM</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Cấp 2 · Tư vấn ngữ cảnh</span>
+            <strong class="kpi-value" id="tier2-count-val">0 câu</strong>
+            <span class="kpi-sub">Xử lý đa tiêu chí, nhớ phiên và đơn nháp qua Gemini</span>
+          </div>
+          <div class="kpi-card kpi-warn">
+            <span class="kpi-label">Cấp 3 · Ngoại lệ &amp; Ít gặp</span>
+            <strong class="kpi-value" id="tier3-count-val">0 câu</strong>
+            <span class="kpi-sub">Tra cứu thứ cấp, rào chắn y tế và thu thập câu hỏi mới</span>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Câu hỏi thực tế chờ bổ sung dữ liệu</h2>
+              <p class="card-desc">Tự động tổng hợp các câu hỏi thiếu trường dữ liệu hoặc nằm ngoài phạm vi chính sách hiện có để quản trị viên cập nhật trực tiếp vào PostgreSQL và CSV.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Thời gian</th>
+                  <th>Câu hỏi của khách</th>
+                  <th>Phân loại</th>
+                  <th>Phản hồi tại thời điểm hỏi</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="unanswered-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="panel-card">
+            <div class="card-header">
+              <div>
+                <h2>Kho Chính sách &amp; Câu hỏi thường gặp (3 cấp ưu tiên)</h2>
+                <p class="card-desc">Phân bổ câu hỏi phổ biến vào Cấp 1 để phản hồi tức thì, Cấp 2 cho tư vấn linh hoạt và Cấp 3 cho tình huống ít gặp.</p>
+                <div class="filter-pills" id="tier-filters" style="margin-top:10px;">
+                  <button type="button" class="filter-pill active" data-tier="all">Tất cả</button>
+                  <button type="button" class="filter-pill" data-tier="1">Cấp 1 · Hàng đầu</button>
+                  <button type="button" class="filter-pill" data-tier="2">Cấp 2 · Ngữ cảnh</button>
+                  <button type="button" class="filter-pill" data-tier="3">Cấp 3 · Ít gặp</button>
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary" id="btn-new-policy">Thêm chính sách / FAQ</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Cấp ưu tiên</th>
+                    <th>Tiêu đề &amp; Từ khóa</th>
+                    <th>Nội dung chuẩn</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody id="policies-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <div>
+                <h2>Từ điển viết tắt &amp; Kiểm định độ chính xác</h2>
+                <p class="card-desc">Chuẩn hóa từ viết tắt của khách hàng và chạy bộ kiểm định ngữ cảnh tự động.</p>
+              </div>
+              <button type="button" class="btn btn-outline" id="btn-run-eval">Chạy kiểm định</button>
+            </div>
+
+            <div id="eval-result-box" class="eval-box hidden"></div>
+
+            <form class="slang-add-form" id="slang-add-form">
+              <input type="text" id="slang-key" placeholder="Từ viết tắt (vd: hsd, fs)" required />
+              <input type="text" id="slang-val" placeholder="Nghĩa chuẩn (vd: bao quan)" required />
+              <button type="submit" class="btn btn-primary">Thêm từ</button>
+            </form>
+
+            <div class="slang-tags" id="slang-tags"></div>
+
+            <h3 class="sub-heading">Nhóm ngữ cảnh nhu cầu khách hàng đang kích hoạt</h3>
+            <div id="personas-list" class="personas-list"></div>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Quy chuẩn System Prompt 10 mục &amp; Khối dữ liệu XML</h2>
+              <p class="card-desc">Chỉ dẫn hệ thống chính thức đang áp dụng đồng bộ trên n8n (Google Gemini) và bộ điều phối nghiệp vụ Siêu thị DT.</p>
+            </div>
+            <div class="toolbar-inline">
+              <button type="button" class="btn btn-ghost" id="btn-toggle-prompt-view">Xem / Ẩn chi tiết Prompt</button>
+              <button type="button" class="btn btn-outline" id="btn-copy-system-prompt">Sao chép System Prompt</button>
+            </div>
+          </div>
+          <div class="prompt-spec-container hidden" id="prompt-spec-container">
+            <div class="prompt-spec-grid">
+              <div>
+                <span class="spec-col-label">System Prompt chính thức (10 mục)</span>
+                <pre class="code-viewer" id="system-prompt-pre">Đang tải...</pre>
+              </div>
+              <div>
+                <span class="spec-col-label">Mẫu khối dữ liệu đầu vào XML mỗi lượt</span>
+                <pre class="code-viewer" id="sample-xml-pre">Đang tải...</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: QUẢN LÝ SẢN PHẨM -->
+    <section class="tab-panel" id="tab-products">
+      <div class="panel-card">
+        <div class="card-header">
+          <div>
+            <h2>Danh mục Sản phẩm Siêu thị DT</h2>
+            <p class="card-desc">Cập nhật giá bán lẻ, trạng thái tồn kho, thành phần và công dụng đã công bố. Tự động đồng bộ cho cả bộ điều phối cục bộ và PostgreSQL.</p>
+          </div>
+          <div class="toolbar-inline">
+            <input type="search" id="product-search" placeholder="Tìm theo mã, tên sản phẩm, từ khóa..." />
+            <button type="button" class="btn btn-primary" id="btn-new-product">Thêm sản phẩm</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Ảnh</th>
+                <th>Mã SP</th>
+                <th>Tên sản phẩm &amp; Danh mục</th>
+                <th>Giá bán lẻ</th>
+                <th>Trạng thái kho</th>
+                <th>Từ khóa tra cứu</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="products-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ĐƠN HÀNG & HỖ TRỢ -->
+    <section class="tab-panel" id="tab-orders">
+      <div class="training-layout">
+        <div class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Danh sách Đơn đặt hàng đã xác nhận</h2>
+              <p class="card-desc">Tổng hợp các đơn hàng khách đã xác nhận qua giao diện trực tuyến và luồng xử lý n8n.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Mã đơn</th>
+                  <th>Thời gian</th>
+                  <th>Khách hàng &amp; SĐT</th>
+                  <th>Địa chỉ nhận hàng</th>
+                  <th>Chi tiết mặt hàng</th>
+                  <th>Tổng tiền</th>
+                  <th>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody id="orders-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Hàng đợi Yêu cầu Nhân viên Hỗ trợ</h2>
+              <p class="card-desc">Danh sách các yêu cầu tư vấn trực tiếp, báo giá đơn sỉ, hóa đơn doanh nghiệp hoặc khiếu nại từ khách hàng.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Mã phiếu</th>
+                  <th>Thời gian</th>
+                  <th>Loại yêu cầu</th>
+                  <th>Liên hệ</th>
+                  <th>Nội dung cần hỗ trợ</th>
+                  <th>Hội thoại</th>
+                  <th>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody id="support-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL THÊM / SỬA FAQ CHÍNH SÁCH -->
+  <div class="modal-backdrop hidden" id="policy-modal">
+    <div class="modal-card">
+      <h2 id="policy-modal-title">Cập nhật Tri thức &amp; Chính sách</h2>
+      <p class="modal-desc" id="policy-modal-hint">Điền từ khóa tra cứu và nội dung chuẩn để trợ lý sử dụng ở các lượt hội thoại tiếp theo.</p>
+      <form id="policy-form">
+        <div class="form-row-2">
+          <div>
+            <label for="pol-id">Mã chính sách / FAQ *</label>
+            <input type="text" id="pol-id" required placeholder="VD: POL_VAT_01" />
+          </div>
+          <div>
+            <label for="pol-topic">Nhóm chủ đề *</label>
+            <input type="text" id="pol-topic" required placeholder="VD: invoice_wholesale" value="faq" />
+          </div>
+        </div>
+        <label for="pol-tier">Cấp ưu tiên xử lý *</label>
+        <select id="pol-tier" class="status-select" style="width:100%;margin-bottom:10px;padding:8px 10px;">
+          <option value="1">Cấp 1 – Phản xạ tức thì (Câu hỏi phổ biến, không tốn Token LLM)</option>
+          <option value="2">Cấp 2 – Tư vấn ngữ cảnh (Kết hợp suy luận qua Google Gemini)</option>
+          <option value="3">Cấp 3 – Ngoại lệ / Ít gặp (Tra cứu thứ cấp)</option>
+        </select>
+
+        <label for="pol-title">Tiêu đề câu hỏi / chính sách *</label>
+        <input type="text" id="pol-title" required placeholder="VD: Chính sách xuất hóa đơn GTGT (VAT) & chiết khấu sỉ" />
+
+        <label for="pol-keywords">Từ khóa nhận diện (cách nhau dấu phẩy) *</label>
+        <input type="text" id="pol-keywords" required placeholder="VD: hoa don vat, hoa don do, xuat vat, dai ly, chiet khau si" />
+
+        <label for="pol-content">Nội dung trả lời chuẩn *</label>
+        <textarea id="pol-content" rows="4" required placeholder="Nhập nội dung chính xác theo quy định của Siêu thị DT..."></textarea>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btn-close-policy-modal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu &amp; Đồng bộ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL THÊM / SỬA SẢN PHẨM -->
+  <div class="modal-backdrop hidden" id="product-modal">
+    <div class="modal-card modal-wide">
+      <h2 id="product-modal-title">Cập nhật Thông tin Sản phẩm</h2>
+      <form id="product-form">
+        <div class="form-row-3">
+          <div>
+            <label for="prod-code">Mã sản phẩm *</label>
+            <input type="text" id="prod-code" required placeholder="VD: DT-YDT70" />
+          </div>
+          <div>
+            <label for="prod-category">Danh mục *</label>
+            <input type="text" id="prod-category" required placeholder="VD: Yến chưng DTNest" />
+          </div>
+          <div>
+            <label for="prod-price">Giá bán lẻ (VND) *</label>
+            <input type="number" id="prod-price" min="0" required />
+          </div>
+        </div>
+
+        <div class="form-row-3">
+          <div style="grid-column: span 2;">
+            <label for="prod-name">Tên sản phẩm đầy đủ *</label>
+            <input type="text" id="prod-name" required />
+          </div>
+          <div>
+            <label for="prod-unit">Đơn vị / Quy cách *</label>
+            <input type="text" id="prod-unit" required placeholder="VD: Hũ 70ml, Hộp quà 6 hũ" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div>
+            <label for="prod-pack">Quy cách đóng thùng</label>
+            <input type="text" id="prod-pack" placeholder="VD: 60 Hũ/Thùng" />
+          </div>
+          <div class="stock-check-wrap">
+            <label class="checkbox-label">
+              <input type="checkbox" id="prod-stock" checked />
+              <span><strong>Đang còn hàng</strong> (Bỏ chọn nếu tạm hết hàng)</span>
+            </label>
+          </div>
+        </div>
+
+        <label for="prod-keywords">Từ khóa tra cứu (cách nhau dấu phẩy)</label>
+        <input type="text" id="prod-keywords" placeholder="VD: dtnest, yen dong trung, tham benh, boi bo" />
+
+        <label for="prod-ingredients">Thành phần công bố trên nhãn</label>
+        <textarea id="prod-ingredients" rows="2"></textarea>
+
+        <label for="prod-benefits">Công dụng đã công bố (Không ghi tác dụng chữa bệnh)</label>
+        <textarea id="prod-benefits" rows="2"></textarea>
+
+        <div class="form-row-2">
+          <div>
+            <label for="prod-usage">Hướng dẫn sử dụng</label>
+            <textarea id="prod-usage" rows="2"></textarea>
+          </div>
+          <div>
+            <label for="prod-storage">Hướng dẫn bảo quản</label>
+            <textarea id="prod-storage" rows="2"></textarea>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btn-close-product-modal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu sản phẩm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>

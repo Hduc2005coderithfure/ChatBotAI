@@ -1,0 +1,1 @@
+order_id,created_at,session_id,draft_id,customer_name,customer_phone,shipping_address,items_summary,items_json,subtotal_vnd,shipping_fee_vnd,total_vnd,order_status

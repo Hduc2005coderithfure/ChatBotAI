@@ -1,0 +1,302 @@
+import hashlib
+import hmac
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import pytest_asyncio
+
+from app.config import Settings
+from app.main import create_app
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+@pytest_asyncio.fixture()
+async def fb_app(tmp_path: Path):
+    sent_to_graph_api: list[dict[str, Any]] = []
+
+    async def mock_graph_handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content.decode("utf-8"))
+        sent_to_graph_api.append(
+            {
+                "url": str(request.url),
+                "auth": request.headers.get("Authorization"),
+                "payload": payload,
+            }
+        )
+        return httpx.Response(200, json={"recipient_id": payload["recipient"]["id"], "message_id": "m_out_1"})
+
+    settings = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="fb-test-secret-key-minimum-32-characters",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "fb_mvp.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        FB_VERIFY_TOKEN="dt_fb_verify_secret_2026",
+        FB_PAGE_ACCESS_TOKEN="test_page_token_mock_only",
+        FB_APP_SECRET="fb_app_secret_for_hmac_test",
+        PUBLIC_BASE_URL="https://chat.sieuthidt.com",
+        RATE_LIMIT_MAX_REQUESTS=50,
+        RATE_LIMIT_WINDOW_SECONDS=60,
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        mock_fb_client = httpx.AsyncClient(transport=httpx.MockTransport(mock_graph_handler))
+        app.state.fb_http_client = mock_fb_client
+        app.state.sent_to_graph_api = sent_to_graph_api
+        try:
+            yield app
+        finally:
+            await mock_fb_client.aclose()
+
+
+def _sign_fb_body(body_dict: dict[str, Any], secret: str = "fb_app_secret_for_hmac_test") -> tuple[bytes, dict[str, str]]:
+    raw = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+    return raw, {"Content-Type": "application/json", "X-Hub-Signature-256": f"sha256={sig}"}
+
+
+@pytest.mark.asyncio
+async def test_facebook_webhook_verify_and_signature_guard(fb_app):
+    transport = httpx.ASGITransport(app=fb_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Meta GET verification hợp lệ -> trả đúng chuỗi hub.challenge
+        ok = await client.get(
+            "/api/v1/webhooks/facebook",
+            params={
+                "hub.mode": "subscribe",
+                "hub.verify_token": "dt_fb_verify_secret_2026",
+                "hub.challenge": "987654321",
+            },
+        )
+        assert ok.status_code == 200
+        assert ok.text == "987654321"
+
+        # 2. Sai verify_token -> chặn 403
+        bad = await client.get(
+            "/api/v1/webhooks/facebook",
+            params={
+                "hub.mode": "subscribe",
+                "hub.verify_token": "wrong_token",
+                "hub.challenge": "987654321",
+            },
+        )
+        assert bad.status_code == 403
+
+        # 3. POST sai chữ ký X-Hub-Signature-256 -> chặn 403
+        forged = await client.post(
+            "/api/v1/webhooks/facebook",
+            content=b'{"object":"page","entry":[]}',
+            headers={"Content-Type": "application/json", "X-Hub-Signature-256": "sha256=deadbeef"},
+        )
+        assert forged.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_facebook_echo_ignored_and_persona_slang_multi_turn_context(fb_app):
+    sent = fb_app.state.sent_to_graph_api
+    transport = httpx.ASGITransport(app=fb_app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Tin nhắn echo từ chính Fanpage phải bị bỏ qua để không tạo vòng lặp
+        echo_event = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PAGE_DT_01"},
+                            "recipient": {"id": "USER_PSID_1"},
+                            "message": {"mid": "m_echo_1", "is_echo": True, "text": "Dạ em chào anh/chị"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_echo, hdr_echo = _sign_fb_body(echo_event)
+        r_echo = await client.post("/api/v1/webhooks/facebook", content=raw_echo, headers=hdr_echo)
+        assert r_echo.status_code == 200
+        assert r_echo.json()["processed"] == 0
+        assert len(sent) == 0
+
+        # 2. Khách Facebook hỏi bằng ngữ cảnh chân dung (biếu ông bà kiêng ngọt) + "300k đổ lại"
+        ev1 = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PSID_CUSTOMER_A"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {
+                                "mid": "m_cust_a_1",
+                                "text": "Shop ơi tư vấn quà biếu ông bà kiêng ngọt tầm 300k đổ lại",
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+        raw1, hdr1 = _sign_fb_body(ev1)
+        r1 = await client.post("/api/v1/webhooks/facebook", content=raw1, headers=hdr1)
+        assert r1.status_code == 200
+        assert r1.json()["processed"] == 1
+        # Phải gửi kèm ảnh HTTPS sản phẩm + tin nhắn văn bản gợi ý dòng không đường DT-YKD70 / DT-YKD70HQ
+        assert any("attachment" in item["payload"]["message"] for item in sent)
+        text_msgs_1 = [
+            item["payload"]["message"]["text"]
+            for item in sent
+            if "text" in item["payload"]["message"]
+        ]
+        assert any("yến chưng không đường" in t.lower() and "[DT-YKD70" not in t for t in text_msgs_1)
+
+        # 3. Meta retry lại đúng mid "m_cust_a_1" -> chống xử lý trùng
+        count_before_retry = len(sent)
+        r_dup = await client.post("/api/v1/webhooks/facebook", content=raw1, headers=hdr1)
+        assert r_dup.status_code == 200
+        assert len(sent) == count_before_retry
+
+        # 4. Lượt nối tiếp dùng từ lóng "sp đầu tiên cách dùng sao shop" -> nhớ đúng sản phẩm của PSID_CUSTOMER_A
+        sent.clear()
+        ev2 = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PSID_CUSTOMER_A"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {"mid": "m_cust_a_2", "text": "sp đầu tiên cách dùng sao shop?"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw2, hdr2 = _sign_fb_body(ev2)
+        r2 = await client.post("/api/v1/webhooks/facebook", content=raw2, headers=hdr2)
+        assert r2.status_code == 200
+        text_msgs_2 = [
+            item["payload"]["message"]["text"]
+            for item in sent
+            if "text" in item["payload"]["message"]
+        ]
+        assert any("yến chưng không đường" in t.lower() and "lắc nhẹ" in t.lower() and "[DT-YKD70" not in t for t in text_msgs_2)
+
+
+@pytest.mark.asyncio
+async def test_facebook_order_draft_quick_reply_confirm_and_n8n_fb_workflow_audit(fb_app):
+    sent = fb_app.state.sent_to_graph_api
+    sheets = fb_app.state.sheets_store
+    transport = httpx.ASGITransport(app=fb_app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Khách trên Messenger nhắn đặt hàng -> nhận bản tóm tắt đơn nháp + Quick Reply CONFIRM_ORDER
+        order_ev = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PSID_BUYER_99"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {
+                                "mid": "m_buy_1",
+                                "text": "Cho mình đặt 2 hũ DT-YDT70, tên Phạm Minh Tuấn, SĐT 0905123456, địa chỉ 15 Trần Phú, Nha Trang",
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_ord, hdr_ord = _sign_fb_body(order_ev)
+        res_draft = await client.post("/api/v1/webhooks/facebook", content=raw_ord, headers=hdr_ord)
+        assert res_draft.status_code == 200
+        assert len(sheets.list_orders()) == 0
+
+        last_msg = [m["payload"]["message"] for m in sent if "text" in m["payload"]["message"]][-1]
+        assert "TÓM TẮT ĐƠN NHÁP" in last_msg["text"]
+        assert "120.000đ" in last_msg["text"]
+        qrs = last_msg.get("quick_replies") or []
+        confirm_qr = next((q for q in qrs if q["payload"].startswith("CONFIRM_ORDER|")), None)
+        assert confirm_qr is not None
+
+        # 2. Khách bấm nút Quick Reply "✅ Xác nhận đặt hàng" trên Messenger -> chốt đơn thật vào Orders.csv!
+        sent.clear()
+        confirm_ev = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PSID_BUYER_99"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {
+                                "mid": "m_buy_confirm_2",
+                                "text": "✅ Xác nhận đặt hàng",
+                                "quick_reply": {"payload": confirm_qr["payload"]},
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_cf, hdr_cf = _sign_fb_body(confirm_ev)
+        res_cf = await client.post("/api/v1/webhooks/facebook", content=raw_cf, headers=hdr_cf)
+        assert res_cf.status_code == 200
+
+        orders = sheets.list_orders()
+        assert len(orders) == 1
+        assert orders[0]["customer_phone"] == "0905123456"
+        assert orders[0]["total_vnd"] == "120000"
+        confirm_texts = [m["payload"]["message"]["text"] for m in sent if "text" in m["payload"]["message"]]
+        assert any(orders[0]["order_id"] in t for t in confirm_texts)
+
+    # 3. Kiểm định cấu trúc JSON của workflow n8n dành cho Facebook Messenger
+    fb_wf_path = BASE_DIR / "n8n" / "workflow_facebook_messenger.json"
+    fb_wf = json.loads(fb_wf_path.read_text(encoding="utf-8"))
+    raw_wf = json.dumps(fb_wf)
+    assert "AIza" not in raw_wf and "EAA" not in raw_wf
+
+    node_names = {n["name"] for n in fb_wf["nodes"]}
+    required_nodes = {
+        "Webhook GET Facebook Verify",
+        "Webhook POST Facebook Events",
+        "Postgres Ensure FB Session",
+        "Code Context & Synonym Lookup",
+        "AI Agent Consult & Draft",
+        "Google Gemini Chat Model",
+        "Postgres Chat Memory",
+        "Code Build Messenger Payloads",
+        "HTTP Send Facebook Message",
+    }
+    assert required_nodes.issubset(node_names)
+
+    # Mọi kết nối trong connections đều trỏ tới node tồn tại hợp lệ
+    for src_name, port_map in fb_wf["connections"].items():
+        assert src_name in node_names, f"Missing source node: {src_name}"
+        for port_branches in port_map.values():
+            for branch in port_branches:
+                for edge in branch:
+                    assert edge["node"] in node_names, f"Missing target node: {edge['node']}"
+
+    # 4. Kiểm định workflow chạy ngay với Postgres + Gemini đã cấu hình trên máy
+    instant_path = BASE_DIR / "n8n" / "workflow_facebook_fanpage_instant.json"
+    instant_wf = json.loads(instant_path.read_text(encoding="utf-8"))
+    inst_nodes = {n["name"] for n in instant_wf["nodes"]}
+    assert "1. Điền Token Fanpage FB" in inst_nodes
+    assert "Postgres Load Catalog & Draft" in inst_nodes
+    assert "HTTP Send Facebook Message" in inst_nodes
+    for src_name, port_map in instant_wf["connections"].items():
+        assert src_name in inst_nodes, f"Missing source node in instant wf: {src_name}"
+        for port_branches in port_map.values():
+            for branch in port_branches:
+                for edge in branch:
+                    assert edge["node"] in inst_nodes, f"Missing target node in instant wf: {edge['node']}"

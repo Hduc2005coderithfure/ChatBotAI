@@ -1,0 +1,71 @@
+-- ============================================================================
+-- BẢNG DỮ LIỆU SẢN PHẨM, CHÍNH SÁCH, ĐƠN HÀNG & HỖ TRỢ TRONG POSTGRESQL
+-- Giúp Workflow n8n Fanpage Facebook chạy ngay lập tức với Postgres account
+-- mà không bắt buộc phải cấu hình Google Cloud OAuth2 phức tạp trên localhost.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS dt_products (
+    product_code VARCHAR(32) PRIMARY KEY,
+    barcode VARCHAR(32),
+    product_name TEXT NOT NULL,
+    category VARCHAR(120) NOT NULL,
+    keywords TEXT NOT NULL DEFAULT '',
+    price_vnd BIGINT NOT NULL CHECK (price_vnd >= 0),
+    unit VARCHAR(64) NOT NULL DEFAULT '',
+    pack_spec VARCHAR(120) NOT NULL DEFAULT '',
+    in_stock BOOLEAN NOT NULL DEFAULT TRUE,
+    ingredients TEXT NOT NULL DEFAULT '',
+    published_benefits TEXT NOT NULL DEFAULT '',
+    usage_guide TEXT NOT NULL DEFAULT '',
+    storage_guide TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    gallery_urls TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS dt_policies_faq (
+    policy_id VARCHAR(48) PRIMARY KEY,
+    topic VARCHAR(64) NOT NULL,
+    title TEXT NOT NULL,
+    keywords TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    image_urls TEXT NOT NULL DEFAULT '',
+    updated_at VARCHAR(32) NOT NULL DEFAULT '',
+    priority_tier INTEGER NOT NULL DEFAULT 2 CHECK (priority_tier IN (1, 2, 3)),
+    hit_count INTEGER NOT NULL DEFAULT 0
+);
+
+ALTER TABLE dt_policies_faq
+    ADD COLUMN IF NOT EXISTS priority_tier INTEGER NOT NULL DEFAULT 2;
+
+ALTER TABLE dt_policies_faq
+    ADD COLUMN IF NOT EXISTS hit_count INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS dt_orders (
+    order_id VARCHAR(40) PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    session_id UUID NOT NULL,
+    draft_id UUID NOT NULL,
+    channel VARCHAR(24) NOT NULL DEFAULT 'FACEBOOK',
+    customer_psid VARCHAR(64),
+    customer_name VARCHAR(120) NOT NULL,
+    customer_phone VARCHAR(20) NOT NULL,
+    shipping_address TEXT NOT NULL,
+    items_summary TEXT NOT NULL,
+    items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    subtotal_vnd BIGINT NOT NULL DEFAULT 0,
+    shipping_fee_vnd VARCHAR(32) NOT NULL DEFAULT 'CAN_XAC_NHAN',
+    total_vnd BIGINT NOT NULL DEFAULT 0,
+    order_status VARCHAR(32) NOT NULL DEFAULT 'NEW'
+);
+
+CREATE TABLE IF NOT EXISTS dt_support (
+    support_id VARCHAR(40) PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    session_id UUID NOT NULL,
+    trigger_type VARCHAR(48) NOT NULL,
+    customer_contact VARCHAR(120) NOT NULL DEFAULT '',
+    reason_summary TEXT NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'NEW',
+    notify_status VARCHAR(32) NOT NULL DEFAULT 'QUEUED_FROM_FACEBOOK'
+);

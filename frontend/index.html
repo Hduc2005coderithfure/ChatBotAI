@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#075b3d" />
+  <meta name="description" content="Trợ lý tư vấn và hỗ trợ khách hàng Siêu thị DT – Yến sào, rong nho Okinawa và đặt hàng trực tuyến." />
+  <title>Trợ lý Khách hàng | Siêu thị DT – D&amp;T Group</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Siêu thị DT - Trang chủ">
+        <img class="brand-logo" src="/static/media/brand/dt-group-logo.png" alt="Logo D&T Group" />
+        <span class="brand-info">
+          <span class="brand-eyebrow">D&amp;T GROUP · KHÁNH HÒA</span>
+          <span class="brand-title">Siêu thị DT — Hỗ trợ Khách hàng</span>
+          <span class="brand-subtitle">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="connection-label">Đang kết nối...</span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span class="session-badge" id="session-badge" title="Mã phiên làm việc hiện tại">Phiên: ---</span>
+          </span>
+        </span>
+      </a>
+
+      <div class="topbar-actions">
+        <a href="/demo-6-luong" target="_blank" rel="noopener" class="btn btn-ghost btn-admin-link" title="Tài liệu Sơ đồ 6 luồng hội thoại và Bản thử">
+          Sơ đồ &amp; Bản thử
+        </a>
+        <a href="/admin" target="_blank" rel="noopener" class="btn btn-ghost btn-admin-link" title="Trung tâm Quản trị & Huấn luyện AI">
+          Quản trị
+        </a>
+        <button type="button" class="btn btn-outline" id="btn-handoff" title="Gửi yêu cầu gặp nhân viên hỗ trợ">
+          Gặp nhân viên
+        </button>
+        <button type="button" class="btn btn-primary" id="btn-new-session" title="Khởi tạo phiên hội thoại mới">
+          Phiên mới
+        </button>
+      </div>
+    </header>
+
+    <div class="error-banner hidden" id="error-banner" role="alert">
+      <span id="error-text"></span>
+      <button type="button" class="error-close" id="btn-close-error" aria-label="Đóng thông báo">×</button>
+    </div>
+
+    <main class="workspace">
+      <aside class="intro-panel" aria-label="Thông tin dịch vụ Siêu thị DT">
+        <div class="intro-kicker">
+          <span class="intro-kicker-dot"></span>
+          <span>TƯ VẤN TRỰC TUYẾN</span>
+        </div>
+        <h1>Yến sào &amp; đặc sản<br /><span>thiên nhiên Khánh Hòa</span></h1>
+        <p class="intro-copy">
+          Tra cứu thông tin sản phẩm chính thức, chính sách giao nhận và lên đơn hàng nhanh từ Công ty Cổ phần DT Food.
+        </p>
+
+        <div class="intro-divider"></div>
+        <p class="intro-help-title">Phạm vi hỗ trợ</p>
+        <ul class="intro-help-list">
+          <li>
+            <span class="step-index">01</span>
+            <span>Tra cứu giá niêm yết, quy cách, thành phần công bố và tồn kho</span>
+          </li>
+          <li>
+            <span class="step-index">02</span>
+            <span>Tư vấn dòng sản phẩm theo đối tượng sử dụng và ngân sách</span>
+          </li>
+          <li>
+            <span class="step-index">03</span>
+            <span>Ghi nhận đơn hàng nháp và kết nối chuyên viên hỗ trợ</span>
+          </li>
+        </ul>
+
+        <div class="intro-contact">
+          <div class="contact-row">
+            <span>Đơn vị vận hành</span>
+            <strong>Công ty CP DT Food</strong>
+          </div>
+          <div class="contact-row">
+            <span>Hotline kinh doanh</span>
+            <strong>0833.41.6868</strong>
+          </div>
+          <div class="contact-row">
+            <span>Khung giờ trực</span>
+            <strong>07:30 – 21:00</strong>
+          </div>
+        </div>
+      </aside>
+
+      <section class="chat-panel" aria-label="Khung trò chuyện tư vấn">
+        <div class="chat-heading">
+          <div>
+            <span class="chat-heading-kicker">SIÊU THỊ DT · SIEUTHIDT.COM</span>
+            <h2>Tư vấn sản phẩm &amp; hỗ trợ đơn hàng</h2>
+          </div>
+          <span class="secure-badge" id="mode-indicator-badge">
+            <span class="mode-dot"></span>
+            <span>Trợ lý trực tuyến</span>
+          </span>
+        </div>
+
+        <div class="takeover-banner hidden" id="takeover-banner" role="status">
+          <span class="takeover-dot"></span>
+          <span><strong>Chuyên viên tư vấn Siêu thị DT</strong> đang trực tiếp hỗ trợ phiên hội thoại này.</span>
+        </div>
+
+        <div class="quick-prompts" id="quick-prompts" aria-label="Chủ đề tra cứu nhanh">
+          <button type="button" class="chip" data-prompt="Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn">Yến chưng đường phèn</button>
+          <button type="button" class="chip" data-prompt="Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi">Yến ít ngọt người lớn tuổi</button>
+          <button type="button" class="chip" data-prompt="Tư vấn giúp mình sản phẩm yến sào hoặc rong nho dưới 100.000đ">Sản phẩm dưới 100.000đ</button>
+          <button type="button" class="chip" data-prompt="Chính sách giao hàng, phí ship và đổi trả bên mình thế nào?">Giao hàng &amp; đổi trả</button>
+          <button type="button" class="chip" data-prompt="Cho mình xem quy trình sản xuất yến sào 5 công đoạn tại Nhà máy D&amp;T">Quy trình nhà máy</button>
+        </div>
+
+        <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
+
+        <div class="typing-row hidden" id="typing-indicator">
+          <div class="typing-bubble">
+            <span id="typing-label">Đang soạn phản hồi</span>
+            <span class="dots"><i></i><i></i><i></i></span>
+          </div>
+        </div>
+
+        <section class="draft-card hidden" id="draft-order-card" aria-label="Tóm tắt đơn hàng nháp">
+          <div class="draft-header">
+            <div class="draft-title-group">
+              <strong>Đơn hàng nháp</strong>
+              <span class="draft-version" id="draft-version">v1</span>
+            </div>
+            <span class="draft-status-badge" id="draft-status-badge">Đang thu thập</span>
+          </div>
+          <div class="draft-body" id="draft-body"></div>
+          <div class="draft-actions">
+            <button type="button" class="btn btn-primary hidden" id="btn-confirm-order">Xác nhận đặt hàng</button>
+          </div>
+        </section>
+
+        <div class="smart-suggestions hidden" id="smart-suggestions" aria-label="Gợi ý phản hồi nhanh theo ngữ cảnh"></div>
+
+        <div class="composer-attachment-bar hidden" id="composer-image-preview" aria-live="polite">
+          <img class="attachment-thumb" id="attachment-thumb" src="" alt="Ảnh đính kèm" />
+          <div class="attachment-meta">
+            <strong id="attachment-name">Ảnh sản phẩm đính kèm</strong>
+            <span id="attachment-hint">Sẵn sàng gửi để kiểm tra hạn sử dụng (NSX/HSD) hoặc sản phẩm</span>
+          </div>
+          <button type="button" class="attachment-remove" id="btn-remove-image" aria-label="Gỡ ảnh đính kèm" title="Gỡ ảnh này">×</button>
+        </div>
+
+        <form class="composer" id="chat-form" novalidate>
+          <input type="file" id="image-file-input" class="hidden" accept="image/jpeg,image/png,image/webp" aria-label="Chọn ảnh sản phẩm hoặc hạn sử dụng" />
+          <button type="button" class="btn btn-outline btn-attach" id="btn-attach-image" title="Đính kèm ảnh sản phẩm / hạn sử dụng (hoặc dán ảnh Ctrl+V)" aria-label="Đính kèm ảnh">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+            <span class="btn-attach-label">Ảnh</span>
+          </button>
+          <div class="composer-input-wrap">
+            <textarea id="message-input" rows="1" maxlength="1000" placeholder="Nhập câu hỏi, dán ảnh (Ctrl+V) hoặc bấm nút Ảnh để kiểm tra hạn sử dụng..." aria-label="Nội dung tin nhắn"></textarea>
+            <span class="char-counter" id="char-counter">0/1000</span>
+          </div>
+          <button type="submit" class="btn btn-primary btn-send" id="btn-send" aria-label="Gửi tin nhắn">
+            Gửi
+          </button>
+        </form>
+        <p class="chat-privacy">Thông tin cung cấp chỉ sử dụng cho mục đích tư vấn và xử lý đơn hàng tại Siêu thị DT.</p>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="handoff-modal" role="dialog" aria-modal="true" aria-labelledby="handoff-title">
+    <div class="modal-card">
+      <h2 id="handoff-title">Yêu cầu chuyên viên hỗ trợ</h2>
+      <p class="modal-desc">Yêu cầu sẽ được chuyển vào hàng đợi hỗ trợ của Siêu thị DT (Hotline PKD: 0833.41.6868) để nhân viên liên hệ trực tiếp.</p>
+      <form id="handoff-form">
+        <label for="handoff-phone">Số điện thoại liên hệ (không bắt buộc)</label>
+        <input type="tel" id="handoff-phone" maxlength="12" placeholder="Ví dụ: 0901234567" />
+        <label for="handoff-reason">Nội dung cần hỗ trợ *</label>
+        <textarea id="handoff-reason" rows="3" maxlength="500" required placeholder="Nhập nội dung cần tư vấn, báo giá đơn hàng số lượng lớn hoặc hỗ trợ đơn hàng..."></textarea>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-handoff">Hủy</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-handoff">Gửi yêu cầu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="lightbox-backdrop hidden" id="image-lightbox" role="dialog" aria-modal="true" aria-label="Xem chi tiết hình ảnh">
+    <div class="lightbox-content">
+      <button type="button" class="lightbox-close" id="btn-close-lightbox" aria-label="Đóng ảnh">×</button>
+      <div class="lightbox-img-wrap">
+        <button type="button" class="lightbox-nav prev" id="btn-prev-img" aria-label="Ảnh trước">‹</button>
+        <img id="lightbox-img" src="" alt="" />
+        <button type="button" class="lightbox-nav next" id="btn-next-img" aria-label="Ảnh sau">›</button>
+      </div>
+      <div class="lightbox-meta">
+        <strong id="lightbox-title"></strong>
+        <p id="lightbox-caption"></p>
+        <span class="lightbox-counter" id="lightbox-counter"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

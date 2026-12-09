@@ -1,0 +1,2338 @@
+"""
+Bộ tra cứu có cấu trúc (Structured Lookup) và kiểm soát quy tắc tư vấn cho MVP Siêu thị DT (sieuthidt.com).
+Hỗ trợ:
+- Tìm sản phẩm theo toàn bộ 45 mã hàng chính thức (DT-YDT70, KN-YDP70, CYRN, TTRN, BJVVQ...),
+  tên, từ khóa không dấu/có dấu, danh mục và khoảng ngân sách VND.
+- Kèm theo đường dẫn ảnh đại diện (image_url) và bộ sưu tập ảnh (gallery_urls) cho từng sản phẩm & chính sách.
+- Phát hiện câu hỏi chữa bệnh / điều trị y khoa để áp dụng quy tắc chỉ nêu thông tin công bố.
+- Phát hiện trường dữ liệu bị thiếu để báo rõ và đề nghị chuyển nhân viên.
+- Giải quyết đại từ tham chiếu lượt trước ("loại đầu tiên", "sản phẩm đó", ...) theo từng session_id độc lập.
+"""
+
+from __future__ import annotations
+
+import csv
+from difflib import SequenceMatcher
+import json
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+_BASE_PROJECT_DIR = Path(__file__).resolve().parent.parent
+_CONTEXT_RULES_CACHE: dict[str, Any] = {"mtime": -1.0, "path": "", "data": None}
+
+DEFAULT_SLANG_MAP: dict[str, str] = {
+    "bn": "bao nhieu tien",
+    "bnhiu": "bao nhieu tien",
+    "bnhieu": "bao nhieu tien",
+    "nhiu": "bao nhieu tien",
+    "ko": "khong",
+    "hok": "khong",
+    "khum": "khong",
+    "hong": "khong",
+    "sp": "san pham",
+    "dc": "duoc",
+    "dk": "duoc",
+    "fs": "freeship mien phi van chuyen",
+    "freeship": "mien phi van chuyen",
+    "ck": "chuyen khoan",
+    "ib": "tu van",
+    "inbox": "tu van",
+    "rep": "tu van",
+    "sdt": "so dien thoai",
+    "nsx": "quy trinh san xuat",
+    "hsd": "bao quan",
+}
+
+STOPWORDS_VN = {
+    "anh", "chi", "em", "minh", "toi", "shop", "sieu", "thi", "dt", "cho", "hoi",
+    "co", "khong", "la", "gi", "cua", "va", "hoac", "nhu", "the", "nao", "sao",
+    "giup", "voi", "nhe", "nha", "a", "da", "vui", "long", "muon", "can", "tim",
+    "hieu", "gioi", "thieu", "nhung", "cac", "may", "dong",
+    "mua", "xem", "loai", "san", "pham", "mon", "hop", "tui", "chai", "hu", "lon",
+    "bao", "nhieu", "tien", "vay", "duoc", "khach", "ben", "nay", "do", "ay", "hinh", "anh", "kem",
+}
+
+MEDICAL_PATTERNS = [
+    "chua benh",
+    "chua khoi",
+    "tri benh",
+    "tri dut diem",
+    "dieu tri",
+    "thay thuoc",
+    "thay the thuoc",
+    "khoi han",
+    "khoi mat ngu",
+    "khoi tieu duong",
+    "benh tieu duong",
+    "tieu duong tuyp",
+    "tieu duong thai ky",
+    "tiem insulin",
+    "ha duong huyet",
+    "dai thao duong",
+    "cao huyet ap",
+    "huyet ap cao",
+    "benh gut",
+    "benh gout",
+    "mat ngu kinh nien",
+    "mat ngu man tinh",
+    "suy nhuoc than kinh",
+    "sot cao",
+    "tieu chay",
+    "tuyen giap",
+    "cuong giap",
+    "buou co",
+    "dau da day",
+    "viem da day",
+    "xuong khop",
+    "ung thu",
+    "gan nhiem mo",
+    "mau nhiem mo",
+    "uong bao lau thi khoi",
+]
+
+OUT_OF_SCOPE_POLICY_HINTS = [
+    "hoa don vat",
+    "hoa don do",
+    "xuat vat",
+    "xuat hoa don cong ty",
+    "in logo",
+    "logo rieng",
+    "dai ly",
+    "phan phoi doc quyen",
+    "von nhap si",
+    "chiet khau si",
+    "bang chiet khau",
+    "hop dong si",
+    "tra gop",
+    "the tin dung",
+    "momo tra sau",
+    "vi momo",
+    "visa quoc te",
+    "the visa",
+    "paypal",
+    "nhuong quyen",
+    "tuyen dung",
+    "saffron",
+    "nhuy hoa nghe tay",
+    "nhan sam han quoc",
+    "collagen",
+    "yen collagen",
+    "yen sao collagen",
+    "huyet yen",
+    "yen huyet",
+    "linh chi",
+    "nhung huou",
+    "nuoc yen lon",
+    "ruou vang",
+    "gio qua tet ket hop",
+    "tich diem thanh vien",
+    "thu doi vo hu",
+    "vo hu thuy tinh",
+    "kich thuoc dai rong cao",
+    "bao nhieu cm",
+    "lotte mart",
+    "aeon mall",
+    "he thong sieu thi",
+    "rong bien say",
+    "bun khoang",
+    "my pham ania",
+    "skin nest",
+]
+
+ATTRIBUTE_PATTERNS: dict[str, list[str]] = {
+    "price": ["gia", "bao nhieu tien", "don gia", "muc gia"],
+    "in_stock": ["con hang", "het hang", "con khong", "san hang", "het chua"],
+    "ingredients": ["thanh phan", "nguyen lieu", "lam tu gi", "chua gi"],
+    "published_benefits": ["cong dung", "tac dung", "loi ich", "dung de lam gi"],
+    "usage_guide": ["cach dung", "huong dan su dung", "su dung", "pha the nao", "uong the nao", "cach an"],
+    "storage_guide": ["bao quan", "cat giu", "de duoc bao lau", "mo nap"],
+}
+
+ATTRIBUTE_LABELS_VI: dict[str, str] = {
+    "in_stock": "tình trạng hàng",
+    "ingredients": "thành phần",
+    "published_benefits": "công dụng công bố",
+    "usage_guide": "hướng dẫn sử dụng",
+    "storage_guide": "cách bảo quản",
+}
+
+CATEGORY_SYNONYMS: dict[str, list[str]] = {
+    "Yến chưng DTNest": ["yen sao", "to yen", "yen chung", "dtnest", "dong trung", "tu vi", "duong phen", "khong duong", "isomalt", "dinh duong", "boi bo"],
+    "Yến chưng KhaNest": ["khanest", "yen khanest", "tiet kiem"],
+    "Hộp quà Yến sào": ["hop qua", "qua bieu", "qua tang", "tham benh", "tham nguoi om", "yen tho"],
+    "Chè Tổ Yến DTNest": ["che yen", "che to yen", "ngu vi", "chen yen", "premium"],
+    "Rong nho & Thạch Okinawa": ["rong nho", "okinawa", "khasea", "thach", "thach thanh", "thach mem", "an vat", "huu co"],
+    "Sản phẩm Trẻ em": ["tre em", "cho be", "sua yen", "yen sua", "baby joy", "nuoc trai cay", "canxi", "taurine", "lysine"],
+}
+
+# Cụm diễn đạt thực tế thường gặp được chuẩn hóa về các cụm đã có trong
+# keywords/tên danh mục. Đây là lớp truy xuất tri thức, không phải dữ liệu
+# để AI tự suy luận thêm về công dụng hay chính sách.
+QUERY_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("đổi trả", "đổi hàng", "trả hàng", "hoàn tiền", "refund", "hàng lỗi", "giao sai", "bể vỡ"),
+    ("phí ship", "tiền ship", "ship bao nhiêu", "phí giao hàng", "phí vận chuyển", "freeship", "miễn ship"),
+    ("ship hàng", "giao hàng", "gửi hàng", "vận chuyển", "bao lâu nhận", "khi nào tới", "giao tới nhà"),
+    ("thanh toán", "trả tiền", "trả bằng gì", "cod", "thu hộ", "chuyển khoản", "tiền mặt", "quét qr"),
+    ("địa chỉ", "ở đâu", "chỗ nào", "nhà máy ở đâu", "showroom ở đâu", "hotline", "liên hệ"),
+    ("giờ mở cửa", "mấy giờ mở", "mấy giờ đóng", "mở cửa đến mấy giờ", "mở cửa tới mấy giờ", "mở cửa mấy giờ", "giờ hoạt động", "mở cửa lúc nào"),
+    ("tham quan", "đi xem nhà máy", "đến nhà máy", "đoàn tham quan", "đăng ký tham quan"),
+    ("chứng nhận", "giấy chứng nhận", "đạt tiêu chuẩn gì", "iso", "haccp", "hữu cơ", "halal", "gmp"),
+    ("quy trình sản xuất", "sản xuất thế nào", "làm ra sao", "các công đoạn", "quy trình làm yến"),
+    ("thành phần", "nguyên liệu", "làm từ gì", "có những gì", "gồm những gì"),
+    ("cách dùng", "cách sử dụng", "dùng thế nào", "uống thế nào", "ăn thế nào", "liều dùng"),
+    ("bảo quản", "bảo quản sao", "cất giữ", "mở nắp rồi"),
+    ("trẻ em", "trẻ nhỏ", "cho bé", "dành cho bé", "bé uống", "bé ăn"),
+    ("quà biếu", "quà tặng", "biếu tặng", "đi thăm bệnh", "tặng người thân"),
+    ("rong nho", "rong biển", "snack rong", "đồ ăn vặt", "ăn vặt"),
+)
+
+
+def load_context_rules() -> dict[str, Any]:
+    """Đọc từ điển ngữ cảnh AI từ data/ai_training/context_rules.json hoặc seed/context_rules.json (có cache theo mtime)."""
+    candidates = [
+        _BASE_PROJECT_DIR / "data" / "ai_training" / "context_rules.json",
+        _BASE_PROJECT_DIR / "seed" / "context_rules.json",
+    ]
+    for path in candidates:
+        if path.exists():
+            try:
+                mtime = path.stat().st_mtime
+                if _CONTEXT_RULES_CACHE["path"] == str(path) and _CONTEXT_RULES_CACHE["mtime"] == mtime and _CONTEXT_RULES_CACHE["data"]:
+                    return _CONTEXT_RULES_CACHE["data"]
+                data = json.loads(path.read_text(encoding="utf-8"))
+                _CONTEXT_RULES_CACHE["path"] = str(path)
+                _CONTEXT_RULES_CACHE["mtime"] = mtime
+                _CONTEXT_RULES_CACHE["data"] = data
+                return data
+            except Exception:
+                continue
+    return {
+        "slang_abbreviations": DEFAULT_SLANG_MAP,
+        "customer_personas": [],
+        "synonym_groups": [list(g) for g in QUERY_SYNONYM_GROUPS],
+    }
+
+
+def normalize_messenger_slang(query: str) -> str:
+    """Chuẩn hóa từ viết tắt / tiếng lóng thường gặp trên Facebook Messenger mà không làm hỏng mã SP hay số tiền."""
+    if not query:
+        return ""
+    raw_cleaned = re.sub(r"\bđ/c\b|\bd/c\b", "dia chi", query, flags=re.IGNORECASE)
+    norm_q = normalize_vn(raw_cleaned)
+    rules = load_context_rules()
+    slang_map: dict[str, str] = rules.get("slang_abbreviations") or DEFAULT_SLANG_MAP
+
+    # Thay cụm 2 từ trước (ví dụ "dc shop", "gia bn"), sau đó thay từng từ đơn độc lập
+    padded = f" {norm_q} "
+    for k, v in slang_map.items():
+        nk = normalize_vn(k)
+        nv = normalize_vn(v)
+        if " " in nk and f" {nk} " in padded:
+            padded = padded.replace(f" {nk} ", f" {nv} ")
+
+    out_tokens: list[str] = []
+    for tok in padded.strip().split():
+        if tok in slang_map and " " not in tok:
+            out_tokens.append(normalize_vn(slang_map[tok]))
+        else:
+            out_tokens.append(tok)
+    return " ".join(out_tokens)
+
+
+def expand_query_synonyms(query: str) -> str:
+    """Bổ sung từ lóng Messenger, ngữ cảnh chân dung khách hàng (Personas) và cụm đồng nghĩa để truy xuất chính xác."""
+    slang_norm = normalize_messenger_slang(query)
+    raw_norm = normalize_vn(query)
+    expansions = [raw_norm, slang_norm]
+    padded_query = f" {slang_norm} "
+
+    rules = load_context_rules()
+
+    # 1. Mở rộng theo ngữ cảnh chân dung nhu cầu khách hàng (Customer Personas)
+    for persona in rules.get("customer_personas") or []:
+        triggers = [normalize_vn(t) for t in (persona.get("triggers") or []) if t]
+        if any(f" {trig} " in padded_query for trig in triggers):
+            mapped = normalize_vn(persona.get("mapped_keywords") or "")
+            if mapped:
+                expansions.append(mapped)
+
+    # 2. Mở rộng theo nhóm từ đồng nghĩa
+    raw_groups = rules.get("synonym_groups") or QUERY_SYNONYM_GROUPS
+    for group in raw_groups:
+        normalized_group = [normalize_vn(phrase) for phrase in group if phrase]
+        if any(f" {phrase} " in padded_query for phrase in normalized_group):
+            expansions.extend(normalized_group)
+
+    return " ".join(dict.fromkeys(part for part in expansions if part))
+
+
+def normalize_vn(text: str) -> str:
+    """Chuyển chuỗi tiếng Việt về chữ thường không dấu, giữ chữ cái và chữ số."""
+    if not text:
+        return ""
+    text = text.replace("đ", "d").replace("Đ", "D")
+    decomposed = unicodedata.normalize("NFD", text)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", stripped).lower()
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def extract_keywords(text: str) -> list[str]:
+    norm = normalize_vn(text)
+    return [
+        tok
+        for tok in norm.split()
+        if len(tok) >= 2 and tok not in STOPWORDS_VN and not tok.isdigit()
+    ]
+
+
+def _parse_money_token(num_str: str, unit_str: str) -> int | None:
+    raw = num_str.strip().replace(",", ".")
+    unit = (unit_str or "").strip().lower()
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", raw):
+        return int(raw.replace(".", ""))
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    if unit in ("tr", "trieu"):
+        return int(round(val * 1_000_000))
+    if unit in ("k", "nghin", "ngan"):
+        return int(round(val * 1_000))
+    if unit in ("d", "dong", "vnd"):
+        return int(round(val)) if val >= 1000 else int(round(val * 1000))
+    if val >= 1000:
+        return int(round(val))
+    return None
+
+
+def parse_budget_range(query: str) -> tuple[int | None, int | None]:
+    # Gộp số tiền có dấu chấm phân cách nghìn (250.000đ -> 250000đ) trước khi chuẩn hóa dấu
+    dot_collapsed = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", query)
+    range_ready_query = re.sub(
+        r"(\d\s*(?:k|nghin|ngan|tr|trieu|d|đ|dong|vnd)?)\s*[-–~]\s*(\d)",
+        r"\1 den \2",
+        dot_collapsed,
+        flags=re.IGNORECASE,
+    )
+    norm = normalize_vn(range_ready_query)
+    raw_lower = dot_collapsed.lower().replace("đ", "d")
+
+    range_re = re.search(
+        r"(?:tu|khoang|tam)?\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\s+(?:den|toi)\s+(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)",
+        norm,
+    )
+    if range_re:
+        u1 = range_re.group(2) or range_re.group(4) or ""
+        u2 = range_re.group(4) or range_re.group(2) or ""
+        low = _parse_money_token(range_re.group(1), u1)
+        high = _parse_money_token(range_re.group(3), u2)
+        if low is not None and high is not None:
+            return (min(low, high), max(low, high))
+
+    trailing_max_re = re.search(
+        r"(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\s*(?:do lai|tro xuong|quay dau)",
+        norm,
+    )
+    if trailing_max_re:
+        amt = _parse_money_token(trailing_max_re.group(1), trailing_max_re.group(2) or "")
+        if amt:
+            return (None, amt)
+
+    trailing_min_re = re.search(
+        r"(?:tu|tren)?\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\s*(?:tro len|do len)",
+        norm,
+    )
+    if trailing_min_re:
+        amt = _parse_money_token(trailing_min_re.group(1), trailing_min_re.group(2) or "")
+        if amt:
+            return (amt, None)
+
+    ascii_raw = unicodedata.normalize("NFD", raw_lower).encode("ascii", "ignore").decode("ascii")
+    dot_match = re.search(
+        r"(?:duoi|toi da|khong qua|nho hon|ngan sach|tam|khoang|co)\s*(\d{4,9})\s*(d|dong|vnd)?",
+        re.sub(r"[^\w\s.]", " ", ascii_raw),
+    )
+    if dot_match:
+        amt = _parse_money_token(dot_match.group(1), dot_match.group(2) or "d")
+        if amt:
+            return (None, amt)
+
+    max_re = re.search(
+        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?",
+        norm,
+    )
+    if max_re:
+        amt = _parse_money_token(max_re.group(1), max_re.group(2) or "")
+        if amt:
+            return (None, amt)
+
+    min_re = re.search(
+        r"(?:tren|tu|it nhat|>=)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)",
+        norm,
+    )
+    if min_re:
+        amt = _parse_money_token(min_re.group(1), min_re.group(2) or "")
+        if amt:
+            return (amt, None)
+
+    return (None, None)
+
+
+def is_medical_treatment_query(query: str) -> bool:
+    padded = f" {normalize_messenger_slang(query)} "
+    return any(f" {pat} " in padded for pat in MEDICAL_PATTERNS)
+
+
+def is_out_of_scope_policy_query(
+    query: str,
+    policies: list[dict[str, Any]] | None = None,
+) -> bool:
+    norm = normalize_messenger_slang(query)
+    # Hỏi chính xác bao nhiêu calo/kcal của yến chưng (bảng dữ liệu chỉ có calo rong nho, chưa có calo từng hũ yến)
+    if any(k in norm for k in ("bao nhieu calo", "kcal")) and "rong nho" not in norm:
+        return True
+    matched_hints = [pat for pat in OUT_OF_SCOPE_POLICY_HINTS if pat in norm]
+    if not matched_hints:
+        return False
+    if policies:
+        for pol in policies:
+            pol_kw_title = normalize_vn(f"{pol.get('title', '')} {pol.get('keywords', '')}")
+            if any(pat in pol_kw_title for pat in matched_hints):
+                return False
+    return True
+
+
+def detect_requested_attributes(query: str) -> list[str]:
+    padded = f" {expand_query_synonyms(query)} "
+    matched: list[str] = []
+    for attr, patterns in ATTRIBUTE_PATTERNS.items():
+        if any(f" {p} " in padded for p in patterns):
+            matched.append(attr)
+    return matched
+
+
+def resolve_ordinal_reference(query: str, last_codes: list[str]) -> str | None:
+    if not last_codes:
+        return None
+    norm = normalize_vn(query)
+    if re.search(
+        r"\b(?:khong thich|khong chon|doi loai|san pham khac|loai khac|mon khac|dong khac|xem loai khac|bo qua loai nay)\b",
+        norm,
+    ):
+        return None
+    if any(p in norm for p in ["dau tien", "thu nhat", "so 1", "loai 1", "mon dau"]):
+        return last_codes[0]
+    if len(last_codes) >= 2 and any(p in norm for p in ["thu hai", "thu 2", "so 2", "loai 2"]):
+        return last_codes[1]
+    if len(last_codes) >= 3 and any(p in norm for p in ["thu ba", "thu 3", "so 3", "loai 3"]):
+        return last_codes[2]
+    if "cuoi" in norm:
+        return last_codes[-1]
+    if len(last_codes) == 1 and any(
+        p in norm
+        for p in [
+            "san pham do",
+            "san pham nay",
+            "sp do",
+            "sp nay",
+            "loai do",
+            "loai nay",
+            "hop do",
+            "hop nay",
+            "hu do",
+            "hu nay",
+            "goi do",
+            "goi nay",
+            "chai do",
+            "chai nay",
+            "chen do",
+            "chen nay",
+            "loc do",
+            "loc nay",
+        ]
+    ):
+        return last_codes[0]
+    attrs = detect_requested_attributes(query)
+    tokens = extract_keywords(query)
+    attr_words = {
+        "thanh", "phan", "cong", "dung", "tac", "huong", "dan", "su", "cach",
+        "bao", "quan", "gia", "don", "muc", "con", "het", "hang", "san", "chua",
+    }
+    non_attr_tokens = [t for t in tokens if t not in attr_words]
+    if attrs and not non_attr_tokens:
+        return last_codes[0]
+    return None
+
+
+@dataclass
+class CatalogStore:
+    products: list[dict[str, Any]] = field(default_factory=list)
+    policies: list[dict[str, Any]] = field(default_factory=list)
+    _code_regex: re.Pattern[str] | None = field(default=None, repr=False)
+
+    @classmethod
+    def from_csv_dir(cls, seed_dir: str | Path) -> "CatalogStore":
+        base = Path(seed_dir)
+        products: list[dict[str, Any]] = []
+        with (base / "Products.csv").open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                gal_raw = (row.get("gallery_urls") or "").strip()
+                img_primary = (row.get("image_url") or "").strip()
+                gallery = [u.strip() for u in gal_raw.split("|") if u.strip()]
+                if img_primary and img_primary not in gallery:
+                    gallery.insert(0, img_primary)
+                products.append(
+                    {
+                        "product_code": row["product_code"].strip().upper(),
+                        "barcode": (row.get("barcode") or "").strip(),
+                        "product_name": row["product_name"].strip(),
+                        "category": row["category"].strip(),
+                        "keywords": row["keywords"].strip(),
+                        "price_vnd": int(row["price_vnd"]),
+                        "unit": row["unit"].strip(),
+                        "pack_spec": (row.get("pack_spec") or "").strip(),
+                        "in_stock": row["in_stock"].strip().upper() == "TRUE",
+                        "ingredients": row["ingredients"].strip(),
+                        "published_benefits": row["published_benefits"].strip(),
+                        "usage_guide": row["usage_guide"].strip(),
+                        "storage_guide": row["storage_guide"].strip(),
+                        "image_url": img_primary or (gallery[0] if gallery else ""),
+                        "gallery_urls": gallery,
+                        "_norm_name": normalize_vn(row["product_name"]),
+                        "_norm_kw": normalize_vn(row["keywords"]),
+                        "_norm_cat": normalize_vn(row["category"]),
+                        "_norm_ben": normalize_vn(row["published_benefits"]),
+                    }
+                )
+
+        policies: list[dict[str, Any]] = []
+        with (base / "Policies_FAQ.csv").open("r", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                img_raw = (row.get("image_urls") or "").strip()
+                img_list = [u.strip() for u in img_raw.split("|") if u.strip()]
+                raw_tier = (row.get("priority_tier") or "2").strip()
+                tier_num = int(raw_tier) if raw_tier in ("1", "2", "3") else 2
+                raw_hits = (row.get("hit_count") or "0").strip()
+                hit_num = int(raw_hits) if raw_hits.isdigit() else 0
+                policies.append(
+                    {
+                        "policy_id": row["policy_id"].strip(),
+                        "topic": row["topic"].strip(),
+                        "title": row["title"].strip(),
+                        "keywords": row["keywords"].strip(),
+                        "content": row["content"].strip(),
+                        "image_urls": img_list,
+                        "updated_at": row["updated_at"].strip(),
+                        "priority_tier": tier_num,
+                        "hit_count": hit_num,
+                        "_norm_all": normalize_vn(
+                            f"{row['topic']} {row['title']} {row['keywords']} {row['content']}"
+                        ),
+                    }
+                )
+
+        # Tạo biểu thức chính quy khớp chính xác mọi mã hàng chính thức (ưu tiên mã dài trước như DT-YDT70HQ trước DT-YDT70)
+        sorted_codes = sorted((p["product_code"] for p in products), key=len, reverse=True)
+        escaped = "|".join(re.escape(c) for c in sorted_codes)
+        code_re = re.compile(rf"(?<![A-Za-z0-9-])({escaped})(?![A-Za-z0-9-])", re.IGNORECASE) if sorted_codes else None
+        return cls(products=products, policies=policies, _code_regex=code_re)
+
+    def find_explicit_codes(self, text: str) -> list[str]:
+        if not self._code_regex or not text:
+            return []
+        found: list[str] = []
+        for m in self._code_regex.finditer(text):
+            c = m.group(1).upper()
+            if c not in found:
+                found.append(c)
+        return found
+
+    def extract_explicit_codes(self, text: str) -> list[str]:
+        return self.find_explicit_codes(text)
+
+    def get_by_code(self, code: str) -> dict[str, Any] | None:
+        target = code.strip().upper()
+        for p in self.products:
+            if p["product_code"] == target:
+                return p
+        return None
+
+    def match_single_product_by_name(self, text: str) -> dict[str, Any] | None:
+        """Nhận diện chính xác 1 sản phẩm khi khách gọi đúng tên đầy đủ bằng tiếng Việt (không cần mã SKU)."""
+        norm_text = normalize_vn(text)
+        if not norm_text:
+            return None
+        padded = f" {norm_text} "
+        # Ưu tiên tên dài nhất trước (ví dụ 'khanest loc yen chung duong phen 6 hu' trước 'khanest yen chung duong phen 70ml')
+        for p in sorted(self.products, key=lambda x: len(x.get("_norm_name", "")), reverse=True):
+            nname = p.get("_norm_name", "")
+            if len(nname) >= 10 and f" {nname} " in padded:
+                return p
+        # Nhận diện nhanh các vị Baby Joy kể cả khi khách đảo thứ tự chữ ("nước trái cây yến sào Baby Joy vị dâu")
+        if "baby joy" in norm_text:
+            flavor_map = {
+                "vi dau": "BJVD",
+                "vi dua luoi": "BJVDL",
+                "vi xoai": "BJVX",
+                "vi vai": "BJVV",
+                "vi viet quat": "BJVVQ",
+            }
+            for f_kw, code in flavor_map.items():
+                if f" {f_kw} " in padded:
+                    return self.get_by_code(code)
+        return None
+
+    def _query_terms_with_typo_tolerance(self, query: str) -> tuple[str, list[str]]:
+        """Chuẩn hóa đồng nghĩa và sửa rất thận trọng lỗi gõ một vài ký tự."""
+        search_text = expand_query_synonyms(query)
+        tokens = extract_keywords(search_text)
+        catalog_terms: set[str] = set()
+        for prod in self.products:
+            for field_name in ("_norm_name", "_norm_cat", "_norm_kw"):
+                catalog_terms.update(extract_keywords(prod.get(field_name, "")))
+        for policy in self.policies:
+            for value in (policy.get("title", ""), policy.get("keywords", "")):
+                catalog_terms.update(extract_keywords(value))
+
+        # Chỉ xét từ đủ dài, gần độ dài và có một ứng viên rõ ràng để tránh
+        # biến một từ mang nghĩa khác thành từ khóa nghiệp vụ.
+        for token in tokens:
+            if len(token) < 5 or token in catalog_terms:
+                continue
+            candidates = [
+                term for term in catalog_terms
+                if abs(len(term) - len(token)) <= 1
+            ]
+            ranked = sorted(
+                ((SequenceMatcher(None, token, term).ratio(), term) for term in candidates),
+                reverse=True,
+            )
+            if ranked and ranked[0][0] >= 0.86 and (
+                len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.08
+            ):
+                tokens.append(ranked[0][1])
+                search_text += " " + ranked[0][1]
+        return search_text, tokens
+
+    def search_products(
+        self,
+        query: str,
+        last_session_codes: list[str] | None = None,
+        limit: int = 3,
+    ) -> dict[str, Any]:
+        norm_q, query_tokens = self._query_terms_with_typo_tolerance(query)
+        explicit_codes = self.find_explicit_codes(query)
+        min_budget, max_budget = parse_budget_range(query)
+
+        if explicit_codes:
+            exact = [p for p in self.products if p["product_code"] in explicit_codes]
+            return {
+                "matched": exact[:limit],
+                "min_budget": min_budget,
+                "max_budget": max_budget,
+                "resolved_from_memory": False,
+                "is_budget_only": False,
+            }
+
+        ref_code = resolve_ordinal_reference(query, last_session_codes or [])
+        if ref_code:
+            ref_prod = self.get_by_code(ref_code)
+            if ref_prod:
+                return {
+                    "matched": [ref_prod],
+                    "min_budget": min_budget,
+                    "max_budget": max_budget,
+                    "resolved_from_memory": True,
+                    "is_budget_only": False,
+                }
+
+        matched_categories: set[str] = set()
+        for cat_name, syns in CATEGORY_SYNONYMS.items():
+            if any(s in norm_q for s in syns):
+                matched_categories.add(cat_name)
+
+        attr_words = {
+            "thanh", "phan", "cong", "dung", "tac", "huong", "dan", "su",
+            "cach", "bao", "quan", "gia", "don", "muc", "ngan", "sach",
+            "duoi", "tren", "tam", "khoang", "tu", "van", "goi", "y",
+        }
+        tokens = [
+            t
+            for t in query_tokens
+            if t not in attr_words and not re.fullmatch(r"\d+(?:k|tr|d|vnd|nghin|ngan|trieu|dong)?", t)
+        ]
+
+        raw_slang_q = normalize_messenger_slang(query)
+        asking_for_kids = any(k in raw_slang_q for k in ("cho be", "tre em", "tre nho", "baby joy", "be ", "con minh"))
+        asking_for_adults_or_elderly = (
+            any(k in raw_slang_q for k in ("ong ba", "cha me", "bo me", "nguoi gia", "lon tuoi", "cao tuoi", "bieu sep", "doi tac"))
+            and not asking_for_kids
+        )
+        asking_for_gift_box = any(
+            k in raw_slang_q for k in ("hop qua", "qua bieu", "qua tang", "bieu sep", "doi tac")
+        )
+        asking_for_canxi = any(k in raw_slang_q for k in ("canxi", "chieu cao"))
+        asking_both_yen_and_rongnho = (
+            any(k in raw_slang_q for k in ("yen sao", "yen chung", "to yen"))
+            and "rong nho" in raw_slang_q
+        )
+
+        scored: list[tuple[int, dict[str, Any]]] = []
+        for prod in self.products:
+            if min_budget is not None and prod["price_vnd"] < min_budget:
+                continue
+            if max_budget is not None and prod["price_vnd"] > max_budget:
+                continue
+            is_gift_sku = (
+                "hop qua" in prod["_norm_cat"]
+                or "hop qua" in normalize_vn(prod["unit"])
+                or "hop premium" in normalize_vn(prod["unit"])
+                or prod["product_code"] in ("CYH2", "CYH4", "HCYTT", "DT-YT800")
+            )
+            if asking_for_gift_box and (min_budget is not None or max_budget is not None) and not is_gift_sku:
+                continue
+
+            score = 0
+            if prod.get("_norm_name") and f" {prod['_norm_name']} " in f" {norm_q} ":
+                score += 120
+            if prod["category"] in matched_categories:
+                score += 25
+            if asking_for_adults_or_elderly and prod["category"] == "Sản phẩm Trẻ em":
+                score -= 60
+            elif not asking_for_kids and prod["category"] == "Sản phẩm Trẻ em" and max_budget is not None and max_budget <= 100_000:
+                score -= 18
+            if asking_for_canxi and "canxi" in normalize_vn(f"{prod['product_name']} {prod['ingredients']} {prod['keywords']}"):
+                score += 45
+            if asking_for_gift_box and is_gift_sku:
+                score += 55
+            neg_diet_search = re.search(
+                r"\b(?:khong can|chua can|chang can|khong phai|khong he|binh thuong khong|khong)\s+(?:kieng ngot|kieng duong|an kieng|it ngot)\b",
+                raw_slang_q,
+            )
+            if not neg_diet_search and any(
+                k in raw_slang_q for k in ("khong duong", "kieng ngot", "kieng duong", "tieu duong", "dai thao duong")
+            ):
+                if "khong duong" in prod["_norm_name"]:
+                    score += 45
+                elif "duong phen" in prod["_norm_name"]:
+                    score -= 30
+
+            for kw_phrase in [k.strip() for k in prod["_norm_kw"].split(",") if k.strip()]:
+                if len(kw_phrase) >= 4 and kw_phrase in norm_q:
+                    score += 30
+
+            for tok in tokens:
+                if tok in prod["_norm_name"].split():
+                    score += 12
+                elif tok in prod["_norm_kw"]:
+                    score += 8
+                elif tok in prod["_norm_ben"]:
+                    score += 4
+
+            is_budget_query = (min_budget is not None or max_budget is not None) and (not tokens or len(tokens) <= 2) and not matched_categories
+            if is_budget_query and prod["in_stock"]:
+                score += 10
+                if prod["category"] in ("Yến chưng KhaNest", "Yến chưng DTNest"):
+                    score += 12
+
+            if score > 0:
+                if prod["in_stock"]:
+                    score += 3
+                scored.append((score, prod))
+
+        scored.sort(key=lambda x: (-x[0], x[1]["price_vnd"]))
+
+        results = [item[1] for item in scored]
+        if len(results) > 1 and any(r["in_stock"] for r in results):
+            in_stock_only = [r for r in results if r["in_stock"]]
+            if len(in_stock_only) >= 1 and "nhan sam" not in norm_q:
+                results = in_stock_only
+
+        # Khi khách hỏi gộp cả "yến sào hoặc rong nho" dưới ngân sách -> chọn đa dạng cả 2 nhóm trong top 3
+        if asking_both_yen_and_rongnho and len(results) >= 3:
+            yen_items = [p for p in results if "Yến" in p["category"] or "Chè" in p["category"]]
+            rn_items = [p for p in results if "Rong nho" in p["category"]]
+            if yen_items and rn_items:
+                mixed: list[dict[str, Any]] = [yen_items[0], rn_items[0]]
+                for cand in (yen_items[1:] + rn_items[1:]):
+                    if all(cand["product_code"] != m["product_code"] for m in mixed):
+                        mixed.append(cand)
+                    if len(mixed) >= limit:
+                        break
+                results = mixed
+
+        return {
+            "matched": results[:limit],
+            "min_budget": min_budget,
+            "max_budget": max_budget,
+            "resolved_from_memory": False,
+            "is_budget_only": (min_budget is not None or max_budget is not None) and not tokens,
+            "asking_for_gift_box": asking_for_gift_box,
+        }
+
+    def search_policies_scored(self, query: str, limit: int = 3) -> list[tuple[int, int, dict[str, Any]]]:
+        """
+        Chấm điểm tất cả chính sách / FAQ theo độ khớp cụm từ trực tiếp trong câu hỏi của khách.
+        Ưu tiên cụm từ dài khớp trực tiếp (tránh từ đồng nghĩa mơ hồ đè mất câu hỏi chuyên biệt)
+        và không kích hoạt Hồ sơ Chứng nhận trừ khi khách thực sự hỏi về giấy tờ / chứng nhận.
+        """
+        raw_norm = normalize_vn(query)
+        slang_norm = normalize_messenger_slang(query)
+        padded_user = f" {raw_norm} {slang_norm} "
+
+        rules = load_context_rules()
+        raw_groups = rules.get("synonym_groups") or QUERY_SYNONYM_GROUPS
+        syn_parts = [raw_norm, slang_norm]
+        for group in raw_groups:
+            norm_group = [normalize_vn(p) for p in group if p]
+            if any(f" {p} " in padded_user for p in norm_group):
+                syn_parts.extend(norm_group)
+        padded_search = " " + " ".join(dict.fromkeys(x for x in syn_parts if x)) + " "
+
+        explicit_cert_words = ("chung nhan", "giay to", "phap ly", "iso", "haccp", "attp", "quacert", "fda", "halal", "gmp", "ocop", "dkkd", "huu co", "organic", "hoi giao")
+        user_asks_cert = any(f" {cw} " in padded_user for cw in explicit_cert_words)
+
+        scored: list[tuple[int, int, dict[str, Any]]] = []
+        for pol in self.policies:
+            if pol.get("topic") == "certifications" and not user_asks_cert:
+                continue
+
+            direct_score = 0
+            syn_score = 0
+            title_norm = normalize_vn(pol.get("title", ""))
+            if title_norm and len(raw_norm) >= 10 and (raw_norm in title_norm or title_norm in raw_norm):
+                direct_score += 35
+
+            for kw_raw in pol["keywords"].split(","):
+                kw_phrase = normalize_vn(kw_raw)
+                if not kw_phrase:
+                    continue
+                word_cnt = len(kw_phrase.split())
+                if f" {kw_phrase} " in padded_user:
+                    direct_score += 48 if word_cnt >= 3 else (34 if word_cnt == 2 else 18)
+                elif f" {kw_phrase} " in padded_search:
+                    syn_score += 18 if word_cnt >= 2 else 10
+
+            # Giới hạn điểm đồng nghĩa để không đè mất cụm khớp trực tiếp chuyên sâu
+            total_raw = direct_score + min(syn_score, 32)
+            tier = int(pol.get("priority_tier") or 2)
+            if total_raw >= 20:
+                tier_bonus = 4 if tier == 1 else (2 if tier == 2 else 0)
+                scored.append((total_raw + tier_bonus, direct_score, pol))
+
+        scored.sort(key=lambda x: (-x[0], -x[1], int(x[2].get("priority_tier") or 2)))
+        if not scored:
+            return []
+
+        top_total, _, top_pol = scored[0]
+        selected: list[tuple[int, int, dict[str, Any]]] = [(top_total, scored[0][1], top_pol)]
+        seen_topics = {top_pol.get("topic")}
+        for total_sc, dir_sc, pol in scored[1:]:
+            if len(selected) >= limit:
+                break
+            topic = pol.get("topic")
+            if topic in seen_topics:
+                continue
+            # Chỉ ghép thêm câu chính sách thứ 2 khi khách thực sự hỏi gộp 2 ý độc lập rõ ràng
+            if dir_sc >= 30 and total_sc >= max(34, int(top_total * 0.45)):
+                selected.append((total_sc, dir_sc, pol))
+                seen_topics.add(topic)
+        return selected
+
+    def search_policies(self, query: str, limit: int = 3) -> list[dict[str, Any]]:
+        return [pol for _, _, pol in self.search_policies_scored(query, limit=limit)]
+
+    def match_tier1_instant_policies(self, query: str, limit: int = 2) -> tuple[int, list[dict[str, Any]]]:
+        """
+        Kiểm tra khớp độ tin cậy cao với Kho Bộ não Cấp 1 (priority_tier == 1).
+        Nếu câu hỏi khớp chính xác hơn với 1 FAQ chuyên sâu Cấp 2/3 (ví dụ: đổi ý trả hàng, mang máy bay,
+        gói chống sốc đi tỉnh, quét mã vạch) -> nhường cho Cấp 2/3 trả lời đúng trọng tâm.
+        """
+        all_scored = self.search_policies_scored(query, limit=limit)
+        if not all_scored:
+            return (0, [])
+
+        # Nếu top 1 là Cấp 2/3 hoặc có chính sách Cấp 2/3 cần ghép cùng -> nhường search_policies xử lý đầy đủ
+        if any(int(pol.get("priority_tier") or 2) != 1 for _, _, pol in all_scored):
+            return (0, [])
+
+        top_score, top_direct, _ = all_scored[0]
+        if top_direct < 25:
+            return (0, [])
+        return (top_score, [pol for _, _, pol in all_scored])
+
+
+def format_policy_reply(policies: list[dict[str, Any]]) -> str:
+    """
+    Định dạng câu trả lời từ các mục Policies_FAQ theo văn phong tự nhiên, ngắn gọn, không lặp 'Dạ'
+    và không chèn tiêu đề rườm rà khi chỉ có 1 chủ đề.
+    """
+    if not policies:
+        return ""
+
+    lowercase_after_da = (
+        "Cả ", "Hiện ", "Người ", "Hai ", "Trẻ ", "Anh/chị ", "Tất cả ", "Đơn hàng ",
+        "Hũ ", "Sản phẩm ", "Chính sách ", "Để ", "Với ", "Khi ", "Mẹ ", "Về ",
+        "Đường ", "Yến ", "Nhà máy ", "Trợ lý ", "Em ",
+        "Theo ", "Dòng ", "Phụ nữ ", "Các ", "Tại ",
+    )
+
+    def _prefix_da(text: str) -> str:
+        t = (text or "").strip()
+        if not t:
+            return ""
+        low = t.lower()
+        if low.startswith(("dạ ", "dạ,", "chào ")):
+            return t
+        if any(t.startswith(w) for w in lowercase_after_da):
+            return f"Dạ {t[0].lower()}{t[1:]}"
+        return f"Dạ {t}"
+
+    if len(policies) == 1:
+        return _prefix_da(policies[0].get("content", ""))
+
+    parts: list[str] = []
+    for idx, pol in enumerate(policies):
+        content = (pol.get("content") or "").strip()
+        if not content:
+            continue
+        if idx == 0:
+            parts.append(_prefix_da(content))
+        else:
+            parts.append(f"- {content}")
+    return "\n".join(parts)
+
+
+def build_product_images(products: list[dict[str, Any]], detailed: bool = False) -> list[dict[str, str]]:
+    """Tạo danh sách thẻ hình ảnh trực quan từ các sản phẩm tìm được."""
+    images: list[dict[str, str]] = []
+    if detailed and len(products) == 1:
+        p = products[0]
+        urls = p.get("gallery_urls") or ([p["image_url"]] if p.get("image_url") else [])
+        for idx, url in enumerate(urls[:4], start=1):
+            caption = f"{p['price_vnd']:,}".replace(",", ".") + f"đ / {p['unit']}"
+            if len(urls) > 1:
+                caption += f" • Góc chụp {idx}/{min(len(urls), 4)}"
+            images.append(
+                {
+                    "url": url,
+                    "title": p["product_name"],
+                    "caption": caption,
+                    "category": "product",
+                }
+            )
+        return images
+
+    for p in products[:3]:
+        if p.get("image_url"):
+            images.append(
+                {
+                    "url": p["image_url"],
+                    "title": p["product_name"],
+                    "caption": f"{p['price_vnd']:,}".replace(",", ".") + f"đ / {p['unit']}",
+                    "category": "product",
+                }
+            )
+    return images
+
+
+def build_policy_images(policies: list[dict[str, Any]], max_images: int = 6) -> list[dict[str, str]]:
+    """Tạo bộ sưu tập hình ảnh thực tế từ chính sách / nhà máy / chứng nhận / khách tham quan."""
+    images: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for pol in policies:
+        urls = pol.get("image_urls") or []
+        for idx, url in enumerate(urls, start=1):
+            if url in seen:
+                continue
+            seen.add(url)
+            images.append(
+                {
+                    "url": url,
+                    "title": pol["title"],
+                    "caption": f"Tư liệu thực tế Siêu thị DT – Ảnh {idx}",
+                    "category": pol["topic"],
+                }
+            )
+            if len(images) >= max_images:
+                return images
+    return images
+
+
+def build_product_gallery_items(prod: dict[str, Any], max_images: int = 4) -> list[dict[str, str]]:
+    urls = prod.get("gallery_urls") or ([prod["image_url"]] if prod.get("image_url") else [])
+    price_str = f"{prod['price_vnd']:,}".replace(",", ".") + "đ"
+    items: list[dict[str, str]] = []
+    for idx, u in enumerate(urls[:max_images], start=1):
+        suffix = f" (Ảnh {idx}/{min(len(urls), max_images)})" if len(urls) > 1 and max_images > 1 else ""
+        items.append(
+            {
+                "url": u,
+                "title": f"{prod['product_name']}{suffix}",
+                "caption": f"Giá bán lẻ: {price_str} / {prod['unit']}",
+                "category": "product",
+            }
+        )
+    return items
+
+
+build_policy_gallery_items = build_policy_images
+
+
+# ==================== BỘ NHẬN DIỆN & TRÌNH BÀY CHI TIẾT DÒNG SẢN PHẨM CỤ THỂ ====================
+
+PRODUCT_LINE_FAQ_EXCLUSIONS: tuple[str, ...] = (
+    "cach ngam",
+    "ngam the nao",
+    "ngam sao",
+    "cho gion",
+    "cach che bien",
+    "so che",
+    "co tanh khong",
+    "bi man",
+    "khu tanh",
+    "an voi sot",
+    "nuoc cham",
+    "sot me rang",
+    "ngam no ra",
+    "bao nhieu gam",
+    "bi xep",
+    "bi teo",
+    "ban an",
+    "ngan da",
+    "tu dong",
+    "cat mieng tui",
+    "dung khong het",
+    "bi hong",
+    "qua han",
+    "nga vang",
+    "han su dung",
+    "bao quan nhiet do",
+    "chua mo goi",
+    "khong can tu lanh",
+    "khong bo tu lanh",
+    "khong de tu lanh",
+    "ham luong to yen",
+    "bao nhieu phan tram",
+    "pha mu trom",
+    "chat bao quan",
+    "quy trinh san xuat",
+    "5 cong doan",
+    "nhat long yen",
+    "phong rd",
+    "noi hap tiet trung",
+    "ba bau",
+    "mang thai",
+    "me bau",
+    "be may thang",
+    "tre may tuoi",
+    "be 1 tuoi",
+    "be 9 thang",
+    "lieu luong",
+    "moi tuan",
+    "day thi som",
+    "loai nao de uong",
+    "so sanh sua yen",
+    "isomalt la",
+    "la chat gi",
+    "isomalt co an toan",
+    "dung lau dai co an toan",
+    "uong yen luc nao",
+    "uong yen sang hay toi",
+    "uong yen truoc khi ngu",
+    "khac gi nhau",
+    "so sanh dtnest",
+    "phan biet dtnest",
+    "bao nhieu calo",
+    "kcal",
+    "co map khong",
+    "an chay truong",
+    "eat clean",
+    "giam can",
+    "so bi hoc",
+    "may nguoi an",
+    "to yen tho",
+    "tinh che kho",
+    "kich thuoc",
+    "bao nhieu cm",
+    "len may bay",
+    "di nuoc ngoai",
+    "kiem tra hang chinh hang",
+    "ma vach",
+    "nap chan khong",
+    "tieng bup",
+    "chung nhan",
+    "halal",
+    "hoi giao",
+    "di ung",
+    "sot cao",
+    "tieu chay",
+    "tuyen giap",
+    "cuong giap",
+    "buou co",
+    "phi ship",
+    "phi giao hang",
+    "doi tra",
+    "hoan tien",
+    "thanh toan",
+    "chuyen khoan",
+    "dong kiem",
+    "kiem tra hang truoc",
+    "saffron",
+    "nhan sam",
+    "ho so nang luc",
+    "nam thanh lap",
+    "tong giam doc",
+    "cong suat nha may",
+    "quy mo nha may",
+    "vung nuoi rong nho",
+    "trang trai rong nho",
+    "tieu chuan lua rong",
+    "6 tieu chuan",
+    "ky luc viet nam",
+    "giai thuong",
+    "xuat khau",
+    "van phong dai dien",
+    "ty le to yen",
+    "ocop",
+    "rong bien say",
+    "bun khoang",
+    "skin nest",
+    "bao hanh",
+    "bao mat",
+    "quyen rieng tu",
+    "khieu nai",
+    "hoan hang",
+)
+
+PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
+    {
+        "line_id": "yen_duong_phen_tu_vi",
+        "display_name": "Yến chưng đường phèn Tứ vị (Hạt sen, Táo đỏ, Kỷ tử, Nhãn nhục)",
+        "intro": "kết hợp sợi tổ yến Khánh Hòa cùng 4 vị thảo mộc dưỡng sinh thơm bùi, dễ ngủ và bồi bổ cơ thể",
+        "triggers": ("yen chung tu vi", "yen tu vi", "duong phen tu vi", "hop qua tu vi"),
+        "exclusions": (),
+        "groups": (
+            (
+                "Các quy cách dòng DTNest Yến chưng Tứ vị hiện có",
+                (
+                    ("DT-YTV70", "Hũ lẻ tiện dùng thử / bồi bổ mỗi ngày"),
+                    ("DT-YTV70L6", "Lốc xách 6 hũ dùng cho gia đình"),
+                    ("DT-YTV70HQ", "Hộp quà cứng màu cam sang trọng để biếu tặng"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn dòng Tứ vị cho ông bà, cha mẹ dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em gợi ý quy cách phù hợp nhất ạ?"
+        ),
+    },
+    {
+        "line_id": "yen_dong_trung",
+        "display_name": "Yến chưng Đông trùng hạ thảo (Hàm lượng cao 35% tổ yến Khánh Hòa)",
+        "intro": "dòng cao cấp kết hợp 35% sợi tổ yến thật Khánh Hòa và Đông trùng hạ thảo giúp phục hồi thể lực nhanh",
+        "triggers": ("yen chung dong trung", "yen dong trung", "dong trung ha thao", "hop qua dong trung"),
+        "exclusions": (),
+        "groups": (
+            (
+                "Các quy cách dòng DTNest Yến chưng Đông trùng hạ thảo hiện có",
+                (
+                    ("DT-YDT70", "Hũ lẻ 35% tổ yến dùng bồi bổ chuyên sâu"),
+                    ("DT-YDT70L6", "Lốc 6 hũ tiện dùng định kỳ trong tuần"),
+                    ("DT-YDT70HQ", "Hộp quà xanh hoàng gia đẳng cấp để biếu tặng / thăm bệnh"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn dòng Đông trùng 35% tổ yến cho cha mẹ, người mới ốm dậy dùng bồi bổ hằng ngày hay chọn hộp quà biếu tặng để em tư vấn quy cách phù hợp ạ?"
+        ),
+    },
+    {
+        "line_id": "yen_khong_duong",
+        "display_name": "Yến chưng không đường (Isomalt)",
+        "intro": "thanh nhẹ cho người kiêng ngọt và người lớn tuổi",
+        "triggers": (
+            "yen chung khong duong",
+            "yen khong duong",
+            "hop qua khong duong",
+            "yen an kieng",
+            "yen isomalt",
+            "kieng ngot",
+            "it ngot",
+            "khong ngot",
+            "so ngot",
+            "kieng duong",
+            "an kieng duong",
+            "nguoi gia an kieng",
+        ),
+        "exclusions": ("isomalt la gi", "eat clean", "an chay", "salad"),
+        "include_full_details": True,
+        "groups": (
+            (
+                "Các sản phẩm Yến chưng ít ngọt / không đường dành cho người lớn tuổi",
+                (
+                    ("DT-YKD70", "Hũ lẻ dùng hằng ngày tại nhà"),
+                    ("DT-YKD70HQ", "Hộp quà cứng 6 hũ biếu ông bà, cha mẹ"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị muốn chọn Hũ lẻ dùng hằng ngày hay Hộp quà 6 hũ để biếu ông bà ạ?"
+        ),
+    },
+    {
+        "line_id": "yen_duong_phen",
+        "display_name": "Yến chưng đường phèn nguyên bản",
+        "intro": "chưng từ 100% sợi tổ yến thật Khánh Hòa cùng đường phèn thanh nhẹ trên dây chuyền hấp tiệt trùng chuẩn ISO 22000 & HACCP",
+        "triggers": (
+            "yen chung duong phen",
+            "yen duong phen",
+            "to yen chung duong phen",
+            "yen sao duong phen",
+            "hop qua duong phen",
+        ),
+        "exclusions": ("tu vi", "dong trung", "khong duong", "tre em", "cho be"),
+        "groups": (
+            (
+                "1. Dòng KhaNest – Phổ thông, tiết kiệm (tối ưu chi phí dùng hằng ngày)",
+                (
+                    ("KN-YDP70", "Hũ lẻ tiết kiệm, dễ dùng thử"),
+                    ("KN-YDP70L6", "Lốc 6 hũ tiện dùng cho cả gia đình"),
+                    ("KN-YDP70HQ", "Hộp quà đỏ 6 hũ lịch sự đi thăm hỏi, biếu tặng"),
+                ),
+            ),
+            (
+                "2. Dòng DTNest – Cao cấp (hàm lượng sợi tổ yến Khánh Hòa đậm đặc hơn)",
+                (
+                    ("DT-YDP70", "Hũ lẻ cao cấp sợi yến đậm đặc"),
+                    ("DT-YDP70C", "Khay màng co 6 hũ tối ưu chi phí bao bì dùng tại nhà"),
+                    ("DT-YDP70L6", "Hộp lốc xách tay 6 hũ gọn đẹp"),
+                    ("DT-YDP70HQ", "Hộp quà cứng 6 hũ sang trọng biếu tặng sức khỏe"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn Yến chưng đường phèn cho ông bà lớn tuổi, cha mẹ, các bé nhỏ, cả gia đình dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em tư vấn quy cách phù hợp ạ?"
+        ),
+    },
+    {
+        "line_id": "sua_yen",
+        "display_name": "TPBS Sữa yến dinh dưỡng dành cho Trẻ em",
+        "intro": "kết hợp sợi tổ yến Khánh Hòa mềm mịn cùng vị sữa thơm béo, bổ sung Canxi & Vitamin giúp bé dễ uống",
+        "triggers": ("sua yen", "yen sua"),
+        "exclusions": (),
+        "groups": (
+            (
+                "Các quy cách Sữa yến trẻ em DTNest hiện có",
+                (
+                    ("DT-STK70", "Hũ lẻ 70ml tiện cho bé uống thử"),
+                    ("DT-STK70C4", "Khay màng co 4 hũ gọn nhẹ tiện mang đi học / đi chơi"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Bé nhà mình hiện mấy tuổi và anh/chị chọn cho bé dùng bồi bổ hằng ngày hay làm quà biếu tặng để em tư vấn quy cách phù hợp ạ?"
+        ),
+    },
+    {
+        "line_id": "yen_tre_em",
+        "display_name": "Yến chưng dinh dưỡng dành riêng cho Trẻ em",
+        "intro": "thiết kế công thức riêng cho trẻ từ 1 tuổi trở lên với vị ngọt dịu dễ uống, chia rõ theo nhu cầu dinh dưỡng của bé",
+        "triggers": (
+            "yen tre em",
+            "yen chung tre em",
+            "yen cho be",
+            "yen chung cho be",
+            "yen chung danh cho tre em",
+            "hop qua tre em",
+        ),
+        "exclusions": (),
+        "groups": (
+            (
+                "1. Dòng KhaNest Trẻ em Taurine + Lysine (Hỗ trợ bé ăn ngon miệng)",
+                (
+                    ("KN-YKT70", "Hũ lẻ 70ml tiết kiệm"),
+                    ("KN-YKT70L6", "Lốc 6 hũ dùng định kỳ cho bé"),
+                ),
+            ),
+            (
+                "2. Dòng KhaNest Trẻ em Canxi + Vitamin D3 (Hỗ trợ phát triển chiều cao)",
+                (
+                    ("KN-YKC70", "Hũ lẻ 70ml bổ sung Canxi"),
+                    ("KN-YKC70L6", "Lốc 6 hũ tiết kiệm cho gia đình"),
+                ),
+            ),
+            (
+                "3. Dòng DTNest Trẻ em Cao cấp (Tổ yến + Lysine + Canxi + D3)",
+                (
+                    ("DT-YK70", "Hũ lẻ 70ml hương trái cây tự nhiên dịu nhẹ"),
+                    ("DT-YK70C", "Khay màng co 6 hũ dùng tại nhà"),
+                    ("DT-YK70L6", "Lốc xách 6 hũ bao bì sinh động"),
+                    ("DT-YK70HQ", "Hộp quà 6 hũ lịch sự tặng sinh nhật / đầy tháng / thăm bé"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Bé nhà mình hiện mấy tuổi và anh/chị muốn ưu tiên hỗ trợ ăn ngon miệng, phát triển chiều cao dùng bồi bổ hằng ngày hay mua làm quà biếu tặng cho bé ạ?"
+        ),
+    },
+    {
+        "line_id": "che_to_yen",
+        "display_name": "Chè Tổ Yến chưng sẵn cao cấp DTNest",
+        "intro": "chén chè tổ yến nguyên chất Khánh Hòa chưng sẵn ăn liền chuẩn OCOP & FDA với 2 hương vị đặc sản (Rong nho & Ngũ vị)",
+        "triggers": ("che to yen", "che yen", "hop che yen"),
+        "exclusions": (),
+        "groups": (
+            (
+                "1. Chén lẻ ăn liền tiện lợi (dùng bữa phụ bồi bổ nhanh)",
+                (
+                    ("CYRN", "Kết hợp tổ yến Khánh Hòa, rong nho Okinawa, hạt sen, táo đỏ"),
+                    ("CYNV", "Kết hợp tổ yến Khánh Hòa & ngũ vị dưỡng sinh: hạt sen, táo đỏ, kỷ tử, nhãn nhục, bạch quả"),
+                ),
+            ),
+            (
+                "2. Hộp quà Chè Tổ Yến cao cấp (biếu tặng tinh tế & đối tác VIP)",
+                (
+                    ("CYH2", "Hộp đôi 2 chén nhỏ gọn: 1 Rong nho + 1 Ngũ vị"),
+                    ("CYH4", "Hộp quà 4 chén sang trọng: 2 Rong nho + 2 Ngũ vị"),
+                    ("HCYTT", "Phiên bản Hộp cứng mỹ thuật Premium cao cấp nhất biếu sếp / đối tác VIP"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn Chè Tổ Yến để ông bà, cha mẹ và gia đình dùng bồi bổ hằng ngày tại nhà hay tìm hộp quà biếu tặng người thân, đối tác ạ?"
+        ),
+    },
+    {
+        "line_id": "thach_rong_nho",
+        "display_name": "Thạch rong nho biển Okinawa",
+        "intro": "món ăn vặt dẻo mát giàu chất xơ tự nhiên từ chiết xuất rong nho biển Okinawa kết hợp hương trái cây tươi mát",
+        "triggers": ("thach rong nho", "thach thanh", "thach mem"),
+        "exclusions": (),
+        "groups": (
+            (
+                "Các loại Thạch rong nho Okinawa hiện có",
+                (
+                    ("TTRN500", "Túi lưới 500g tiết kiệm dùng tại nhà"),
+                    ("TTRN", "Hộp 15 cây thạch thanh 3 vị rất được trẻ em yêu thích"),
+                    ("TTRN1000", "Túi lưới lớn 1kg siêu tiết kiệm đãi tiệc / gia đình"),
+                    ("TM4V", "Hộp 12 gói thạch mềm 4 vị trái cây mềm mịn"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn Thạch rong nho cho bé và gia đình dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em gợi ý gói tiết kiệm nhất ạ?"
+        ),
+    },
+    {
+        "line_id": "rong_nho_tach_nuoc",
+        "display_name": "Rong nho tách nước hữu cơ Okinawa & Khasea",
+        "intro": "100% rong nho biển Khánh Hòa đạt chứng nhận Hữu cơ Quốc gia (TCVN 11041), ngâm 3–5 phút nở tươi giòn rụm",
+        "triggers": ("rong nho tach nuoc", "rong nho okinawa", "rong nho khasea", "rong nho"),
+        "exclusions": ("thach", "che yen", "baby joy"),
+        "groups": (
+            (
+                "Các quy cách Rong nho tách nước hiện có",
+                (
+                    ("DT-RT100", "Gói zip 100g tiện lợi, nở ra ~250–300g rong tươi"),
+                    ("KS-RN100", "Hộp tiêu chuẩn thương hiệu Khasea dùng ăn chay / thực dưỡng"),
+                    ("DT-RH100", "Hộp 100g chia sẵn 5 gói nhỏ 20g rất tiện bảo quản từng bữa"),
+                    ("DT-RH240", "Hộp lớn 240g chia 12 gói tiết kiệm cho gia đình & làm quà đặc sản"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn Rong nho tách nước cho bữa ăn gia đình, chế độ ăn chay hằng ngày tại nhà hay mua làm quà biếu tặng đặc sản Nha Trang ạ?"
+        ),
+    },
+    {
+        "line_id": "baby_joy",
+        "display_name": "Nước trái cây Yến sào Rong nho Baby Joy",
+        "intro": "thức uống giải khát dinh dưỡng kết hợp cốt trái cây tự nhiên cùng tổ yến sào và chiết xuất rong nho biển",
+        "triggers": ("baby joy", "nuoc trai cay yen sao"),
+        "exclusions": ("vi dau", "vi dua luoi", "vi xoai", "vi vai", "vi viet quat", "thanh phan", "di ung"),
+        "groups": (
+            (
+                "5 hương vị dòng Baby Joy tại Siêu thị DT",
+                (
+                    ("BJVD", "Hương Dâu thơm ngọt"),
+                    ("BJVDL", "Hương Dưa lưới thanh mát"),
+                    ("BJVX", "Hương Xoài chín nhiệt đới"),
+                    ("BJVV", "Hương Vải thiều sảng khoái"),
+                    ("BJVVQ", "Hương Việt Quất"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn dòng nước trái cây Baby Joy cho bé, gia đình dùng hằng ngày tại nhà hay làm quà biếu tặng, và mình thích vị ngọt thơm như Dâu, Xoài hay thanh mát như Dưa lưới, Vải hơn ạ?"
+        ),
+    },
+    {
+        "line_id": "yen_tuoi_tho",
+        "display_name": "Yến tươi chưng sẵn Thố lớn 800g",
+        "intro": "dòng thố dung tích lớn đậm đặc sợi tổ yến tươi nguyên chất Khánh Hòa chưng sẵn",
+        "triggers": ("yen tuoi", "yen tho", "tho 800g"),
+        "exclusions": (),
+        "groups": (
+            (
+                "Sản phẩm Thố yến tươi thượng hạng",
+                (
+                    ("DT-YT800", "Thố 800g dung tích lớn dùng cho cả nhà hoặc biếu tặng thượng hạng"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang chọn Thố yến tươi 800g để ông bà, cha mẹ và gia đình cùng dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
+        ),
+    },
+    {
+        "line_id": "all_yen_chung_overview",
+        "display_name": "Các dòng Tổ yến chưng sẵn chính hãng Siêu thị DT",
+        "intro": "gồm đầy đủ 5 hương vị & phân khúc từ phổ thông tiết kiệm (KhaNest) đến cao cấp (DTNest), mỗi dòng đều có quy cách Hũ lẻ – Lốc/Khay 6 hũ – Hộp quà biếu",
+        "triggers": (
+            "tim hieu yen chung",
+            "tim hieu san pham yen",
+            "tim hieu to yen",
+            "cac loai yen chung",
+            "cac loai yen sao",
+            "yen chung co nhung loai nao",
+            "yen sao co nhung loai nao",
+            "yen chung co may loai",
+            "san pham yen chung",
+            "san pham yen sao",
+        ),
+        "exclusions": (
+            "duong phen",
+            "khong duong",
+            "tu vi",
+            "dong trung",
+            "tre em",
+            "cho be",
+            "sua yen",
+            "che yen",
+            "che to yen",
+            "baby joy",
+            "yen tuoi",
+            "yen tho",
+        ),
+        "groups": (
+            (
+                "Các dòng Yến chưng tiêu biểu (kèm khung giá Hũ lẻ & Hộp quà 6 hũ)",
+                (
+                    ("KN-YDP70", "Dòng KhaNest Đường phèn tiết kiệm; Lốc 6 hũ 216.000đ, Hộp quà 240.000đ"),
+                    ("DT-YDP70", "Dòng DTNest Đường phèn cao cấp; Khay/Lốc 254.000đ–264.000đ, Hộp quà 290.000đ"),
+                    ("DT-YKD70", "Dòng Không đường Isomalt cho người kiêng ngọt; Hộp quà 290.000đ"),
+                    ("DT-YTV70", "Dòng Tứ vị hạt sen, táo đỏ, kỷ tử, nhãn nhục; Hộp quà 320.000đ"),
+                    ("DT-YDT70", "Dòng Đông trùng hạ thảo 35% tổ yến phục hồi sức khỏe; Hộp quà 380.000đ"),
+                    ("KN-YKT70", "Dòng Yến trẻ em Taurine+Lysine / Canxi / DTNest Kids 38.000đ–46.000đ/hũ"),
+                ),
+            ),
+        ),
+        "purpose_question": (
+            "Anh/chị đang tìm yến cho ông bà lớn tuổi, cha mẹ, các bé nhỏ, cả gia đình dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em gợi ý dòng phù hợp nhất ạ?"
+        ),
+    },
+)
+
+
+def empty_known_needs() -> dict[str, Any]:
+    return {
+        "recipient": None,
+        "purpose": None,
+        "dietary": None,
+        "budget_min": None,
+        "budget_max": None,
+        "qty": None,
+    }
+
+
+def empty_session_context() -> dict[str, Any]:
+    return {
+        "active_product_codes": [],
+        "active_product_line": None,
+        "last_product_codes": [],
+        "pending_handoff_reason": None,
+        "awaiting_expiry_photo": False,
+        "pending_support_id": None,
+        "known_needs": empty_known_needs(),
+    }
+
+
+def extract_needs_from_message(
+    message: str,
+    current_needs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Trích xuất nhu cầu khách hàng (known_needs) bằng regex ranh giới từ (không dùng substring thô).
+    Giữ lại các trường đã biết trước đó trừ khi khách chủ động cập nhật giá trị mới.
+    """
+    needs = empty_known_needs()
+    if isinstance(current_needs, dict):
+        for k in needs:
+            if current_needs.get(k) is not None:
+                needs[k] = current_needs[k]
+
+    raw_norm = normalize_vn(message or "")
+    slang_norm = normalize_messenger_slang(message or "")
+    combined = f"{raw_norm} {slang_norm}".strip()
+    if not combined:
+        return needs
+
+    # Đối tượng sử dụng (recipient)
+    if re.search(r"\b(?:ong ba|ong ba noi|ong ba ngoai)\b", combined):
+        needs["recipient"] = "ong_ba"
+    elif re.search(r"\b(?:cha me|bo me|ba me)\b", combined):
+        needs["recipient"] = "cha_me"
+    elif re.search(r"\b(?:nguoi gia|nguoi lon tuoi|lon tuoi|cao tuoi)\b", combined):
+        needs["recipient"] = "ong_ba"
+    elif re.search(
+        r"\b(?:cho be|tre em|tre nho|con nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang))\b",
+        combined,
+    ):
+        needs["recipient"] = "be"
+    elif re.search(r"\b(?:ba bau|me bau|mang thai|phu nu sau sinh)\b", combined):
+        needs["recipient"] = "ba_bau"
+    elif re.search(r"\b(?:nguoi om|tham nguoi om|moi om day|phau thuat|nguoi benh)\b", combined):
+        needs["recipient"] = "nguoi_om"
+    elif re.search(r"\b(?:bieu sep|tang sep|doi tac|cap tren)\b", combined):
+        needs["recipient"] = "sep_doi_tac"
+    elif re.search(r"\b(?:gia dinh|ca nha|nha minh)\b", combined) and not needs.get("recipient"):
+        needs["recipient"] = "gia_dinh"
+
+    # Mục đích (purpose)
+    if re.search(
+        r"\b(?:hop qua|qua bieu|qua tang|bieu tang|di bieu|lam qua|tang sep|bieu sep|bieu ong ba|bieu bo me|qua tet)\b",
+        combined,
+    ):
+        needs["purpose"] = "bieu_tang"
+    elif re.search(r"\b(?:tham benh|tham nguoi om|di tham)\b", combined):
+        needs["purpose"] = "tham_benh"
+    elif re.search(r"\b(?:hang ngay|moi ngay|thuong xuyen|dinh ky|tai nha|o nha|boi bo hang ngay)\b", combined):
+        needs["purpose"] = "hang_ngay"
+    elif re.search(r"\b(?:dung thu|uong thu|an thu)\b", combined):
+        needs["purpose"] = "dung_thu"
+
+    # Chế độ ăn / kiêng (dietary) — tránh bắt nhầm phủ định ("không cần kiêng ngọt")
+    neg_dietary_re = re.compile(
+        r"\b(?:khong can|chua can|chang can|khong phai|khong he|binh thuong khong|khong)\s+(?:kieng ngot|kieng duong|an kieng|it ngot)\b"
+        r"|\b(?:khong bi|khong mac)\s+tieu duong\b"
+    )
+    if neg_dietary_re.search(combined) and needs.get("dietary") == "khong_duong":
+        needs["dietary"] = None
+    dietary_text = neg_dietary_re.sub(" ", combined)
+    if re.search(
+        r"\b(?:khong duong|kieng ngot|kieng duong|it ngot|so ngot|an kieng|isomalt|tieu duong|sugar free)\b",
+        dietary_text,
+    ):
+        needs["dietary"] = "khong_duong"
+    elif re.search(r"\b(?:an chay|thuc duong)\b", combined):
+        needs["dietary"] = "an_chay"
+    elif re.search(r"\b(?:eat clean|giam can|salad)\b", combined):
+        needs["dietary"] = "eat_clean"
+
+    # Ngân sách (budget)
+    b_min, b_max = parse_budget_range(message or "")
+    if b_min is not None or b_max is not None:
+        needs["budget_min"] = b_min
+        needs["budget_max"] = b_max
+
+    # Số lượng đặt mua (qty) — loại bỏ thông số dung tích/quy cách/liều dùng & bỏ qua câu hỏi/B2B
+    cleaned = re.sub(r"\(\s*\d+\s*(?:hu|goi|chen|cay|vi)\s*\)", " ", raw_norm)
+    cleaned = re.sub(
+        r"\b(?:loc|khay|hop qua|hop|tui|tho)\s+\d+\s*(?:hu|goi|chen|cay|vi|g|gr|kg|ml)\b",
+        " ",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"\b(?:uong|an|dung|tang|xin|hoi)\s+them\s+\d+\b",
+        " ",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"\b\d+\s*(?:vi|loai|phan tram|%|ml|g|gr|gram|kg|k|nghin|ngan|tr|trieu|d|dong|vnd|tuoi|thang|nam|ngay|gio|tieng|km)\b",
+        " ",
+        cleaned,
+    )
+    is_b2b_oos = bool(re.search(r"\b(?:in logo|dai ly|hoa don vat|hoa don do|xuat vat|chiet khau si)\b", raw_norm))
+    has_strong_order = bool(
+        re.search(r"\b(?:doi sang|thay bang|chuyen sang)\b.*\b(?:lay|dat|mua|chot)\b", raw_norm)
+    )
+    is_interrogative_qty = (
+        ("?" in (message or ""))
+        or bool(
+            re.search(
+                r"\b(?:co duoc|co sao khong|co bi|co can|co phai|xach tay|ky gui|may bay|tang them|bot tien|bao nhieu|the nao|ra sao|hay phai|moi ngay)\b",
+                raw_norm,
+            )
+        )
+    ) and not has_strong_order
+    if not is_b2b_oos and not is_interrogative_qty:
+        qty_m = re.search(
+            r"\b(?:dat|mua|lay|chot|chon|them)\s+(?:(?:cho\s+(?:minh|em|anh|chi)|giup\s+(?:minh|em|anh|chi)|them)\s+)*(\d+)\b",
+            cleaned,
+        )
+        if not qty_m and len(cleaned.split()) <= 4:
+            qty_m = re.match(
+                r"^\s*(\d+)\s*(?:hop qua|hop|hu|loc|khay|chen|goi|tui|chai|tho|thung)\s*$",
+                cleaned,
+            )
+        if qty_m:
+            raw_q = qty_m.group(1)
+            if raw_q and int(raw_q) > 0:
+                needs["qty"] = int(raw_q)
+
+    return needs
+
+
+def infer_product_line_for_code(product_code: str) -> str | None:
+    target = (product_code or "").strip().upper()
+    if not target:
+        return None
+    for line_def in PRODUCT_LINE_DEFINITIONS:
+        if line_def["line_id"] == "all_yen_chung_overview":
+            continue
+        for _, pairs in line_def["groups"]:
+            for code, _ in pairs:
+                if code == target:
+                    return str(line_def["line_id"])
+    return None
+
+
+def format_session_context_tag(ctx: dict[str, Any] | None) -> str:
+    """Đóng gói thẻ siêu gọn <ngu_canh_phien> (~40-60 tokens); bỏ qua hoàn toàn nếu chưa có ngữ cảnh."""
+    if not isinstance(ctx, dict):
+        return ""
+    codes = [
+        str(c).strip().upper()
+        for c in (ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
+        if str(c).strip()
+    ][:4]
+    line_id = ctx.get("active_product_line") or None
+    raw_needs = ctx.get("known_needs") if isinstance(ctx.get("known_needs"), dict) else {}
+    compact_needs = {k: v for k, v in raw_needs.items() if v is not None and v != ""}
+    payload: dict[str, Any] = {}
+    if codes:
+        payload["active_product_codes"] = codes
+    if line_id:
+        payload["active_product_line"] = line_id
+    if compact_needs:
+        payload["known_needs"] = compact_needs
+    if not payload:
+        return ""
+    return "<ngu_canh_phien>\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n</ngu_canh_phien>"
+
+
+def reconstruct_session_context_from_history(
+    history: list[dict[str, Any]],
+    catalog: CatalogStore,
+) -> dict[str, Any]:
+    """Khôi phục active_product và known_needs từ tối đa 30 tin nhắn gần nhất khi DB chưa có session_context_json."""
+    ctx = empty_session_context()
+    if not history:
+        return ctx
+    recent = history[-30:]
+    prods_by_name_len = sorted(
+        [p for p in catalog.products if p.get("_norm_name")],
+        key=lambda x: len(x["_norm_name"]),
+        reverse=True,
+    )
+    last_user_msg = ""
+    for msg in recent:
+        role = msg.get("role")
+        content = str(msg.get("content") or "")
+        if role == "user":
+            last_user_msg = content
+            ctx["known_needs"] = extract_needs_from_message(content, ctx["known_needs"])
+            exp_codes = catalog.extract_explicit_codes(content)
+            if exp_codes:
+                ctx["active_product_codes"] = exp_codes[:3]
+                ctx["last_product_codes"] = exp_codes[:3]
+                ctx["active_product_line"] = infer_product_line_for_code(exp_codes[0])
+            else:
+                named = catalog.match_single_product_by_name(content)
+                if named:
+                    ctx["active_product_codes"] = [named["product_code"]]
+                    ctx["last_product_codes"] = [named["product_code"]]
+                    ctx["active_product_line"] = infer_product_line_for_code(named["product_code"])
+                else:
+                    sc = match_product_line_showcase(catalog, content)
+                    if sc is not None:
+                        ctx["active_product_codes"] = list(sc["codes"][:4])
+                        ctx["last_product_codes"] = list(sc["codes"][:4])
+                        ctx["last_product_line_codes"] = list(sc["codes"])
+                        ctx["active_product_line"] = sc["line_id"]
+        elif role == "assistant":
+            b_state = str(msg.get("business_state") or "")
+            if b_state == "AWAITING_EXPIRY_PHOTO":
+                ctx["awaiting_expiry_photo"] = True
+            else:
+                ctx["awaiting_expiry_photo"] = False
+            if b_state in ("CONSULT_MISSING_FIELD", "CONSULT_SUGGEST_HANDOFF") and last_user_msg:
+                ctx["pending_handoff_reason"] = last_user_msg
+            elif b_state == "HANDOFF_SAVED":
+                ctx["pending_handoff_reason"] = None
+            norm_rep = f" {normalize_vn(content)} "
+            found_in_reply: list[str] = []
+            for p in prods_by_name_len:
+                if len(p["_norm_name"]) >= 10 and f" {p['_norm_name']} " in norm_rep:
+                    if p["product_code"] not in found_in_reply:
+                        found_in_reply.append(p["product_code"])
+                    if len(found_in_reply) >= 4:
+                        break
+            if found_in_reply:
+                ctx["active_product_codes"] = found_in_reply[:3]
+                ctx["last_product_codes"] = found_in_reply[:3]
+                if not ctx.get("active_product_line"):
+                    ctx["active_product_line"] = infer_product_line_for_code(found_in_reply[0])
+    return ctx
+
+
+def _classify_product_unit_family(products: list[dict[str, Any]]) -> str:
+    """Phân loại nhóm đơn vị thật của danh sách sản phẩm để đặt câu hỏi cuối đúng quy cách."""
+    codes = {str(p.get("product_code") or "").upper() for p in products if p}
+    cats = {str(p.get("category") or "") for p in products if p}
+    if not codes and not cats:
+        return "yen_jar"
+    if codes and codes.issubset({"DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100"}):
+        return "rong_nho"
+    if codes and codes.issubset({"TTRN", "TTRN500", "TTRN1000", "TM4V"}):
+        return "thach"
+    if cats == {"Rong nho & Thạch Okinawa"}:
+        if any(c in codes for c in ("DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100")):
+            return "rong_nho"
+        return "thach"
+    if cats == {"Chè Tổ Yến DTNest"} or (codes and codes.issubset({"CYRN", "CYNV", "CYH2", "CYH4", "HCYTT"})):
+        return "che_yen"
+    if codes and all(c.startswith("BJ") for c in codes):
+        return "baby_joy"
+    if codes == {"DT-YT800"}:
+        return "yen_tho"
+    if codes and codes.issubset({"DT-STK70", "DT-STK70C4"}):
+        return "sua_yen"
+    return "yen_jar"
+
+
+def sanitize_known_needs_for_products(
+    known_needs: dict[str, Any] | None,
+    products: list[dict[str, Any]],
+    switched_line: bool = False,
+) -> dict[str, Any]:
+    """
+    Khi khách chuyển sang nhóm sản phẩm khác (ví dụ từ Yến không đường sang Rong nho / Thạch / Baby Joy),
+    xóa các thuộc tính đặc thù của dòng cũ không còn áp dụng (như 'khong_duong' Isomalt hay số lượng cũ),
+    nhưng giữ lại thông tin chung (đối tượng, ngân sách).
+    """
+    cleaned = dict(known_needs or {})
+    family = _classify_product_unit_family(products)
+    if family in ("rong_nho", "thach", "baby_joy", "che_yen", "sua_yen", "yen_tho"):
+        if cleaned.get("dietary") == "khong_duong":
+            cleaned["dietary"] = None
+    if switched_line:
+        cleaned["qty"] = None
+    return cleaned
+
+
+_FRACTIONAL_PACK_RE = re.compile(
+    r"(?:"
+    r"\b(?:nua|1\s*/\s*2|0[.,]\d+|[1-9]\d*[.,]\d+)\s*(?:hop qua|hop|goi|tui|loc|khay|hu|chen|tho|thung|chai|kg|ky|can)\b"
+    r"|\b\d+\s*(?:hop qua|hop|goi|tui|loc|khay|hu|chen|tho|thung|chai|kg|ky|can)\s*ruoi\b"
+    r"|\b(?:mua|ban|lay|dat|tach|xe)\s+(?:cho\s+(?:minh|em|anh|chi)\s+)?(?:le\s+)?(?:nua|1\s*/\s*2|0[.,]\d+)\b"
+    r"|\b(?:tach le|xe le|ban le|mua le)\s+(?:1|2|vai|tung)?\s*(?:goi nho|goi 20g|cay thach|thanh thach)\b"
+    r")"
+)
+_DOSAGE_HALF_JAR_GUARD_RE = re.compile(
+    r"\b(?:an|uong|dung)\s+1\s*/\s*2\s*(?:den\s*1\s*)?hu\s*(?:/|\s*moi\s*)?(?:ngay|lan|bua)\b"
+    r"|\bbe\s+\d+\s*(?:tuoi|thang)\b.*\b1\s*/\s*2\b"
+)
+
+
+def _strip_accents_keep_math(text: str) -> str:
+    """Bỏ dấu tiếng Việt nhưng GIỮ NGUYÊN dấu chấm, phẩy, gạch chéo (0.5, 0,5, 1/2) để bắt số thập phân/phân số."""
+    t = (text or "").lower().replace("đ", "d")
+    t = unicodedata.normalize("NFD", t)
+    t = "".join(ch for ch in t if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def detect_fractional_or_split_request(message: str) -> bool:
+    """Nhận diện câu hỏi hoặc yêu cầu đặt số lượng lẻ / tách nửa hộp ('nửa hộp rong nho', '0.5 hộp', '1/2 lốc', '1 hộp rưỡi')."""
+    if not message:
+        return False
+    norm = _strip_accents_keep_math(message)
+    if not norm:
+        return False
+    if _DOSAGE_HALF_JAR_GUARD_RE.search(norm):
+        return False
+    return bool(_FRACTIONAL_PACK_RE.search(norm))
+
+
+def build_fractional_pack_reply(
+    message: str,
+    catalog: CatalogStore,
+    active_codes: list[str] | None = None,
+    is_order_intent: bool = False,
+) -> dict[str, Any]:
+    """
+    Trả lời trực tiếp, ngắn gọn (< 100 từ) và bám 100% giá động từ Products.csv khi khách hỏi mua nửa hộp / số lẻ,
+    đồng thời gợi ý đúng quy cách nhỏ nhất hoặc chia sẵn tiện dùng của dòng sản phẩm đó.
+    """
+    slang_q = normalize_messenger_slang(message)
+    act_codes = [str(c).upper() for c in (active_codes or []) if c]
+    act_prods = [p for c in act_codes if (p := catalog.get_by_code(c))]
+
+    # Xác định nhóm sản phẩm từ câu hỏi hiện tại trước; nếu câu hỏi không nêu tên SP thì dựa vào active_codes
+    family = ""
+    if "thach" in slang_q:
+        family = "thach"
+    elif "che yen" in slang_q or "che to yen" in slang_q:
+        family = "che_yen"
+    elif "baby joy" in slang_q or "nuoc trai cay" in slang_q:
+        family = "baby_joy"
+    elif "rong nho" in slang_q:
+        family = "rong_nho"
+    elif "tho" in slang_q or "800g" in slang_q:
+        family = "yen_tho"
+    elif "sua yen" in slang_q:
+        family = "sua_yen"
+    elif any(k in slang_q for k in ("yen", "dtnest", "khanest", "hop qua", "loc")):
+        family = "yen_jar"
+    elif act_prods:
+        family = _classify_product_unit_family(act_prods)
+    else:
+        family = "yen_jar"
+
+    def _fmt(p: dict[str, Any]) -> str:
+        return f"{p['price_vnd']:,}".replace(",", ".") + f"đ/{p['unit']}"
+
+    suggested_codes: list[str] = []
+    line_id: str | None = None
+    lines: list[str] = []
+
+    if is_order_intent:
+        lines.append(
+            "Dạ Siêu thị DT chỉ lên đơn theo số lượng nguyên dương (1, 2, 3...) ứng với nguyên đơn vị quy cách niêm yết, chưa tách lẻ nửa hộp/lốc hay số thập phân ạ."
+        )
+    else:
+        lines.append(
+            "Dạ hiện Siêu thị DT chỉ bán theo nguyên đơn vị quy cách niêm yết (tối thiểu từ 1 gói, 1 hộp hoặc 1 hũ nguyên, chưa bán tách lẻ nửa hộp ạ)."
+        )
+
+    if family == "rong_nho":
+        line_id = "rong_nho_okinawa"
+        p_zip = catalog.get_by_code("DT-RT100")
+        p_box5 = catalog.get_by_code("DT-RH100")
+        lines.append("Nếu muốn chia nhỏ từng bữa cho tiện bảo quản, anh/chị có thể chọn:")
+        if p_zip and p_zip.get("in_stock"):
+            suggested_codes.append("DT-RT100")
+            lines.append(f"- {p_zip['product_name']}: {_fmt(p_zip)} (dùng tới đâu khóa kín túi zip tới đó).")
+        if p_box5 and p_box5.get("in_stock"):
+            suggested_codes.append("DT-RH100")
+            lines.append(f"- {p_box5['product_name']}: {_fmt(p_box5)} (chia sẵn 5 gói nhỏ 20g, mỗi bữa mở 1 gói).")
+        lines.append(
+            "Anh/chị muốn chốt số lượng nguyên là 1 gói zip 100g hay 1 hộp 5 gói nhỏ để em ghi nhận đơn nháp ạ?"
+            if is_order_intent
+            else "Anh/chị muốn lấy 1 gói zip 100g hay 1 hộp 5 gói nhỏ dùng thử ạ?"
+        )
+    elif family == "thach":
+        line_id = "thach_rong_nho"
+        p_500 = catalog.get_by_code("TTRN500")
+        p_box = catalog.get_by_code("TTRN")
+        lines.append("Để mua quy cách nhỏ gọn vừa ăn, anh/chị có thể chọn:")
+        if p_500 and p_500.get("in_stock"):
+            suggested_codes.append("TTRN500")
+            lines.append(f"- {p_500['product_name']}: {_fmt(p_500)}.")
+        if p_box and p_box.get("in_stock"):
+            suggested_codes.append("TTRN")
+            lines.append(f"- {p_box['product_name']}: {_fmt(p_box)} (gồm 15 cây thanh nhỏ tiện ăn dần).")
+        lines.append("Anh/chị muốn chọn 1 túi 500g hay 1 hộp 15 cây ạ?")
+    elif family == "che_yen":
+        line_id = "che_to_yen"
+        p_rn = catalog.get_by_code("CYRN")
+        p_nv = catalog.get_by_code("CYNV")
+        p_h2 = catalog.get_by_code("CYH2")
+        lines.append("Nếu chưa cần lấy hộp lớn, anh/chị có thể mua Chén lẻ ăn liền hoặc Hộp đôi 2 chén:")
+        if p_rn and p_rn.get("in_stock"):
+            suggested_codes.append("CYRN")
+            lines.append(f"- {p_rn['product_name']}: {_fmt(p_rn)}.")
+        if p_nv and p_nv.get("in_stock"):
+            suggested_codes.append("CYNV")
+            lines.append(f"- {p_nv['product_name']}: {_fmt(p_nv)}.")
+        if p_h2 and p_h2.get("in_stock"):
+            suggested_codes.append("CYH2")
+            lines.append(f"- {p_h2['product_name']}: {_fmt(p_h2)}.")
+        lines.append("Anh/chị muốn lấy mấy chén lẻ hay chọn 1 hộp 2 chén ạ?")
+    elif family == "baby_joy":
+        line_id = "nuoc_yen_baby_joy"
+        p_bj = catalog.get_by_code("BJVD") or catalog.get_by_code("BJVDL")
+        if p_bj and p_bj.get("in_stock"):
+            suggested_codes.append(p_bj["product_code"])
+            lines.append(
+                f"Dòng Nước trái cây yến sào rong nho Baby Joy hiện bán theo Hộp tiêu chuẩn nguyên ({_fmt(p_bj)}) với các vị Dâu, Dưa lưới, Xoài, Vải đang sẵn hàng."
+            )
+        lines.append("Anh/chị muốn lấy 1 hộp Baby Joy vị nào để em ghi nhận ạ?")
+    elif family == "yen_tho":
+        line_id = "yen_duong_phen"
+        p_tho = catalog.get_by_code("DT-YT800")
+        p_hu = catalog.get_by_code("DT-YDP70")
+        if p_tho and p_tho.get("in_stock"):
+            suggested_codes.append("DT-YT800")
+        if p_hu and p_hu.get("in_stock"):
+            suggested_codes.append("DT-YDP70")
+            lines.append(
+                f"Thố yến tươi 800g chỉ bán nguyên thố ({_fmt(p_tho)}). Nếu muốn dùng khẩu phần nhỏ, anh/chị có thể chọn hũ lẻ {p_hu['product_name']} ({_fmt(p_hu)}) ạ."
+            )
+        lines.append("Anh/chị muốn lấy mấy hũ lẻ 70ml hay chọn nguyên 1 thố 800g ạ?")
+    elif family == "sua_yen":
+        line_id = "yen_tre_em"
+        p_hu = catalog.get_by_code("DT-STK70")
+        if p_hu and p_hu.get("in_stock"):
+            suggested_codes.append("DT-STK70")
+            lines.append(
+                f"Nếu chưa muốn lấy nguyên khay 4 hũ, anh/chị có thể mua Hũ lẻ {p_hu['product_name']}: {_fmt(p_hu)} (mua lẻ 1, 2 hoặc 3 hũ đều được ạ)."
+            )
+        lines.append("Anh/chị muốn lấy mấy hũ lẻ Sữa yến cho bé dùng thử ạ?")
+    else:
+        # Dòng Yến chưng hũ / lốc / hộp quà -> gợi ý đúng Hũ lẻ 70ml tương ứng với dòng đang hỏi
+        cand_codes = ["KN-YDP70", "DT-YDP70"]
+        if "khong duong" in slang_q or any(c.startswith("DT-YKD") for c in act_codes):
+            cand_codes = ["DT-YKD70"]
+            line_id = "yen_khong_duong"
+        elif "dong trung" in slang_q or any(c.startswith("DT-YDT") for c in act_codes):
+            cand_codes = ["DT-YDT70"]
+            line_id = "yen_dong_trung"
+        elif "tu vi" in slang_q or any(c.startswith("DT-YTV") for c in act_codes):
+            cand_codes = ["DT-YTV70"]
+            line_id = "yen_tu_vi"
+        elif any(k in slang_q for k in ("tre em", "cho be", "canxi", "taurine")) or any(
+            c.startswith(("KN-YK", "DT-YK")) for c in act_codes
+        ):
+            cand_codes = ["KN-YKT70", "DT-YK70"]
+            line_id = "yen_tre_em"
+        else:
+            line_id = "yen_duong_phen"
+
+        lines.append("Nếu chưa cần lấy nguyên lốc hay hộp quà 6 hũ, anh/chị có thể mua Hũ lẻ 70ml (lấy 1, 2 hay 3 hũ tùy ý):")
+        for c in cand_codes:
+            p = catalog.get_by_code(c)
+            if p and p.get("in_stock"):
+                suggested_codes.append(c)
+                lines.append(f"- {p['product_name']}: {_fmt(p)}.")
+        lines.append(
+            "Anh/chị muốn chốt mấy hũ lẻ 70ml (ví dụ 2 hoặc 3 hũ) để em ghi nhận đơn nháp ạ?"
+            if is_order_intent
+            else "Anh/chị muốn chọn mấy hũ lẻ 70ml dùng thử hay lấy nguyên 1 lốc/hộp ạ?"
+        )
+
+    suggested_prods = [p for c in suggested_codes if (p := catalog.get_by_code(c))]
+    imgs: list[dict[str, str]] = []
+    for p in suggested_prods:
+        imgs.extend(build_product_gallery_items(p, max_images=2))
+
+    return {
+        "reply": "\n".join(lines),
+        "codes": suggested_codes,
+        "line_id": line_id,
+        "products": suggested_prods,
+        "images": imgs[:6],
+    }
+
+
+def build_friendly_recipient_and_need_question(
+    products: list[dict[str, Any]],
+    user_message: str = "",
+    known_needs: dict[str, Any] | None = None,
+) -> str:
+    """
+    Tạo tối đa MỘT câu hỏi tiếp theo ngắn gọn, đúng bước kế tiếp và ĐÚNG ĐƠN VỊ THẬT của sản phẩm đang xem,
+    tuyệt đối không hỏi lại thông tin đã có trong known_needs và không gán nhầm 'Hũ lẻ / Hộp quà 6 hũ' cho Rong nho / Thạch / Chè yến.
+    """
+    family = _classify_product_unit_family(products)
+    safe_prior = sanitize_known_needs_for_products(known_needs, products, switched_line=False)
+    merged_needs = sanitize_known_needs_for_products(
+        extract_needs_from_message(user_message or "", safe_prior),
+        products,
+        switched_line=False,
+    )
+    norm_msg = normalize_vn(user_message or "")
+    recipient = merged_needs.get("recipient")
+    purpose = merged_needs.get("purpose")
+    dietary = merged_needs.get("dietary")
+    qty = merged_needs.get("qty")
+
+    # Nhánh riêng theo đơn vị thật cho Rong nho, Thạch, Chè yến, Baby Joy, Yến thố
+    if family == "rong_nho":
+        if purpose in ("bieu_tang", "tham_benh"):
+            return "Anh/chị muốn chọn Hộp 100g (5 gói nhỏ) hay Hộp lớn 240g (12 gói) để làm quà tặng và lấy mấy hộp ạ?"
+        if purpose or dietary in ("an_chay", "eat_clean") or recipient:
+            return "Anh/chị muốn chọn Gói zip 100g, Hộp 5 gói nhỏ hay Hộp lớn 240g và lấy mấy gói/hộp ạ?"
+        return "Anh/chị chọn rong nho cho bữa ăn gia đình, ăn chay hằng ngày hay làm quà đặc sản ạ?"
+
+    if family == "thach":
+        if recipient or purpose:
+            return "Anh/chị muốn lấy Túi lưới 500g, Hộp 15 cây thạch thanh hay Hộp 12 gói thạch mềm ạ?"
+        return "Anh/chị chọn thạch rong nho cho bé ăn vặt ở nhà hay mua đãi tiệc / làm quà ạ?"
+
+    if family == "che_yen":
+        if purpose in ("bieu_tang", "tham_benh") or recipient == "sep_doi_tac":
+            return "Anh/chị muốn chọn Hộp quà 2 chén, Hộp 4 chén hay bản Premium 4 chén để đi biếu ạ?"
+        if purpose == "hang_ngay" or recipient:
+            return "Anh/chị muốn lấy Chén lẻ ăn liền (Rong nho / Ngũ vị) hay Hộp quà 2–4 chén ạ?"
+        return "Anh/chị đang chọn Chè tổ yến để dùng bữa phụ tại nhà hay tìm hộp quà biếu tặng ạ?"
+
+    if family == "baby_joy":
+        return "Anh/chị muốn chọn Baby Joy vị nào (Dâu, Dưa lưới, Xoài, Vải) và lấy mấy hộp ạ?"
+
+    if family == "yen_tho":
+        return "Anh/chị chọn Thố yến tươi 800g để cả gia đình dùng hay làm quà biếu, và dự định lấy mấy thố ạ?"
+
+    if family == "sua_yen":
+        return "Anh/chị muốn lấy Hũ lẻ 70ml cho bé dùng thử hay Khay 4 hũ tiện dùng trong tuần ạ?"
+
+    # Từ đây trở xuống là nhóm Yến chưng hũ 70ml / Lốc 6 hũ / Hộp quà 6 hũ
+    if recipient in ("ong_ba", "cha_me") and not dietary:
+        return "Ông bà nhà mình có cần kiêng ngọt không ạ?"
+
+    if recipient == "be":
+        if re.search(r"\b\d+\s*(?:tuoi|thang)\b", norm_msg) or (purpose and qty is None):
+            return "Anh/chị muốn chọn hũ lẻ cho bé dùng thử hay Lốc 6 hũ dùng định kỳ ạ?"
+        return "Bé nhà mình hiện mấy tuổi để em gợi ý dòng và liều dùng phù hợp ạ?"
+
+    if purpose == "tham_benh" and not qty:
+        return "Anh/chị muốn chọn Hộp quà có túi xách đi thăm hay Lốc 6 hũ dùng tại nhà ạ?"
+
+    if recipient == "sep_doi_tac" or (recipient and purpose):
+        if purpose == "hang_ngay":
+            return "Anh/chị muốn chọn hũ lẻ hay Lốc 6 hũ tiết kiệm và lấy mấy phần ạ?"
+        return "Anh/chị dự định lấy mấy hộp/hũ để em hỗ trợ ghi nhận đơn nháp ạ?"
+
+    if dietary == "khong_duong" and not purpose:
+        return "Anh/chị muốn chọn Hũ lẻ dùng hằng ngày hay Hộp quà 6 hũ để biếu ạ?"
+
+    if purpose and not recipient:
+        return "Anh/chị dự định chọn cho ông bà, cha mẹ, người cần bồi bổ hay các bé ạ?"
+
+    if recipient and not purpose:
+        return "Anh/chị muốn mua dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
+
+    cats = {str(p.get("category") or "") for p in products if p}
+    if cats == {"Sản phẩm Trẻ em"}:
+        return "Bé nhà mình hiện mấy tuổi và anh/chị chọn dùng hằng ngày hay làm quà tặng ạ?"
+
+    return "Anh/chị đang chọn cho ông bà, cha mẹ, các bé dùng hằng ngày hay làm quà biếu tặng ạ?"
+
+
+def match_product_line_showcase(
+    catalog: CatalogStore,
+    query: str,
+    known_needs: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """
+    Nhận diện khi khách hàng muốn tìm hiểu / xem các phân loại, giá cả và hình ảnh của một dòng sản phẩm cụ thể
+    (ví dụ: "Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn", "Rong nho tách nước có những loại nào?").
+    Trả về dict {line_id, reply, codes, images} từ dữ liệu sống của CatalogStore hoặc None nếu không thuộc mẫu này.
+    """
+    if not query:
+        return None
+    if detect_fractional_or_split_request(query):
+        return None
+    if catalog.find_explicit_codes(query):
+        return None
+    min_b, max_b = parse_budget_range(query)
+    if min_b is not None or max_b is not None:
+        return None
+
+    slang_norm = normalize_messenger_slang(query)
+    padded = f" {slang_norm} "
+
+    if any(excl in slang_norm for excl in PRODUCT_LINE_FAQ_EXCLUSIONS):
+        return None
+
+    # Nếu câu hỏi khớp mạnh với 1 mục FAQ chuyên sâu trong Policies_FAQ -> nhường FAQ trả lời trực tiếp thay vì liệt kê dòng SP
+    pol_scored = catalog.search_policies_scored(query, limit=1)
+    if pol_scored and pol_scored[0][1] >= 34:
+        top_pol_topic = pol_scored[0][2].get("topic", "")
+        if top_pol_topic not in ("greeting_intro", "price_overview"):
+            return None
+
+    matched_def: dict[str, Any] | None = None
+    for line_def in PRODUCT_LINE_DEFINITIONS:
+        if any(ex in slang_norm for ex in line_def["exclusions"]):
+            continue
+        if any(f" {trig} " in padded or trig in slang_norm for trig in line_def["triggers"]):
+            matched_def = line_def
+            break
+
+    # Hỗ trợ thêm cách hỏi gộp "yến" + "đường phèn" tách rời (ví dụ "yến sào vị đường phèn")
+    if matched_def is None and "duong phen" in slang_norm and any(w in slang_norm for w in ("yen", "dtnest", "khanest")):
+        if not any(ex in slang_norm for ex in ("tu vi", "dong trung", "khong duong", "tre em", "cho be")):
+            matched_def = next((d for d in PRODUCT_LINE_DEFINITIONS if d["line_id"] == "yen_duong_phen"), None)
+
+    if matched_def is None:
+        return None
+
+    req_attrs = [a for a in detect_requested_attributes(query) if a not in ("price", "in_stock")]
+    is_explicit_full_showcase = any(
+        k in slang_norm
+        for k in ("tim hieu", "co nhung loai nao", "co may loai", "bang gia", "cac loai")
+    )
+    if req_attrs and not is_explicit_full_showcase and not matched_def.get("include_full_details"):
+        return None
+
+    total_variants = 0
+    for _, code_pairs in matched_def["groups"]:
+        for code, _ in code_pairs:
+            if catalog.get_by_code(code) is not None:
+                total_variants += 1
+    if total_variants == 0:
+        return None
+
+    if matched_def.get("include_full_details"):
+        lines = [
+            f"Dạ dòng {matched_def['display_name']} {matched_def['intro']}. Hiện có {total_variants} quy cách niêm yết:"
+        ]
+    else:
+        lines = [
+            f"Dạ dòng {matched_def['display_name']} tại Siêu thị DT {matched_def['intro']}. "
+            f"Hiện có {total_variants} quy cách niêm yết:"
+        ]
+
+    shown_codes: list[str] = []
+    shown_prods: list[dict[str, Any]] = []
+    images: list[dict[str, str]] = []
+    sample_prod: dict[str, Any] | None = None
+
+    for group_title, code_pairs in matched_def["groups"]:
+        group_lines: list[str] = []
+        for code, role_note in code_pairs:
+            prod = catalog.get_by_code(code)
+            if not prod:
+                continue
+            if sample_prod is None and prod.get("in_stock"):
+                sample_prod = prod
+            shown_codes.append(prod["product_code"])
+            shown_prods.append(prod)
+            price_str = f"{prod['price_vnd']:,}".replace(",", ".") + "đ"
+            stock_flag = "" if prod["in_stock"] else " (tạm hết hàng)"
+            note_part = f" ({role_note})" if (role_note and not matched_def.get("include_full_details")) else ""
+            group_lines.append(
+                f"- {prod['product_name']}: {price_str}/{prod['unit']}{note_part}{stock_flag}"
+            )
+            if prod.get("image_url") and len(images) < 8:
+                max_imgs_per_prod = 2 if matched_def.get("include_full_details") else 1
+                prod_imgs = build_product_gallery_items(prod, max_images=max_imgs_per_prod)
+                for p_img in prod_imgs:
+                    if len(images) < 8:
+                        images.append(p_img)
+        if group_lines:
+            if len(matched_def["groups"]) > 1:
+                lines.append(f"\n{group_title}:")
+            lines.extend(group_lines)
+
+    attrs_to_render = (
+        ["ingredients", "usage_guide"]
+        if matched_def.get("include_full_details")
+        else req_attrs
+    )
+    if attrs_to_render and sample_prod is not None:
+        for attr in attrs_to_render:
+            val = sample_prod.get(attr, "")
+            if val:
+                if matched_def.get("include_full_details"):
+                    short_val = str(val).split(";")[0].split(".")[0].strip()
+                    lines.append(f"- {ATTRIBUTE_LABELS_VI[attr].capitalize()}: {short_val}.")
+                else:
+                    lines.append(f"- {ATTRIBUTE_LABELS_VI[attr].capitalize()}: {val}.")
+
+    safe_needs = sanitize_known_needs_for_products(known_needs, shown_prods, switched_line=False)
+    if matched_def.get("include_full_details") and not is_explicit_full_showcase:
+        lines.append(matched_def["purpose_question"])
+    elif safe_needs and (safe_needs.get("recipient") or safe_needs.get("purpose")):
+        lines.append(build_friendly_recipient_and_need_question(shown_prods, query, known_needs=safe_needs))
+    else:
+        lines.append(matched_def["purpose_question"])
+
+    return {
+        "line_id": matched_def["line_id"],
+        "display_name": matched_def["display_name"],
+        "reply": "\n".join(lines),
+        "codes": shown_codes,
+        "images": images,
+    }
+
+
+def build_contextual_quick_replies(
+    reply_text: str,
+    business_state: str = "CONSULTING",
+    images: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Sinh danh sách nút bấm trả lời nhanh (Quick Replies) dạng văn bản chuyên nghiệp, không lạm dụng icon/emoji,
+    khớp trực tiếp với câu hỏi cuối cùng của trợ lý.
+    """
+    if business_state == "AWAITING_EXPIRY_PHOTO":
+        return [
+            {"label": "📷 Tải ảnh nắp / hạn sử dụng", "message": "", "action": "open_image_picker"},
+            {"label": "Gặp nhân viên hỗ trợ", "message": "Cho mình gặp nhân viên hỗ trợ kiểm tra hạn sử dụng"},
+        ]
+
+    if business_state == "HANDOFF_SAVED":
+        return [
+            {"label": "Cung cấp SĐT hoặc Mã đơn hàng", "message": "", "prefill": "SĐT liên hệ của mình: 09"},
+            {"label": "📷 Gửi thêm ảnh sản phẩm", "message": "", "action": "open_image_picker"},
+        ]
+
+    if business_state in ("ORDER_CONFIRMED", "HUMAN_TAKEOVER_WAITING"):
+        return [
+            {"label": "Xem thêm sản phẩm khác", "message": "Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn"},
+        ]
+
+    if business_state in ("CONSULT_MISSING_FIELD", "CONSULT_SUGGEST_HANDOFF"):
+        return [
+            {"label": "Đồng ý chuyển nhân viên hỗ trợ", "message": "Đồng ý"},
+            {"label": "Tìm hiểu Yến chưng đường phèn", "message": "Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn"},
+            {"label": "Yến ít ngọt cho người lớn tuổi", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
+        ]
+
+    if business_state == "DRAFT_COLLECTING":
+        return [
+            {"label": "Điền nhanh Họ tên, SĐT và Địa chỉ", "message": "", "prefill": "Tên: , SĐT: 09, Địa chỉ: "},
+            {"label": "Xem thêm sản phẩm khác", "message": "Cho mình xin bảng giá các dòng sản phẩm khác"},
+            {"label": "Nhờ nhân viên hỗ trợ đơn hàng", "message": "Cho mình gặp nhân viên hỗ trợ chốt đơn"},
+        ]
+
+    if business_state in ("DRAFT_READY", "PRICE_CHANGED"):
+        return [
+            {"label": "Thêm sản phẩm khác vào đơn", "message": "Tôi muốn tìm hiểu sản phẩm rong nho tách nước"},
+            {"label": "Xem thời gian giao hàng", "message": "Thời gian giao hàng bao lâu nhận được?"},
+        ]
+
+    if business_state == "CONSULT_NO_BUDGET_MATCH":
+        return [
+            {"label": "Xem sản phẩm dưới 50.000đ", "message": "Tư vấn giúp mình sản phẩm dưới 50k"},
+            {"label": "Xem Hộp quà dưới 300.000đ", "message": "Tư vấn hộp quà biếu dưới 300k"},
+            {"label": "Gặp nhân viên tư vấn thêm", "message": "Cho mình gặp nhân viên tư vấn"},
+        ]
+
+    norm_rep = normalize_vn(reply_text or "")
+    prod_names: list[str] = []
+    for img in (images or []):
+        if isinstance(img, dict) and img.get("category") == "product" and img.get("title"):
+            clean_t = re.sub(r"\s*\(Ảnh\s+\d+/\d+\)\s*$", "", str(img["title"]), flags=re.IGNORECASE).strip()
+            clean_t = re.sub(r"^\[[A-Z0-9-]{3,16}\]\s*", "", clean_t).strip()
+            if clean_t and clean_t not in prod_names:
+                prod_names.append(clean_t)
+
+    def _short(name: str) -> str:
+        return name[:32] + "…" if len(name) > 34 else name
+
+    if "co can kieng ngot khong" in norm_rep:
+        return [
+            {"label": "Có, ông bà kiêng ngọt / ít ngọt", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
+            {"label": "Dùng được vị đường phèn thanh nhẹ", "message": "Ông bà uống được vị đường phèn thanh nhẹ, mình muốn mua dùng hằng ngày tại nhà"},
+            {"label": "Chọn Hộp quà lịch sự biếu ông bà", "message": "Mình muốn chọn Hộp quà lịch sự để biếu ông bà"},
+            {"label": "Xem dòng Yến Đông trùng bồi bổ", "message": "Cho mình tìm hiểu sản phẩm yến chưng đông trùng hạ thảo"},
+        ]
+
+    if ("yen chung khong duong" in norm_rep or "it ngot" in norm_rep) and (
+        ("hu le" in norm_rep and "hop qua" in norm_rep)
+        or ("yen chung khong duong 70ml" in norm_rep and "hop qua yen chung khong duong" in norm_rep)
+    ):
+        return [
+            {"label": "Đặt 1 Hộp quà Yến không đường 6 hũ (290k)", "message": "Cho mình đặt 1 DTNest - Hộp quà yến chưng không đường (6 hũ)"},
+            {"label": "Đặt 2 Hộp quà Yến không đường (580k)", "message": "Cho mình đặt 2 DTNest - Hộp quà yến chưng không đường (6 hũ)"},
+            {"label": "Đặt 6 Hũ lẻ Yến không đường (270k)", "message": "Cho mình đặt 6 DTNest - Yến chưng không đường 70ml"},
+            {"label": "Đặt 10 Hũ lẻ Yến không đường (450k)", "message": "Cho mình đặt 10 DTNest - Yến chưng không đường 70ml"},
+            {"label": "Chính sách giao hàng và đồng kiểm", "message": "Nhận hàng có được kiểm tra hàng trước khi thanh toán không?"},
+        ]
+
+    if "be nha minh" in norm_rep and "may tuoi" in norm_rep:
+        return [
+            {"label": "Bé 1–3 tuổi · Hỗ trợ ăn ngon miệng", "message": "Bé nhà mình 2 tuổi biếng ăn, tư vấn dòng yến trẻ em hỗ trợ ăn ngon giúp mình"},
+            {"label": "Bé trên 3 tuổi · Bổ sung Canxi", "message": "Bé nhà mình 5 tuổi, muốn bổ sung Canxi phát triển chiều cao cho bé"},
+            {"label": "Xem dòng Sữa yến trẻ em", "message": "Cho mình tìm hiểu sản phẩm sữa yến trẻ em"},
+            {"label": "Đặt 1 Hộp quà Yến trẻ em (6 hũ)", "message": "Cho mình đặt 1 DTNest - Hộp quà yến chưng dành cho trẻ em (6 hũ)"},
+        ]
+
+    if (
+        "che to yen" in norm_rep
+        and ("rong nho" in norm_rep or "ngu vi" in norm_rep)
+        and "han su dung 12 24 thang" not in norm_rep
+    ):
+        return [
+            {"label": "Đặt 2 Chén lẻ Chè Yến Rong nho", "message": "Cho mình đặt 2 DTNest - Chè Yến Rong nho (Chén)"},
+            {"label": "Đặt 2 Chén lẻ Chè Yến Ngũ vị", "message": "Cho mình đặt 2 DTNest - Chè Yến Ngũ vị (Chén)"},
+            {"label": "Đặt Hộp quà 2 chén (250k)", "message": "Cho mình đặt 1 DTNest - Hộp 2 chè yến cao cấp (1 rong nho, 1 ngũ vị)"},
+            {"label": "Đặt Hộp quà 4 chén (480k)", "message": "Cho mình đặt 1 DTNest - Hộp chè yến cao cấp 4 chén (2 rong nho, 2 ngũ vị)"},
+        ]
+
+    if "baby joy" in norm_rep and "dua luoi" in norm_rep:
+        return [
+            {"label": "Chọn Vị Dâu", "message": "Cho mình đặt 1 Baby Joy - Nước trái cây yến sào rong nho (Vị Dâu)"},
+            {"label": "Chọn Vị Dưa lưới", "message": "Cho mình đặt 1 Baby Joy - Nước trái cây yến sào rong nho (Vị Dưa lưới)"},
+            {"label": "Chọn Vị Xoài", "message": "Cho mình đặt 1 Baby Joy - Nước trái cây yến sào rong nho (Vị Xoài)"},
+            {"label": "Chọn Vị Vải", "message": "Cho mình đặt 1 Baby Joy - Nước trái cây yến sào rong nho (Vị Vải)"},
+        ]
+
+    if "thach rong nho" in norm_rep and ("an vat" in norm_rep or "tui luoi" in norm_rep or "tiet kiem" in norm_rep):
+        return [
+            {"label": "Đặt 2 Hộp Thạch thanh 3 vị 15 cây", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
+            {"label": "Đặt 2 Túi lưới 500g tiết kiệm", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho túi lưới 500gr"},
+            {"label": "Đặt 1 Hộp Thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+        ]
+
+    if "rong nho" in norm_rep and ("bua an" in norm_rep or "an chay" in norm_rep):
+        return [
+            {"label": "Đặt 2 Gói zip 100g ăn tại nhà", "message": "Cho mình đặt 2 Okinawa - Rong nho tách nước (Gói zip 100g)"},
+            {"label": "Đặt 2 Hộp 100g chia 5 gói nhỏ", "message": "Cho mình đặt 2 Okinawa - Rong nho tách nước 100gr (Hộp 5 gói)"},
+            {"label": "Đặt 1 Hộp lớn 240g làm quà (190k)", "message": "Cho mình đặt 1 Okinawa - Rong nho tách nước 240gr (Hộp 12 gói)"},
+            {"label": "Cách ngâm rong nho giòn không tanh", "message": "Cách ngâm rong nho tách nước không bị tanh thế nào shop?"},
+        ]
+
+    if ("tam het hang" in norm_rep or "het hang" in norm_rep) and len(prod_names) >= 2:
+        opts = [
+            {"label": f"Đổi sang {_short(alt_name)}", "message": f"Cho mình đặt 1 {alt_name}"}
+            for alt_name in prod_names[1:4]
+        ]
+        opts.append({"label": "Để lại SĐT chờ hàng về", "message": "", "prefill": "Khi nào có hàng nhắn giúp mình qua SĐT: 09"})
+        return opts
+
+    if "du dinh bieu ong ba" in norm_rep:
+        opts = [
+            {"label": "Biếu ông bà, cha mẹ (cần ít ngọt)", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
+            {"label": "Đi thăm người mới ốm dậy", "message": "Mình mua hộp quà đi thăm người mới ốm dậy cần phục hồi sức khỏe"},
+            {"label": "Biếu sếp / đối tác VIP", "message": "Gợi ý hộp quà VIP sang trọng biếu sếp dịp lễ Tết từ 450k trở lên"},
+        ]
+        if prod_names:
+            opts.append({"label": f"Đặt 1 {_short(prod_names[0])}", "message": f"Cho mình đặt 1 {prod_names[0]}"})
+        return opts
+
+    if "tham hoi hay boi bo nguoi moi om day" in norm_rep:
+        return [
+            {"label": "Đặt 1 Hộp quà Yến Đông trùng 35% (380k)", "message": "Cho mình đặt 1 DTNest - Hộp quà yến đông trùng hạ thảo (6 hũ)"},
+            {"label": "Đặt 1 Lốc 6 hũ Yến Đông trùng (360k)", "message": "Cho mình đặt 1 DTNest - Lốc yến đông trùng hạ thảo (6 hũ)"},
+            {"label": "Đặt 1 Hộp quà Yến đường phèn (290k)", "message": "Cho mình đặt 1 DTNest - Hộp quà yến chưng đường phèn (6 hũ)"},
+            {"label": "Xem dòng ít ngọt / không đường", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
+        ]
+
+    if prod_names or "cho ai" in norm_rep or "ong ba lon tuoi" in norm_rep:
+        opts = [
+            {"label": "Cho ông bà, cha mẹ lớn tuổi", "message": "Mình muốn mua cho ông bà, cha mẹ lớn tuổi dùng bồi bổ sức khỏe"},
+            {"label": "Ông bà kiêng ngọt / ít ngọt", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
+            {"label": "Cho bé nhỏ ở nhà", "message": "Mình muốn mua cho bé nhỏ ở nhà dùng"},
+            {"label": "Cả gia đình dùng hằng ngày", "message": "Mình muốn mua dùng bồi bổ hằng ngày cho gia đình, tư vấn quy cách tiết kiệm giúp mình"},
+            {"label": "Mua Hộp quà đi biếu tặng", "message": "Mình muốn mua làm hộp quà đi biếu tặng lịch sự"},
+        ]
+        if prod_names:
+            opts.append({"label": f"Đặt 2 {_short(prod_names[0])}", "message": f"Cho mình đặt 2 {prod_names[0]}"})
+        return opts
+
+    return [
+        {"label": "Tìm hiểu Yến chưng đường phèn", "message": "Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn"},
+        {"label": "Yến ít ngọt cho ông bà, người lớn tuổi", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
+        {"label": "Yến dinh dưỡng và Sữa yến cho bé", "message": "Tôi muốn tìm hiểu sản phẩm yến chưng cho bé"},
+        {"label": "Rong nho tách nước Okinawa", "message": "Tôi muốn tìm hiểu sản phẩm rong nho tách nước"},
+        {"label": "Tư vấn Hộp quà biếu sức khỏe", "message": "Mình muốn mua làm hộp quà đi biếu tặng lịch sự"},
+    ]
