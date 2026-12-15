@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
@@ -46,6 +46,13 @@ class DraftOrderView(BaseModel):
     shipping_address: str | None = None
     items: list[DraftOrderItem] = Field(default_factory=list)
     subtotal_vnd: int = 0
+    discount_vnd: int = 0
+    subtotal_after_discount_vnd: int = 0
+    voucher_code: str | None = None
+    promotion_summary: str | None = None
+    upsell_hint: str | None = None
+    applied_promotions: list[dict[str, Any]] = Field(default_factory=list)
+    free_gifts: list[dict[str, Any]] = Field(default_factory=list)
     shipping_fee_vnd: int | None = None
     shipping_fee_note: str | None = None
     total_vnd: int = 0

@@ -1113,6 +1113,236 @@ body {
   margin-top: 18px;
 }
 
+/* Bộ quản lý ảnh đính kèm trong Kho tri thức (#policy-modal) */
+.pol-img-manager {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.pol-img-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pol-img-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.pol-img-empty {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.pol-img-card {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.pol-img-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pol-img-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pol-img-remove:hover {
+  background: #dc2626;
+}
+
+.pol-img-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.pol-img-prod-picker {
+  display: flex;
+  flex: 1;
+  min-width: 230px;
+  gap: 6px;
+  align-items: center;
+}
+
+.pol-img-prod-picker select {
+  flex: 1;
+  height: 32px;
+  padding: 0 8px;
+}
+
+.pol-img-url-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.pol-img-url-row input[type="text"] {
+  flex: 1;
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 0.79rem;
+}
+
+.pol-table-thumbs {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.pol-table-thumbs img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+
+/* Tab 5: Khuyến mãi & Chính sách Giảm giá (#promo-modal & #tab-promotions) */
+.promo-target-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.promo-target-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.promo-target-toolbar input[type="text"] {
+  flex: 1;
+  min-width: 190px;
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 0.79rem;
+}
+
+.promo-target-checklist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 185px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+.promo-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  font-size: 0.77rem;
+  line-height: 1.35;
+  cursor: pointer;
+  margin: 0 !important;
+  font-weight: 500 !important;
+}
+
+.promo-check-item:hover {
+  background: var(--primary-soft);
+}
+
+.promo-check-item input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.date-input {
+  width: 100%;
+  height: 37px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: 0.83rem;
+}
+
+.promo-flags-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 10px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.promo-flags-row .checkbox-label {
+  margin: 0;
+}
+
+.promo-summary-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.promo-target-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.promo-target-chips code {
+  font-size: 0.7rem;
+  padding: 1px 5px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+}
+
 @media (max-width: 1180px) {
   .kpi-strip {
     grid-template-columns: repeat(2, 1fr);

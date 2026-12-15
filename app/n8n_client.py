@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 import uuid
 from typing import Any
 import httpx
@@ -31,6 +32,14 @@ class N8nWebhookClient:
             connect=settings.N8N_CONNECT_TIMEOUT_SECONDS,
         )
         self._client = httpx.AsyncClient(timeout=timeout)
+        self._unhealthy_until: float = 0.0
+
+    def is_circuit_open(self) -> bool:
+        """Trả về True nếu n8n vừa báo ConnectError và đang trong thời gian tạm nghỉ thăm dò (Circuit Breaker)."""
+        return time.monotonic() < self._unhealthy_until
+
+    def reset_circuit(self) -> None:
+        self._unhealthy_until = 0.0
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -41,6 +50,12 @@ class N8nWebhookClient:
         session_id: str,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
+        if self.is_circuit_open():
+            raise UpstreamServiceError(
+                status_code=503,
+                error_code="UPSTREAM_UNAVAILABLE",
+                message="Dịch vụ n8n đang tạm ngắt kết nối (circuit breaker đang kích hoạt).",
+            )
         request_id = str(uuid.uuid4())
         body = {
             "action": action,
@@ -84,12 +99,16 @@ class N8nWebhookClient:
                 ),
             ) from exc
         except httpx.RequestError as exc:
+            cooldown = float(getattr(self.settings, "N8N_CIRCUIT_BREAKER_SECONDS", 45.0) or 0.0)
+            if cooldown > 0 and isinstance(getattr(self._client, "_transport", None), httpx.AsyncHTTPTransport):
+                self._unhealthy_until = time.monotonic() + cooldown
             logger.warning(
-                "n8n connection failed | req=%s sess=%s action=%s err=%s",
+                "n8n connection failed | req=%s sess=%s action=%s err=%s cooldown=%.0fs",
                 request_id[:8],
                 short_session_id(session_id),
                 action,
                 type(exc).__name__,
+                cooldown,
             )
             raise UpstreamServiceError(
                 status_code=503,
@@ -99,6 +118,9 @@ class N8nWebhookClient:
                     "Anh/chị vui lòng thử lại sau hoặc kiểm tra dịch vụ n8n trên máy."
                 ),
             ) from exc
+
+        # Kết nối thành công -> đóng lại Circuit Breaker nếu trước đó vừa mở
+        self._unhealthy_until = 0.0
 
         # Phân tích JSON trả về từ n8n
         try:

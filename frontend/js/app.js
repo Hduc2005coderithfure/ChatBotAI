@@ -431,7 +431,7 @@
     if (els.chatMessages.children.length === 0) {
       appendMessageBubble(
         "assistant",
-        "Dạ Siêu thị DT xin chào anh/chị. Anh/chị đang cần tìm hiểu dòng Tổ yến chưng sẵn, Yến ít ngọt cho người lớn tuổi, Yến trẻ em hay Rong nho hữu cơ Okinawa để em cung cấp thông tin chi tiết ạ?",
+        "Dạ Siêu thị DT chào anh/chị ạ. Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng Nhà máy D&T Khánh Hòa. Anh/chị đang tìm sản phẩm dùng cho gia đình, cho bé hay làm quà biếu để em tư vấn nhanh ạ?",
         { quickReplies: WELCOME_QUICK_REPLIES }
       );
       renderSmartSuggestions("", "CONSULTING", [], WELCOME_QUICK_REPLIES);
@@ -521,6 +521,48 @@
       })
       .join("");
 
+    const giftsHtml = (Array.isArray(draft.free_gifts) ? draft.free_gifts : [])
+      .map(function (gift) {
+        return (
+          '<div class="draft-item-row draft-gift-row">' +
+            '<div class="draft-item-left">' +
+              '<span class="draft-gift-badge">Quà tặng</span>' +
+              '<span class="draft-item-name">' + escapeHtml(gift.product_name) + " × " + Number(gift.qty || 1) + "</span>" +
+            "</div>" +
+            '<span class="draft-item-price">0đ</span>' +
+          "</div>"
+        );
+      })
+      .join("");
+
+    const discountVnd = Number(draft.discount_vnd || 0);
+    const subtotalVnd = Number(draft.subtotal_vnd || 0);
+    const totalVnd = Number(draft.total_vnd !== undefined && draft.total_vnd !== null ? draft.total_vnd : subtotalVnd);
+    let promoHtml = "";
+    if (discountVnd > 0 || draft.promotion_summary) {
+      const voucherTag = draft.voucher_code ? " (Mã: " + escapeHtml(draft.voucher_code) + ")" : "";
+      promoHtml =
+        '<div class="draft-promo-box">' +
+          '<div class="draft-promo-row">' +
+            "<span>Tạm tính gốc:</span>" +
+            "<span>" + formatVnd(subtotalVnd) + "</span>" +
+          "</div>" +
+          (discountVnd > 0
+            ? '<div class="draft-promo-row">' +
+                "<span>Ưu đãi giảm giá" + voucherTag + ":</span>" +
+                "<strong>-" + formatVnd(discountVnd) + "</strong>" +
+              "</div>"
+            : '<div class="draft-promo-row">' +
+                "<span>Ưu đãi áp dụng:</span>" +
+                "<strong>" + escapeHtml(draft.promotion_summary) + "</strong>" +
+              "</div>") +
+        "</div>";
+    }
+
+    const upsellHtml = draft.upsell_hint
+      ? '<div class="draft-upsell-hint">' + escapeHtml(draft.upsell_hint) + "</div>"
+      : "";
+
     const shipTxt =
       draft.shipping_fee_vnd !== null && draft.shipping_fee_vnd !== undefined
         ? formatVnd(draft.shipping_fee_vnd)
@@ -529,10 +571,10 @@
     const summaryHtml =
       '<div class="draft-summary-bar">' +
         "<span>Phí giao hàng: " + escapeHtml(shipTxt) + "</span>" +
-        "<strong>Tạm tính: " + formatVnd(draft.total_vnd || draft.subtotal_vnd || 0) + "</strong>" +
+        "<strong>" + (discountVnd > 0 ? "Thành tiền: " : "Tạm tính: ") + formatVnd(totalVnd) + "</strong>" +
       "</div>";
 
-    els.draftBody.innerHTML = custGridHtml + itemsHtml + summaryHtml;
+    els.draftBody.innerHTML = custGridHtml + itemsHtml + giftsHtml + promoHtml + upsellHtml + summaryHtml;
 
     if (draft.status === "READY_TO_CONFIRM" || draft.status === "PENDING_VERIFY") {
       els.btnConfirmOrder.classList.remove("hidden");

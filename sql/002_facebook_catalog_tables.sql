@@ -69,3 +69,25 @@ CREATE TABLE IF NOT EXISTS dt_support (
     status VARCHAR(24) NOT NULL DEFAULT 'NEW',
     notify_status VARCHAR(32) NOT NULL DEFAULT 'QUEUED_FROM_FACEBOOK'
 );
+
+CREATE TABLE IF NOT EXISTS dt_promotions (
+    promo_id VARCHAR(64) PRIMARY KEY,
+    title TEXT NOT NULL,
+    promo_type VARCHAR(32) NOT NULL DEFAULT 'PRODUCT_DISCOUNT',
+    discount_kind VARCHAR(32) NOT NULL DEFAULT 'PERCENT',
+    discount_value BIGINT NOT NULL DEFAULT 0,
+    max_discount_vnd BIGINT NOT NULL DEFAULT 0,
+    scope_type VARCHAR(24) NOT NULL DEFAULT 'ALL',
+    target_values TEXT NOT NULL DEFAULT '',
+    min_qty INTEGER NOT NULL DEFAULT 1,
+    min_subtotal_vnd BIGINT NOT NULL DEFAULT 0,
+    voucher_code VARCHAR(48) NOT NULL DEFAULT '',
+    gift_product_code VARCHAR(32) NOT NULL DEFAULT '',
+    gift_qty INTEGER NOT NULL DEFAULT 0,
+    stackable BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    start_date VARCHAR(16) NOT NULL DEFAULT '',
+    end_date VARCHAR(16) NOT NULL DEFAULT '',
+    public_summary TEXT NOT NULL DEFAULT '',
+    updated_at VARCHAR(32) NOT NULL DEFAULT ''
+);

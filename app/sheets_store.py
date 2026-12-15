@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.catalog_lookup import CatalogStore
+from app.promotions_engine import PROMO_FIELDNAMES, normalize_promotion_row
 
 ORDERS_HEADERS = [
     "order_id",
@@ -62,11 +63,12 @@ class LocalCsvSheetsStore:
         self.simulate_order_write_mode: str = "normal"  # normal | timeout_before_write | timeout_after_write | error
         self.simulate_support_write_error: bool = False
         self._catalog_cache: tuple[tuple[int, int, int, int], CatalogStore] | None = None
+        self._promotions_cache: tuple[tuple[int, int], list[dict[str, Any]]] | None = None
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("Products.csv", "Policies_FAQ.csv", "Orders.csv", "Support.csv"):
+        for name in ("Products.csv", "Policies_FAQ.csv", "Orders.csv", "Support.csv", "Promotions.csv"):
             src = self.seed_dir / name
             dst = self.runtime_dir / name
             if not dst.exists() and src.exists():
@@ -79,6 +81,10 @@ class LocalCsvSheetsStore:
     @property
     def policies_path(self) -> Path:
         return self.runtime_dir / "Policies_FAQ.csv"
+
+    @property
+    def promotions_path(self) -> Path:
+        return self.runtime_dir / "Promotions.csv"
 
     @property
     def orders_path(self) -> Path:
@@ -112,6 +118,157 @@ class LocalCsvSheetsStore:
             catalog = CatalogStore.from_csv_dir(self.runtime_dir)
             self._catalog_cache = (sig, catalog)
             return catalog
+
+    def _promotions_signature(self) -> tuple[int, int]:
+        st = self.promotions_path.stat() if self.promotions_path.exists() else None
+        return (st.st_mtime_ns if st else 0, st.st_size if st else 0)
+
+    def invalidate_promotions_cache(self) -> None:
+        self._promotions_cache = None
+
+    def load_promotions(self) -> list[dict[str, Any]]:
+        """Đọc danh sách chính sách khuyến mãi từ Promotions.csv với bộ nhớ đệm RAM tự làm mới theo mtime."""
+        if self.simulate_read_error:
+            raise SheetsServiceUnavailableError("Không thể kết nối đọc dữ liệu bảng Promotions.")
+        with self._lock:
+            sig = self._promotions_signature()
+            if self._promotions_cache is not None and self._promotions_cache[0] == sig:
+                return [dict(p) for p in self._promotions_cache[1]]
+            if not self.promotions_path.exists():
+                self._promotions_cache = (sig, [])
+                return []
+            with self.promotions_path.open("r", encoding="utf-8-sig", newline="") as f:
+                rows = [
+                    normalize_promotion_row(dict(r))
+                    for r in csv.DictReader(f)
+                    if str(r.get("promo_id") or "").strip()
+                ]
+            self._promotions_cache = (sig, rows)
+            return [dict(p) for p in rows]
+
+    def list_promotions_raw(self) -> list[dict[str, str]]:
+        with self._lock:
+            if not self.promotions_path.exists():
+                return []
+            with self.promotions_path.open("r", encoding="utf-8-sig", newline="") as f:
+                return [dict(r) for r in csv.DictReader(f) if str(r.get("promo_id") or "").strip()]
+
+    def _mirror_promotions_to_seed_if_primary(self) -> None:
+        try:
+            primary_runtime = (self.seed_dir.resolve().parent / "data" / "sheets").resolve()
+            if self.runtime_dir.resolve() == primary_runtime and self.promotions_path.exists():
+                shutil.copyfile(self.promotions_path, self.seed_dir / "Promotions.csv")
+        except Exception:
+            pass
+
+    def upsert_promotion(self, promo_data: dict[str, Any], updated_date: str) -> dict[str, str]:
+        norm = normalize_promotion_row(promo_data)
+        pid = norm["promo_id"]
+        if not pid:
+            raise ValueError("Mã khuyến mãi (promo_id) không được để trống.")
+
+        serializable = {
+            "promo_id": pid,
+            "title": norm["title"],
+            "promo_type": norm["promo_type"],
+            "discount_kind": norm["discount_kind"],
+            "discount_value": str(norm["discount_value"]),
+            "max_discount_vnd": str(norm["max_discount_vnd"]),
+            "scope_type": norm["scope_type"],
+            "target_values": norm["target_values"],
+            "min_qty": str(norm["min_qty"]),
+            "min_subtotal_vnd": str(norm["min_subtotal_vnd"]),
+            "voucher_code": norm["voucher_code"],
+            "gift_product_code": norm["gift_product_code"],
+            "gift_qty": str(norm["gift_qty"]) if norm["gift_product_code"] else "0",
+            "stackable": "TRUE" if norm["stackable"] else "FALSE",
+            "is_active": "TRUE" if norm["is_active"] else "FALSE",
+            "start_date": norm["start_date"],
+            "end_date": norm["end_date"],
+            "public_summary": norm["public_summary"],
+            "updated_at": updated_date,
+        }
+
+        with self._lock:
+            rows: list[dict[str, str]] = []
+            fieldnames = list(PROMO_FIELDNAMES)
+            if self.promotions_path.exists():
+                with self.promotions_path.open("r", encoding="utf-8-sig", newline="") as f:
+                    reader = csv.DictReader(f)
+                    existing_fields = list(reader.fieldnames or PROMO_FIELDNAMES)
+                    for h in PROMO_FIELDNAMES:
+                        if h not in existing_fields:
+                            existing_fields.append(h)
+                    fieldnames = existing_fields
+                    rows = [dict(r) for r in reader if str(r.get("promo_id") or "").strip()]
+
+            replaced = False
+            for idx, r in enumerate(rows):
+                if r.get("promo_id", "").strip().upper() == pid:
+                    merged = {col: r.get(col, "") for col in fieldnames}
+                    merged.update(serializable)
+                    rows[idx] = merged
+                    replaced = True
+                    break
+
+            if not replaced:
+                new_row = {col: "" for col in fieldnames}
+                new_row.update(serializable)
+                rows.append(new_row)
+
+            with self.promotions_path.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_MINIMAL)
+                writer.writeheader()
+                writer.writerows(rows)
+            self._promotions_cache = None
+            self._mirror_promotions_to_seed_if_primary()
+            return dict(serializable)
+
+    def toggle_promotion(self, promo_id: str, is_active: bool, updated_date: str) -> dict[str, str] | None:
+        target = promo_id.strip().upper()
+        with self._lock:
+            if not self.promotions_path.exists():
+                return None
+            with self.promotions_path.open("r", encoding="utf-8-sig", newline="") as f:
+                reader = csv.DictReader(f)
+                fieldnames = list(reader.fieldnames or PROMO_FIELDNAMES)
+                rows = [dict(r) for r in reader if str(r.get("promo_id") or "").strip()]
+            updated_row: dict[str, str] | None = None
+            for r in rows:
+                if r.get("promo_id", "").strip().upper() == target:
+                    r["is_active"] = "TRUE" if is_active else "FALSE"
+                    r["updated_at"] = updated_date
+                    updated_row = dict(r)
+                    break
+            if updated_row is None:
+                return None
+            with self.promotions_path.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_MINIMAL)
+                writer.writeheader()
+                writer.writerows(rows)
+            self._promotions_cache = None
+            self._mirror_promotions_to_seed_if_primary()
+            return updated_row
+
+    def delete_promotion(self, promo_id: str) -> bool:
+        target = promo_id.strip().upper()
+        with self._lock:
+            if not self.promotions_path.exists():
+                return False
+            with self.promotions_path.open("r", encoding="utf-8-sig", newline="") as f:
+                reader = csv.DictReader(f)
+                fieldnames = list(reader.fieldnames or PROMO_FIELDNAMES)
+                rows = [dict(r) for r in reader if str(r.get("promo_id") or "").strip()]
+            kept = [r for r in rows if r.get("promo_id", "").strip().upper() != target]
+            if len(kept) == len(rows):
+                return False
+            with self.promotions_path.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_MINIMAL)
+                writer.writeheader()
+                writer.writerows(kept)
+            self._promotions_cache = None
+            self._mirror_promotions_to_seed_if_primary()
+            return True
 
     def update_product_price_for_demo(self, product_code: str, new_price_vnd: int) -> bool:
         """Hỗ trợ cập nhật giá sản phẩm trong bảng runtime phục vụ kiểm thử/demo đổi giá."""
@@ -294,7 +451,7 @@ class LocalCsvSheetsStore:
                 elif col in product_data and product_data[col] is not None:
                     target_row[col] = str(product_data[col]).strip()
 
-            with self.products_path.open("w", encoding="utf-8-sig", newline="") as f:
+            with self.products_path.open("w", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(rows)
@@ -362,11 +519,20 @@ class LocalCsvSheetsStore:
                     target_row[col] = str(policy_data[col]).strip()
 
             rows.sort(key=lambda r: (int(r.get("priority_tier") or "2"), r.get("policy_id", "")))
-            with self.policies_path.open("w", encoding="utf-8-sig", newline="") as f:
+            with self.policies_path.open("w", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(rows)
+            self._mirror_policies_to_seed_if_primary()
             return dict(target_row)
+
+    def _mirror_policies_to_seed_if_primary(self) -> None:
+        try:
+            primary_runtime = (self.seed_dir.resolve().parent / "data" / "sheets").resolve()
+            if self.runtime_dir.resolve() == primary_runtime and self.policies_path.exists():
+                shutil.copyfile(self.policies_path, self.seed_dir / "Policies_FAQ.csv")
+        except Exception:
+            pass
 
     def update_policy_tier(self, policy_id: str, priority_tier: int) -> dict[str, str] | None:
         target = policy_id.strip().upper()
@@ -392,10 +558,11 @@ class LocalCsvSheetsStore:
             if updated_row is None:
                 return None
             rows.sort(key=lambda r: (int(r.get("priority_tier") or "2"), r.get("policy_id", "")))
-            with self.policies_path.open("w", encoding="utf-8-sig", newline="") as f:
+            with self.policies_path.open("w", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(rows)
+            self._mirror_policies_to_seed_if_primary()
             return updated_row
 
     def increment_policy_hits(self, policy_ids: list[str]) -> None:
@@ -418,10 +585,11 @@ class LocalCsvSheetsStore:
                     r["hit_count"] = str(curr + 1)
                     changed = True
             if changed:
-                with self.policies_path.open("w", encoding="utf-8-sig", newline="") as f:
+                with self.policies_path.open("w", encoding="utf-8", newline="") as f:
                     writer = csv.DictWriter(f, fieldnames=fieldnames)
                     writer.writeheader()
                     writer.writerows(rows)
+                self._mirror_policies_to_seed_if_primary()
 
     def delete_policy(self, policy_id: str) -> bool:
         target = policy_id.strip().upper()
@@ -435,10 +603,11 @@ class LocalCsvSheetsStore:
             kept = [r for r in rows if r.get("policy_id", "").strip().upper() != target]
             if len(kept) == len(rows):
                 return False
-            with self.policies_path.open("w", encoding="utf-8-sig", newline="") as f:
+            with self.policies_path.open("w", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(kept)
+            self._mirror_policies_to_seed_if_primary()
             return True
 
     def update_order_status(self, order_id: str, new_status: str) -> bool:

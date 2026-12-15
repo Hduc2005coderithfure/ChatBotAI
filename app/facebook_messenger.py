@@ -12,8 +12,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
+import threading
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -24,6 +28,91 @@ from app.sanitizer import hash_session_token, short_session_id
 logger = logging.getLogger("chatbot_dt.facebook")
 
 FB_MAX_TEXT_LEN = 1900
+FB_ATTACHMENT_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "fb_attachment_cache.json"
+_ATT_CACHE_LOCK = threading.Lock()
+_ATT_MEM_CACHE: dict[str, str] | None = None
+
+
+def _normalize_image_cache_key(token: str, image_url: str) -> str:
+    """Tạo khóa cache bền vững theo (Fanpage Token, Đường dẫn ảnh tĩnh) bất chấp tên miền tunnel đổi mới."""
+    tok_fp = hashlib.sha256(token.strip().encode("utf-8")).hexdigest()[:12]
+    raw = (image_url or "").strip()
+    if raw.startswith("http://") or raw.startswith("https://"):
+        parsed = urlparse(raw)
+        path_part = parsed.path or raw
+    else:
+        path_part = raw
+    return f"{tok_fp}:{path_part}"
+
+
+def _load_attachment_cache() -> dict[str, str]:
+    global _ATT_MEM_CACHE
+    with _ATT_CACHE_LOCK:
+        if _ATT_MEM_CACHE is not None:
+            return dict(_ATT_MEM_CACHE)
+        if FB_ATTACHMENT_CACHE_PATH.exists():
+            try:
+                data = json.loads(FB_ATTACHMENT_CACHE_PATH.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    _ATT_MEM_CACHE = {str(k): str(v) for k, v in data.items() if k and v}
+                    return dict(_ATT_MEM_CACHE)
+            except Exception:
+                pass
+        _ATT_MEM_CACHE = {}
+        return {}
+
+
+def get_cached_fb_attachment_id(token: str, image_url: str) -> str | None:
+    if not token or not image_url:
+        return None
+    cache = _load_attachment_cache()
+    return cache.get(_normalize_image_cache_key(token, image_url))
+
+
+def save_cached_fb_attachment_id(token: str, image_url: str, attachment_id: str | None) -> None:
+    global _ATT_MEM_CACHE
+    att_id = (attachment_id or "").strip()
+    if not token or not image_url or not att_id:
+        return
+    key = _normalize_image_cache_key(token, image_url)
+    with _ATT_CACHE_LOCK:
+        if _ATT_MEM_CACHE is None:
+            _ATT_MEM_CACHE = {}
+            if FB_ATTACHMENT_CACHE_PATH.exists():
+                try:
+                    raw = json.loads(FB_ATTACHMENT_CACHE_PATH.read_text(encoding="utf-8"))
+                    if isinstance(raw, dict):
+                        _ATT_MEM_CACHE = {str(k): str(v) for k, v in raw.items() if k and v}
+                except Exception:
+                    _ATT_MEM_CACHE = {}
+        if _ATT_MEM_CACHE.get(key) == att_id:
+            return
+        _ATT_MEM_CACHE[key] = att_id
+        try:
+            FB_ATTACHMENT_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            FB_ATTACHMENT_CACHE_PATH.write_text(
+                json.dumps(_ATT_MEM_CACHE, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+
+def drop_cached_fb_attachment_id(token: str, image_url: str) -> None:
+    global _ATT_MEM_CACHE
+    if not token or not image_url:
+        return
+    key = _normalize_image_cache_key(token, image_url)
+    with _ATT_CACHE_LOCK:
+        if _ATT_MEM_CACHE and key in _ATT_MEM_CACHE:
+            _ATT_MEM_CACHE.pop(key, None)
+            try:
+                FB_ATTACHMENT_CACHE_PATH.write_text(
+                    json.dumps(_ATT_MEM_CACHE, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
 
 
 def verify_fb_signature(raw_body: bytes, signature_header: str | None, app_secret: str) -> bool:
@@ -163,7 +252,19 @@ def _format_draft_summary_for_messenger(draft: dict[str, Any]) -> str:
     lines.append(f"• Người nhận: {draft.get('customer_name') or '(Chưa có)'}")
     lines.append(f"• SĐT: {draft.get('customer_phone') or '(Chưa có)'}")
     lines.append(f"• Địa chỉ: {draft.get('shipping_address') or '(Chưa có)'}")
-    lines.append(f"• Tạm tính: {format_vnd(int(draft.get('subtotal_vnd') or 0))}")
+    free_gifts = draft.get("free_gifts") or []
+    for fg in free_gifts:
+        lines.append(f"• Quà tặng kèm: {fg.get('product_name')} x {fg.get('qty', 1)} (0đ)")
+    subtotal_val = int(draft.get("subtotal_vnd") or 0)
+    discount_val = int(draft.get("discount_vnd") or 0)
+    total_val = int(draft.get("total_vnd") if draft.get("total_vnd") is not None else max(0, subtotal_val - discount_val))
+    if discount_val > 0:
+        v_tag = f" [Mã {draft['voucher_code']}]" if draft.get("voucher_code") else ""
+        lines.append(f"• Tạm tính gốc: {format_vnd(subtotal_val)}")
+        lines.append(f"• Ưu đãi giảm{v_tag}: -{format_vnd(discount_val)}")
+        lines.append(f"• Thành tiền tạm tính: {format_vnd(total_val)}")
+    else:
+        lines.append(f"• Tạm tính: {format_vnd(subtotal_val)}")
     if draft.get("status") == "READY_TO_CONFIRM":
         lines.append("👉 Bấm nút [✅ Xác nhận đặt hàng] bên dưới (hoặc nhắn 'Xác nhận đặt hàng') để chốt đơn nhé ạ!")
     return "\n".join(lines)
@@ -272,6 +373,40 @@ def _build_quick_replies(result: dict[str, Any]) -> list[dict[str, str]]:
             },
         ]
 
+    # Ưu tiên chuyển đổi các nút gợi ý theo ngữ cảnh thực tế của lượt chat (giống Web Chat)
+    ctx_qrs = result.get("quick_replies")
+    if isinstance(ctx_qrs, list) and ctx_qrs:
+        mapped: list[dict[str, str]] = []
+        seen_titles: set[str] = set()
+        for item in ctx_qrs[:8]:
+            if not isinstance(item, dict):
+                continue
+            raw_lbl = str(item.get("label") or item.get("title") or "").strip()
+            raw_msg = str(item.get("message") or item.get("text") or raw_lbl).strip()
+            if not raw_lbl or not raw_msg:
+                continue
+            clipped = raw_lbl if len(raw_lbl) <= 20 else (raw_lbl[:19].rstrip() + "…")
+            if clipped in seen_titles:
+                continue
+            seen_titles.add(clipped)
+            mapped.append(
+                {
+                    "content_type": "text",
+                    "title": clipped,
+                    "payload": f"ASK|{raw_msg[:900]}",
+                }
+            )
+        if mapped:
+            if "👩‍💼 Gặp nhân viên" not in seen_titles and len(mapped) < 11:
+                mapped.append(
+                    {
+                        "content_type": "text",
+                        "title": "👩‍💼 Gặp nhân viên",
+                        "payload": "HANDOFF_STAFF|Khách trên Fanpage yêu cầu gặp nhân viên tư vấn",
+                    }
+                )
+            return mapped
+
     return [
         {
             "content_type": "text",
@@ -310,9 +445,9 @@ def build_messenger_outbound_messages(
 ) -> list[dict[str, Any]]:
     """
     Chuyển đổi BotActionResponse nội bộ thành danh sách payload chuẩn của Meta Send API (/me/messages).
+    Tối ưu tốc độ UX trên điện thoại: GỬI CHỮ TRƯỚC (khách đọc được ngay tức thì) -> GỬI ẢNH SAU.
     """
     reply_text = str(result.get("reply") or "").strip()
-    # Điều chỉnh câu hướng dẫn giao diện Website sang giao diện Messenger tự nhiên
     reply_text = reply_text.replace("trên thẻ đơn nháp bên dưới", "trong phần tóm tắt đơn nháp bên dưới")
     reply_text = reply_text.replace("bên dưới để xem phóng to", "đính kèm")
     reply_text = reply_text.replace(
@@ -327,9 +462,10 @@ def build_messenger_outbound_messages(
 
     outbound: list[dict[str, Any]] = []
 
-    # 1. Đính kèm tối đa 2 ảnh sản phẩm / nhà máy nếu có đường dẫn HTTPS công khai
+    # Chuẩn bị danh sách ảnh hợp lệ trước để biết tin nhắn cuối cùng là chữ hay ảnh
     base = (public_base_url or "").strip().rstrip("/")
     images = result.get("images") or []
+    valid_image_urls: list[str] = []
     for img in images[:2]:
         raw_url = str((img or {}).get("url") or "").strip()
         if not raw_url:
@@ -342,20 +478,9 @@ def build_messenger_outbound_messages(
         elif raw_url.startswith("/") and allow_relative_images:
             full_url = raw_url
         if full_url:
-            outbound.append(
-                {
-                    "recipient": {"id": psid},
-                    "messaging_type": "RESPONSE",
-                    "message": {
-                        "attachment": {
-                            "type": "image",
-                            "payload": {"url": full_url, "is_reusable": True},
-                        }
-                    },
-                }
-            )
+            valid_image_urls.append(full_url)
 
-    # 2. Chia nhỏ văn bản (nếu > 1900 ký tự) và gắn Quick Replies vào tin nhắn cuối
+    # 1. GỬI CHỮ TRƯỚC (chia nhỏ nếu > 1900 ký tự, gắn Quick Replies vào đoạn chữ cuối)
     chunks = _split_messenger_text(reply_text)
     quick_replies = _build_quick_replies(result)
     for idx, chunk in enumerate(chunks):
@@ -370,7 +495,51 @@ def build_messenger_outbound_messages(
             }
         )
 
+    # 2. GỬI ẢNH THEO SAU (gắn lại Quick Replies vào tấm ảnh cuối để nút bấm luôn neo dưới cùng trên điện thoại)
+    for img_idx, full_url in enumerate(valid_image_urls):
+        img_msg: dict[str, Any] = {
+            "attachment": {
+                "type": "image",
+                "payload": {"url": full_url, "is_reusable": True},
+            }
+        }
+        if img_idx == len(valid_image_urls) - 1 and quick_replies:
+            img_msg["quick_replies"] = quick_replies
+        outbound.append(
+            {
+                "recipient": {"id": psid},
+                "messaging_type": "RESPONSE",
+                "message": img_msg,
+            }
+        )
+
     return outbound
+
+
+async def send_facebook_typing_on(
+    psid: str,
+    settings: Settings,
+    http_client: httpx.AsyncClient | None = None,
+) -> None:
+    """Bật hiệu ứng bong bóng '...' (đang gõ) ngay giây đầu trên Messenger khách hàng."""
+    token = (settings.FB_PAGE_ACCESS_TOKEN or "").strip()
+    if not token.startswith("EAA") or not psid:
+        return
+    url = f"https://graph.facebook.com/{settings.FB_GRAPH_API_VERSION}/me/messages"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    payload = {"recipient": {"id": psid}, "sender_action": "typing_on"}
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=3.0)
+    try:
+        await client.post(url, json=payload, headers=headers, timeout=3.0)
+    except Exception:
+        pass
+    finally:
+        if owns_client:
+            await client.aclose()
 
 
 async def send_facebook_messages(
@@ -378,12 +547,16 @@ async def send_facebook_messages(
     settings: Settings,
     http_client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
-    """Gửi danh sách tin nhắn phản hồi sang Meta Graph API. Nếu chưa điền token, trả chế độ preview an toàn."""
+    """
+    Gửi danh sách tin nhắn phản hồi sang Meta Graph API.
+    Tự động tái sử dụng Facebook attachment_id đã cache (~0.08s/ảnh) thay vì bắt Meta tải lại qua tunnel.
+    """
     token = (settings.FB_PAGE_ACCESS_TOKEN or "").strip()
     if not token:
         logger.info("FB_PAGE_ACCESS_TOKEN chưa cấu hình -> trả kết quả preview (%d messages)", len(outbound_payloads))
         return {"sent": False, "mode": "preview_no_page_token", "count": len(outbound_payloads)}
 
+    use_att_cache = token.startswith("EAA")
     url = f"https://graph.facebook.com/{settings.FB_GRAPH_API_VERSION}/me/messages"
     headers = {
         "Authorization": f"Bearer {token}",
@@ -391,14 +564,48 @@ async def send_facebook_messages(
     }
 
     owns_client = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=10.0)
+    client = http_client or httpx.AsyncClient(timeout=12.0)
     sent_count = 0
+    cache_hits = 0
     errors: list[str] = []
     try:
         for item in outbound_payloads:
-            resp = await client.post(url, json=item, headers=headers)
+            msg = item.get("message") if isinstance(item, dict) else None
+            att = msg.get("attachment") if isinstance(msg, dict) else None
+            raw_img_url = ""
+            send_item = item
+
+            if use_att_cache and isinstance(att, dict) and att.get("type") == "image":
+                att_payload = att.get("payload") if isinstance(att.get("payload"), dict) else {}
+                raw_img_url = str(att_payload.get("url") or "").strip()
+                cached_id = get_cached_fb_attachment_id(token, raw_img_url) if raw_img_url else None
+                if cached_id:
+                    new_msg = dict(msg)
+                    new_msg["attachment"] = {
+                        "type": "image",
+                        "payload": {"attachment_id": cached_id},
+                    }
+                    send_item = {**item, "message": new_msg}
+
+            resp = await client.post(url, json=send_item, headers=headers)
+            # Nếu attachment_id cũ trên Meta hết hạn -> tự động xóa cache và gửi lại bằng URL gốc ngay lập tức
+            if not (200 <= resp.status_code < 300) and send_item is not item and raw_img_url:
+                drop_cached_fb_attachment_id(token, raw_img_url)
+                resp = await client.post(url, json=item, headers=headers)
+                send_item = item
+
             if 200 <= resp.status_code < 300:
                 sent_count += 1
+                if send_item is not item:
+                    cache_hits += 1
+                elif use_att_cache and raw_img_url:
+                    try:
+                        r_json = resp.json()
+                        new_att_id = str(r_json.get("attachment_id") or "").strip()
+                        if new_att_id:
+                            save_cached_fb_attachment_id(token, raw_img_url, new_att_id)
+                    except Exception:
+                        pass
             else:
                 err_txt = resp.text[:300]
                 logger.warning("Meta Send API lỗi | status=%s body=%s", resp.status_code, err_txt)
@@ -411,5 +618,68 @@ async def send_facebook_messages(
         "sent": sent_count > 0 and not errors,
         "mode": "facebook_graph_api",
         "sent_count": sent_count,
+        "attachment_cache_hits": cache_hits,
         "errors": errors,
     }
+
+
+async def prewarm_facebook_image_attachments(
+    relative_image_paths: list[str],
+    settings: Settings,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, int]:
+    """
+    Tải sẵn kho ảnh sản phẩm lên CDN của Meta (/me/message_attachments) ở chế độ nền
+    để ngay từ khách hàng đầu tiên hỏi sản phẩm, ảnh hiện tức thì trong ~0.1 giây.
+    """
+    token = (settings.FB_PAGE_ACCESS_TOKEN or "").strip()
+    base = (settings.PUBLIC_BASE_URL or "").strip().rstrip("/")
+    if not token.startswith("EAA") or not base.startswith("https://"):
+        return {"uploaded": 0, "skipped_cached": 0, "failed": 0}
+
+    upload_url = f"https://graph.facebook.com/{settings.FB_GRAPH_API_VERSION}/me/message_attachments"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=15.0)
+    uploaded = 0
+    skipped = 0
+    failed = 0
+    seen: set[str] = set()
+    try:
+        for rel in relative_image_paths:
+            clean_rel = (rel or "").strip()
+            if not clean_rel or not clean_rel.startswith("/") or clean_rel in seen:
+                continue
+            seen.add(clean_rel)
+            full_url = f"{base}{clean_rel}"
+            if get_cached_fb_attachment_id(token, full_url):
+                skipped += 1
+                continue
+            body = {
+                "message": {
+                    "attachment": {
+                        "type": "image",
+                        "payload": {"is_reusable": True, "url": full_url},
+                    }
+                }
+            }
+            try:
+                resp = await client.post(upload_url, json=body, headers=headers)
+                if 200 <= resp.status_code < 300:
+                    att_id = str((resp.json() or {}).get("attachment_id") or "").strip()
+                    if att_id:
+                        save_cached_fb_attachment_id(token, full_url, att_id)
+                        uploaded += 1
+                    else:
+                        failed += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+    finally:
+        if owns_client:
+            await client.aclose()
+    return {"uploaded": uploaded, "skipped_cached": skipped, "failed": failed}

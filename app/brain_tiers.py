@@ -27,6 +27,7 @@ import re
 from typing import Any
 
 from app.ai_prompt_spec import (
+    classify_message_domain,
     has_ambiguous_order_quantity,
     is_inappropriate_or_abusive_message,
     is_prompt_injection_attempt,
@@ -39,13 +40,18 @@ from app.catalog_lookup import (
     build_friendly_recipient_and_need_question,
     build_policy_gallery_items,
     build_product_gallery_items,
+    build_shipping_consultation_reply,
     detect_fractional_or_split_request,
     detect_requested_attributes,
+    detect_short_format_reply,
     extract_needs_from_message,
+    extract_shipping_location_info,
     format_policy_reply,
+    infer_active_format_for_products,
     infer_product_line_for_code,
     is_medical_treatment_query,
     is_out_of_scope_policy_query,
+    is_pure_shipping_inquiry,
     match_product_line_showcase,
     normalize_messenger_slang,
     normalize_vn,
@@ -54,6 +60,7 @@ from app.catalog_lookup import (
     sanitize_known_needs_for_products,
 )
 from app.mvp_engine import (
+    CONSENT_YES_PATTERNS,
     HANDOFF_DIRECT_PATTERNS,
     ORDER_TRIGGER_PATTERNS,
     _extract_customer_name,
@@ -61,8 +68,19 @@ from app.mvp_engine import (
     _extract_phone_candidate,
     _extract_shipping_address,
     _has_order_verb_signal,
+    detect_ambiguous_order_clarification,
     format_vnd,
+    is_cancel_order_or_shipping_request,
     is_customer_complaint,
+    is_over_48h_damage_complaint,
+    is_photo_request_message,
+    is_sour_or_spoiled_complaint,
+)
+from app.promotions_engine import (
+    build_promotions_consultation_reply,
+    extract_voucher_action_from_message,
+    get_product_promo_badge_line,
+    is_promotion_or_bargain_query,
 )
 from app.vision_inspector import detect_expiry_complaint_text
 
@@ -72,6 +90,8 @@ PURE_GREETING_PHRASES = {
     "chao shop",
     "chao ad",
     "chao em",
+    "chao ban",
+    "chafo ba",
     "shop oi",
     "alo",
     "alo shop",
@@ -217,6 +237,98 @@ def classify_response_brain_tier(business_state: str, integration_mode: str = ""
     return "TIER_2_CONTEXT_AI"
 
 
+def select_llm_brain_route(
+    *,
+    message: str,
+    catalog: CatalogStore | None,
+    ctx: dict[str, Any] | None,
+    active_draft: dict[str, Any] | None,
+    domain_kind: str = "in_domain",
+) -> str:
+    """
+    Bộ phân tải thông minh giữa Bộ não 2 (Qwen nội bộ công ty) và Bộ não 3 (Google Gemini)
+    sau khi tin nhắn đã đi qua Bộ não 1 (Local Instant):
+
+    - Trả về "qwen" (Bộ não 2):
+      + Câu ngoài lề, xã giao trên Facebook Messenger ("ăn cơm chưa", "chơi cầu lông không", "có bán vợt...").
+      + Câu hỏi đáp ngắn nối mạch đổi quy cách ("hộp đi", "túi đi", "lốc đi").
+      + Câu hỏi thông tin sản phẩm / cách dùng / lịch sử / chính sách độ phức tạp vừa (0–1 trục điều kiện, không đặt đơn).
+
+    - Trả về "gemini" (Bộ não 3):
+      + Đang trong luồng Đơn nháp (active_draft != None) hoặc có tín hiệu đặt hàng, SĐT, tên, địa chỉ giao hàng.
+      + Khiếu nại khách hàng, yêu cầu gặp nhân viên, đang chờ xác nhận chuyển nhân viên, hoặc hỏi thông số kỹ thuật sâu/VAT/sỉ.
+      + Tư vấn phức tạp kết hợp >= 2 trục điều kiện cùng lúc (Đối tượng đặc thù + Ngân sách + Kiêng ngọt/Ngoài yến) hoặc câu so sánh sâu.
+    """
+    if domain_kind in ("small_talk", "off_topic"):
+        return "qwen"
+
+    norm_msg = normalize_vn(message)
+    if not norm_msg:
+        return "qwen"
+
+    # 1. Luồng Đơn nháp / Đặt hàng / Nhập thông tin nhận hàng -> Ưu tiên Bộ não 3 (Gemini) để bóc tách chính xác cao
+    has_draft = active_draft is not None
+    valid_phone, invalid_phone = _extract_phone_candidate(message)
+    extracted_name = _extract_customer_name(message)
+    extracted_addr = _extract_shipping_address(message)
+    if (
+        has_draft
+        or valid_phone
+        or invalid_phone
+        or extracted_name
+        or extracted_addr
+        or _has_order_verb_signal(message, norm_msg, has_active_draft=has_draft)
+        or any(p in norm_msg for p in ("xac nhan dat hang", "chot don", "len don"))
+    ):
+        return "gemini"
+
+    # Nếu khách đã gõ số lượng đi kèm mã SKU tường minh (vd: "1 hộp TTRN") -> luồng lên đơn
+    if catalog is not None and catalog.extract_explicit_codes(message) and re.search(r"\b\d+\b", norm_msg):
+        return "gemini"
+
+    # 2. Khiếu nại, gặp nhân viên, chờ xác nhận handoff, thông tin công ty/nhà máy hoặc chính sách sâu (VAT, sỉ, calo...) -> Bộ não 3 (Gemini)
+    if (
+        is_customer_complaint(message)
+        or any(p in norm_msg for p in HANDOFF_DIRECT_PATTERNS)
+        or bool((ctx or {}).get("pending_handoff_reason"))
+        or is_out_of_scope_policy_query(message)
+        or is_medical_treatment_query(message)
+        or re.search(
+            r"\b(?:cong ty|doanh nghiep|tong giam doc|chu tich|thanh lap|nha may|chung nhan|chuyen ve)\b",
+            norm_msg,
+        )
+    ):
+        return "gemini"
+
+    # 3. Đánh giá độ phức tạp tư vấn đa điều kiện (>= 2 trục ràng buộc hoặc so sánh sâu -> Bộ não 3 Gemini)
+    has_comparison = bool(
+        re.search(r"\b(?:so sanh|khac nhau|khac gi|nen chon|phan van|tot hon)\b", norm_msg)
+    )
+    if has_comparison or len(norm_msg.split()) >= 22:
+        return "gemini"
+
+    complexity_axes = 0
+    min_b, max_b = parse_budget_range(message)
+    if min_b is not None or max_b is not None:
+        complexity_axes += 1
+    if re.search(
+        r"\b(?:ong ba|cha me|bo me|nguoi gia|cao tuoi|cho be|tre em|bieng an|ba bau|me bau|sau sinh|tham benh|nguoi om|phau thuat|bieu sep|doi tac|dong nghiep|vip)\b",
+        norm_msg,
+    ):
+        complexity_axes += 1
+    if re.search(
+        r"\b(?:kieng ngot|it ngot|khong duong|an kieng|tieu duong|an chay|eat clean|ngoai yen|khong lay yen|khong phai yen)\b",
+        norm_msg,
+    ):
+        complexity_axes += 1
+
+    if complexity_axes >= 2:
+        return "gemini"
+
+    # 4. Còn lại (nối mạch ngắn "hộp đi", hỏi thông tin/cách dùng/lịch sử 1 chiều, tư vấn 1 tiêu chí) -> Bộ não 2 (Qwen công ty)
+    return "qwen"
+
+
 async def try_tier1_instant_brain(
     *,
     session_id: str,
@@ -242,19 +354,42 @@ async def try_tier1_instant_brain(
     # 1. Nếu phiên đang có đơn nháp dở dang, đang chờ xác nhận chuyển nhân viên hoặc đang xử lý kiểm tra ảnh HSD -> Đẩy lên Cấp 2/3
     ctx = await mvp_engine._load_ctx(session_id, catalog)
     ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
-    if ctx.get("pending_handoff_reason") or ctx.get("awaiting_expiry_photo") or ctx.get("pending_support_id"):
+    if ctx.get("awaiting_expiry_photo") or ctx.get("pending_support_id"):
         return None
+    if ctx.get("pending_handoff_reason"):
+        is_handoff_consent = (
+            norm_msg in CONSENT_YES_PATTERNS
+            or any(norm_msg.startswith(p + " ") for p in ("dong y", "vang", "ok", "duoc", "chuyen"))
+            or any(p in norm_msg for p in HANDOFF_DIRECT_PATTERNS)
+        )
+        if is_handoff_consent:
+            return None
+        ctx["pending_handoff_reason"] = None
     active_draft = await storage.get_active_draft(session_id)
     if active_draft is not None:
         return None
 
-    # 2. Kiểm tra các rào chắn Cấp 3 (Prompt Injection, Ngôn từ không phù hợp, Ngoài phạm vi, Y tế, Hết hạn/Cận date, Khiếu nại, Gặp nhân viên)
+    promotions = (
+        sheets_store.load_promotions()
+        if hasattr(sheets_store, "load_promotions")
+        else []
+    )
+    v_code_t1, clear_v_t1 = extract_voucher_action_from_message(message, promotions)
+    if v_code_t1 is not None or clear_v_t1:
+        return None
+
+    # 2. Kiểm tra các rào chắn Cấp 3 (Prompt Injection, Ngôn từ không phù hợp, Ngoài phạm vi/Xã giao, Y tế, Hết hạn/Cận date, Khiếu nại, Hủy đơn, Gặp nhân viên)
     if (
         is_prompt_injection_attempt(message)
         or is_inappropriate_or_abusive_message(message)
         or is_unrelated_general_query(message)
+        or classify_message_domain(message, catalog=catalog, ctx=ctx) in ("small_talk", "off_topic")
         or has_ambiguous_order_quantity(message)
         or detect_expiry_complaint_text(message)
+        or is_cancel_order_or_shipping_request(message)
+        or is_sour_or_spoiled_complaint(message)
+        or is_over_48h_damage_complaint(message)
+        or int(ctx.get("complaint_repeat_count") or 0) >= 1
     ):
         return None
     if is_medical_treatment_query(message):
@@ -263,9 +398,49 @@ async def try_tier1_instant_brain(
         return None
     if is_out_of_scope_policy_query(message, catalog.policies):
         return None
+    if re.search(
+        r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|tru yen)\b",
+        norm_msg,
+    ):
+        return None
     if re.search(r"\bDT-\d{8}-[A-Z0-9]{4,8}\b", message, re.IGNORECASE) or any(
         k in norm_msg for k in ("dang toi dau", "kiem tra don hang", "tra cuu don hang")
     ):
+        return None
+
+    # 2B. Khách xin xem hình ảnh của sản phẩm đang xem ('gửi hình xem nào', 'cho xem ảnh') -> gửi ngay ảnh thật (<20ms)
+    active_codes_pre: list[str] = list(ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
+    if is_photo_request_message(message) and not catalog.extract_explicit_codes(message) and active_codes_pre:
+        p0 = catalog.get_by_code(active_codes_pre[0])
+        if p0:
+            photo_reply = (
+                f"Dạ em gửi hình ảnh mẫu {p0['product_name']} ({format_vnd(p0['price_vnd'])}/{p0['unit']}) "
+                "ngay bên dưới tin nhắn này để anh/chị xem ạ. Anh/chị cần xem thêm mẫu nào hoặc lên đơn cứ nhắn em nhé."
+            )
+            photo_imgs = build_product_gallery_items(p0, max_images=3)
+            await mvp_engine._save_ctx(session_id, ctx)
+            await _record_tier1_hit_and_memory(
+                session_id=session_id,
+                user_msg=message,
+                bot_reply=photo_reply,
+                policy_ids=[],
+                referenced_codes=[p0["product_code"]],
+                sheets_store=sheets_store,
+                storage=storage,
+            )
+            return _build_tier1_payload(session_id=session_id, reply=photo_reply, images=photo_imgs)
+
+    # Nếu khách đang xem 1 dòng sản phẩm và trả lời ngắn chọn quy cách ('hộp đi', 'túi') -> nhường Cấp 2/Context Lock
+    if detect_short_format_reply(message) and (ctx.get("active_product_line") or active_codes_pre):
+        return None
+
+    if detect_ambiguous_order_clarification(
+        message=message,
+        catalog=catalog,
+        last_codes=active_codes_pre,
+        active_product_line=ctx.get("active_product_line"),
+        has_active_draft=False,
+    ) is not None:
         return None
 
     # 3. Kiểm tra tín hiệu Đặt hàng / Lên đơn nháp -> Đẩy lên Cấp 2
@@ -310,17 +485,104 @@ async def try_tier1_instant_brain(
         last_codes=active_codes,
         has_active_draft=False,
     )
-    if (
+    has_direct_order_inputs = bool(
         item_err
         or extracted_items
         or valid_phone
         or invalid_phone
         or extracted_name
-        or extracted_addr
         or _has_order_verb_signal(message, norm_msg, has_active_draft=False)
         or any(p in norm_msg for p in ("xac nhan dat hang", "chot don"))
-    ):
+    )
+
+    # 3B. Luồng làm rõ Giao hàng & Phí ship (Ngắn gọn -> Chưa rõ địa chỉ thì bảo bổ sung -> Có địa chỉ mới sang bước tiếp theo)
+    was_awaiting_ship_loc = bool(ctx.get("awaiting_shipping_location"))
+    turn_loc_info = extract_shipping_location_info(message)
+    shipping_ask = is_pure_shipping_inquiry(message)
+    if not has_direct_order_inputs and not catalog.extract_explicit_codes(message):
+        if shipping_ask or (was_awaiting_ship_loc and turn_loc_info is not None):
+            effective_loc = turn_loc_info
+            if effective_loc is None:
+                kn = ctx.get("known_needs") or {}
+                if kn.get("shipping_location") and kn.get("shipping_zone"):
+                    effective_loc = {
+                        "zone": kn["shipping_zone"],
+                        "label": kn["shipping_location"],
+                        "is_detailed": False,
+                        "outer_5km": kn["shipping_zone"] == "provincial",
+                    }
+            ship_res = build_shipping_consultation_reply(
+                message=message,
+                catalog=catalog,
+                location_info=effective_loc,
+                active_codes=active_codes,
+                active_draft=None,
+            )
+            ctx["awaiting_shipping_location"] = bool(ship_res["awaiting_shipping_location"])
+            await mvp_engine._save_ctx(session_id, ctx)
+            await _record_tier1_hit_and_memory(
+                session_id=session_id,
+                user_msg=message,
+                bot_reply=ship_res["reply"],
+                policy_ids=ship_res["policy_ids"],
+                referenced_codes=active_codes[:2],
+                sheets_store=sheets_store,
+                storage=storage,
+            )
+            return _build_tier1_payload(session_id=session_id, reply=ship_res["reply"], images=[])
+
+        if was_awaiting_ship_loc and turn_loc_info is None:
+            is_street_only_attempt = bool(
+                re.search(r"\b(?:so nha|duong|pho|hem|ngo|thon|phuong|xa|thi tran|chung cu)\b|\b\d+\s+[a-z]", norm_msg)
+                and not re.search(
+                    r"\b(?:yen|rong nho|thach|baby joy|hop qua|dtnest|khanest|che yen|sua yen|bang gia|thanh phan|cong dung|cach dung|doi tra|bao hanh|hoan tien|thanh toan)\b",
+                    norm_msg,
+                )
+            )
+            if is_street_only_attempt:
+                clarify_city_reply = (
+                    "Dạ địa chỉ anh/chị vừa nhắn thuộc TP. Nha Trang hay tỉnh/thành phố nào ạ? "
+                    "Anh/chị bổ sung thêm tên tỉnh/thành giúp em để em báo chính xác thời gian giao (2–4 giờ nội thành Nha Trang hay 2–4 ngày đi tỉnh) và phí ship nhé ạ."
+                )
+                ctx["awaiting_shipping_location"] = True
+                await mvp_engine._save_ctx(session_id, ctx)
+                await _record_tier1_hit_and_memory(
+                    session_id=session_id,
+                    user_msg=message,
+                    bot_reply=clarify_city_reply,
+                    policy_ids=["POL_SHIP_01"],
+                    sheets_store=sheets_store,
+                    storage=storage,
+                )
+                return _build_tier1_payload(session_id=session_id, reply=clarify_city_reply, images=[])
+            ctx["awaiting_shipping_location"] = False
+
+    if has_direct_order_inputs or extracted_addr:
+        if was_awaiting_ship_loc:
+            ctx["awaiting_shipping_location"] = False
+            await mvp_engine._save_ctx(session_id, ctx)
         return None
+
+    # 3C. Khách hỏi chương trình khuyến mãi / mã giảm giá / mặc cả -> Trả lời tức thì từ bảng Promotions đang bật (< 10ms)
+    if is_promotion_or_bargain_query(message):
+        promo_reply = build_promotions_consultation_reply(
+            message,
+            promotions,
+            catalog=catalog,
+            active_codes=active_codes,
+        )
+        if promo_reply:
+            await mvp_engine._save_ctx(session_id, ctx)
+            await _record_tier1_hit_and_memory(
+                session_id=session_id,
+                user_msg=message,
+                bot_reply=promo_reply,
+                policy_ids=[],
+                referenced_codes=active_codes[:2],
+                sheets_store=sheets_store,
+                storage=storage,
+            )
+            return _build_tier1_payload(session_id=session_id, reply=promo_reply, images=[])
 
     # 4. Kiểm tra câu hỏi nối tiếp / khóa mạch active_product -> Đẩy lên Cấp 2 đọc Memory & ngữ cảnh
     explicit_codes = catalog.extract_explicit_codes(message)
@@ -348,11 +610,14 @@ async def try_tier1_instant_brain(
             (p for p in catalog.policies if p["policy_id"] == "POL_TOP_GREET" and p.get("priority_tier") == 1),
             None,
         )
-        reply_txt = (
-            f"Dạ em chào anh/chị ạ! {greet_pol['content']}"
-            if greet_pol
-            else "Dạ em chào anh/chị! Em là Trợ lý Siêu thị DT (D&T Group Khánh Hòa), anh/chị cần tư vấn Yến sào, Rong nho hay Hộp quà biếu để em hỗ trợ ngay ạ?"
-        )
+        if greet_pol and greet_pol.get("content"):
+            raw_greet = str(greet_pol["content"]).strip()
+            reply_txt = raw_greet if raw_greet.lower().startswith("dạ") else f"Dạ {raw_greet}"
+        else:
+            reply_txt = (
+                "Dạ Siêu thị DT chào anh/chị ạ. Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng Nhà máy D&T Khánh Hòa. "
+                "Anh/chị đang tìm sản phẩm dùng cho gia đình, cho bé hay làm quà biếu để em tư vấn nhanh ạ?"
+            )
         await mvp_engine._save_ctx(session_id, ctx)
         await _record_tier1_hit_and_memory(
             session_id=session_id,
@@ -418,29 +683,48 @@ async def try_tier1_instant_brain(
             ctx["active_product_codes"] = [prod["product_code"]]
             ctx["last_product_codes"] = ref_codes[:4]
             ctx["active_product_line"] = infer_product_line_for_code(prod["product_code"])
+            ctx["active_format"] = infer_active_format_for_products([prod])
             ctx["last_product_line_codes"] = []
 
+            unit_txt = str(prod.get("unit") or "").strip()
+            price_unit = (
+                format_vnd(prod["price_vnd"])
+                if (unit_txt and normalize_vn(unit_txt) in normalize_vn(prod["product_name"]))
+                else f"{format_vnd(prod['price_vnd'])}/{unit_txt}"
+            )
+            detail_attrs = [a for a in req_attrs if a not in ("price", "in_stock")]
+            if "isomalt" in norm_msg and prod.get("ingredients") and "ingredients" not in detail_attrs:
+                detail_attrs.insert(0, "ingredients")
+            asks_pack_spec = bool(re.search(r"\b(?:thung|quy cach thung|bao nhieu hu mot thung|dong thung)\b", norm_msg))
+
             if prod["in_stock"]:
-                parts = [
-                    f"Dạ {prod['product_name']} hiện có giá {format_vnd(prod['price_vnd'])}/{prod['unit']}, còn hàng:"
-                ]
+                if detail_attrs:
+                    parts = [
+                        f"Dạ em gửi anh/chị thông tin {prod['product_name']} ({price_unit}, còn hàng):"
+                    ]
+                else:
+                    parts = [
+                        f"Dạ {prod['product_name']} giá {price_unit}, hiện còn hàng ạ."
+                    ]
             else:
                 parts = [
-                    f"Dạ {prod['product_name']} ({format_vnd(prod['price_vnd'])}/{prod['unit']}) hiện đang tạm hết hàng ạ."
+                    f"Dạ {prod['product_name']} ({price_unit}) hiện đang tạm hết hàng ạ."
                 ]
 
-            attrs_to_show = req_attrs if req_attrs else ["published_benefits", "usage_guide"]
-            if set(attrs_to_show).issubset({"price", "in_stock"}):
-                if prod.get("published_benefits"):
-                    parts.append(f"- Điểm nổi bật: {prod['published_benefits']}.")
-            else:
-                for attr in attrs_to_show:
-                    if attr in ("price", "in_stock"):
-                        continue
+            if detail_attrs:
+                for attr in detail_attrs:
                     val = prod.get(attr, "")
                     if val:
                         parts.append(f"- {ATTRIBUTE_LABELS_VI[attr].capitalize()}: {val}.")
-            if prod.get("pack_spec") and len(" ".join(parts).split()) < 75:
+            elif prod.get("published_benefits") and prod["in_stock"]:
+                first_clause = str(prod["published_benefits"]).split(";")[0].split(".")[0].strip()
+                words = first_clause.split()
+                if len(words) > 15:
+                    first_clause = " ".join(words[:15]).rstrip(",;:")
+                if first_clause:
+                    parts.append(f"- Điểm nổi bật: {first_clause}.")
+
+            if asks_pack_spec and prod.get("pack_spec"):
                 parts.append(f"- Quy cách thùng: {prod['pack_spec']}.")
 
             # Ghép kèm 1 chính sách Cấp 1 nếu khách hỏi gộp (ví dụ "Giá DT-YDT70 và phí ship thế nào?")
@@ -452,7 +736,11 @@ async def try_tier1_instant_brain(
                     hit_ids.append(ep["policy_id"])
 
             if prod["in_stock"]:
-                is_pure_attr_fact = bool(req_attrs) and not any(a == "price" for a in req_attrs)
+                if not detail_attrs:
+                    promo_badge = get_product_promo_badge_line([prod], promotions)
+                    if promo_badge:
+                        parts.append(promo_badge)
+                is_pure_attr_fact = bool(detail_attrs) and "price" not in req_attrs
                 if not is_pure_attr_fact:
                     parts.append(
                         build_friendly_recipient_and_need_question(
@@ -463,12 +751,18 @@ async def try_tier1_instant_brain(
             else:
                 if alts:
                     alt = alts[0]
+                    alt_unit = str(alt.get("unit") or "").strip()
+                    alt_pu = (
+                        format_vnd(alt["price_vnd"])
+                        if (alt_unit and normalize_vn(alt_unit) in normalize_vn(alt["product_name"]))
+                        else f"{format_vnd(alt['price_vnd'])}/{alt_unit}"
+                    )
                     parts.append(
-                        f"Em gợi ý 1 sản phẩm tương tự cùng nhóm {prod['category']} đang còn hàng:\n"
-                        f"- {alt['product_name']}: {format_vnd(alt['price_vnd'])}/{alt['unit']}, còn hàng"
+                        f"Em gợi ý 1 sản phẩm tương tự đang còn hàng:\n"
+                        f"- {alt['product_name']}: {alt_pu}, còn hàng"
                     )
                 parts.append(
-                    "Anh/chị có muốn chọn sản phẩm này hoặc để lại SĐT nhận thông báo khi hàng về không ạ?"
+                    "Anh/chị muốn đổi sang mẫu này hay để lại SĐT em báo khi hàng về ạ?"
                 )
                 imgs = build_product_gallery_items(prod, max_images=2)
                 for alt in alts:
@@ -500,11 +794,21 @@ async def try_tier1_instant_brain(
             ctx["last_product_codes"] = list(showcase["codes"])
             ctx["last_product_line_codes"] = list(showcase["codes"])
             ctx["active_product_line"] = showcase["line_id"]
+            ctx["active_format"] = infer_active_format_for_products(sc_prods)
+            sc_reply = showcase["reply"]
+            sc_promo_badge = get_product_promo_badge_line(sc_prods, promotions)
+            if sc_promo_badge:
+                sc_lines = sc_reply.splitlines()
+                if len(sc_lines) >= 2 and not sc_lines[-1].lstrip().startswith("-"):
+                    sc_lines.insert(-1, sc_promo_badge)
+                    sc_reply = "\n".join(sc_lines)
+                else:
+                    sc_reply = f"{sc_reply}\n{sc_promo_badge}"
             await mvp_engine._save_ctx(session_id, ctx)
             await _record_tier1_hit_and_memory(
                 session_id=session_id,
                 user_msg=message,
-                bot_reply=showcase["reply"],
+                bot_reply=sc_reply,
                 policy_ids=[],
                 referenced_codes=showcase["codes"],
                 sheets_store=sheets_store,
@@ -512,7 +816,7 @@ async def try_tier1_instant_brain(
             )
             return _build_tier1_payload(
                 session_id=session_id,
-                reply=showcase["reply"],
+                reply=sc_reply,
                 images=showcase["images"],
             )
 

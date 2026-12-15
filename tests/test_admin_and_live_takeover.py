@@ -17,6 +17,9 @@ async def admin_mvp_app(tmp_path: Path):
         DATABASE_URL="",
         LOCAL_SQLITE_PATH=str(tmp_path / "admin_mvp.db"),
         LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        GEMINI_API_KEY="",
+        GEMINI_DIRECT_FALLBACK_ENABLED=False,
+        QWEN_ENABLED=False,
         RATE_LIMIT_MAX_REQUESTS=60,
         RATE_LIMIT_WINDOW_SECONDS=60,
     )
@@ -710,3 +713,58 @@ async def test_dtvietnam_seven_official_policies_synchronization(admin_mvp_app) 
         assert r_prv["business_state"] == "CONSULTING"
         assert "info@dtvietnam.com" in r_prv["reply"]
         assert "bên thứ ba" in r_prv["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_shipping_clarification_requires_address_before_next_step(admin_mvp_app) -> None:
+    """
+    Kiểm định luồng tư vấn Giao hàng & Phí ship 2 bước:
+    1. Hỏi ship chưa rõ địa chỉ -> Trả lời ngắn gọn (< 85 từ), bảo khách bổ sung địa chỉ/tỉnh thành, kèm quick_replies chọn khu vực.
+    2. Lượt sau khách chỉ nhắn tên đường thiếu tỉnh/thành ("Số 15 đường Lê Lợi") -> Hỏi rõ thuộc Nha Trang hay tỉnh/thành nào.
+    3. Khách bổ sung tỉnh/thành ("Mình ở Quận 7, TP. Hồ Chí Minh") -> Báo rõ 2–4 ngày làm việc + freeship 300k chỉ áp dụng nội thành Nha Trang 5km + chuyển sang bước tiếp theo chọn sản phẩm.
+    4. Đang xem sản phẩm cụ thể -> hỏi ship -> bổ sung địa chỉ nội thành Nha Trang -> báo 2–4 giờ + freeship 5km + hỏi số lượng của đúng sản phẩm đang xem để lên đơn nháp.
+    5. Hỏi ship kèm sẵn địa chỉ ngay câu đầu ("Ship về Cầu Giấy Hà Nội bao lâu?") -> Không hỏi lại địa chỉ, báo thẳng giao 2–4 ngày và dẫn sang bước tiếp theo.
+    """
+    transport = httpx.ASGITransport(app=admin_mvp_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Hỏi ship chưa rõ địa chỉ
+        await client.post("/api/v1/sessions", json={"reset": True})
+        r1 = (await client.post("/api/v1/chat/messages", json={"message": "Phí ship bên mình tính thế nào, giao bao lâu?"})).json()
+        assert len(r1["reply"].split()) <= 85
+        assert "2–4 giờ" in r1["reply"] and "2–4 ngày" in r1["reply"]
+        assert "300.000đ" in r1["reply"] and "5km" in r1["reply"]
+        assert "bổ sung giúp em địa chỉ" in r1["reply"].lower()
+        qr_labels = [q["label"] for q in r1["quick_replies"]]
+        assert any("Nha Trang" in lb for lb in qr_labels)
+        assert any("TP. Hồ Chí Minh" in lb for lb in qr_labels)
+
+        # 2. Khách nhắn địa chỉ thiếu tỉnh/thành -> Bot hỏi rõ Nha Trang hay tỉnh/thành nào
+        r2_street = (await client.post("/api/v1/chat/messages", json={"message": "Số 15 đường Lê Lợi"})).json()
+        assert "thuộc tp. nha trang hay tỉnh/thành" in r2_street["reply"].lower()
+
+        # 3. Khách bổ sung tỉnh/thành cụ thể -> Báo rõ phí/thời gian đúng vùng + sang bước tiếp theo
+        r3_hcm = (await client.post("/api/v1/chat/messages", json={"message": "Mình ở Quận 7, TP. Hồ Chí Minh"})).json()
+        assert "Quận 7, TP. Hồ Chí Minh" in r3_hcm["reply"]
+        assert "2–4 ngày làm việc" in r3_hcm["reply"]
+        assert "chỉ áp dụng nội thành Nha Trang 5km" in r3_hcm["reply"]
+        assert "chọn sản phẩm nào" in r3_hcm["reply"].lower()
+
+        # 4. Đang xem 1 sản phẩm -> hỏi ship -> bổ sung địa chỉ nội thành Nha Trang -> hỏi số lượng sản phẩm đó để lên đơn nháp
+        await client.post("/api/v1/sessions", json={"reset": True})
+        await client.post("/api/v1/chat/messages", json={"message": "Cho mình xem DT-YKD70HQ"})
+        r_ask_ship = (await client.post("/api/v1/chat/messages", json={"message": "Shop giao hàng mất bao lâu?"})).json()
+        assert "bổ sung giúp em địa chỉ" in r_ask_ship["reply"].lower()
+
+        r_nt = (await client.post("/api/v1/chat/messages", json={"message": "Ở Vĩnh Hải, Nha Trang"})).json()
+        assert "Vĩnh Hải, Nha Trang" in r_nt["reply"]
+        assert "2–4 giờ" in r_nt["reply"]
+        assert "DTNest - Hộp quà yến chưng không đường (6 hũ)" in r_nt["reply"]
+        assert "lên đơn nháp" in r_nt["reply"].lower()
+
+        # 5. Hỏi ship kèm sẵn địa chỉ ngay lượt đầu -> Trả lời thẳng đúng khu vực + sang bước tiếp theo
+        await client.post("/api/v1/sessions", json={"reset": True})
+        r_hn = (await client.post("/api/v1/chat/messages", json={"message": "Ship về Quận Cầu Giấy Hà Nội mất mấy ngày và phí ship bao nhiêu?"})).json()
+        assert "Hà Nội" in r_hn["reply"]
+        assert "2–4 ngày làm việc" in r_hn["reply"]
+        assert "bổ sung giúp em địa chỉ" not in r_hn["reply"].lower()
+        assert "chọn sản phẩm nào" in r_hn["reply"].lower()

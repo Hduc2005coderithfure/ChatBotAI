@@ -31,10 +31,22 @@ class Settings(BaseSettings):
     LOCAL_SHEETS_RUNTIME_DIR: str = "data/sheets"
     LOCAL_UPLOADS_DIR: str = "data/uploads"
 
-    # Cấu hình Google Gemini Multimodal Vision API (Nhận diện NSX/HSD, bao bì sản phẩm & ảnh lỗi)
+    # Cấu hình Bộ não 2 – Model Qwen nội bộ công ty (OpenAI-compatible / vLLM / Ollama / DashScope)
+    # Chuyên xử lý câu ngoài lề, xã giao Messenger và hỏi đáp ngắn / trung bình để tối ưu tốc độ & chi phí Token
+    QWEN_ENABLED: bool = True
+    QWEN_API_BASE_URL: str = ""
+    QWEN_API_KEY: str = ""
+    QWEN_MODEL: str = "qwen2.5-7b-instruct"
+    QWEN_TIMEOUT_SECONDS: float = 12.0
+    QWEN_CIRCUIT_BREAKER_SECONDS: float = 45.0
+
+    # Cấu hình Bộ não 3 – Google Gemini API (Tư vấn đa điều kiện phức tạp, lên đơn nháp & Multimodal Vision NSX/HSD)
     GEMINI_API_KEY: str = ""
     GEMINI_VISION_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_VISION_TIMEOUT_SECONDS: float = 20.0
+    GEMINI_CHAT_MODEL: str = "gemini-2.5-flash"
+    GEMINI_CHAT_TIMEOUT_SECONDS: float = 15.0
+    GEMINI_DIRECT_FALLBACK_ENABLED: bool = True
 
     N8N_WEBHOOK_URL: str = Field(
         default="http://127.0.0.1:5678/webhook/website-mvp",
@@ -43,6 +55,7 @@ class Settings(BaseSettings):
     N8N_WEBHOOK_SECRET: str = "dev-internal-n8n-token"
     N8N_CONNECT_TIMEOUT_SECONDS: float = 3.0
     N8N_READ_TIMEOUT_SECONDS: float = 20.0
+    N8N_CIRCUIT_BREAKER_SECONDS: float = 45.0
 
     # Webhook thông báo kênh nhân viên tùy chọn (Telegram bridge / Slack / Email webhook)
     STAFF_NOTIFY_WEBHOOK_URL: str = ""

@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -8,18 +10,30 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.admin_api import admin_router
-from app.ai_prompt_spec import sanitize_plain_text_reply
-from app.brain_tiers import classify_response_brain_tier, try_tier1_instant_brain
+from app.ai_prompt_spec import (
+    classify_message_domain,
+    has_ambiguous_order_quantity,
+    is_inappropriate_or_abusive_message,
+    is_prompt_injection_attempt,
+    sanitize_plain_text_reply,
+)
+from app.brain_tiers import (
+    classify_response_brain_tier,
+    select_llm_brain_route,
+    try_tier1_instant_brain,
+)
 from app.config import Settings, get_settings
 from app.catalog_lookup import (
     build_contextual_quick_replies,
+    detect_fractional_or_split_request,
     extract_needs_from_message,
     format_session_context_tag,
     infer_product_line_for_code,
+    is_medical_treatment_query,
     normalize_messenger_slang,
     normalize_vn,
 )
@@ -27,11 +41,29 @@ from app.facebook_messenger import (
     build_messenger_outbound_messages,
     ensure_facebook_session,
     parse_facebook_webhook_events,
+    prewarm_facebook_image_attachments,
     send_facebook_messages,
+    send_facebook_typing_on,
     verify_fb_signature,
 )
-from app.mvp_engine import MvpBusinessEngine
+from app.gemini_chat import DirectGeminiChatClient
+from app.qwen_chat import DirectQwenChatClient
+from app.mvp_engine import (
+    MvpBusinessEngine,
+    compute_shipping_policy,
+    detect_ambiguous_order_clarification,
+    format_vnd,
+    is_cancel_order_or_shipping_request,
+    is_over_48h_damage_complaint,
+    is_sour_or_spoiled_complaint,
+)
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
+from app.promotions_engine import (
+    evaluate_cart_promotions,
+    extract_voucher_action_from_message,
+    filter_live_promotions,
+    format_promotions_xml_block,
+)
 from app.rate_limit import SlidingWindowRateLimiter
 from app.sanitizer import hash_session_token, short_session_id
 from app.schemas import (
@@ -101,6 +133,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 )
             except Exception as sync_err:
                 logger.warning("Không thể đồng bộ khởi động CSV -> PostgreSQL: %s", sync_err)
+        if hasattr(storage, "sync_all_promotions_to_pg"):
+            try:
+                await storage.sync_all_promotions_to_pg(sheets_store.list_promotions_raw())
+            except Exception as promo_sync_err:
+                logger.warning("Không thể đồng bộ khởi động Promotions -> PostgreSQL: %s", promo_sync_err)
         mvp_engine = MvpBusinessEngine(
             storage=storage,
             sheets_store=sheets_store,
@@ -110,9 +147,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             gemini_vision_timeout_seconds=settings.GEMINI_VISION_TIMEOUT_SECONDS,
         )
         n8n_client = N8nWebhookClient(settings)
+        qwen_chat = DirectQwenChatClient(settings)
+        gemini_chat = DirectGeminiChatClient(settings)
         rate_limiter = SlidingWindowRateLimiter(
             max_requests=settings.RATE_LIMIT_MAX_REQUESTS,
             window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
+        )
+        fb_http_client = httpx.AsyncClient(
+            timeout=15.0,
+            limits=httpx.Limits(max_keepalive_connections=20, max_connections=40),
         )
         app.state.settings = settings
         app.state.uploads_dir = uploads_dir
@@ -120,16 +163,52 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.sheets_store = sheets_store
         app.state.mvp_engine = mvp_engine
         app.state.n8n_client = n8n_client
+        app.state.qwen_chat = qwen_chat
+        app.state.gemini_chat = gemini_chat
         app.state.rate_limiter = rate_limiter
-        app.state.fb_http_client = None
+        app.state.fb_http_client = fb_http_client
+        app.state.fb_session_psids = {}
+        app.state.fb_recent_turns = {}
+
+        prewarm_task: asyncio.Task[Any] | None = None
+        if settings.FB_PAGE_ACCESS_TOKEN.strip().startswith("EAA") and settings.PUBLIC_BASE_URL.strip().startswith("https://"):
+            rel_imgs = [
+                str(r.get("image_url") or "").strip()
+                for r in sheets_store.list_products_raw()
+                if str(r.get("image_url") or "").strip().startswith("/")
+            ]
+
+            async def _bg_prewarm() -> None:
+                await asyncio.sleep(1.2)
+                stats = await prewarm_facebook_image_attachments(rel_imgs, settings, app.state.fb_http_client)
+                logger.info(
+                    "Prewarm Facebook CDN attachment_id hoàn tất | uploaded=%d cached=%d failed=%d",
+                    stats["uploaded"],
+                    stats["skipped_cached"],
+                    stats["failed"],
+                )
+
+            prewarm_task = asyncio.create_task(_bg_prewarm())
+
         logger.info(
-            "FastAPI khởi động | orchestrator=%s | storage=%s",
+            "FastAPI khởi động 3 Bộ não | brain1_local=on | brain2_qwen=%s | brain3_gemini=%s | orchestrator=%s | storage=%s",
+            "enabled" if qwen_chat.is_available else "standby(chua_dien_URL)",
+            "enabled" if gemini_chat.is_available else "off",
             "n8n_webhook" if settings.use_n8n_webhook else "local_mvp_engine",
             storage.mode_label,
         )
         try:
             yield
         finally:
+            if prewarm_task and not prewarm_task.done():
+                prewarm_task.cancel()
+            try:
+                if app.state.fb_http_client is not None:
+                    await app.state.fb_http_client.aclose()
+            except Exception:
+                pass
+            await qwen_chat.close()
+            await gemini_chat.close()
             await n8n_client.close()
             await storage.close()
 
@@ -281,6 +360,30 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             n8n_http is not None
             and not isinstance(getattr(n8n_http, "_transport", None), httpx.AsyncHTTPTransport)
         )
+        gemini_chat_ref: DirectGeminiChatClient | None = getattr(request.app.state, "gemini_chat", None)
+        has_injected_gemini_mock = bool(
+            gemini_chat_ref is not None and getattr(gemini_chat_ref, "_injected_client", None) is not None
+        )
+        qwen_chat_ref: DirectQwenChatClient | None = getattr(request.app.state, "qwen_chat", None)
+        has_injected_qwen_mock = bool(
+            qwen_chat_ref is not None and getattr(qwen_chat_ref, "_injected_client", None) is not None
+        )
+
+        # ==================== BƯỚC 0: XỬ LÝ TẤT ĐỊNH LỆNH HỦY ĐƠN / HỦY SHIP ====================
+        if (
+            action == "chat"
+            and not has_uploaded_image
+            and not is_mock_n8n_transport
+            and not request.app.state.sheets_store.simulate_read_error
+            and "[TEST_" not in user_msg
+            and is_cancel_order_or_shipping_request(user_msg)
+        ):
+            cancel_res = await request.app.state.mvp_engine.handle_cancel_draft(session_id, user_msg)
+            cancel_res["brain_tier"] = classify_response_brain_tier(
+                cancel_res.get("business_state", ""),
+                cancel_res.get("integration_mode", ""),
+            )
+            return _enrich_bot_result(cancel_res, user_msg)
 
         # ==================== BỘ NÃO CẤP 1: PHẢN XẠ HÀNG ĐẦU (< 20ms, 0 TOKEN) ====================
         if (
@@ -304,79 +407,335 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             except Exception as t1_err:
                 logger.warning("Bỏ qua nhánh nhanh Cấp 1, chuyển sang Cấp 2: %s", t1_err)
 
-        # Kiểm tra xem có phải luồng xử lý ảnh Gemini Vision / phản ánh hết hạn HSD cần xử lý trực tiếp tại Engine hay không
+        # Kiểm tra các luồng bắt buộc xử lý tất định tại Engine (Ảnh Vision, Hết hạn HSD, Chua/Tanh, Lệnh đặt mơ hồ, Injection/Abuse/Y tế/Nửa hộp)
         force_local_vision_flow = False
+        pre_catalog = None
+        pre_ctx: dict[str, Any] | None = None
+        pre_draft: dict[str, Any] | None = None
         if action == "chat" and not is_mock_n8n_transport:
-            if has_uploaded_image or detect_expiry_complaint_text(user_msg):
+            if (
+                has_uploaded_image
+                or detect_expiry_complaint_text(user_msg)
+                or is_sour_or_spoiled_complaint(user_msg)
+                or is_prompt_injection_attempt(user_msg)
+                or is_inappropriate_or_abusive_message(user_msg)
+                or is_medical_treatment_query(user_msg)
+                or detect_fractional_or_split_request(user_msg)
+                or has_ambiguous_order_quantity(user_msg)
+                or "[TEST_" in user_msg
+            ):
                 force_local_vision_flow = True
             else:
                 try:
-                    pre_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
-                    if pre_ctx.get("awaiting_expiry_photo") or pre_ctx.get("pending_support_id"):
+                    pre_catalog = request.app.state.sheets_store.load_catalog()
+                    pre_ctx = await request.app.state.mvp_engine._load_ctx(session_id, pre_catalog)
+                    pre_draft = await request.app.state.storage.get_active_draft(session_id)
+                    pre_promos = request.app.state.sheets_store.load_promotions()
+                    v_pre_code, v_pre_clear = extract_voucher_action_from_message(user_msg, pre_promos)
+                    if v_pre_code is not None or v_pre_clear:
+                        force_local_vision_flow = True
+                    elif pre_ctx.get("awaiting_expiry_photo") or pre_ctx.get("pending_support_id"):
+                        force_local_vision_flow = True
+                    elif (
+                        is_over_48h_damage_complaint(user_msg)
+                        or int(pre_ctx.get("complaint_repeat_count") or 0) >= 1
+                    ):
+                        force_local_vision_flow = True
+                    elif (
+                        detect_ambiguous_order_clarification(
+                            message=user_msg,
+                            catalog=pre_catalog,
+                            last_codes=list(
+                                pre_ctx.get("active_product_codes") or pre_ctx.get("last_product_codes") or []
+                            ),
+                            active_product_line=pre_ctx.get("active_product_line"),
+                            has_active_draft=pre_draft is not None,
+                        )
+                        is not None
+                    ):
                         force_local_vision_flow = True
                 except Exception:
                     pass
 
-        # ==================== BỘ NÃO CẤP 2 & CẤP 3: TƯ VẤN NGỮ CẢNH / ĐƠN HÀNG / NGOẠI LỆ ====================
-        if cfg.use_n8n_webhook and not force_local_vision_flow:
-            dispatch_payload = dict(payload)
-            loaded_ctx: dict[str, Any] | None = None
-            if action == "chat":
+        if action == "confirm_order" and not is_mock_n8n_transport and not request.app.state.sheets_store.simulate_read_error:
+            try:
+                conf_draft = await request.app.state.storage.get_active_draft(session_id)
+                if conf_draft and conf_draft.get("items"):
+                    conf_cat = request.app.state.sheets_store.load_catalog()
+                    conf_promos = request.app.state.sheets_store.load_promotions()
+                    conf_eval = evaluate_cart_promotions(
+                        conf_draft["items"],
+                        conf_cat,
+                        conf_promos,
+                        voucher_code=conf_draft.get("voucher_code"),
+                    )
+                    c_ship_fee, _ = compute_shipping_policy(
+                        conf_eval["subtotal_after_discount_vnd"],
+                        conf_draft.get("shipping_address"),
+                    )
+                    c_expected_total = conf_eval["subtotal_after_discount_vnd"] + (c_ship_fee or 0)
+                    if c_expected_total != int(conf_draft.get("total_vnd") or 0) or int(conf_eval["discount_vnd"]) != int(conf_draft.get("discount_vnd") or 0):
+                        force_local_vision_flow = True
+            except Exception:
+                pass
+
+        # ==================== PHÂN TẢI THÔNG MINH GIỮA BỘ NÃO 2 (QWEN) & BỘ NÃO 3 (GEMINI / N8N) ====================
+        loaded_ctx: dict[str, Any] | None = pre_ctx
+        catalog_for_ctx = pre_catalog
+        domain_kind = "in_domain"
+        if action == "chat" and (not is_mock_n8n_transport or has_injected_gemini_mock or has_injected_qwen_mock):
+            if catalog_for_ctx is None and not request.app.state.sheets_store.simulate_read_error:
                 try:
                     catalog_for_ctx = request.app.state.sheets_store.load_catalog()
                 except Exception:
                     catalog_for_ctx = None
+            if loaded_ctx is None:
                 loaded_ctx = await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
+            domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            if domain_kind == "in_domain":
                 loaded_ctx["known_needs"] = extract_needs_from_message(user_msg, loaded_ctx.get("known_needs"))
-                dispatch_payload["session_context"] = loaded_ctx
-                dispatch_payload["ngu_canh_phien_xml"] = format_session_context_tag(loaded_ctx)
-            try:
-                result = await request.app.state.n8n_client.dispatch(
-                    action=action,
-                    session_id=session_id,
-                    payload=dispatch_payload,
+
+        qwen_chat: DirectQwenChatClient | None = getattr(request.app.state, "qwen_chat", None)
+        allow_direct_qwen = bool(
+            qwen_chat is not None
+            and qwen_chat.is_available
+            and (
+                cfg.ORCHESTRATOR_MODE.strip().lower() != "local"
+                or getattr(qwen_chat, "_injected_client", None) is not None
+            )
+        )
+        gemini_chat: DirectGeminiChatClient | None = getattr(request.app.state, "gemini_chat", None)
+        allow_direct_gemini = bool(
+            gemini_chat is not None
+            and gemini_chat.is_available
+            and (
+                cfg.ORCHESTRATOR_MODE.strip().lower() != "local"
+                or getattr(gemini_chat, "_injected_client", None) is not None
+            )
+        )
+
+        active_draft_for_llm: dict[str, Any] | None = None
+        preferred_llm_brain = "gemini"
+        is_direct_handoff_consent = False
+        if (
+            action == "chat"
+            and not force_local_vision_flow
+            and not request.app.state.sheets_store.simulate_read_error
+            and "[TEST_" not in user_msg
+        ):
+            active_draft_for_llm = (
+                pre_draft
+                if pre_draft is not None
+                else await request.app.state.storage.get_active_draft(session_id)
+            )
+            if loaded_ctx is not None:
+                is_direct_handoff_consent = bool(
+                    loaded_ctx.get("pending_handoff_reason")
+                    and normalize_vn(user_msg) in ("dong y", "ok", "oke", "vang", "duoc", "co")
                 )
-                await request.app.state.storage.sync_draft_view(session_id, result.get("draft_order"))
-                if action == "chat" and loaded_ctx is not None:
-                    returned_ctx = result.get("session_context")
-                    if isinstance(returned_ctx, dict):
-                        for k in ("active_product_codes", "active_product_line", "last_product_codes", "pending_handoff_reason"):
-                            if k in returned_ctx:
-                                loaded_ctx[k] = returned_ctx[k]
-                        if isinstance(returned_ctx.get("known_needs"), dict):
-                            loaded_ctx["known_needs"].update(
-                                {k: v for k, v in returned_ctx["known_needs"].items() if v is not None}
+            preferred_llm_brain = select_llm_brain_route(
+                message=user_msg,
+                catalog=catalog_for_ctx,
+                ctx=loaded_ctx,
+                active_draft=active_draft_for_llm,
+                domain_kind=domain_kind,
+            )
+
+        async def _try_qwen_brain() -> dict[str, Any] | None:
+            if (
+                action != "chat"
+                or force_local_vision_flow
+                or is_direct_handoff_consent
+                or (is_mock_n8n_transport and not has_injected_qwen_mock)
+                or request.app.state.sheets_store.simulate_read_error
+                or "[TEST_" in user_msg
+                or not allow_direct_qwen
+                or qwen_chat is None
+                or catalog_for_ctx is None
+            ):
+                return None
+            ctx_q = loaded_ctx or await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
+            q_res = await qwen_chat.generate_chat_turn(
+                session_id=session_id,
+                user_message=user_msg,
+                catalog=catalog_for_ctx,
+                storage=request.app.state.storage,
+                mvp_engine=request.app.state.mvp_engine,
+                ctx=ctx_q,
+                active_draft=active_draft_for_llm,
+                domain_kind=domain_kind,
+            )
+            if q_res is not None:
+                q_res["brain_tier"] = classify_response_brain_tier(
+                    q_res.get("business_state", ""),
+                    q_res.get("integration_mode", ""),
+                )
+                return _enrich_bot_result(q_res, user_msg)
+            return None
+
+        async def _try_gemini_or_n8n_brain() -> dict[str, Any] | None:
+            nonlocal loaded_ctx
+            if cfg.use_n8n_webhook and not force_local_vision_flow:
+                dispatch_payload = dict(payload)
+                if action == "chat":
+                    if loaded_ctx is None:
+                        loaded_ctx = await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
+                        loaded_ctx["known_needs"] = extract_needs_from_message(user_msg, loaded_ctx.get("known_needs"))
+                    promos_live = (
+                        request.app.state.sheets_store.load_promotions()
+                        if not request.app.state.sheets_store.simulate_read_error
+                        else []
+                    )
+                    dispatch_payload["session_context"] = loaded_ctx
+                    dispatch_payload["ngu_canh_phien_xml"] = format_session_context_tag(loaded_ctx)
+                    dispatch_payload["khuyen_mai_xml"] = format_promotions_xml_block(promos_live)
+                    dispatch_payload["domain_kind"] = domain_kind
+                try:
+                    result = await request.app.state.n8n_client.dispatch(
+                        action=action,
+                        session_id=session_id,
+                        payload=dispatch_payload,
+                    )
+                    if (
+                        action == "chat"
+                        and not is_mock_n8n_transport
+                        and catalog_for_ctx is not None
+                        and isinstance(result.get("draft_order"), dict)
+                        and result["draft_order"].get("items")
+                    ):
+                        d_obj = result["draft_order"]
+                        promos_for_n8n = request.app.state.sheets_store.load_promotions()
+                        eff_v = (
+                            d_obj.get("voucher_code")
+                            or (active_draft_for_llm.get("voucher_code") if isinstance(active_draft_for_llm, dict) else None)
+                            or ((loaded_ctx or {}).get("pending_voucher_code"))
+                        )
+                        p_eval = evaluate_cart_promotions(
+                            d_obj["items"],
+                            catalog_for_ctx,
+                            promos_for_n8n,
+                            voucher_code=eff_v,
+                        )
+                        s_fee, s_note = compute_shipping_policy(
+                            p_eval["subtotal_after_discount_vnd"],
+                            d_obj.get("shipping_address"),
+                        )
+                        d_obj["subtotal_vnd"] = p_eval["subtotal_vnd"]
+                        d_obj["discount_vnd"] = p_eval["discount_vnd"]
+                        d_obj["subtotal_after_discount_vnd"] = p_eval["subtotal_after_discount_vnd"]
+                        d_obj["voucher_code"] = p_eval["voucher_code"]
+                        d_obj["promotion_summary"] = p_eval["promotion_summary"]
+                        d_obj["upsell_hint"] = p_eval["upsell_hint"]
+                        d_obj["applied_promotions"] = p_eval["applied_promotions"]
+                        d_obj["free_gifts"] = p_eval["free_gifts"]
+                        d_obj["shipping_fee_vnd"] = s_fee
+                        d_obj["shipping_fee_note"] = s_note
+                        d_obj["total_vnd"] = p_eval["subtotal_after_discount_vnd"] + (s_fee or 0)
+                        if p_eval["promotion_summary"] and p_eval["promotion_summary"].lower() not in str(result.get("reply") or "").lower():
+                            result["reply"] = (
+                                f"{str(result.get('reply') or '').rstrip()}\n"
+                                f"- Ưu đãi áp dụng: {p_eval['promotion_summary']} (tạm tính sau giảm: {format_vnd(p_eval['subtotal_after_discount_vnd'])})"
                             )
-                    elif isinstance(result.get("draft_order"), dict) and result["draft_order"].get("items"):
-                        draft_codes = [it["product_code"] for it in result["draft_order"]["items"] if it.get("product_code")]
-                        if draft_codes:
-                            loaded_ctx["active_product_codes"] = draft_codes[:3]
-                            loaded_ctx["last_product_codes"] = draft_codes[:3]
-                            loaded_ctx["active_product_line"] = infer_product_line_for_code(draft_codes[0])
-                    if result.get("business_state") in ("CONSULT_MISSING_FIELD", "CONSULT_SUGGEST_HANDOFF"):
-                        loaded_ctx["pending_handoff_reason"] = user_msg
-                    elif result.get("business_state") == "HANDOFF_SAVED":
-                        loaded_ctx["pending_handoff_reason"] = None
-                    await request.app.state.mvp_engine._save_ctx(session_id, loaded_ctx)
-                result["brain_tier"] = classify_response_brain_tier(
-                    result.get("business_state", ""),
-                    result.get("integration_mode", ""),
+                    await request.app.state.storage.sync_draft_view(session_id, result.get("draft_order"))
+                    if action == "chat" and loaded_ctx is not None:
+                        if domain_kind in ("small_talk", "off_topic") and not is_mock_n8n_transport:
+                            result["images"] = []
+                        else:
+                            returned_ctx = result.get("session_context")
+                            if isinstance(returned_ctx, dict):
+                                for k in (
+                                    "active_product_codes",
+                                    "active_product_line",
+                                    "active_format",
+                                    "last_product_codes",
+                                    "pending_handoff_reason",
+                                    "awaiting_shipping_location",
+                                ):
+                                    if k in returned_ctx:
+                                        loaded_ctx[k] = returned_ctx[k]
+                                if isinstance(returned_ctx.get("known_needs"), dict):
+                                    loaded_ctx["known_needs"].update(
+                                        {k: v for k, v in returned_ctx["known_needs"].items() if v is not None}
+                                    )
+                            elif isinstance(result.get("draft_order"), dict) and result["draft_order"].get("items"):
+                                draft_codes = [it["product_code"] for it in result["draft_order"]["items"] if it.get("product_code")]
+                                if draft_codes:
+                                    loaded_ctx["active_product_codes"] = draft_codes[:3]
+                                    loaded_ctx["last_product_codes"] = draft_codes[:3]
+                                    loaded_ctx["active_product_line"] = infer_product_line_for_code(draft_codes[0])
+                            if result.get("business_state") in ("CONSULT_MISSING_FIELD", "CONSULT_SUGGEST_HANDOFF"):
+                                loaded_ctx["pending_handoff_reason"] = user_msg
+                            elif result.get("business_state") == "HANDOFF_SAVED":
+                                loaded_ctx["pending_handoff_reason"] = None
+                            await request.app.state.mvp_engine._save_ctx(session_id, loaded_ctx)
+                    result["brain_tier"] = classify_response_brain_tier(
+                        result.get("business_state", ""),
+                        result.get("integration_mode", ""),
+                    )
+                    return _enrich_bot_result(result, user_msg)
+                except UpstreamServiceError as exc:
+                    if exc.error_code not in (
+                        "UPSTREAM_ERROR",
+                        "UPSTREAM_UNAVAILABLE",
+                        "UPSTREAM_INVALID_JSON",
+                        "UPSTREAM_SCHEMA_ERROR",
+                    ):
+                        raise
+                    logger.warning(
+                        "n8n gặp lỗi (%s: %s) -> Chuyển dự phòng sang Direct Gemini / Qwen / Local (sess=%s)",
+                        exc.error_code,
+                        exc.message,
+                        short_session_id(session_id),
+                    )
+
+            if (
+                action == "chat"
+                and not force_local_vision_flow
+                and not is_direct_handoff_consent
+                and (not is_mock_n8n_transport or has_injected_gemini_mock)
+                and not request.app.state.sheets_store.simulate_read_error
+                and "[TEST_" not in user_msg
+                and allow_direct_gemini
+                and gemini_chat is not None
+                and catalog_for_ctx is not None
+            ):
+                ctx_for_gem = loaded_ctx or await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
+                gem_res = await gemini_chat.generate_chat_turn(
+                    session_id=session_id,
+                    user_message=user_msg,
+                    catalog=catalog_for_ctx,
+                    storage=request.app.state.storage,
+                    mvp_engine=request.app.state.mvp_engine,
+                    ctx=ctx_for_gem,
+                    active_draft=active_draft_for_llm,
+                    domain_kind=domain_kind,
                 )
-                return _enrich_bot_result(result, user_msg)
-            except UpstreamServiceError as exc:
-                if exc.error_code not in (
-                    "UPSTREAM_ERROR",
-                    "UPSTREAM_UNAVAILABLE",
-                    "UPSTREAM_INVALID_JSON",
-                    "UPSTREAM_SCHEMA_ERROR",
-                ):
-                    raise
-                logger.warning(
-                    "n8n gặp lỗi (%s: %s) -> Tự động chuyển dự phòng sang Local Engine (sess=%s)",
-                    exc.error_code,
-                    exc.message,
-                    short_session_id(session_id),
-                )
+                if gem_res is not None:
+                    gem_res["brain_tier"] = classify_response_brain_tier(
+                        gem_res.get("business_state", ""),
+                        gem_res.get("integration_mode", ""),
+                    )
+                    return _enrich_bot_result(gem_res, user_msg)
+            return None
+
+        # Thực thi theo thứ tự ưu tiên phân tải + dự phòng chéo 2 chiều:
+        # - Ca vừa / ngoài lề ("qwen"): Bộ não 2 (Qwen) -> nếu tắt/lỗi thì nâng lên Bộ não 3 (Gemini/n8n)
+        # - Ca khó / lên đơn ("gemini"): Bộ não 3 (Gemini/n8n) -> nếu lỗi/hết quota thì mượn Bộ não 2 (Qwen)
+        if preferred_llm_brain == "qwen" and not (is_mock_n8n_transport and not has_injected_qwen_mock):
+            qwen_out = await _try_qwen_brain()
+            if qwen_out is not None:
+                return qwen_out
+            gem_out = await _try_gemini_or_n8n_brain()
+            if gem_out is not None:
+                return gem_out
+        else:
+            gem_out = await _try_gemini_or_n8n_brain()
+            if gem_out is not None:
+                return gem_out
+            qwen_out = await _try_qwen_brain()
+            if qwen_out is not None:
+                return qwen_out
+
         local_res = await request.app.state.mvp_engine.process_action(
             action=action,
             session_id=session_id,
@@ -403,12 +762,24 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ),
             "storage_mode": st.mode_label,
             "n8n_webhook_configured": bool(cfg.N8N_WEBHOOK_URL),
+            "qwen_brain_ready": bool(
+                getattr(request.app.state, "qwen_chat", None)
+                and request.app.state.qwen_chat.is_available
+            ),
+            "qwen_model": cfg.QWEN_MODEL,
+            "direct_gemini_fallback_ready": bool(
+                getattr(request.app.state, "gemini_chat", None)
+                and request.app.state.gemini_chat.is_available
+            ),
+            "gemini_chat_model": cfg.GEMINI_CHAT_MODEL,
+            "three_brain_pipeline": "brain1_local_instant -> brain2_company_qwen -> brain3_google_gemini",
             "gemini_vision_configured": bool(cfg.GEMINI_API_KEY.strip()),
             "gemini_vision_model": cfg.GEMINI_VISION_MODEL,
             "facebook_webhook_path": "/api/v1/webhooks/facebook",
             "facebook_page_token_configured": bool(cfg.FB_PAGE_ACCESS_TOKEN.strip()),
             "local_orders_count": len(sheets.list_orders()),
             "local_support_count": len(sheets.list_support_requests()),
+            "active_promotions_count": len(filter_live_promotions(sheets.load_promotions())),
         }
 
     @app.post("/api/v1/sessions", response_model=SessionResponse)
@@ -716,211 +1087,537 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         is_local_sim = request.headers.get("X-FB-Simulator") == "1"
         events = parse_facebook_webhook_events(body if isinstance(body, dict) else {})
-        processed_count = 0
-        all_outbound_previews: list[dict[str, Any]] = []
-        delivery_reports: list[dict[str, Any]] = []
+        is_real_meta_traffic = (
+            not is_local_sim
+            and bool(events)
+            and (cfg.FB_PAGE_ACCESS_TOKEN or "").strip().startswith("EAA")
+        )
 
-        for ev in events:
-            psid = ev["psid"]
-            mid = ev.get("mid")
-            kind = ev["kind"]
-            ev_text = (ev.get("text") or "").strip()
-            ev_payload = (ev.get("payload") or "").strip()
+        async def _process_fb_events() -> dict[str, Any]:
+            processed_count = 0
+            all_outbound_previews: list[dict[str, Any]] = []
+            delivery_reports: list[dict[str, Any]] = []
 
-            # Hỗ trợ khách bấm nút hoặc gõ lệnh làm mới phiên hội thoại trên Messenger
-            if ev_payload == "RESET_SESSION" or normalize_vn(ev_text) in ("bat dau phien moi", "tao don moi", "reset"):
-                sid = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY, reset=True)
-                reset_res = {
-                    "status": "ok",
-                    "reply": (
-                        "Dạ em đã tạo phiên tư vấn mới cho anh/chị trên Fanpage Siêu thị DT rồi ạ! "
-                        "Anh/chị đang quan tâm yến chưng, rong nho Okinawa hay hộp quà biếu để em gợi ý nhé ạ?"
-                    ),
-                    "business_state": "CONSULT_CLARIFY",
-                    "reference_id": None,
-                    "session_id": sid,
-                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-                    "draft_order": None,
-                    "images": [],
-                }
-                outbound = build_messenger_outbound_messages(psid, reset_res, cfg.PUBLIC_BASE_URL)
-                report = await send_facebook_messages(outbound, cfg, request.app.state.fb_http_client)
-                all_outbound_previews.extend(outbound)
-                delivery_reports.append(report)
-                processed_count += 1
-                continue
+            for ev in events:
+                psid = ev["psid"]
+                mid = ev.get("mid")
+                kind = ev["kind"]
+                ev_text = (ev.get("text") or "").strip()
+                ev_payload = (ev.get("payload") or "").strip()
 
-            sid = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
+                # Chống trả lời trùng 2 lần khi chủ Page vừa nối Meta Webhook trực tiếp vừa bật cầu nối AhaChat/Smax
+                dedup_text = normalize_vn(ev_text or ev_payload or ("img" if ev.get("image_urls") else ""))
+                if is_real_meta_traffic and dedup_text:
+                    now_m = time.monotonic()
+                    recent_map: dict[str, float] = request.app.state.fb_recent_turns
+                    for k_old, ts_old in list(recent_map.items()):
+                        if now_m - ts_old > 12.0:
+                            recent_map.pop(k_old, None)
+                    turn_key = f"{psid}:{dedup_text}"
+                    if turn_key in recent_map and (now_m - recent_map[turn_key]) < 8.0:
+                        continue
+                    recent_map[turn_key] = now_m
 
-            # Chống xử lý trùng nếu Meta gửi lặp lại cùng một mid
-            if mid:
-                cached = await storage.find_cached_reply_by_client_msg_id(sid, mid)
-                if cached:
-                    continue
+                # Bật ngay hiệu ứng dấu '...' (đang gõ) trên điện thoại khách trong lúc hệ thống xử lý
+                if is_real_meta_traffic:
+                    asyncio.create_task(send_facebook_typing_on(psid, cfg, request.app.state.fb_http_client))
 
-            locked = await storage.acquire_session_lock(sid)
-            if not locked:
-                continue
-
-            try:
-                user_log_msg: str | None = ev_text or ev_payload or "[Attachment]"
-                fb_user_images: list[dict[str, Any]] = []
-                fb_uploaded_img: dict[str, Any] | None = None
-                ev_img_urls = ev.get("image_urls") or []
-                if ev_img_urls:
-                    fb_uploaded_img = await download_messenger_image_attachment(
-                        ev_img_urls[0],
-                        request.app.state.uploads_dir,
-                        request.app.state.fb_http_client,
-                    )
-                    if fb_uploaded_img:
-                        fb_user_images.append(
-                            {
-                                "url": fb_uploaded_img["url"],
-                                "title": "Ảnh khách gửi qua Messenger",
-                                "caption": "Ảnh đính kèm từ Facebook Messenger",
-                                "category": "customer_upload",
-                            }
-                        )
-
-                if kind == "image_attachment" and fb_uploaded_img is not None:
-                    user_log_msg = "[Đã gửi ảnh qua Messenger]"
-                    result = await dispatch_action(
-                        request=request,
-                        action="chat",
-                        session_id=sid,
-                        payload={
-                            "message": "",
-                            "client_msg_id": mid,
-                            "uploaded_image": fb_uploaded_img,
-                        },
-                    )
-                elif kind in ("attachment_only", "image_attachment"):
-                    result = {
+                # Hỗ trợ khách bấm nút hoặc gõ lệnh làm mới phiên hội thoại trên Messenger
+                if ev_payload == "RESET_SESSION" or normalize_vn(ev_text) in ("bat dau phien moi", "tao don moi", "reset"):
+                    sid = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY, reset=True)
+                    request.app.state.fb_session_psids[sid] = psid
+                    reset_res = {
                         "status": "ok",
                         "reply": (
-                            "Dạ em đã nhận được hình ảnh/nhãn dán của anh/chị ạ. "
-                            "Anh/chị nhắn thêm tên sản phẩm, mã hàng hoặc nhu cầu cần tư vấn để em hỗ trợ chính xác nhất nhé ạ!"
+                            "Dạ em đã tạo phiên tư vấn mới cho anh/chị trên Fanpage Siêu thị DT rồi ạ! "
+                            "Anh/chị đang quan tâm yến chưng, rong nho Okinawa hay hộp quà biếu để em gợi ý nhé ạ?"
                         ),
                         "business_state": "CONSULT_CLARIFY",
+                        "reference_id": None,
+                        "session_id": sid,
+                        "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                        "draft_order": None,
+                        "images": [],
+                    }
+                    outbound = build_messenger_outbound_messages(psid, reset_res, cfg.PUBLIC_BASE_URL)
+                    report = await send_facebook_messages(outbound, cfg, request.app.state.fb_http_client)
+                    all_outbound_previews.extend(outbound)
+                    delivery_reports.append(report)
+                    processed_count += 1
+                    continue
+
+                sid = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
+                request.app.state.fb_session_psids[sid] = psid
+                if hasattr(storage, "load_session_context") and hasattr(storage, "save_session_context"):
+                    try:
+                        cur_sctx = await storage.load_session_context(sid)
+                        if isinstance(cur_sctx, dict) and cur_sctx.get("fb_psid") != psid:
+                            cur_sctx["fb_psid"] = psid
+                            await storage.save_session_context(sid, cur_sctx)
+                    except Exception:
+                        pass
+
+                # Chống xử lý trùng nếu Meta gửi lặp lại cùng một mid
+                if mid:
+                    cached = await storage.find_cached_reply_by_client_msg_id(sid, mid)
+                    if cached:
+                        continue
+
+                locked = await storage.acquire_session_lock(sid)
+                if not locked:
+                    continue
+
+                try:
+                    user_log_msg: str | None = ev_text or ev_payload or "[Attachment]"
+                    fb_user_images: list[dict[str, Any]] = []
+                    fb_uploaded_img: dict[str, Any] | None = None
+                    ev_img_urls = ev.get("image_urls") or []
+                    if ev_img_urls:
+                        fb_uploaded_img = await download_messenger_image_attachment(
+                            ev_img_urls[0],
+                            request.app.state.uploads_dir,
+                            request.app.state.fb_http_client,
+                        )
+                        if fb_uploaded_img:
+                            fb_user_images.append(
+                                {
+                                    "url": fb_uploaded_img["url"],
+                                    "title": "Ảnh khách gửi qua Messenger",
+                                    "caption": "Ảnh đính kèm từ Facebook Messenger",
+                                    "category": "customer_upload",
+                                }
+                            )
+
+                    # Nếu nhân viên đang bật Tiếp quản trực tiếp (Live Takeover) trên /admin -> lưu tin khách và tạm dừng AI
+                    sess_meta = await storage.get_session_meta(sid)
+                    if sess_meta and sess_meta.get("human_takeover"):
+                        active_draft_tk = await storage.get_active_draft(sid)
+                        tk_payload = {
+                            "status": "ok",
+                            "reply": "",
+                            "business_state": "HUMAN_TAKEOVER_WAITING",
+                            "reference_id": None,
+                            "session_id": sid,
+                            "handoff": {"requested": True, "support_id": None, "saved_to_queue": False, "staff_notified": True},
+                            "draft_order": active_draft_tk,
+                            "images": [],
+                            "user_images": fb_user_images,
+                            "human_takeover": True,
+                            "integration_mode": "admin_live_takeover",
+                        }
+                        await storage.append_user_only_message(
+                            session_id=sid,
+                            user_msg=user_log_msg or "[Tin nhắn Messenger]",
+                            client_msg_id=mid,
+                            response_payload=tk_payload,
+                            user_images=fb_user_images,
+                        )
+                        processed_count += 1
+                        continue
+
+                    if kind == "image_attachment" and fb_uploaded_img is not None:
+                        user_log_msg = "[Đã gửi ảnh qua Messenger]"
+                        result = await dispatch_action(
+                            request=request,
+                            action="chat",
+                            session_id=sid,
+                            payload={
+                                "message": "",
+                                "client_msg_id": mid,
+                                "uploaded_image": fb_uploaded_img,
+                            },
+                        )
+                    elif kind in ("attachment_only", "image_attachment"):
+                        result = {
+                            "status": "ok",
+                            "reply": (
+                                "Dạ em đã nhận được hình ảnh/nhãn dán của anh/chị ạ. "
+                                "Anh/chị nhắn thêm tên sản phẩm, mã hàng hoặc nhu cầu cần tư vấn để em hỗ trợ chính xác nhất nhé ạ!"
+                            ),
+                            "business_state": "CONSULT_CLARIFY",
+                            "reference_id": None,
+                            "session_id": sid,
+                            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                            "draft_order": await storage.get_active_draft(sid),
+                            "images": [],
+                        }
+                    elif kind == "payload" and ev_payload.startswith("CONFIRM_ORDER|"):
+                        parts = ev_payload.split("|")
+                        d_id = parts[1] if len(parts) > 1 else ""
+                        ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
+                        user_log_msg = None
+                        result = await dispatch_action(
+                            request=request,
+                            action="confirm_order",
+                            session_id=sid,
+                            payload={"draft_id": d_id, "version": ver},
+                        )
+                    elif kind == "payload" and ev_payload.startswith("HANDOFF_STAFF"):
+                        parts = ev_payload.split("|", 1)
+                        reason = parts[1] if len(parts) > 1 and parts[1].strip() else "Khách trên Fanpage Facebook cần gặp nhân viên"
+                        user_log_msg = f"[Facebook Handoff] {reason}"
+                        result = await dispatch_action(
+                            request=request,
+                            action="handoff",
+                            session_id=sid,
+                            payload={"reason": reason, "contact_phone": None},
+                        )
+                    else:
+                        chat_msg = ev_text
+                        if kind == "payload":
+                            if ev_payload.startswith("ASK|"):
+                                chat_msg = ev_payload.split("|", 1)[1].strip()
+                            elif ev_payload in ("GET_STARTED", "START"):
+                                chat_msg = "Xin chào shop, tư vấn giúp mình"
+                            else:
+                                chat_msg = ev_text or ev_payload
+                        chat_msg = chat_msg[: cfg.MAX_MESSAGE_LENGTH]
+                        user_log_msg = chat_msg
+
+                        active_draft = await storage.get_active_draft(sid)
+                        if (
+                            active_draft
+                            and active_draft.get("status") == "READY_TO_CONFIRM"
+                            and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc")
+                        ):
+                            user_log_msg = None
+                            result = await dispatch_action(
+                                request=request,
+                                action="confirm_order",
+                                session_id=sid,
+                                payload={
+                                    "draft_id": active_draft["draft_id"],
+                                    "version": int(active_draft.get("version") or 1),
+                                },
+                            )
+                        else:
+                            result = await dispatch_action(
+                                request=request,
+                                action="chat",
+                                session_id=sid,
+                                payload={
+                                    "message": chat_msg,
+                                    "client_msg_id": mid,
+                                    "uploaded_image": fb_uploaded_img,
+                                },
+                            )
+
+                    result["user_images"] = fb_user_images
+                    await storage.append_turn(
+                        session_id=sid,
+                        user_msg=user_log_msg,
+                        client_msg_id=mid if user_log_msg is not None else None,
+                        bot_reply=result["reply"],
+                        business_state=result["business_state"],
+                        reference_id=result.get("reference_id"),
+                        response_payload=result,
+                        user_images=fb_user_images,
+                    )
+                except UpstreamServiceError as exc:
+                    logger.warning("Lỗi nghiệp vụ khi xử lý Facebook event | psid=%s err=%s", psid[:8], exc.error_code)
+                    result = {
+                        "status": "ok",
+                        "reply": exc.message,
+                        "business_state": "UPSTREAM_FALLBACK",
                         "reference_id": None,
                         "session_id": sid,
                         "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
                         "draft_order": await storage.get_active_draft(sid),
                         "images": [],
                     }
-                elif kind == "payload" and ev_payload.startswith("CONFIRM_ORDER|"):
-                    parts = ev_payload.split("|")
-                    d_id = parts[1] if len(parts) > 1 else ""
-                    ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
-                    user_log_msg = None
-                    result = await dispatch_action(
-                        request=request,
-                        action="confirm_order",
-                        session_id=sid,
-                        payload={"draft_id": d_id, "version": ver},
-                    )
-                elif kind == "payload" and ev_payload.startswith("HANDOFF_STAFF"):
-                    parts = ev_payload.split("|", 1)
-                    reason = parts[1] if len(parts) > 1 and parts[1].strip() else "Khách trên Fanpage Facebook cần gặp nhân viên"
-                    user_log_msg = f"[Facebook Handoff] {reason}"
-                    result = await dispatch_action(
-                        request=request,
-                        action="handoff",
-                        session_id=sid,
-                        payload={"reason": reason, "contact_phone": None},
-                    )
-                else:
-                    chat_msg = ev_text
-                    if kind == "payload":
-                        if ev_payload.startswith("ASK|"):
-                            chat_msg = ev_payload.split("|", 1)[1].strip()
-                        elif ev_payload in ("GET_STARTED", "START"):
-                            chat_msg = "Xin chào shop, tư vấn giúp mình"
-                        else:
-                            chat_msg = ev_text or ev_payload
-                    chat_msg = chat_msg[: cfg.MAX_MESSAGE_LENGTH]
-                    user_log_msg = chat_msg
+                finally:
+                    await storage.release_session_lock(sid)
 
-                    # Trên Messenger, nếu đơn nháp đã READY_TO_CONFIRM và khách gõ rõ "Xác nhận đặt hàng", chuyển sang chốt đơn an toàn
-                    active_draft = await storage.get_active_draft(sid)
-                    if (
-                        active_draft
-                        and active_draft.get("status") == "READY_TO_CONFIRM"
-                        and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc")
-                    ):
-                        user_log_msg = None
-                        result = await dispatch_action(
-                            request=request,
-                            action="confirm_order",
-                            session_id=sid,
-                            payload={
-                                "draft_id": active_draft["draft_id"],
-                                "version": int(active_draft.get("version") or 1),
-                            },
-                        )
-                    else:
-                        result = await dispatch_action(
-                            request=request,
-                            action="chat",
-                            session_id=sid,
-                            payload={
-                                "message": chat_msg,
-                                "client_msg_id": mid,
-                                "uploaded_image": fb_uploaded_img,
-                            },
-                        )
-
-                result["user_images"] = fb_user_images
-                await storage.append_turn(
-                    session_id=sid,
-                    user_msg=user_log_msg,
-                    client_msg_id=mid if user_log_msg is not None else None,
-                    bot_reply=result["reply"],
-                    business_state=result["business_state"],
-                    reference_id=result.get("reference_id"),
-                    response_payload=result,
-                    user_images=fb_user_images,
+                outbound = build_messenger_outbound_messages(
+                    psid,
+                    result,
+                    cfg.PUBLIC_BASE_URL,
+                    allow_relative_images=is_local_sim,
                 )
-            except UpstreamServiceError as exc:
-                # Luôn trả HTTP 200 cho Meta để tránh Meta khóa Webhook khi lỗi tạm thời, đồng thời báo lịch sự cho khách
-                logger.warning("Lỗi nghiệp vụ khi xử lý Facebook event | psid=%s err=%s", psid[:8], exc.error_code)
-                result = {
+                report = (
+                    {"sent": False, "mode": "local_simulator_preview", "count": len(outbound)}
+                    if is_local_sim
+                    else await send_facebook_messages(outbound, cfg, request.app.state.fb_http_client)
+                )
+                all_outbound_previews.extend(outbound)
+                delivery_reports.append(report)
+                processed_count += 1
+
+            return {
+                "status": "EVENT_RECEIVED",
+                "processed": processed_count,
+                "delivery": delivery_reports,
+                "preview_messages": all_outbound_previews,
+            }
+
+        # Với tin nhắn thật từ Meta (Token EAA...), trả HTTP 200 tức thì (<15ms) và chạy xử lý ở nền để không kẹt cổng
+        if is_real_meta_traffic:
+            asyncio.create_task(_process_fb_events())
+            return {
+                "status": "EVENT_RECEIVED",
+                "queued": len(events),
+                "mode": "async_background",
+            }
+
+        return await _process_fb_events()
+
+    @app.api_route("/api/v1/webhooks/ahachat", methods=["GET", "POST"])
+    @app.api_route("/api/v1/webhooks/bridge", methods=["GET", "POST"])
+    async def handle_messenger_bridge_webhook(request: Request):
+        """
+        Cổng cầu nối JSON API miễn phí cho AhaChat / Smax.bot / Botcake:
+        Cho phép 100% khách lạ nhắn tin vào Fanpage nhận ngay tư vấn từ 3 Bộ não AI + ảnh sản phẩm + quản trị /admin
+        trong lúc chờ Meta xét duyệt quyền pages_messaging chính thức.
+        """
+        cfg = request.app.state.settings
+        storage = request.app.state.storage
+
+        merged_params: dict[str, Any] = dict(request.query_params)
+        if request.method == "POST":
+            ctype = (request.headers.get("content-type") or "").lower()
+            try:
+                if "application/json" in ctype:
+                    body_json = await request.json()
+                    if isinstance(body_json, dict):
+                        merged_params.update(body_json)
+                elif "form" in ctype:
+                    form_data = await request.form()
+                    merged_params.update(dict(form_data))
+                else:
+                    raw_b = await request.body()
+                    if raw_b:
+                        body_json = httpx.Response(200, content=raw_b).json()
+                        if isinstance(body_json, dict):
+                            merged_params.update(body_json)
+            except Exception:
+                pass
+
+        psid = ""
+        for k in ("messenger_user_id", "user_id", "sender_id", "psid", "fb_id", "customer_id"):
+            val = str(merged_params.get(k) or "").strip()
+            if val and not val.startswith("{{"):
+                psid = val
+                break
+        if not psid:
+            psid = "bridge_guest_default"
+
+        raw_msg = ""
+        for k in ("last_user_input", "message", "text", "last_input_text", "question", "content"):
+            val = str(merged_params.get(k) or "").strip()
+            if val and not val.startswith("{{"):
+                raw_msg = val
+                break
+
+        raw_img_url = ""
+        for k in ("image_url", "last_image_input", "attachment_url"):
+            val = str(merged_params.get(k) or "").strip()
+            if val and val.startswith("http"):
+                raw_img_url = val
+                break
+
+        # Nếu AhaChat gán thẳng link ảnh CDN của Facebook vào {{last_user_input}} khi khách gửi ảnh chụp nắp hũ
+        if not raw_img_url and raw_msg.startswith("http") and any(
+            ext in raw_msg.lower() for ext in ("fbcdn.net", "fbsbx.com", ".jpg", ".jpeg", ".png", ".webp")
+        ):
+            raw_img_url = raw_msg
+            raw_msg = ""
+
+        if not raw_msg and not raw_img_url:
+            return {"messages": []}
+
+        # Chống trả lời trùng 2 lần nếu chủ Page nhắn (đã được Meta Webhook trực tiếp xử lý trước đó < 8s)
+        dedup_text = normalize_vn(raw_msg or ("img" if raw_img_url else ""))
+        if dedup_text:
+            now_m = time.monotonic()
+            recent_map: dict[str, float] = request.app.state.fb_recent_turns
+            for k_old, ts_old in list(recent_map.items()):
+                if now_m - ts_old > 12.0:
+                    recent_map.pop(k_old, None)
+            turn_key = f"{psid}:{dedup_text}"
+            if turn_key in recent_map and (now_m - recent_map[turn_key]) < 8.0:
+                return {"messages": []}
+            recent_map[turn_key] = now_m
+
+        if normalize_vn(raw_msg) in ("bat dau phien moi", "tao don moi", "reset"):
+            sid = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY, reset=True)
+            request.app.state.fb_session_psids[sid] = psid
+            reset_txt = (
+                "Dạ em đã tạo phiên tư vấn mới cho anh/chị trên Fanpage Siêu thị DT rồi ạ! "
+                "Anh/chị đang quan tâm yến chưng, rong nho Okinawa hay hộp quà biếu để em gợi ý nhé ạ?"
+            )
+            return {
+                "messages": [{"text": reset_txt}],
+                "reply": reset_txt,
+                "business_state": "CONSULT_CLARIFY",
+                "session_id": sid,
+            }
+
+        sid = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
+        request.app.state.fb_session_psids[sid] = psid
+
+        # Suy luận base URL HTTPS tự động từ header của tunnel hoặc cấu hình PUBLIC_BASE_URL
+        fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+        fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+        effective_base_url = (cfg.PUBLIC_BASE_URL or "").strip().rstrip("/")
+        if fwd_host and "127.0.0.1" not in fwd_host and "localhost" not in fwd_host and "testserver" not in fwd_host:
+            effective_base_url = f"https://{fwd_host}" if "trycloudflare.com" in fwd_host or fwd_proto == "https" else f"{fwd_proto}://{fwd_host}"
+
+        locked = await storage.acquire_session_lock(sid)
+        if not locked:
+            return {"messages": []}
+
+        try:
+            fb_user_images: list[dict[str, Any]] = []
+            fb_uploaded_img: dict[str, Any] | None = None
+            if raw_img_url:
+                fb_uploaded_img = await download_messenger_image_attachment(
+                    raw_img_url,
+                    request.app.state.uploads_dir,
+                    request.app.state.fb_http_client,
+                )
+                if fb_uploaded_img:
+                    fb_user_images.append(
+                        {
+                            "url": fb_uploaded_img["url"],
+                            "title": "Ảnh khách gửi qua Messenger",
+                            "caption": "Ảnh đính kèm từ Facebook Messenger",
+                            "category": "customer_upload",
+                        }
+                    )
+
+            user_log_msg: str | None = (raw_msg[: cfg.MAX_MESSAGE_LENGTH] if raw_msg else "[Đã gửi ảnh qua Messenger]")
+
+            # Nếu nhân viên đang bật Tiếp quản trực tiếp (Live Takeover) trên /admin -> lưu tin khách và trả mảng rỗng để nhân viên chat tay
+            sess_meta = await storage.get_session_meta(sid)
+            if sess_meta and sess_meta.get("human_takeover"):
+                active_draft_tk = await storage.get_active_draft(sid)
+                tk_payload = {
                     "status": "ok",
-                    "reply": exc.message,
-                    "business_state": "UPSTREAM_FALLBACK",
+                    "reply": "",
+                    "business_state": "HUMAN_TAKEOVER_WAITING",
                     "reference_id": None,
                     "session_id": sid,
-                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-                    "draft_order": await storage.get_active_draft(sid),
+                    "handoff": {"requested": True, "support_id": None, "saved_to_queue": False, "staff_notified": True},
+                    "draft_order": active_draft_tk,
                     "images": [],
+                    "user_images": fb_user_images,
+                    "human_takeover": True,
+                    "integration_mode": "admin_live_takeover",
                 }
-            finally:
-                await storage.release_session_lock(sid)
+                await storage.append_user_only_message(
+                    session_id=sid,
+                    user_msg=user_log_msg or "[Tin nhắn Messenger]",
+                    client_msg_id=None,
+                    response_payload=tk_payload,
+                    user_images=fb_user_images,
+                )
+                return {"messages": []}
 
-            outbound = build_messenger_outbound_messages(
-                psid,
-                result,
-                cfg.PUBLIC_BASE_URL,
-                allow_relative_images=is_local_sim,
+            active_draft = await storage.get_active_draft(sid)
+            if (
+                raw_msg
+                and active_draft
+                and active_draft.get("status") == "READY_TO_CONFIRM"
+                and normalize_vn(raw_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "xac nhan")
+            ):
+                user_log_msg = None
+                result = await dispatch_action(
+                    request=request,
+                    action="confirm_order",
+                    session_id=sid,
+                    payload={
+                        "draft_id": active_draft["draft_id"],
+                        "version": int(active_draft.get("version") or 1),
+                    },
+                )
+            else:
+                result = await dispatch_action(
+                    request=request,
+                    action="chat",
+                    session_id=sid,
+                    payload={
+                        "message": raw_msg[: cfg.MAX_MESSAGE_LENGTH] if raw_msg else "",
+                        "client_msg_id": None,
+                        "uploaded_image": fb_uploaded_img,
+                    },
+                )
+
+            result["user_images"] = fb_user_images
+            await storage.append_turn(
+                session_id=sid,
+                user_msg=user_log_msg,
+                client_msg_id=None,
+                bot_reply=result["reply"],
+                business_state=result["business_state"],
+                reference_id=result.get("reference_id"),
+                response_payload=result,
+                user_images=fb_user_images,
             )
-            report = (
-                {"sent": False, "mode": "local_simulator_preview", "count": len(outbound)}
-                if is_local_sim
-                else await send_facebook_messages(outbound, cfg, request.app.state.fb_http_client)
-            )
-            all_outbound_previews.extend(outbound)
-            delivery_reports.append(report)
-            processed_count += 1
+        except UpstreamServiceError as exc:
+            result = {
+                "status": "ok",
+                "reply": exc.message,
+                "business_state": "UPSTREAM_FALLBACK",
+                "reference_id": None,
+                "session_id": sid,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": await storage.get_active_draft(sid),
+                "images": [],
+            }
+        finally:
+            await storage.release_session_lock(sid)
+
+        outbound = build_messenger_outbound_messages(
+            psid,
+            result,
+            effective_base_url,
+            allow_relative_images=not bool(effective_base_url),
+        )
+        bridge_messages: list[dict[str, Any]] = []
+        image_urls_out: list[str] = []
+        for item in outbound:
+            msg_obj = dict((item or {}).get("message") or {})
+            msg_obj.pop("quick_replies", None)
+            if "text" in msg_obj and msg_obj["text"]:
+                bridge_messages.append({"text": msg_obj["text"]})
+            elif "attachment" in msg_obj:
+                att = msg_obj["attachment"]
+                img_u = str(((att or {}).get("payload") or {}).get("url") or "").strip()
+                if img_u:
+                    image_urls_out.append(img_u)
+                    bridge_messages.append(
+                        {
+                            "attachment": {
+                                "type": "image",
+                                "payload": {"url": img_u},
+                            }
+                        }
+                    )
 
         return {
-            "status": "EVENT_RECEIVED",
-            "processed": processed_count,
-            "delivery": delivery_reports,
-            "preview_messages": all_outbound_previews,
+            "messages": bridge_messages,
+            "reply": result.get("reply", ""),
+            "business_state": result.get("business_state", "CONSULTING"),
+            "session_id": sid,
+            "image_1": image_urls_out[0] if len(image_urls_out) > 0 else "",
+            "image_2": image_urls_out[1] if len(image_urls_out) > 1 else "",
         }
 
     app.include_router(admin_router)
+
+    @app.middleware("http")
+    async def disable_browser_cache_for_ui_assets(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if (
+            path in ("/", "/admin", "/demo-6-luong")
+            or path.startswith("/static/js/")
+            or path.startswith("/static/css/")
+        ):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
 
     app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
     if FRONTEND_DIR.exists():
@@ -946,6 +1643,39 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if not demo_file.exists():
             return JSONResponse({"status": "error", "message": "Chưa tìm thấy file Sơ đồ 6 luồng & Bản thử."}, status_code=404)
         return FileResponse(str(demo_file))
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    async def serve_privacy_policy():
+        html = """<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chính sách Quyền riêng tư & Bảo mật Thông tin - Công ty CP DT Food (Siêu thị DT)</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:780px;margin:40px auto;padding:0 20px;line-height:1.65;color:#1e293b}h1{color:#075b3d}</style>
+</head><body>
+<h1>Chính sách Quyền riêng tư & Bảo mật Thông tin</h1>
+<p><strong>Đơn vị vận hành:</strong> Công ty Cổ phần DT Food (D&amp;T Group Khánh Hòa – MST: 4201794039)</p>
+<p><strong>Website:</strong> sieuthidt.com | www.dtvietnam.com</p>
+<p>Theo chính sách bảo mật thông tin của Công ty Cổ phần DT Food, chúng tôi cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách hàng (Họ tên, Số điện thoại, Địa chỉ, Email, nội dung hội thoại hỗ trợ và chi tiết đơn hàng) cho bất kỳ bên thứ ba nào.</p>
+<p>Dữ liệu khách hàng qua Website và Facebook Messenger chỉ được sử dụng nội bộ để tư vấn sản phẩm, xử lý đơn hàng, chăm sóc khách hàng, cung cấp cho đối tác thực hiện dịch vụ theo hợp đồng (như đơn vị giao vận) hoặc khi cơ quan pháp luật có thẩm quyền yêu cầu.</p>
+<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Lương Hòa &amp; Cát Lợi, xã Vĩnh Lương (Phường Bắc Nha Trang), TP. Nha Trang, Khánh Hòa.</p>
+</body></html>"""
+        return HTMLResponse(content=html)
+
+    @app.get("/data-deletion", response_class=HTMLResponse)
+    async def serve_data_deletion_instructions():
+        html = """<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hướng dẫn Yêu cầu Xóa Dữ liệu Người dùng - Công ty CP DT Food (Siêu thị DT)</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:780px;margin:40px auto;padding:0 20px;line-height:1.65;color:#1e293b}h1{color:#075b3d}</style>
+</head><body>
+<h1>Hướng dẫn Yêu cầu Chỉnh sửa hoặc Xóa Dữ liệu Cá nhân</h1>
+<p>Khách hàng tương tác với Fanpage <strong>DT Food</strong> hoặc Website <strong>Siêu thị DT (sieuthidt.com)</strong> có toàn quyền yêu cầu chỉnh sửa hoặc xóa toàn bộ lịch sử hội thoại và thông tin cá nhân khỏi hệ thống bất cứ lúc nào theo một trong hai cách sau:</p>
+<ol>
+<li><strong>Qua Email:</strong> Gửi yêu cầu xóa dữ liệu tới <strong>info@dtvietnam.com</strong> kèm Tên Facebook hoặc Số điện thoại liên hệ.</li>
+<li><strong>Qua Điện thoại:</strong> Liên hệ trực tiếp Hotline CSKH <strong>0258.222.6999</strong> hoặc <strong>0833.41.6868</strong> (07:30 – 21:00 hằng ngày).</li>
+</ol>
+<p>Công ty Cổ phần DT Food sẽ xác nhận và xóa hoàn toàn dữ liệu liên quan khỏi hệ thống lưu trữ theo đúng quy định bảo mật thông tin khách hàng.</p>
+</body></html>"""
+        return HTMLResponse(content=html)
 
     return app
 

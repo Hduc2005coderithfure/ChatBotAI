@@ -145,7 +145,7 @@ OUT_OF_SCOPE_POLICY_HINTS = [
 ATTRIBUTE_PATTERNS: dict[str, list[str]] = {
     "price": ["gia", "bao nhieu tien", "don gia", "muc gia"],
     "in_stock": ["con hang", "het hang", "con khong", "san hang", "het chua"],
-    "ingredients": ["thanh phan", "nguyen lieu", "lam tu gi", "chua gi"],
+    "ingredients": ["thanh phan", "nguyen lieu", "lam tu gi", "chua gi", "isomalt la gi"],
     "published_benefits": ["cong dung", "tac dung", "loi ich", "dung de lam gi"],
     "usage_guide": ["cach dung", "huong dan su dung", "su dung", "pha the nao", "uong the nao", "cach an"],
     "storage_guide": ["bao quan", "cat giu", "de duoc bao lau", "mo nap"],
@@ -485,6 +485,10 @@ class CatalogStore:
                 gallery = [u.strip() for u in gal_raw.split("|") if u.strip()]
                 if img_primary and img_primary not in gallery:
                     gallery.insert(0, img_primary)
+                norm_name = normalize_vn(row["product_name"])
+                norm_kw = normalize_vn(row["keywords"])
+                norm_kw_phrases = [normalize_vn(k) for k in row["keywords"].split(",") if normalize_vn(k)]
+                norm_ben = normalize_vn(row["published_benefits"])
                 products.append(
                     {
                         "product_code": row["product_code"].strip().upper(),
@@ -502,10 +506,14 @@ class CatalogStore:
                         "storage_guide": row["storage_guide"].strip(),
                         "image_url": img_primary or (gallery[0] if gallery else ""),
                         "gallery_urls": gallery,
-                        "_norm_name": normalize_vn(row["product_name"]),
-                        "_norm_kw": normalize_vn(row["keywords"]),
+                        "_norm_name": norm_name,
+                        "_norm_kw": norm_kw,
+                        "_norm_kw_phrases": norm_kw_phrases,
                         "_norm_cat": normalize_vn(row["category"]),
-                        "_norm_ben": normalize_vn(row["published_benefits"]),
+                        "_norm_ben": norm_ben,
+                        "_norm_name_tokens": set(norm_name.split()),
+                        "_norm_kw_tokens": set(norm_kw.split()),
+                        "_norm_ben_tokens": set(norm_ben.split()),
                     }
                 )
 
@@ -623,8 +631,15 @@ class CatalogStore:
         query: str,
         last_session_codes: list[str] | None = None,
         limit: int = 3,
+        *,
+        active_product_line: str | None = None,
+        active_format: str | None = None,
     ) -> dict[str, Any]:
+        raw_norm_q = normalize_vn(query)
+        raw_slang_q = normalize_messenger_slang(query)
+        padded_raw = f" {raw_norm_q} {raw_slang_q} "
         norm_q, query_tokens = self._query_terms_with_typo_tolerance(query)
+        padded_norm_q = f" {norm_q} "
         explicit_codes = self.find_explicit_codes(query)
         min_budget, max_budget = parse_budget_range(query)
 
@@ -636,6 +651,7 @@ class CatalogStore:
                 "max_budget": max_budget,
                 "resolved_from_memory": False,
                 "is_budget_only": False,
+                "asking_for_gift_box": False,
             }
 
         ref_code = resolve_ordinal_reference(query, last_session_codes or [])
@@ -648,11 +664,72 @@ class CatalogStore:
                     "max_budget": max_budget,
                     "resolved_from_memory": True,
                     "is_budget_only": False,
+                    "asking_for_gift_box": False,
                 }
+
+        # 0A. Khóa ngữ cảnh cho câu chọn quy cách ngắn ("hộp đi", "hop", "túi", "lốc", "hũ lẻ") khi đang xem 1 dòng sản phẩm
+        short_fmt = detect_short_format_reply(query)
+        if short_fmt and (active_product_line or last_session_codes):
+            line_pool = get_line_products(self, active_product_line) if active_product_line else []
+            if not line_pool and last_session_codes:
+                inferred = infer_product_line_for_code(last_session_codes[0])
+                line_pool = get_line_products(self, inferred) if inferred else [
+                    p for c in last_session_codes if (p := self.get_by_code(c))
+                ]
+            if line_pool:
+                fmt_matched = filter_products_by_format(line_pool, short_fmt)
+                in_stock_fmt = [p for p in fmt_matched if p.get("in_stock")] or fmt_matched
+                if in_stock_fmt:
+                    return {
+                        "matched": in_stock_fmt[:limit],
+                        "min_budget": min_budget,
+                        "max_budget": max_budget,
+                        "resolved_from_memory": False,
+                        "is_budget_only": False,
+                        "asking_for_gift_box": short_fmt == "hop_qua",
+                        "context_locked_format": short_fmt,
+                    }
+
+        # 0B. Phát hiện yêu cầu loại trừ Yến ("sản phẩm khác ngoài yến", "ngoài yến", "không lấy yến")
+        exclude_yen = bool(
+            re.search(
+                r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|tru yen|ngoai to yen|khong an yen|khong dung yen)\b",
+                padded_raw,
+            )
+        )
+        if exclude_yen:
+            non_yen_pool = [
+                p
+                for p in self.products
+                if p.get("in_stock")
+                and "Yến" not in p["category"]
+                and "Chè" not in p["category"]
+                and "yen" not in p["_norm_name_tokens"]
+            ]
+            if min_budget is not None:
+                non_yen_pool = [p for p in non_yen_pool if p["price_vnd"] >= min_budget]
+            if max_budget is not None:
+                non_yen_pool = [p for p in non_yen_pool if p["price_vnd"] <= max_budget]
+            preferred_order = ("DT-RT100", "DT-RH100", "TTRN", "DT-RH240", "TTRN500", "TM4V", "KS-RN100")
+            non_yen_pool.sort(
+                key=lambda x: (
+                    preferred_order.index(x["product_code"]) if x["product_code"] in preferred_order else 99,
+                    x["price_vnd"],
+                )
+            )
+            return {
+                "matched": non_yen_pool[:limit],
+                "min_budget": min_budget,
+                "max_budget": max_budget,
+                "resolved_from_memory": False,
+                "is_budget_only": False,
+                "asking_for_gift_box": False,
+                "excluded_yen": True,
+            }
 
         matched_categories: set[str] = set()
         for cat_name, syns in CATEGORY_SYNONYMS.items():
-            if any(s in norm_q for s in syns):
+            if any(f" {s} " in padded_norm_q for s in syns):
                 matched_categories.add(cat_name)
 
         attr_words = {
@@ -666,83 +743,182 @@ class CatalogStore:
             if t not in attr_words and not re.fullmatch(r"\d+(?:k|tr|d|vnd|nghin|ngan|trieu|dong)?", t)
         ]
 
-        raw_slang_q = normalize_messenger_slang(query)
-        asking_for_kids = any(k in raw_slang_q for k in ("cho be", "tre em", "tre nho", "baby joy", "be ", "con minh"))
+        asking_for_kids = bool(
+            re.search(r"\b(?:cho be|tre em|tre nho|baby joy|con minh|be nha minh|be \d+)\b", padded_raw)
+        )
+        asking_for_colleague = bool(
+            re.search(r"\b(?:dong nghiep|nhan vien|co quan)\b", padded_raw)
+        )
         asking_for_adults_or_elderly = (
-            any(k in raw_slang_q for k in ("ong ba", "cha me", "bo me", "nguoi gia", "lon tuoi", "cao tuoi", "bieu sep", "doi tac"))
+            bool(
+                re.search(
+                    r"\b(?:ong ba|cha me|bo me|nguoi gia|lon tuoi|cao tuoi|bieu sep|doi tac|dong nghiep|nhan vien|nhac phu)\b",
+                    padded_raw,
+                )
+            )
             and not asking_for_kids
         )
-        asking_for_gift_box = any(
-            k in raw_slang_q for k in ("hop qua", "qua bieu", "qua tang", "bieu sep", "doi tac")
+        asking_for_gift_box = bool(
+            re.search(
+                r"\b(?:hop qua|qua bieu|qua tang|bieu sep|doi tac|yen hop|bieu nhan vien|bieu dong nghiep|cho dong nghiep|tang dong nghiep)\b",
+                padded_raw,
+            )
         )
-        asking_for_canxi = any(k in raw_slang_q for k in ("canxi", "chieu cao"))
+        asking_for_thach = bool(re.search(r"\bthach\b", padded_raw))
+        asking_thach_hop = asking_for_thach and bool(re.search(r"\bhop\b", padded_raw)) and not bool(
+            re.search(r"\btui\b", padded_raw)
+        )
+        asking_thach_tui = asking_for_thach and bool(re.search(r"\btui\b", padded_raw)) and not bool(
+            re.search(r"\bhop\b", padded_raw)
+        )
+        asking_for_canxi = bool(re.search(r"\b(?:canxi|chieu cao)\b", padded_raw))
         asking_both_yen_and_rongnho = (
-            any(k in raw_slang_q for k in ("yen sao", "yen chung", "to yen"))
-            and "rong nho" in raw_slang_q
+            bool(re.search(r"\b(?:yen sao|yen chung|to yen)\b", padded_raw))
+            and bool(re.search(r"\brong nho\b", padded_raw))
+            and not asking_for_thach
+        )
+        neg_diet_search = bool(
+            re.search(
+                r"\b(?:khong can|chua can|chang can|khong phai|khong he|binh thuong khong|khong)\s+(?:kieng ngot|kieng duong|an kieng|it ngot)\b",
+                padded_raw,
+            )
+        )
+        asking_sugar_free = (not neg_diet_search) and bool(
+            re.search(
+                r"\b(?:khong duong|kieng ngot|kieng duong|it ngot|so ngot|tieu duong|dai thao duong|isomalt|sugar free)\b",
+                padded_raw,
+            )
         )
 
-        scored: list[tuple[int, dict[str, Any]]] = []
-        for prod in self.products:
-            if min_budget is not None and prod["price_vnd"] < min_budget:
-                continue
-            if max_budget is not None and prod["price_vnd"] > max_budget:
-                continue
-            is_gift_sku = (
-                "hop qua" in prod["_norm_cat"]
-                or "hop qua" in normalize_vn(prod["unit"])
-                or "hop premium" in normalize_vn(prod["unit"])
-                or prod["product_code"] in ("CYH2", "CYH4", "HCYTT", "DT-YT800")
+        # Kế thừa active_format == "hop_qua" khi khách đang xem hộp quà rồi hỏi tiếp theo ngân sách ("ngân sách dưới 300k")
+        inherited_gift_box = bool(
+            not asking_for_gift_box
+            and active_format == "hop_qua"
+            and (min_budget is not None or max_budget is not None)
+            and not re.search(
+                r"\b(?:hu le|loc|khay|chen le|goi zip|tui luoi|rong nho|thach|tre em|cho be|sua yen)\b",
+                padded_raw,
             )
-            if asking_for_gift_box and (min_budget is not None or max_budget is not None) and not is_gift_sku:
-                continue
+        )
 
-            score = 0
-            if prod.get("_norm_name") and f" {prod['_norm_name']} " in f" {norm_q} ":
-                score += 120
-            if prod["category"] in matched_categories:
-                score += 25
-            if asking_for_adults_or_elderly and prod["category"] == "Sản phẩm Trẻ em":
-                score -= 60
-            elif not asking_for_kids and prod["category"] == "Sản phẩm Trẻ em" and max_budget is not None and max_budget <= 100_000:
-                score -= 18
-            if asking_for_canxi and "canxi" in normalize_vn(f"{prod['product_name']} {prod['ingredients']} {prod['keywords']}"):
-                score += 45
-            if asking_for_gift_box and is_gift_sku:
-                score += 55
-            neg_diet_search = re.search(
-                r"\b(?:khong can|chua can|chang can|khong phai|khong he|binh thuong khong|khong)\s+(?:kieng ngot|kieng duong|an kieng|it ngot)\b",
-                raw_slang_q,
+        def _is_gift_sku(p: dict[str, Any]) -> bool:
+            return (
+                "hop qua" in p["_norm_cat"]
+                or "hop qua" in normalize_vn(p["unit"])
+                or "hop premium" in normalize_vn(p["unit"])
+                or p["product_code"] in ("CYH2", "CYH4", "HCYTT", "DT-YT800")
             )
-            if not neg_diet_search and any(
-                k in raw_slang_q for k in ("khong duong", "kieng ngot", "kieng duong", "tieu duong", "dai thao duong")
-            ):
-                if "khong duong" in prod["_norm_name"]:
+
+        def _run_scoring(enforce_gift_only: bool) -> list[tuple[int, dict[str, Any]]]:
+            out: list[tuple[int, dict[str, Any]]] = []
+            for prod in self.products:
+                if min_budget is not None and prod["price_vnd"] < min_budget:
+                    continue
+                if max_budget is not None and prod["price_vnd"] > max_budget:
+                    continue
+
+                # Tách cứng Thạch rong nho != Rong nho tách nước
+                if asking_for_thach and prod["product_code"] not in ("TTRN", "TTRN500", "TTRN1000", "TM4V"):
+                    continue
+                if asking_thach_hop and prod["product_code"] not in ("TTRN", "TM4V"):
+                    continue
+                if asking_thach_tui and prod["product_code"] not in ("TTRN500", "TTRN1000"):
+                    continue
+
+                # Lọc cứng kiêng ngọt / ít ngọt / không đường -> chỉ trả dòng Isomalt không đường
+                if asking_sugar_free and "khong duong" not in prod["_norm_name"]:
+                    continue
+
+                is_gift = _is_gift_sku(prod)
+                if enforce_gift_only and not is_gift:
+                    continue
+
+                score = 0
+                if prod.get("_norm_name") and f" {prod['_norm_name']} " in padded_norm_q:
+                    score += 120
+                if prod["category"] in matched_categories:
+                    score += 25
+                if asking_for_thach:
                     score += 45
-                elif "duong phen" in prod["_norm_name"]:
-                    score -= 30
+                    if asking_thach_hop and prod["product_code"] in ("TTRN", "TM4V"):
+                        score += 35
+                    if asking_thach_tui and prod["product_code"] in ("TTRN500", "TTRN1000"):
+                        score += 35
+                if asking_sugar_free and "khong duong" in prod["_norm_name"]:
+                    score += 60
+                if asking_for_adults_or_elderly and prod["category"] == "Sản phẩm Trẻ em":
+                    score -= 60
+                elif (
+                    (asking_for_gift_box or inherited_gift_box)
+                    and not asking_for_kids
+                    and prod["product_code"] == "DT-YK70HQ"
+                ):
+                    score -= 45
+                elif (
+                    not asking_for_kids
+                    and prod["category"] == "Sản phẩm Trẻ em"
+                    and max_budget is not None
+                    and max_budget <= 100_000
+                ):
+                    score -= 18
+                if asking_for_canxi and "canxi" in normalize_vn(
+                    f"{prod['product_name']} {prod['ingredients']} {prod['keywords']}"
+                ):
+                    score += 45
+                if (asking_for_gift_box or inherited_gift_box) and is_gift:
+                    score += 55
+                    if asking_for_colleague:
+                        if 220_000 <= prod["price_vnd"] <= 340_000:
+                            score += 40
+                        elif prod["price_vnd"] >= 500_000 and (min_budget or 0) < 450_000:
+                            score -= 30
 
-            for kw_phrase in [k.strip() for k in prod["_norm_kw"].split(",") if k.strip()]:
-                if len(kw_phrase) >= 4 and kw_phrase in norm_q:
-                    score += 30
+                for kw_phrase in prod.get("_norm_kw_phrases") or []:
+                    if len(kw_phrase) >= 4 and f" {kw_phrase} " in padded_norm_q:
+                        score += 30
 
-            for tok in tokens:
-                if tok in prod["_norm_name"].split():
-                    score += 12
-                elif tok in prod["_norm_kw"]:
-                    score += 8
-                elif tok in prod["_norm_ben"]:
-                    score += 4
+                name_toks = prod.get("_norm_name_tokens") or set(prod["_norm_name"].split())
+                kw_toks = prod.get("_norm_kw_tokens") or set(prod["_norm_kw"].split())
+                ben_toks = prod.get("_norm_ben_tokens") or set(prod["_norm_ben"].split())
+                for tok in tokens:
+                    if tok in name_toks:
+                        score += 12
+                    elif tok in kw_toks:
+                        score += 8
+                    elif tok in ben_toks:
+                        score += 4
 
-            is_budget_query = (min_budget is not None or max_budget is not None) and (not tokens or len(tokens) <= 2) and not matched_categories
-            if is_budget_query and prod["in_stock"]:
-                score += 10
-                if prod["category"] in ("Yến chưng KhaNest", "Yến chưng DTNest"):
-                    score += 12
+                is_budget_query = (
+                    (min_budget is not None or max_budget is not None)
+                    and (not tokens or len(tokens) <= 2)
+                    and not matched_categories
+                )
+                if is_budget_query and prod["in_stock"]:
+                    score += 10
+                    if prod["category"] in ("Yến chưng KhaNest", "Yến chưng DTNest"):
+                        score += 12
 
-            if score > 0:
-                if prod["in_stock"]:
-                    score += 3
-                scored.append((score, prod))
+                min_score_threshold = (
+                    1
+                    if (
+                        is_budget_query
+                        or asking_for_gift_box
+                        or inherited_gift_box
+                        or asking_for_thach
+                        or asking_sugar_free
+                    )
+                    else 12
+                )
+                if score >= min_score_threshold:
+                    if prod["in_stock"]:
+                        score += 3
+                    out.append((score, prod))
+            return out
+
+        scored = _run_scoring(enforce_gift_only=bool(asking_for_gift_box or inherited_gift_box))
+        # Nếu chỉ kế thừa active_format="hop_qua" mà ngân sách quá nhỏ (VD: "dưới 50k") không có hộp quà nào -> nới lỏng về tìm toàn danh mục
+        if not scored and inherited_gift_box and not asking_for_gift_box:
+            scored = _run_scoring(enforce_gift_only=False)
 
         scored.sort(key=lambda x: (-x[0], x[1]["price_vnd"]))
 
@@ -771,7 +947,7 @@ class CatalogStore:
             "max_budget": max_budget,
             "resolved_from_memory": False,
             "is_budget_only": (min_budget is not None or max_budget is not None) and not tokens,
-            "asking_for_gift_box": asking_for_gift_box,
+            "asking_for_gift_box": bool(asking_for_gift_box),
         }
 
     def search_policies_scored(self, query: str, limit: int = 3) -> list[tuple[int, int, dict[str, Any]]]:
@@ -800,6 +976,11 @@ class CatalogStore:
         for pol in self.policies:
             if pol.get("topic") == "certifications" and not user_asks_cert:
                 continue
+            # Khi khách hỏi về lịch sử/nguồn gốc rong nho -> không trộn hồ sơ thành lập tập đoàn (MST/công suất)
+            if pol.get("policy_id") == "POL_COMP_PROFILE" and " rong nho " in padded_user and not any(
+                w in padded_user for w in (" cong ty ", " tap doan ", " dt group ", " dt food ", " ma so thue ", " tong giam doc ")
+            ):
+                continue
 
             direct_score = 0
             syn_score = 0
@@ -807,14 +988,29 @@ class CatalogStore:
             if title_norm and len(raw_norm) >= 10 and (raw_norm in title_norm or title_norm in raw_norm):
                 direct_score += 35
 
+            raw_kws: list[tuple[int, int, str]] = []
             for kw_raw in pol["keywords"].split(","):
                 kw_phrase = normalize_vn(kw_raw)
-                if not kw_phrase:
-                    continue
-                word_cnt = len(kw_phrase.split())
-                if f" {kw_phrase} " in padded_user:
-                    direct_score += 48 if word_cnt >= 3 else (34 if word_cnt == 2 else 18)
-                elif f" {kw_phrase} " in padded_search:
+                if kw_phrase:
+                    raw_kws.append((len(kw_phrase.split()), len(kw_phrase), kw_phrase))
+            raw_kws.sort(key=lambda x: (-x[0], -x[1]))
+
+            matched_direct_padded: list[str] = []
+            matched_syn_padded: list[str] = []
+            for word_cnt, _, kw_phrase in raw_kws:
+                padded_kw = f" {kw_phrase} "
+                if padded_kw in padded_user:
+                    if word_cnt == 1 and any(padded_kw in prev for prev in matched_direct_padded):
+                        continue
+                    matched_direct_padded.append(padded_kw)
+                    direct_score += 58 if word_cnt >= 4 else (48 if word_cnt == 3 else (34 if word_cnt == 2 else 18))
+                elif padded_kw in padded_search:
+                    if word_cnt == 1 and (
+                        any(padded_kw in prev for prev in matched_direct_padded)
+                        or any(padded_kw in prev for prev in matched_syn_padded)
+                    ):
+                        continue
+                    matched_syn_padded.append(padded_kw)
                     syn_score += 18 if word_cnt >= 2 else 10
 
             # Giới hạn điểm đồng nghĩa để không đè mất cụm khớp trực tiếp chuyên sâu
@@ -1012,6 +1208,12 @@ PRODUCT_LINE_FAQ_EXCLUSIONS: tuple[str, ...] = (
     "nga vang",
     "han su dung",
     "bao quan nhiet do",
+    "bao quan the nao",
+    "bao quan o ngoai",
+    "mo nap",
+    "chua uong het",
+    "de duoc bao lau",
+    "duoc bao lau",
     "chua mo goi",
     "khong can tu lanh",
     "khong bo tu lanh",
@@ -1029,7 +1231,12 @@ PRODUCT_LINE_FAQ_EXCLUSIONS: tuple[str, ...] = (
     "mang thai",
     "me bau",
     "be may thang",
+    "be may tuoi",
     "tre may tuoi",
+    "may tuoi dung duoc",
+    "may tuoi an duoc",
+    "bat dau dung duoc",
+    "bat dau an duoc",
     "be 1 tuoi",
     "be 9 thang",
     "lieu luong",
@@ -1047,6 +1254,15 @@ PRODUCT_LINE_FAQ_EXCLUSIONS: tuple[str, ...] = (
     "khac gi nhau",
     "so sanh dtnest",
     "phan biet dtnest",
+    "sanest",
+    "yen viet",
+    "hang khac",
+    "thuong hieu khac",
+    "ben nao tot hon",
+    "giao mat bao lau",
+    "ship mat bao lau",
+    "bang gia cac san pham",
+    "xin bang gia",
     "bao nhieu calo",
     "kcal",
     "co map khong",
@@ -1091,6 +1307,10 @@ PRODUCT_LINE_FAQ_EXCLUSIONS: tuple[str, ...] = (
     "quy mo nha may",
     "vung nuoi rong nho",
     "trang trai rong nho",
+    "lich su rong nho",
+    "lich su hinh thanh rong nho",
+    "lich su hinh thanh",
+    "nguon goc rong nho",
     "tieu chuan lua rong",
     "6 tieu chuan",
     "ky luc viet nam",
@@ -1127,12 +1347,12 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn dòng Tứ vị cho ông bà, cha mẹ dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em gợi ý quy cách phù hợp nhất ạ?"
+            "Anh/chị đang chọn dòng Tứ vị dùng hằng ngày hay làm quà biếu ạ?"
         ),
     },
     {
         "line_id": "yen_dong_trung",
-        "display_name": "Yến chưng Đông trùng hạ thảo (Hàm lượng cao 35% tổ yến Khánh Hòa)",
+        "display_name": "Yến chưng Đông trùng hạ thảo (35% tổ yến)",
         "intro": "dòng cao cấp kết hợp 35% sợi tổ yến thật Khánh Hòa và Đông trùng hạ thảo giúp phục hồi thể lực nhanh",
         "triggers": ("yen chung dong trung", "yen dong trung", "dong trung ha thao", "hop qua dong trung"),
         "exclusions": (),
@@ -1147,7 +1367,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn dòng Đông trùng 35% tổ yến cho cha mẹ, người mới ốm dậy dùng bồi bổ hằng ngày hay chọn hộp quà biếu tặng để em tư vấn quy cách phù hợp ạ?"
+            "Anh/chị chọn cho ông bà, cha mẹ dùng hằng ngày hay làm hộp quà biếu tặng ạ?"
         ),
     },
     {
@@ -1197,7 +1417,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "exclusions": ("tu vi", "dong trung", "khong duong", "tre em", "cho be"),
         "groups": (
             (
-                "1. Dòng KhaNest – Phổ thông, tiết kiệm (tối ưu chi phí dùng hằng ngày)",
+                "1. Dòng KhaNest – Phổ thông, tiết kiệm",
                 (
                     ("KN-YDP70", "Hũ lẻ tiết kiệm, dễ dùng thử"),
                     ("KN-YDP70L6", "Lốc 6 hũ tiện dùng cho cả gia đình"),
@@ -1205,7 +1425,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
                 ),
             ),
             (
-                "2. Dòng DTNest – Cao cấp (hàm lượng sợi tổ yến Khánh Hòa đậm đặc hơn)",
+                "2. Dòng DTNest – Cao cấp (tổ yến đậm đặc hơn)",
                 (
                     ("DT-YDP70", "Hũ lẻ cao cấp sợi yến đậm đặc"),
                     ("DT-YDP70C", "Khay màng co 6 hũ tối ưu chi phí bao bì dùng tại nhà"),
@@ -1215,7 +1435,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn Yến chưng đường phèn cho ông bà lớn tuổi, cha mẹ, các bé nhỏ, cả gia đình dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em tư vấn quy cách phù hợp ạ?"
+            "Anh/chị đang chọn để bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ? Cần xem kỹ loại nào cứ nhắn em nha."
         ),
     },
     {
@@ -1234,7 +1454,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Bé nhà mình hiện mấy tuổi và anh/chị chọn cho bé dùng bồi bổ hằng ngày hay làm quà biếu tặng để em tư vấn quy cách phù hợp ạ?"
+            "Bé nhà mình mấy tuổi rồi ạ? Anh/chị lấy hũ lẻ dùng thử hay khay 4 hũ cho tiện nha?"
         ),
     },
     {
@@ -1252,21 +1472,21 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "exclusions": (),
         "groups": (
             (
-                "1. Dòng KhaNest Trẻ em Taurine + Lysine (Hỗ trợ bé ăn ngon miệng)",
+                "1. KhaNest Trẻ em Taurine + Lysine (ăn ngon)",
                 (
                     ("KN-YKT70", "Hũ lẻ 70ml tiết kiệm"),
                     ("KN-YKT70L6", "Lốc 6 hũ dùng định kỳ cho bé"),
                 ),
             ),
             (
-                "2. Dòng KhaNest Trẻ em Canxi + Vitamin D3 (Hỗ trợ phát triển chiều cao)",
+                "2. KhaNest Trẻ em Canxi + D3 (chiều cao)",
                 (
                     ("KN-YKC70", "Hũ lẻ 70ml bổ sung Canxi"),
                     ("KN-YKC70L6", "Lốc 6 hũ tiết kiệm cho gia đình"),
                 ),
             ),
             (
-                "3. Dòng DTNest Trẻ em Cao cấp (Tổ yến + Lysine + Canxi + D3)",
+                "3. DTNest Trẻ em Cao cấp (Lysine + Canxi + D3)",
                 (
                     ("DT-YK70", "Hũ lẻ 70ml hương trái cây tự nhiên dịu nhẹ"),
                     ("DT-YK70C", "Khay màng co 6 hũ dùng tại nhà"),
@@ -1276,7 +1496,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Bé nhà mình hiện mấy tuổi và anh/chị muốn ưu tiên hỗ trợ ăn ngon miệng, phát triển chiều cao dùng bồi bổ hằng ngày hay mua làm quà biếu tặng cho bé ạ?"
+            "Bé nhà mình mấy tuổi và anh/chị mua dùng hằng ngày hay tặng quà ạ?"
         ),
     },
     {
@@ -1287,14 +1507,14 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "exclusions": (),
         "groups": (
             (
-                "1. Chén lẻ ăn liền tiện lợi (dùng bữa phụ bồi bổ nhanh)",
+                "1. Chén lẻ ăn liền",
                 (
                     ("CYRN", "Kết hợp tổ yến Khánh Hòa, rong nho Okinawa, hạt sen, táo đỏ"),
                     ("CYNV", "Kết hợp tổ yến Khánh Hòa & ngũ vị dưỡng sinh: hạt sen, táo đỏ, kỷ tử, nhãn nhục, bạch quả"),
                 ),
             ),
             (
-                "2. Hộp quà Chè Tổ Yến cao cấp (biếu tặng tinh tế & đối tác VIP)",
+                "2. Hộp quà Chè Tổ Yến cao cấp",
                 (
                     ("CYH2", "Hộp đôi 2 chén nhỏ gọn: 1 Rong nho + 1 Ngũ vị"),
                     ("CYH4", "Hộp quà 4 chén sang trọng: 2 Rong nho + 2 Ngũ vị"),
@@ -1303,13 +1523,13 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn Chè Tổ Yến để ông bà, cha mẹ và gia đình dùng bồi bổ hằng ngày tại nhà hay tìm hộp quà biếu tặng người thân, đối tác ạ?"
+            "Anh/chị mua Chè Tổ Yến để gia đình thưởng thức hay làm hộp quà biếu tặng ạ?"
         ),
     },
     {
         "line_id": "thach_rong_nho",
         "display_name": "Thạch rong nho biển Okinawa",
-        "intro": "món ăn vặt dẻo mát giàu chất xơ tự nhiên từ chiết xuất rong nho biển Okinawa kết hợp hương trái cây tươi mát",
+        "intro": "là món ăn vặt dẻo mát giàu chất xơ tự nhiên từ chiết xuất rong nho biển Okinawa kết hợp hương trái cây tươi mát",
         "triggers": ("thach rong nho", "thach thanh", "thach mem"),
         "exclusions": (),
         "groups": (
@@ -1324,7 +1544,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn Thạch rong nho cho bé và gia đình dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em gợi ý gói tiết kiệm nhất ạ?"
+            "Anh/chị chọn thạch cho bé ăn vặt ở nhà hay mua làm quà ạ? Cần xem kỹ loại nào nhắn em nha."
         ),
     },
     {
@@ -1345,7 +1565,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn Rong nho tách nước cho bữa ăn gia đình, chế độ ăn chay hằng ngày tại nhà hay mua làm quà biếu tặng đặc sản Nha Trang ạ?"
+            "Anh/chị mua rong nho ăn gia đình hằng ngày hay làm quà đặc sản ạ? Cần hỏi cách ngâm giòn cứ nhắn em nha."
         ),
     },
     {
@@ -1367,7 +1587,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn dòng nước trái cây Baby Joy cho bé, gia đình dùng hằng ngày tại nhà hay làm quà biếu tặng, và mình thích vị ngọt thơm như Dâu, Xoài hay thanh mát như Dưa lưới, Vải hơn ạ?"
+            "Anh/chị thích vị ngọt thơm (Dâu, Xoài) hay thanh mát (Dưa lưới, Vải) để em lấy mẫu nha?"
         ),
     },
     {
@@ -1385,7 +1605,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang chọn Thố yến tươi 800g để ông bà, cha mẹ và gia đình cùng dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
+            "Anh/chị chọn Thố yến tươi 800g dùng cho cả nhà hay đi biếu ạ?"
         ),
     },
     {
@@ -1422,17 +1642,17 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             (
                 "Các dòng Yến chưng tiêu biểu (kèm khung giá Hũ lẻ & Hộp quà 6 hũ)",
                 (
-                    ("KN-YDP70", "Dòng KhaNest Đường phèn tiết kiệm; Lốc 6 hũ 216.000đ, Hộp quà 240.000đ"),
-                    ("DT-YDP70", "Dòng DTNest Đường phèn cao cấp; Khay/Lốc 254.000đ–264.000đ, Hộp quà 290.000đ"),
-                    ("DT-YKD70", "Dòng Không đường Isomalt cho người kiêng ngọt; Hộp quà 290.000đ"),
-                    ("DT-YTV70", "Dòng Tứ vị hạt sen, táo đỏ, kỷ tử, nhãn nhục; Hộp quà 320.000đ"),
-                    ("DT-YDT70", "Dòng Đông trùng hạ thảo 35% tổ yến phục hồi sức khỏe; Hộp quà 380.000đ"),
-                    ("KN-YKT70", "Dòng Yến trẻ em Taurine+Lysine / Canxi / DTNest Kids 38.000đ–46.000đ/hũ"),
+                    ("KN-YDP70", "KhaNest tiết kiệm; Lốc 6 hũ 216.000đ, Hộp quà 240.000đ"),
+                    ("DT-YDP70", "DTNest cao cấp; Lốc/Khay 254k–264k, Hộp quà 290.000đ"),
+                    ("DT-YKD70", "Không đường Isomalt; Hộp quà 290.000đ"),
+                    ("DT-YTV70", "Tứ vị thảo mộc; Hộp quà 320.000đ"),
+                    ("DT-YDT70", "Đông trùng 35% yến; Hộp quà 380.000đ"),
+                    ("KN-YKT70", "Yến trẻ em 38.000đ–46.000đ/hũ"),
                 ),
             ),
         ),
         "purpose_question": (
-            "Anh/chị đang tìm yến cho ông bà lớn tuổi, cha mẹ, các bé nhỏ, cả gia đình dùng bồi bổ hằng ngày tại nhà hay mua làm quà biếu tặng để em gợi ý dòng phù hợp nhất ạ?"
+            "Anh/chị đang tìm cho ông bà, cha mẹ, các bé dùng bồi bổ hằng ngày hay làm quà biếu tặng ạ?"
         ),
     },
 )
@@ -1446,6 +1666,8 @@ def empty_known_needs() -> dict[str, Any]:
         "budget_min": None,
         "budget_max": None,
         "qty": None,
+        "shipping_zone": None,
+        "shipping_location": None,
     }
 
 
@@ -1453,11 +1675,464 @@ def empty_session_context() -> dict[str, Any]:
     return {
         "active_product_codes": [],
         "active_product_line": None,
+        "active_format": None,
         "last_product_codes": [],
         "pending_handoff_reason": None,
         "awaiting_expiry_photo": False,
+        "awaiting_shipping_location": False,
         "pending_support_id": None,
+        "pending_voucher_code": None,
+        "complaint_repeat_count": 0,
         "known_needs": empty_known_needs(),
+    }
+
+
+def detect_short_format_reply(query: str) -> str | None:
+    """
+    Nhận diện câu trả lời ngắn chọn quy cách khi đang xem 1 dòng sản phẩm (VD: 'hộp đi', 'hop', 'túi', 'lốc đi', 'hũ lẻ').
+    Chỉ kích hoạt khi câu KHÔNG gọi tên một dòng sản phẩm khác (yến, rong nho, thạch, chè, baby joy...).
+    """
+    raw = normalize_vn(query)
+    if not raw:
+        return None
+    words = raw.split()
+    if len(words) > 5:
+        return None
+    if re.search(r"\b(?:dat|mua|lay|chot|them)\s+\d+\b", raw):
+        return None
+    if re.search(
+        r"\b(?:yen|rong nho|thach|baby joy|dtnest|khanest|okinawa|khasea|che|sua|ship|giao|doi tra|bao hanh|thanh toan|huy)\b",
+        raw,
+    ):
+        return None
+    padded = f" {raw} "
+    if " hop qua " in padded:
+        return "hop_qua"
+    if re.search(r"\b(?:hop|hop di|lay hop|chon hop|dang hop)\b", raw):
+        return "hop"
+    if re.search(r"\b(?:tui|tui luoi|tui di|lay tui|chon tui|dang tui)\b", raw):
+        return "tui"
+    if re.search(r"\b(?:loc|loc 6 hu|loc di|lay loc)\b", raw):
+        return "loc"
+    if re.search(r"\b(?:khay|khay 6 hu|khay 4 hu|khay di)\b", raw):
+        return "khay"
+    if re.search(r"\b(?:hu le|hu|hu di|lay hu)\b", raw):
+        return "hu"
+    if re.search(r"\b(?:chen le|chen|chen di)\b", raw):
+        return "chen"
+    if re.search(r"\b(?:goi zip|goi|goi di)\b", raw):
+        return "goi"
+    return None
+
+
+def get_line_products(catalog: CatalogStore, line_id: str | None) -> list[dict[str, Any]]:
+    """Lấy toàn bộ sản phẩm thuộc một dòng PRODUCT_LINE_DEFINITIONS theo line_id."""
+    if not line_id:
+        return []
+    alias_map = {
+        "rong_nho_okinawa": "rong_nho_tach_nuoc",
+        "yen_tu_vi": "yen_duong_phen_tu_vi",
+        "nuoc_yen_baby_joy": "baby_joy",
+    }
+    target = alias_map.get(line_id, line_id)
+    out: list[dict[str, Any]] = []
+    for line_def in PRODUCT_LINE_DEFINITIONS:
+        if line_def["line_id"] == target:
+            for _, pairs in line_def["groups"]:
+                for code, _ in pairs:
+                    p = catalog.get_by_code(code)
+                    if p and all(x["product_code"] != p["product_code"] for x in out):
+                        out.append(p)
+            break
+    return out
+
+
+def filter_products_by_format(products: list[dict[str, Any]], fmt: str) -> list[dict[str, Any]]:
+    """Lọc danh sách sản phẩm thuộc cùng 1 dòng theo quy cách khách chọn (hop / hop_qua / tui / loc / khay / hu / chen / goi)."""
+    if not products or not fmt:
+        return []
+    matched: list[dict[str, Any]] = []
+    for p in products:
+        u = normalize_vn(p.get("unit", ""))
+        n = p.get("_norm_name", "")
+        code = p.get("product_code", "")
+        if fmt == "hop_qua":
+            if "hop qua" in u or "hop premium" in u or code.endswith("HQ") or code in ("CYH2", "CYH4", "HCYTT"):
+                matched.append(p)
+        elif fmt == "hop":
+            if "hop" in u or "hop" in n or code.endswith("HQ") or code in ("TTRN", "TM4V", "CYH2", "CYH4", "HCYTT"):
+                matched.append(p)
+        elif fmt == "tui":
+            if "tui" in u or "tui" in n:
+                matched.append(p)
+        elif fmt == "loc":
+            if "loc" in u or "loc" in n:
+                matched.append(p)
+        elif fmt == "khay":
+            if "khay" in u or "khay" in n:
+                matched.append(p)
+        elif fmt == "hu":
+            if "hu" in u and "hop" not in u and "loc" not in u and "khay" not in u:
+                matched.append(p)
+        elif fmt == "chen":
+            if "chen" in u and "hop" not in u:
+                matched.append(p)
+        elif fmt == "goi":
+            if "goi" in u or "zip" in u or "zip" in n:
+                matched.append(p)
+    return matched
+
+
+def infer_active_format_for_products(products: list[dict[str, Any]]) -> str | None:
+    """Suy luận quy cách chủ đạo đang xem ('hop_qua' | 'hu_le' | 'loc_khay' | 'tui_luoi' | None) để khóa ngữ cảnh lượt sau."""
+    if not products:
+        return None
+    gift_cnt = 0
+    jar_cnt = 0
+    for p in products:
+        u = normalize_vn(p.get("unit", ""))
+        c = p.get("product_code", "")
+        if "hop qua" in u or "hop premium" in u or c.endswith("HQ") or c in ("CYH2", "CYH4", "HCYTT"):
+            gift_cnt += 1
+        elif "hu 70ml" in u or u == "chen tieu chuan":
+            jar_cnt += 1
+    if gift_cnt == len(products):
+        return "hop_qua"
+    if jar_cnt == len(products):
+        return "hu_le"
+    return None
+
+
+_STORE_LOCATION_INQUIRY_RE = re.compile(
+    r"\b(?:dia chi (?:shop|cua hang|nha may|sieu thi|cong ty|showroom)"
+    r"|(?:shop|cua hang|nha may|sieu thi|showroom|cong ty|vung nuoi|trang trai)\s+o\s+dau"
+    r"|nuoi rong nho o dau|nguon goc rong nho)\b"
+)
+
+_NHA_TRANG_WARDS_RE = re.compile(
+    r"\b(?:noi thanh nha trang|tp\s*nha trang|thanh pho nha trang|nha trang|bac nha trang"
+    r"|vinh luong|vinh hai|vinh phuoc|vinh nguyen|vinh hoa|vinh tho|vinh ngoc|vinh thanh"
+    r"|vinh trung|vinh hiep|vinh thai|loc tho|phuoc hai|phuoc long|phuoc tien|phuoc tan"
+    r"|phuoc hoa|phuong sai|phuong son|tan lap|van thanh|van thang|xuong huan|ngoc hiep"
+    r"|cho dam|thap ba|hon chong)\b"
+)
+
+_PROVINCIAL_PLACES_MAP: tuple[tuple[str, str], ...] = (
+    (r"\b(?:tp\s*hcm|tphcm|tp\s*ho chi minh|ho chi minh(?: city)?|sai gon|hcm)\b", "TP. Hồ Chí Minh"),
+    (r"\bha noi\b", "Hà Nội"),
+    (r"\bda nang\b", "Đà Nẵng"),
+    (r"\bcan tho\b", "Cần Thơ"),
+    (r"\bhai phong\b", "Hải Phòng"),
+    (r"\bcam ranh\b", "Cam Ranh, Khánh Hòa"),
+    (r"\bninh hoa\b", "Ninh Hòa, Khánh Hòa"),
+    (r"\bdien khanh\b", "Diên Khánh, Khánh Hòa"),
+    (r"\bvan ninh\b", "Vạn Ninh, Khánh Hòa"),
+    (r"\bcam lam\b", "Cam Lâm, Khánh Hòa"),
+    (r"\bkhanh vinh\b", "Khánh Vĩnh, Khánh Hòa"),
+    (r"\bkhanh son\b", "Khánh Sơn, Khánh Hòa"),
+    (r"\bbinh duong\b", "Bình Dương"),
+    (r"\bdong nai\b|\bbien hoa\b", "Đồng Nai"),
+    (r"\bba ria\b|\bvung tau\b", "Bà Rịa – Vũng Tàu"),
+    (r"\bphu yen\b|\btuy hoa\b", "Phú Yên"),
+    (r"\bdak lak\b|\bbuon ma thuot\b", "Đắk Lắk"),
+    (r"\blam dong\b|\bda lat\b|\bbao loc\b", "Lâm Đồng"),
+    (r"\bgia lai\b|\bpleiku\b", "Gia Lai"),
+    (r"\bkon tum\b", "Kon Tum"),
+    (r"\bdak nong\b", "Đắk Nông"),
+    (r"\bbinh dinh\b|\bquy nhon\b", "Bình Định"),
+    (r"\bquang ngai\b", "Quảng Ngãi"),
+    (r"\bquang nam\b|\bhoi an\b|\btam ky\b", "Quảng Nam"),
+    (r"\bthua thien hue\b|\btp hue\b|\bo hue\b|\bve hue\b|\bra hue\b", "Huế"),
+    (r"\bquang tri\b", "Quảng Trị"),
+    (r"\bquang binh\b|\bdong hoi\b", "Quảng Bình"),
+    (r"\bha tinh\b", "Hà Tĩnh"),
+    (r"\bnghe an\b|\btp vinh\b", "Nghệ An"),
+    (r"\bthanh hoa\b", "Thanh Hóa"),
+    (r"\bninh thuan\b|\bphan rang\b", "Ninh Thuận"),
+    (r"\bbinh thuan\b|\bphan thiet\b", "Bình Thuận"),
+    (r"\blong an\b", "Long An"),
+    (r"\btien giang\b|\bmy tho\b", "Tiền Giang"),
+    (r"\bben tre\b", "Bến Tre"),
+    (r"\bvinh long\b", "Vĩnh Long"),
+    (r"\btra vinh\b", "Trà Vinh"),
+    (r"\bsoc trang\b", "Sóc Trăng"),
+    (r"\bbac lieu\b", "Bạc Liêu"),
+    (r"\bca mau\b", "Cà Mau"),
+    (r"\bkien giang\b|\brach gia\b|\bphu quoc\b", "Kiên Giang"),
+    (r"\ban giang\b|\blong xuyen\b|\bchau doc\b", "An Giang"),
+    (r"\bdong thap\b|\bcao lanh\b", "Đồng Tháp"),
+    (r"\btay ninh\b", "Tây Ninh"),
+    (r"\bbinh phuoc\b", "Bình Phước"),
+    (r"\bbac ninh\b", "Bắc Ninh"),
+    (r"\bbac giang\b", "Bắc Giang"),
+    (r"\bhai duong\b", "Hải Dương"),
+    (r"\bhung yen\b", "Hưng Yên"),
+    (r"\bthai binh\b", "Thái Bình"),
+    (r"\bnam dinh\b", "Nam Định"),
+    (r"\bninh binh\b", "Ninh Bình"),
+    (r"\bha nam\b", "Hà Nam"),
+    (r"\bvinh phuc\b", "Vĩnh Phúc"),
+    (r"\bphu tho\b|\bviet tri\b", "Phú Thọ"),
+    (r"\bthai nguyen\b", "Thái Nguyên"),
+    (r"\bquang ninh\b|\bha long\b", "Quảng Ninh"),
+    (r"\blang son\b", "Lạng Sơn"),
+    (r"\blao cai\b", "Lào Cai"),
+    (r"\byen bai\b", "Yên Bái"),
+    (r"\bson la\b", "Sơn La"),
+    (r"\bdien bien\b", "Điện Biên"),
+    (r"\bhoa binh\b", "Hòa Bình"),
+    (r"\btuyen quang\b", "Tuyên Quang"),
+    (r"\bha giang\b", "Hà Giang"),
+    (r"\bcao bang\b", "Cao Bằng"),
+    (r"\bbac kan\b", "Bắc Kạn"),
+)
+
+_SHIPPING_INQUIRY_RE = re.compile(
+    r"\b(?:giao hang|ship hang|phi ship|tien ship|phi giao hang|phi van chuyen|freeship|mien phi van chuyen"
+    r"|mien ship|chinh sach van chuyen|van chuyen va giao nhan|thoi gian giao|bao lau nhan duoc|bao lau toi"
+    r"|ship bao lau|giao bao lau|ship tinh|giao di tinh|gui di tinh|gui ve tinh|ship ve tinh|giao ve tinh"
+    r"|ship toan quoc|giao toan quoc|tien cuoc|cuoc van chuyen|cuoc phi|cuoc ship|co ship khong|co giao khong"
+    r"|ship bao nhieu|ship nhu the nao|giao nhu the nao|mat may ngay"
+    r"|ship cho toi|ship cho minh|ship den cho toi|giao den cho toi|ship toi cho toi|giao toi cho toi|ship ve day)\b"
+)
+
+_SHIPPING_SPECIAL_EDGE_RE = re.compile(
+    r"\b(?:gui xe|xe do|xe khach|nha xe|chanh xe|ben xe|cuoc xe|cuoc nha xe|phi gui xe"
+    r"|may bay|xach tay|ky gui|hai quan|nuoc ngoai|sang my|sang uc"
+    r"|mop meo|rach goc|dong goi hop qua|chong soc"
+    r"|toi khuya|ngoai gio lam viec|ban dem|may gio dong cua|mo cua"
+    r"|chuyen khoan|so tai khoan|vietcombank|doi tra|hoan tien|bao hanh|dong kiem|kiem hang|mo hop kiem tra|kiem tra truoc|kiem tra hang truoc|truoc khi thanh toan)\b"
+)
+
+
+def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
+    """
+    Nhận diện địa chỉ hoặc khu vực/tỉnh thành nhận hàng khách cung cấp trong tin nhắn.
+    Trả về dict {zone, label, is_detailed, outer_5km} hoặc None nếu tin nhắn chưa nêu rõ khu vực nhận.
+    """
+    if not message:
+        return None
+    raw_norm = normalize_vn(message)
+    if not raw_norm or _STORE_LOCATION_INQUIRY_RE.search(raw_norm):
+        return None
+    if re.search(r"\b(?:vung nuoi|trang trai|xuat khau|nha phan phoi|van phong dai dien|kcn dac loc)\b", raw_norm):
+        return None
+
+    addr_prefix_m = re.search(
+        r"(?:địa chỉ nhận hàng của mình ở|địa chỉ nhận hàng|địa chỉ giao hàng|địa chỉ|giao đến|giao tới|giao về|ship về|ship tới|nhận tại|nhận hàng ở|nhận hàng tại|mình ở|em ở|anh ở|chị ở|nhà mình ở)\s*(?:là|:|-)?\s*([^\n;?]{3,160})",
+        message,
+        re.IGNORECASE,
+    )
+    extracted_phrase = ""
+    if addr_prefix_m:
+        cand = addr_prefix_m.group(1).strip(" ,.-:")
+        cand = re.split(
+            r"\b(?:sđt|sdt|số điện thoại|người nhận|họ tên|thì phí|phí ship|bao lâu|mấy ngày|mất bao lâu)\b",
+            cand,
+            flags=re.IGNORECASE,
+        )[0].strip(" ,.-:")
+        cand_norm = normalize_vn(cand)
+        if cand and cand_norm not in ("tinh", "ngoai tinh", "di tinh", "tinh khac", "xa", "nha", "day"):
+            extracted_phrase = cand
+
+    has_street_detail = bool(
+        re.search(r"\b\d+[A-Za-z]?(?:/\d+)?\s+[A-Za-zÀ-ỹ]", message)
+        or re.search(r"\b(?:duong|pho|hem|ngo|thon|to|chung cu|toa nha|so nha)\s+[a-z0-9]", raw_norm)
+        or (
+            re.search(r"\b(?:phuong|xa|thi tran)\s+[a-z0-9]", raw_norm)
+            and re.search(r"\b(?:quan|huyen|thanh pho|tp|thi xa)\s+[a-z0-9]", raw_norm)
+        )
+    )
+    outer_5km = bool(re.search(r"\b(?:ngoai 5\s*km|tren 5\s*km|hon 5\s*km|xa trung tam)\b", raw_norm))
+
+    has_hotel = bool(re.search(r"\b(?:khach san|resort|sanh le tan)\b", raw_norm))
+    has_nt = bool(_NHA_TRANG_WARDS_RE.search(raw_norm))
+    if has_hotel and (has_nt or re.search(r"\b(?:tran phu|pham van dong|nguyen thien thuat|bai dai|cam ranh)\b", raw_norm)):
+        label = extracted_phrase if (extracted_phrase and len(extracted_phrase) <= 70) else "Khách sạn / Resort tại Nha Trang"
+        return {
+            "zone": "nha_trang_hotel",
+            "label": label,
+            "is_detailed": bool(has_street_detail or len(extracted_phrase.split()) >= 4),
+            "outer_5km": outer_5km,
+        }
+
+    for pat, city_label in _PROVINCIAL_PLACES_MAP:
+        if re.search(pat, raw_norm):
+            dist_m = re.search(
+                r"\b((?:quận|quan|huyện|huyen|thành phố|tp\.?)\s+[A-Za-zÀ-ỹ0-9]+(?:\s+[A-Za-zÀ-ỹ0-9]+)?)",
+                message,
+                re.IGNORECASE,
+            )
+            label = city_label
+            if extracted_phrase and len(extracted_phrase) <= 80 and normalize_vn(city_label.split(",")[0]) in normalize_vn(extracted_phrase):
+                label = extracted_phrase
+            elif dist_m and normalize_vn(dist_m.group(1)) not in normalize_vn(city_label):
+                label = f"{dist_m.group(1).strip()}, {city_label}"
+            return {
+                "zone": "provincial",
+                "label": label,
+                "is_detailed": bool(has_street_detail),
+                "outer_5km": True,
+            }
+
+    if has_nt:
+        label = "nội thành Nha Trang"
+        if extracted_phrase and len(extracted_phrase) <= 80:
+            label = extracted_phrase
+        else:
+            ward_m = re.search(
+                r"\b(Vĩnh\s+\w+|Phước\s+\w+|Lộc\s+Thọ|Tân\s+Lập|Xương\s+Huân|Ngọc\s+Hiệp|Phương\s+\w+|Bắc\s+Nha\s+Trang)",
+                message,
+                re.IGNORECASE,
+            )
+            if ward_m:
+                label = f"{ward_m.group(1).strip()}, Nha Trang"
+        return {
+            "zone": "nha_trang_local",
+            "label": label,
+            "is_detailed": bool(has_street_detail),
+            "outer_5km": outer_5km,
+        }
+
+    generic_dist_m = re.search(
+        r"\b(?:quận|quan)\s+(\d+|[A-Za-zÀ-ỹ]+(?:\s+[A-Za-zÀ-ỹ]+)?)\b",
+        message,
+        re.IGNORECASE,
+    )
+    if generic_dist_m:
+        label = extracted_phrase if (extracted_phrase and len(extracted_phrase) <= 80) else f"Quận {generic_dist_m.group(1).strip()}"
+        return {
+            "zone": "provincial",
+            "label": label,
+            "is_detailed": bool(has_street_detail),
+            "outer_5km": True,
+        }
+
+    return None
+
+
+def is_pure_shipping_inquiry(message: str) -> bool:
+    """
+    Kiểm tra câu hỏi đang hỏi trọng tâm về giao hàng / thời gian ship / phí ship / freeship
+    (không phải câu đặt hàng, không phải gửi xe đò / máy bay / đổi trả / thanh toán).
+    """
+    if not message:
+        return False
+    raw_norm = normalize_vn(message)
+    slang_norm = normalize_messenger_slang(message)
+    combined = f"{raw_norm} {slang_norm}".strip()
+    if not _SHIPPING_INQUIRY_RE.search(combined):
+        return False
+    if _SHIPPING_SPECIAL_EDGE_RE.search(combined):
+        return False
+    if re.search(
+        r"\b(?:yen|rong nho|thach|baby joy|hop qua|dtnest|khanest|che yen|sua yen|tim hieu|thanh phan|cong dung|cach dung)\b",
+        combined,
+    ):
+        return False
+    if re.search(r"\b(?:dat|mua|lay|chot|len don|tao don)\b", combined):
+        return False
+    return True
+
+
+def build_shipping_consultation_reply(
+    *,
+    message: str,
+    catalog: CatalogStore,
+    location_info: dict[str, Any] | None,
+    active_codes: list[str] | None = None,
+    active_draft: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Trả lời ngắn gọn, rõ ràng về giao hàng & phí ship theo đúng 2 bước:
+    - Bước 1 (Chưa rõ địa chỉ/tỉnh thành): Tóm tắt ngắn gọn Nội thành Nha Trang vs Đi tỉnh và bảo khách bổ sung địa chỉ.
+    - Bước 2 (Đã có địa chỉ/tỉnh thành): Báo rõ đúng thời gian + quy định phí ship của khu vực đó, rồi dẫn sang bước tiếp theo.
+    """
+    raw_norm = normalize_vn(message or "")
+    slang_norm = normalize_messenger_slang(message or "")
+    combined = f"{raw_norm} {slang_norm}"
+    asks_formal_policy = bool(
+        re.search(r"\b(?:chinh sach van chuyen|van chuyen va giao nhan|giao tre|hu hong)\b", combined)
+    )
+
+    if not location_info:
+        if asks_formal_policy:
+            reply_txt = (
+                "Dạ chính sách vận chuyển của Siêu thị DT như sau ạ:\n"
+                "- Nội thành Nha Trang: giao nhanh 2–4 giờ (Khách sạn/Resort 2 giờ), miễn phí ship bán kính 5km cho đơn từ 300.000đ.\n"
+                "- Ngoại thành (>5km) & Đi tỉnh toàn quốc: giao 2–4 ngày làm việc (xác nhận đơn trong 24h, đóng gói niêm phong; công ty chịu 100% rủi ro hư hỏng và hỗ trợ Hủy đơn nếu giao trễ).\n"
+                "Anh/chị bổ sung giúp em địa chỉ hoặc tỉnh/thành nhận hàng để em báo cụ thể nhé ạ."
+            )
+        else:
+            reply_txt = (
+                "Dạ chính sách giao hàng & phí ship của Siêu thị DT như sau ạ:\n"
+                "- Nội thành Nha Trang: giao nhanh 2–4 giờ (Khách sạn/Resort 2 giờ), miễn phí ship bán kính 5km cho đơn từ 300.000đ.\n"
+                "- Ngoại thành (>5km) & Đi tỉnh toàn quốc: giao 2–4 ngày làm việc, cước tính theo đơn vị vận chuyển và báo chính xác trước khi gửi.\n"
+                "Anh/chị bổ sung giúp em địa chỉ hoặc tỉnh/thành nhận hàng để em kiểm tra cụ thể nhé ạ."
+            )
+        return {
+            "reply": reply_txt,
+            "awaiting_shipping_location": True,
+            "policy_ids": ["POL_SHIP_01", "POL_SHIP_02"],
+        }
+
+    zone = location_info["zone"]
+    loc_label = location_info["label"]
+    outer_5km = bool(location_info.get("outer_5km"))
+
+    if zone == "nha_trang_hotel":
+        ship_detail = (
+            f"Dạ giao tới {loc_label}:\n"
+            "- Thời gian giao: giao nhanh tận sảnh lễ tân trong 2 giờ (hỗ trợ đóng thùng ký gửi sân bay nếu cần).\n"
+            "- Phí ship: miễn phí bán kính 5km cho đơn từ 300.000đ; đơn dưới 300.000đ hoặc ngoài 5km nhân viên báo phí trước khi giao."
+        )
+    elif zone == "nha_trang_local":
+        fee_line = (
+            "- Phí ship: khu vực ngoài bán kính 5km nhân viên sẽ xác nhận mức phí cụ thể theo khoảng cách thực tế trước khi giao."
+            if outer_5km
+            else "- Phí ship: miễn phí trong bán kính 5km cho đơn từ 300.000đ (đơn dưới 300.000đ hoặc ngoài 5km nhân viên báo phí cụ thể trước khi giao)."
+        )
+        ship_detail = (
+            f"Dạ giao tại {loc_label}:\n"
+            "- Thời gian giao: giao nhanh 2–4 giờ (đơn đặt trước 17h00), được đồng kiểm khi nhận.\n"
+            f"{fee_line}"
+        )
+    else:
+        policy_extra = (
+            " (xác nhận trong 24h, đóng gói niêm phong; chịu 100% rủi ro hư hỏng và hỗ trợ Hủy đơn nếu giao trễ)"
+            if asks_formal_policy
+            else " (đóng gói chống sốc niêm phong, được mở hộp đồng kiểm COD)"
+        )
+        ship_detail = (
+            f"Dạ giao về {loc_label}:\n"
+            f"- Thời gian giao: 2–4 ngày làm việc{policy_extra}.\n"
+            "- Phí ship: tính theo đơn vị vận chuyển tùy khối lượng đơn và nhân viên sẽ báo chính xác trước khi gửi (ưu đãi freeship 300.000đ chỉ áp dụng nội thành Nha Trang 5km)."
+        )
+
+    act_codes = [str(c).upper() for c in (active_codes or []) if c]
+    act_prod = catalog.get_by_code(act_codes[0]) if act_codes else None
+    if active_draft and active_draft.get("items"):
+        if not active_draft.get("shipping_address") and not location_info.get("is_detailed"):
+            next_step = f"Anh/chị cho em xin địa chỉ chi tiết (số nhà, tên đường, phường/xã tại {loc_label}) để em cập nhật vào đơn nháp ạ."
+        elif not active_draft.get("customer_name"):
+            next_step = "Anh/chị cho em xin họ tên người nhận để em hoàn tất đơn nháp ạ."
+        elif not active_draft.get("customer_phone"):
+            next_step = "Anh/chị cho em xin số điện thoại nhận hàng (10 chữ số) để em hoàn tất đơn nháp ạ."
+        else:
+            next_step = "Anh/chị kiểm tra đơn nháp bên dưới và bấm nút 'Xác nhận đặt hàng' để hoàn tất nhé ạ."
+    elif act_prod and act_prod.get("in_stock"):
+        next_step = (
+            f"Anh/chị dự định đặt mấy {act_prod['unit'].lower()} {act_prod['product_name']} giao về {loc_label} để em lên đơn nháp ạ?"
+        )
+    else:
+        next_step = (
+            f"Anh/chị đang muốn chọn sản phẩm nào (Yến chưng sẵn, Hộp quà biếu hay Rong nho Okinawa) giao về {loc_label} để em tư vấn và lên đơn ạ?"
+        )
+
+    return {
+        "reply": f"{ship_detail}\n{next_step}",
+        "awaiting_shipping_location": False,
+        "policy_ids": ["POL_SHIP_01", "POL_SHIP_02"],
     }
 
 
@@ -1499,12 +2174,14 @@ def extract_needs_from_message(
         needs["recipient"] = "nguoi_om"
     elif re.search(r"\b(?:bieu sep|tang sep|doi tac|cap tren)\b", combined):
         needs["recipient"] = "sep_doi_tac"
+    elif re.search(r"\b(?:dong nghiep|nhan vien|co quan)\b", combined):
+        needs["recipient"] = "dong_nghiep"
     elif re.search(r"\b(?:gia dinh|ca nha|nha minh)\b", combined) and not needs.get("recipient"):
         needs["recipient"] = "gia_dinh"
 
     # Mục đích (purpose)
     if re.search(
-        r"\b(?:hop qua|qua bieu|qua tang|bieu tang|di bieu|lam qua|tang sep|bieu sep|bieu ong ba|bieu bo me|qua tet)\b",
+        r"\b(?:hop qua|qua bieu|qua tang|bieu tang|di bieu|lam qua|tang sep|bieu sep|bieu ong ba|bieu bo me|qua tet|bieu nhan vien|bieu dong nghiep|cho dong nghiep|tang dong nghiep)\b",
         combined,
     ):
         needs["purpose"] = "bieu_tang"
@@ -1538,6 +2215,12 @@ def extract_needs_from_message(
     if b_min is not None or b_max is not None:
         needs["budget_min"] = b_min
         needs["budget_max"] = b_max
+
+    # Khu vực / địa chỉ giao hàng đã biết (shipping_zone, shipping_location)
+    loc_info = extract_shipping_location_info(message or "")
+    if loc_info:
+        needs["shipping_zone"] = loc_info["zone"]
+        needs["shipping_location"] = loc_info["label"]
 
     # Số lượng đặt mua (qty) — loại bỏ thông số dung tích/quy cách/liều dùng & bỏ qua câu hỏi/B2B
     cleaned = re.sub(r"\(\s*\d+\s*(?:hu|goi|chen|cay|vi)\s*\)", " ", raw_norm)
@@ -1611,6 +2294,7 @@ def format_session_context_tag(ctx: dict[str, Any] | None) -> str:
         if str(c).strip()
     ][:4]
     line_id = ctx.get("active_product_line") or None
+    active_fmt = ctx.get("active_format") or None
     raw_needs = ctx.get("known_needs") if isinstance(ctx.get("known_needs"), dict) else {}
     compact_needs = {k: v for k, v in raw_needs.items() if v is not None and v != ""}
     payload: dict[str, Any] = {}
@@ -1618,6 +2302,10 @@ def format_session_context_tag(ctx: dict[str, Any] | None) -> str:
         payload["active_product_codes"] = codes
     if line_id:
         payload["active_product_line"] = line_id
+    if active_fmt:
+        payload["active_format"] = active_fmt
+    if ctx.get("awaiting_shipping_location"):
+        payload["awaiting_shipping_location"] = True
     if compact_needs:
         payload["known_needs"] = compact_needs
     if not payload:
@@ -1675,6 +2363,10 @@ def reconstruct_session_context_from_history(
             elif b_state == "HANDOFF_SAVED":
                 ctx["pending_handoff_reason"] = None
             norm_rep = f" {normalize_vn(content)} "
+            if "bo sung giup em dia chi" in norm_rep or "tinh thanh nhan hang de em" in norm_rep:
+                ctx["awaiting_shipping_location"] = True
+            else:
+                ctx["awaiting_shipping_location"] = False
             found_in_reply: list[str] = []
             for p in prods_by_name_len:
                 if len(p["_norm_name"]) >= 10 and f" {p['_norm_name']} " in norm_rep:
@@ -2003,6 +2695,9 @@ def build_friendly_recipient_and_need_question(
     if purpose == "tham_benh" and not qty:
         return "Anh/chị muốn chọn Hộp quà có túi xách đi thăm hay Lốc 6 hũ dùng tại nhà ạ?"
 
+    if recipient == "dong_nghiep":
+        return "Anh/chị dự kiến tầm ngân sách khoảng bao nhiêu và cần lấy mấy hộp để em chọn mẫu gọn đẹp nhất ạ?"
+
     if recipient == "sep_doi_tac" or (recipient and purpose):
         if purpose == "hang_ngay":
             return "Anh/chị muốn chọn hũ lẻ hay Lốc 6 hũ tiết kiệm và lấy mấy phần ạ?"
@@ -2050,12 +2745,28 @@ def match_product_line_showcase(
     if any(excl in slang_norm for excl in PRODUCT_LINE_FAQ_EXCLUSIONS):
         return None
 
+    # Rào chắn an toàn trẻ sơ sinh / độ tuổi ăn được chưa -> nhường FAQ/Y tế trả lời cảnh báo dưới 1 tuổi
+    if re.search(
+        r"\b(?:[1-9]|1[01])\s*thang(?:\s*tuoi)?\b|\b(?:be|tre)\s+may\s+thang\b|\bduoi\s+1\s*tuoi\b|\b(?:an|uong|dung)\s+duoc\s+chua\b",
+        slang_norm,
+    ):
+        return None
+
     # Nếu câu hỏi khớp mạnh với 1 mục FAQ chuyên sâu trong Policies_FAQ -> nhường FAQ trả lời trực tiếp thay vì liệt kê dòng SP
     pol_scored = catalog.search_policies_scored(query, limit=1)
     if pol_scored and pol_scored[0][1] >= 34:
-        top_pol_topic = pol_scored[0][2].get("topic", "")
+        top_pol = pol_scored[0][2]
+        top_pol_topic = top_pol.get("topic", "")
         if top_pol_topic not in ("greeting_intro", "price_overview"):
-            return None
+            # Không để customer_faq của dòng khác (VD yến chưng) chặn câu hỏi tìm hiểu dòng rong nho / thạch / chè yến
+            pol_norm = top_pol.get("_norm_all", "")
+            conflict_other_line = (
+                ("rong nho" in slang_norm and "rong nho" not in pol_norm)
+                or ("che to yen" in slang_norm and "che" not in pol_norm)
+                or ("baby joy" in slang_norm and "baby joy" not in pol_norm)
+            )
+            if not conflict_other_line:
+                return None
 
     matched_def: dict[str, Any] | None = None
     for line_def in PRODUCT_LINE_DEFINITIONS:
@@ -2081,6 +2792,14 @@ def match_product_line_showcase(
     if req_attrs and not is_explicit_full_showcase and not matched_def.get("include_full_details"):
         return None
 
+    # Nếu khách đã thu hẹp quy cách cụ thể của Thạch rong nho ("hộp thạch rong nho" / "thạch rong nho túi lưới")
+    # mà không hỏi bảng đầy đủ -> nhường search_products lọc đúng 2 mẫu quy cách đó thay vì đổ cả 4 mã
+    if matched_def["line_id"] == "thach_rong_nho" and not is_explicit_full_showcase:
+        asks_hop = bool(re.search(r"\bhop\b", slang_norm))
+        asks_tui = bool(re.search(r"\btui\b", slang_norm))
+        if asks_hop != asks_tui:
+            return None
+
     total_variants = 0
     for _, code_pairs in matched_def["groups"]:
         for code, _ in code_pairs:
@@ -2093,16 +2812,20 @@ def match_product_line_showcase(
         lines = [
             f"Dạ dòng {matched_def['display_name']} {matched_def['intro']}. Hiện có {total_variants} quy cách niêm yết:"
         ]
+    elif matched_def["line_id"] == "all_yen_chung_overview":
+        lines = [
+            f"Dạ các dòng tổ yến chưng sẵn tại Siêu thị DT hiện có {total_variants} nhóm chính:"
+        ]
     else:
         lines = [
-            f"Dạ dòng {matched_def['display_name']} tại Siêu thị DT {matched_def['intro']}. "
-            f"Hiện có {total_variants} quy cách niêm yết:"
+            f"Dạ dòng {matched_def['display_name']} hiện có {total_variants} quy cách niêm yết:"
         ]
 
     shown_codes: list[str] = []
     shown_prods: list[dict[str, Any]] = []
     images: list[dict[str, str]] = []
     sample_prod: dict[str, Any] | None = None
+    keep_role_note = matched_def["line_id"] == "all_yen_chung_overview"
 
     for group_title, code_pairs in matched_def["groups"]:
         group_lines: list[str] = []
@@ -2115,10 +2838,27 @@ def match_product_line_showcase(
             shown_codes.append(prod["product_code"])
             shown_prods.append(prod)
             price_str = f"{prod['price_vnd']:,}".replace(",", ".") + "đ"
+            unit_txt = str(prod.get("unit") or "").strip()
+            name_norm = normalize_vn(prod["product_name"])
+            unit_norm = normalize_vn(unit_txt)
+            has_unit_already = bool(
+                unit_norm
+                and (
+                    unit_norm in name_norm
+                    or (
+                        "(" in prod["product_name"]
+                        and any(
+                            k in name_norm and k in unit_norm
+                            for k in ("hop", "goi", "hu", "loc", "khay", "tui", "chen")
+                        )
+                    )
+                )
+            )
+            price_unit = price_str if has_unit_already else f"{price_str}/{unit_txt}"
             stock_flag = "" if prod["in_stock"] else " (tạm hết hàng)"
-            note_part = f" ({role_note})" if (role_note and not matched_def.get("include_full_details")) else ""
+            note_part = f" ({role_note})" if (keep_role_note and role_note) else ""
             group_lines.append(
-                f"- {prod['product_name']}: {price_str}/{prod['unit']}{note_part}{stock_flag}"
+                f"- {prod['product_name']}: {price_unit}{note_part}{stock_flag}"
             )
             if prod.get("image_url") and len(images) < 8:
                 max_imgs_per_prod = 2 if matched_def.get("include_full_details") else 1
@@ -2228,6 +2968,15 @@ def build_contextual_quick_replies(
     def _short(name: str) -> str:
         return name[:32] + "…" if len(name) > 34 else name
 
+    if "bo sung giup em dia chi" in norm_rep or "tinh thanh nhan hang de em" in norm_rep:
+        return [
+            {"label": "Nội thành Nha Trang (<= 5km)", "message": "Mình nhận hàng ở nội thành Nha Trang"},
+            {"label": "Khách sạn / Resort tại Nha Trang", "message": "Mình nhận hàng tại Khách sạn / Resort ở Nha Trang"},
+            {"label": "Giao về TP. Hồ Chí Minh", "message": "Mình muốn giao hàng về TP. Hồ Chí Minh"},
+            {"label": "Giao về Hà Nội", "message": "Mình muốn giao hàng về Hà Nội"},
+            {"label": "Nhập địa chỉ tỉnh / thành khác", "message": "", "prefill": "Địa chỉ nhận hàng của mình ở: "},
+        ]
+
     if "co can kieng ngot khong" in norm_rep:
         return [
             {"label": "Có, ông bà kiêng ngọt / ít ngọt", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
@@ -2276,11 +3025,32 @@ def build_contextual_quick_replies(
             {"label": "Chọn Vị Vải", "message": "Cho mình đặt 1 Baby Joy - Nước trái cây yến sào rong nho (Vị Vải)"},
         ]
 
+    if "thach thanh rong nho 3 vi" in norm_rep and "thach mem rong nho 4 vi" in norm_rep and "tui luoi" not in norm_rep:
+        return [
+            {"label": "Đặt 1 Hộp 15 cây thạch thanh (70k)", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
+            {"label": "Đặt 1 Hộp 12 gói thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+            {"label": "Xem thêm dạng Túi lưới tiết kiệm", "message": "Cho mình xem thạch rong nho túi lưới"},
+        ]
+
     if "thach rong nho" in norm_rep and ("an vat" in norm_rep or "tui luoi" in norm_rep or "tiet kiem" in norm_rep):
         return [
             {"label": "Đặt 2 Hộp Thạch thanh 3 vị 15 cây", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
             {"label": "Đặt 2 Túi lưới 500g tiết kiệm", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho túi lưới 500gr"},
             {"label": "Đặt 1 Hộp Thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+        ]
+
+    if "hu le hay" in norm_rep and "hop qua 6 hu" in norm_rep and "khanest" in norm_rep and "dtnest" in norm_rep:
+        return [
+            {"label": "Đặt 2 Hũ lẻ KhaNest (37k/hũ)", "message": "Cho mình đặt 2 KhaNest - Yến chưng đường phèn 70ml"},
+            {"label": "Đặt 2 Hũ lẻ DTNest (45k/hũ)", "message": "Cho mình đặt 2 DTNest - Yến chưng đường phèn 70ml"},
+            {"label": "Đặt 1 Hộp quà KhaNest 6 hũ (240k)", "message": "Cho mình đặt 1 KhaNest - Hộp quà yến chưng đường phèn (6 hũ)"},
+            {"label": "Đặt 1 Hộp quà DTNest không đường (290k)", "message": "Cho mình đặt 1 DTNest - Hộp quà yến chưng không đường (6 hũ)"},
+        ]
+
+    if "da huy don" in norm_rep or "chuc anh chi ngu ngon" in norm_rep:
+        return [
+            {"label": "Xem bảng giá Siêu thị DT", "message": "Cho mình xin bảng giá các dòng sản phẩm"},
+            {"label": "Tư vấn Hộp quà biếu sức khỏe", "message": "Tư vấn hộp quà biếu sức khỏe"},
         ]
 
     if "rong nho" in norm_rep and ("bua an" in norm_rep or "an chay" in norm_rep):

@@ -300,3 +300,90 @@ async def test_facebook_order_draft_quick_reply_confirm_and_n8n_fb_workflow_audi
             for branch in port_branches:
                 for edge in branch:
                     assert edge["node"] in inst_nodes, f"Missing target node in instant wf: {edge['node']}"
+
+
+@pytest.mark.asyncio
+async def test_facebook_text_first_attachment_id_cache_and_admin_two_way_takeover(fb_app):
+    from app.facebook_messenger import get_cached_fb_attachment_id, save_cached_fb_attachment_id
+
+    sent = fb_app.state.sent_to_graph_api
+    transport = httpx.ASGITransport(app=fb_app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Kiểm chứng thứ tự tốc độ: GỬI CHỮ TRƯỚC (item 0 là text) -> GỬI ẢNH SAU (item 1.. là image attachment)
+        ev = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PSID_FAST_USER"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {"mid": "m_fast_1", "text": "Tìm hiểu yến chưng đường phèn"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw, hdr = _sign_fb_body(ev)
+        r = await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)
+        assert r.status_code == 200
+        assert len(sent) >= 2
+        assert "text" in sent[0]["payload"]["message"]
+        assert "attachment" in sent[-1]["payload"]["message"]
+        # Mọi tiêu đề nút Quick Reply đều <= 20 ký tự theo quy chuẩn Meta Graph API
+        for q in sent[0]["payload"]["message"].get("quick_replies", []):
+            assert len(q["title"]) <= 20
+
+        # 2. Kiểm chứng cache attachment_id bền vững bất chấp đổi tên miền tunnel HTTPS
+        fake_eaa = "EAATestTokenForCacheVerificationOnly123456"
+        save_cached_fb_attachment_id(
+            fake_eaa,
+            "https://old-tunnel.trycloudflare.com/static/media/products/test_speed.jpg",
+            "99887766554433",
+        )
+        assert (
+            get_cached_fb_attachment_id(
+                fake_eaa,
+                "https://new-tunnel.trycloudflare.com/static/media/products/test_speed.jpg",
+            )
+            == "99887766554433"
+        )
+
+        # 3. Kiểm chứng Tiếp quản hội thoại 2 chiều (/admin <-> Messenger): Admin trả lời trên /admin bắn thẳng sang Graph API
+        sessions_resp = await client.get("/api/v1/admin/sessions")
+        assert sessions_resp.status_code == 200
+        fb_sess_id = next(iter(fb_app.state.fb_session_psids.keys()))
+        sent.clear()
+
+        adm_reply = await client.post(
+            f"/api/v1/admin/sessions/{fb_sess_id}/reply",
+            json={"message": "Dạ nhân viên Siêu thị DT xin hỗ trợ anh/chị trực tiếp ạ!", "enable_takeover": True},
+        )
+        assert adm_reply.status_code == 200
+        assert len(sent) == 1
+        assert sent[0]["payload"]["recipient"]["id"] == "PSID_FAST_USER"
+        assert "nhân viên Siêu thị DT" in sent[0]["payload"]["message"]["text"]
+
+        # Khi đang bật Tiếp quản (human_takeover=True), khách nhắn thêm trên Messenger -> AI tự nhường quyền không xen vào
+        sent.clear()
+        ev_tk = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "PSID_FAST_USER"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {"mid": "m_fast_2", "text": "Giao gấp giúp chị về 10 Trần Phú nhé"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_tk, hdr_tk = _sign_fb_body(ev_tk)
+        r_tk = await client.post("/api/v1/webhooks/facebook", content=raw_tk, headers=hdr_tk)
+        assert r_tk.status_code == 200
+        assert len(sent) == 0

@@ -23,11 +23,11 @@ ALTER TABLE sessions
 CREATE TABLE IF NOT EXISTS chat_messages (
     id BIGSERIAL PRIMARY KEY,
     session_id UUID NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    client_msg_id VARCHAR(64),
+    client_msg_id VARCHAR(255),
     role VARCHAR(16) NOT NULL CHECK (role IN ('user', 'assistant', 'staff', 'system_notice')),
     content TEXT NOT NULL,
-    business_state VARCHAR(32),
-    reference_id VARCHAR(64),
+    business_state VARCHAR(64),
+    reference_id VARCHAR(255),
     images_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     cached_response_json JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -38,6 +38,11 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_session_order
 
 ALTER TABLE chat_messages
     ADD COLUMN IF NOT EXISTS images_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE chat_messages
+    ALTER COLUMN client_msg_id TYPE VARCHAR(255),
+    ALTER COLUMN business_state TYPE VARCHAR(64),
+    ALTER COLUMN reference_id TYPE VARCHAR(255);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_messages_client_dedup
     ON chat_messages (session_id, client_msg_id)
@@ -58,12 +63,24 @@ CREATE TABLE IF NOT EXISTS draft_orders (
     shipping_address TEXT,
     items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     subtotal_vnd BIGINT NOT NULL DEFAULT 0 CHECK (subtotal_vnd >= 0),
+    discount_vnd BIGINT NOT NULL DEFAULT 0 CHECK (discount_vnd >= 0),
+    voucher_code VARCHAR(48),
+    promotion_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     shipping_fee_vnd BIGINT NULL CHECK (shipping_fee_vnd IS NULL OR shipping_fee_vnd >= 0),
     shipping_fee_note TEXT,
     total_vnd BIGINT NOT NULL DEFAULT 0 CHECK (total_vnd >= 0),
     confirmed_at TIMESTAMPTZ NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE draft_orders
+    ADD COLUMN IF NOT EXISTS discount_vnd BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE draft_orders
+    ADD COLUMN IF NOT EXISTS voucher_code VARCHAR(48);
+
+ALTER TABLE draft_orders
+    ADD COLUMN IF NOT EXISTS promotion_json JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_draft_per_session
     ON draft_orders (session_id)

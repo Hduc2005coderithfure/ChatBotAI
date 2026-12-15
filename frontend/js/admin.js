@@ -13,9 +13,14 @@
     products: [],
     orders: [],
     supports: [],
+    promotions: [],
+    promoFilter: "all",
+    promoSelectedTargets: new Set(),
     contextRules: { slang_abbreviations: {}, customer_personas: [], synonym_groups: [] },
     trainingSourceMessageId: null,
     trainingSourceQuestion: null,
+    policyModalImages: [],
+    policyImagesModified: false,
     policyTierFilter: "all",
     systemPromptCache: "",
   };
@@ -79,7 +84,12 @@
   }
 
   function extractSuggestedKeywords(question) {
-    const stop = new Set(["cho", "minh", "hoi", "shop", "ben", "co", "khong", "ko", "la", "gi", "the", "nao", "anh", "chi", "em", "voi", "nhe", "a", "duoc", "dc", "sieu", "thi", "dt"]);
+    const stop = new Set([
+      "cho", "minh", "toi", "ban", "hoi", "shop", "ben", "co", "khong", "ko", "la", "gi",
+      "the", "nao", "anh", "chi", "em", "voi", "nhe", "nha", "a", "duoc", "dc", "sieu",
+      "thi", "dt", "day", "vay", "ad", "oi", "muon", "can", "biet", "them", "ve", "tim",
+      "hieu", "san", "pham", "nhung", "cac", "nay", "do", "kia", "giup", "tu", "van"
+    ]);
     const words = String(question || "")
       .toLowerCase()
       .replace(/đ/g, "d")
@@ -89,10 +99,16 @@
       .split(/\s+/)
       .filter((w) => w.length >= 2 && !stop.has(w));
     const phrases = [];
+    if (words.length >= 2 && words.length <= 5) {
+      phrases.push(words.join(" "));
+    }
     for (let i = 0; i < words.length - 1; i++) {
       phrases.push(words[i] + " " + words[i + 1]);
     }
-    const combined = [...new Set([...phrases.slice(0, 4), ...words.slice(0, 6)])];
+    const specialSingles = words.filter((w) => /\d/.test(w) || /^(vat|cod|iso|fda|hsd|nsx|halal|ocop)$/.test(w));
+    const combined = phrases.length > 0
+      ? [...new Set([...phrases.slice(0, 5), ...specialSingles])]
+      : [...new Set(words.slice(0, 4))];
     return combined.join(", ");
   }
 
@@ -136,6 +152,7 @@
     $("badge-inbox").textContent = m.total_sessions;
     $("badge-unanswered").textContent = m.unanswered_count;
     $("badge-orders").textContent = m.total_orders + m.open_support_count;
+    if ($("badge-promotions")) $("badge-promotions").textContent = m.active_promotions_count || 0;
 
     const modeTxt =
       data.system.orchestrator_mode === "n8n_webhook"
@@ -265,7 +282,7 @@
     if (!msgs.length) {
       msgContainer.innerHTML = '<p class="muted-text" style="text-align:center;margin-top:30px;">Khách hàng chưa gửi tin nhắn trong phiên này.</p>';
     } else {
-      msgs.forEach(function (m) {
+      msgs.forEach(function (m, idx) {
         const wrap = document.createElement("div");
         wrap.className = "adm-msg " + m.role;
 
@@ -323,7 +340,23 @@
           trainBtn.className = "train-inline-btn";
           trainBtn.textContent = "Bổ sung vào kho tri thức";
           trainBtn.addEventListener("click", function () {
-            openPolicyModalFromQuestion(m.content, m.id || null);
+            const turnImgs = [];
+            let initialReplyText = "";
+            for (let j = idx + 1; j < msgs.length; j++) {
+              const nextM = msgs[j];
+              if (!nextM || nextM.role === "user") break;
+              if (!initialReplyText && nextM.role === "assistant" && nextM.business_state === "CONSULTING" && nextM.content) {
+                initialReplyText = String(nextM.content);
+              }
+              if (Array.isArray(nextM.images)) {
+                nextM.images.forEach(function (im) {
+                  if (im && im.url && im.category !== "customer_upload" && !turnImgs.includes(im.url)) {
+                    turnImgs.push(im.url);
+                  }
+                });
+              }
+            }
+            openPolicyModalFromQuestion(m.content, m.id || null, turnImgs, initialReplyText);
           });
           wrap.appendChild(trainBtn);
         }
@@ -349,6 +382,16 @@
           return "- [" + escapeHtml(it.product_code) + "] " + escapeHtml(it.product_name) + " × " + it.qty + " = " + formatVnd(it.line_total_vnd);
         })
         .join("<br/>");
+      const giftsAdminHtml = (draft.free_gifts || [])
+        .map(function (g) {
+          return "- [QUÀ TẶNG] " + escapeHtml(g.product_name) + " × " + (g.qty || 1) + " (0đ)";
+        })
+        .join("<br/>");
+      const discAdminVnd = Number(draft.discount_vnd || 0);
+      const discLineHtml = discAdminVnd > 0
+        ? "Tạm tính gốc: " + formatVnd(draft.subtotal_vnd) + "<br/>" +
+          "<span style='color:#047857;font-weight:600;'>Giảm giá" + (draft.voucher_code ? " (" + escapeHtml(draft.voucher_code) + ")" : "") + ": -" + formatVnd(discAdminVnd) + "</span><br/>"
+        : "";
       blocks.push(
         '<div class="info-kv">' +
           "<strong>Đơn hàng nháp (v" + draft.version + " · " + escapeHtml(draft.status) + ")</strong><br/>" +
@@ -358,7 +401,9 @@
           "Địa chỉ: " + escapeHtml(draft.shipping_address || "Chưa có") + "<br/>" +
           '<hr style="margin:7px 0;border:none;border-top:1px solid #e2e8e5;"/>' +
           (itemsHtml || "Chưa có sản phẩm") + "<br/>" +
-          "<strong>Tạm tính: " + formatVnd(draft.total_vnd) + "</strong>" +
+          (giftsAdminHtml ? giftsAdminHtml + "<br/>" : "") +
+          discLineHtml +
+          "<strong>" + (discAdminVnd > 0 ? "Thành tiền: " : "Tạm tính: ") + formatVnd(draft.total_vnd) + "</strong>" +
         "</div>"
       );
     } else {
@@ -454,6 +499,22 @@
     filtered.forEach(function (p) {
       const tierStr = String(p.priority_tier || "2");
       const hits = Number(p.hit_count || 0);
+      const imgs = parsePipeImageUrls(p.image_urls);
+      let thumbsHtml = "";
+      if (imgs.length > 0) {
+        const previewImgs = imgs
+          .slice(0, 4)
+          .map(function (u) {
+            return '<img src="' + escapeHtml(u) + '" alt="" loading="lazy" />';
+          })
+          .join("");
+        thumbsHtml =
+          '<div class="pol-table-thumbs">' +
+          previewImgs +
+          '<span class="pill pill-green" style="font-size:0.68rem;">' +
+          imgs.length +
+          " ảnh</span></div>";
+      }
       const tr = document.createElement("tr");
       tr.innerHTML =
         "<td style='white-space:nowrap;'>" +
@@ -465,7 +526,7 @@
           "<code style='font-size:0.71rem;color:#64748b;'>" + escapeHtml(p.policy_id) + "</code>" +
           (hits > 0 ? ' <span class="pill pill-blue" style="font-size:0.67rem;">' + hits + " lượt</span>" : "") +
         "</td>" +
-        "<td><strong>" + escapeHtml(p.title) + "</strong><br/><span class='muted-text' style='font-size:0.74rem;'>Từ khóa: " + escapeHtml(p.keywords) + "</span></td>" +
+        "<td><strong>" + escapeHtml(p.title) + "</strong><br/><span class='muted-text' style='font-size:0.74rem;'>Từ khóa: " + escapeHtml(p.keywords) + "</span>" + thumbsHtml + "</td>" +
         "<td>" + escapeHtml((p.content || "").slice(0, 150)) + (p.content && p.content.length > 150 ? "..." : "") + "</td>" +
         '<td style="white-space:nowrap;">' +
           '<button type="button" class="btn btn-ghost btn-sm btn-edit-pol">Sửa</button> ' +
@@ -552,9 +613,109 @@
     }
   }
 
-  function openPolicyModalFromQuestion(questionText, sourceMessageId) {
+  function parsePipeImageUrls(raw) {
+    if (!raw) return [];
+    const seen = [];
+    String(raw)
+      .split("|")
+      .forEach(function (part) {
+        const u = part.trim();
+        if (u && !seen.includes(u)) seen.push(u);
+      });
+    return seen;
+  }
+
+  function addPolicyModalImage(url) {
+    const clean = String(url || "").trim();
+    if (!clean) return false;
+    if (!state.policyModalImages.includes(clean)) {
+      state.policyModalImages.push(clean);
+      state.policyImagesModified = true;
+      renderPolicyModalImages();
+      return true;
+    }
+    return false;
+  }
+
+  function renderPolicyModalImages() {
+    const grid = $("pol-image-preview-list");
+    const countEl = $("pol-img-count");
+    const clearBtn = $("btn-clear-pol-images");
+    if (!grid) return;
+    const imgs = state.policyModalImages || [];
+    if (countEl) countEl.textContent = imgs.length + " ảnh";
+    if (clearBtn) clearBtn.style.display = imgs.length > 0 ? "inline-flex" : "none";
+
+    grid.innerHTML = "";
+    if (!imgs.length) {
+      grid.innerHTML = '<span class="pol-img-empty">Chưa có ảnh đính kèm (hệ thống sẽ tự gắn ảnh gốc/ảnh SP nếu bạn không bấm xóa).</span>';
+      return;
+    }
+    imgs.forEach(function (url, index) {
+      const card = document.createElement("div");
+      card.className = "pol-img-card";
+      card.innerHTML =
+        '<a href="' +
+        escapeHtml(url) +
+        '" target="_blank" rel="noopener" title="Xem ảnh gốc">' +
+        '<img src="' +
+        escapeHtml(url) +
+        '" alt="Ảnh tri thức" />' +
+        "</a>" +
+        '<button type="button" class="pol-img-remove" title="Gỡ ảnh này">×</button>';
+      card.querySelector(".pol-img-remove").addEventListener("click", function () {
+        state.policyModalImages.splice(index, 1);
+        state.policyImagesModified = true;
+        renderPolicyModalImages();
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  async function ensureProductsForPolicyPicker(autoSuggestQuestion) {
+    if (!state.products || !state.products.length) {
+      try {
+        const data = await api("/api/v1/admin/products");
+        state.products = data.products || [];
+      } catch (_) {
+        state.products = [];
+      }
+    }
+    const sel = $("pol-prod-img-select");
+    if (sel) {
+      sel.innerHTML = '<option value="">-- Chọn ảnh từ sản phẩm có sẵn --</option>';
+      state.products.forEach(function (p) {
+        if (!p.image_url) return;
+        const opt = document.createElement("option");
+        opt.value = p.product_code;
+        opt.textContent = "[" + p.product_code + "] " + p.product_name;
+        sel.appendChild(opt);
+      });
+    }
+    // Nếu đang bổ sung câu hỏi mới chưa có ảnh lượt chat mà câu hỏi gọi đích danh mã hoặc tên SP -> gợi sẵn ảnh SP đó
+    if (autoSuggestQuestion && state.policyModalImages.length === 0 && state.products.length > 0) {
+      const qLow = String(autoSuggestQuestion).toLowerCase();
+      const matched = state.products.filter(function (p) {
+        if (!p.image_url) return false;
+        const codeLow = String(p.product_code || "").toLowerCase();
+        const nameLow = String(p.product_name || "").toLowerCase();
+        return (codeLow && qLow.includes(codeLow)) || (nameLow && qLow.includes(nameLow));
+      });
+      matched.slice(0, 3).forEach(function (p) {
+        if (!state.policyModalImages.includes(p.image_url)) {
+          state.policyModalImages.push(p.image_url);
+        }
+      });
+      if (matched.length > 0) {
+        renderPolicyModalImages();
+      }
+    }
+  }
+
+  function openPolicyModalFromQuestion(questionText, sourceMessageId, initialImages, initialContent) {
     state.trainingSourceMessageId = sourceMessageId || null;
     state.trainingSourceQuestion = questionText || null;
+    state.policyImagesModified = false;
     $("policy-modal-title").textContent = "Bổ sung Tri thức từ Câu hỏi Khách hàng";
     $("policy-modal-hint").textContent = 'Câu hỏi gốc: "' + questionText + '" — Dữ liệu lưu sẽ đồng bộ ngay sang PostgreSQL và CSV.';
     const randSuffix = Math.floor(100 + Math.random() * 899);
@@ -564,7 +725,11 @@
     if ($("pol-tier")) $("pol-tier").value = "1";
     $("pol-title").value = questionText.slice(0, 120);
     $("pol-keywords").value = extractSuggestedKeywords(questionText);
-    $("pol-content").value = "";
+    $("pol-content").value = initialContent || "";
+    if ($("pol-img-url-input")) $("pol-img-url-input").value = "";
+    state.policyModalImages = Array.isArray(initialImages) ? initialImages.slice() : [];
+    renderPolicyModalImages();
+    ensureProductsForPolicyPicker(state.policyModalImages.length === 0 ? (questionText + " " + (initialContent || "")) : "");
     $("policy-modal").classList.remove("hidden");
     $("pol-content").focus();
   }
@@ -572,6 +737,7 @@
   function openPolicyModalForEdit(pol) {
     state.trainingSourceMessageId = null;
     state.trainingSourceQuestion = null;
+    state.policyImagesModified = false;
     $("policy-modal-title").textContent = pol ? "Chỉnh sửa Chính sách / FAQ" : "Thêm Chính sách / FAQ mới";
     $("policy-modal-hint").textContent = "Nội dung cập nhật sẽ có hiệu lực ngay ở lượt tra cứu kế tiếp.";
     $("pol-id").value = pol ? pol.policy_id : "POL_FAQ_" + Math.floor(100 + Math.random() * 899);
@@ -581,6 +747,10 @@
     $("pol-title").value = pol ? pol.title : "";
     $("pol-keywords").value = pol ? pol.keywords : "";
     $("pol-content").value = pol ? pol.content : "";
+    if ($("pol-img-url-input")) $("pol-img-url-input").value = "";
+    state.policyModalImages = pol ? parsePipeImageUrls(pol.image_urls) : [];
+    renderPolicyModalImages();
+    ensureProductsForPolicyPicker("");
     $("policy-modal").classList.remove("hidden");
   }
 
@@ -762,6 +932,323 @@
     });
   }
 
+  // ==================== TAB 5: KHUYẾN MÃI & CHÍNH SÁCH GIẢM GIÁ ====================
+  async function loadPromotions() {
+    const [promoRes, prodRes] = await Promise.all([
+      api("/api/v1/admin/promotions"),
+      state.products && state.products.length ? Promise.resolve({ products: state.products }) : api("/api/v1/admin/products"),
+    ]);
+    state.promotions = promoRes.promotions || [];
+    if (prodRes && prodRes.products) {
+      state.products = prodRes.products;
+    }
+    renderPromotionsTable();
+  }
+
+  function promoTypeLabel(t) {
+    const map = {
+      PRODUCT_DISCOUNT: "Giảm trực tiếp SP/Danh mục",
+      BULK_QTY: "Combo Số lượng / Mua tặng",
+      ORDER_THRESHOLD: "Giảm theo Mốc đơn hàng",
+      VOUCHER: "Mã Voucher nhập chat",
+    };
+    return map[t] || t;
+  }
+
+  function promoStatusMeta(p) {
+    const st = String(p.runtime_status || (p.is_active ? "ACTIVE" : "PAUSED")).toUpperCase();
+    if (st === "ACTIVE") return { text: "Đang áp dụng", cls: "pill-green" };
+    if (st === "SCHEDULED") return { text: "Chờ ngày mở", cls: "pill-blue" };
+    if (st === "EXPIRED") return { text: "Đã hết hạn", cls: "pill-red" };
+    return { text: "Đang tạm dừng", cls: "pill-gray" };
+  }
+
+  function renderPromotionsTable() {
+    const tb = $("promotions-tbody");
+    if (!tb) return;
+
+    const liveCount = state.promotions.filter((p) => p.is_live).length;
+    const liveVoucherCount = state.promotions.filter((p) => p.is_live && (p.promo_type === "VOUCHER" || p.voucher_code)).length;
+    const inactiveCount = state.promotions.length - liveCount;
+
+    if ($("promo-kpi-live")) $("promo-kpi-live").textContent = liveCount + " chương trình";
+    if ($("promo-kpi-vouchers")) $("promo-kpi-vouchers").textContent = liveVoucherCount + " mã";
+    if ($("promo-kpi-paused")) $("promo-kpi-paused").textContent = inactiveCount + " chương trình";
+    if ($("badge-promotions")) $("badge-promotions").textContent = liveCount;
+
+    const q = (($("promo-search") && $("promo-search").value) || "").trim().toLowerCase();
+    const filtered = state.promotions.filter(function (p) {
+      if (state.promoFilter === "live" && !p.is_live) return false;
+      if (state.promoFilter === "product" && p.promo_type !== "PRODUCT_DISCOUNT" && p.promo_type !== "BULK_QTY") return false;
+      if (state.promoFilter === "order" && p.promo_type !== "ORDER_THRESHOLD") return false;
+      if (state.promoFilter === "voucher" && p.promo_type !== "VOUCHER" && !p.voucher_code) return false;
+      if (state.promoFilter === "inactive" && p.is_live) return false;
+      if (q) {
+        const hay = [p.promo_id, p.title, p.public_summary, p.voucher_code, p.target_values, p.gift_product_code]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    tb.innerHTML = "";
+    if (!filtered.length) {
+      tb.innerHTML = '<tr><td colspan="6" class="muted-text" style="text-align:center;padding:20px;">Chưa có chính sách khuyến mãi nào khớp bộ lọc.</td></tr>';
+      return;
+    }
+
+    filtered.forEach(function (p) {
+      const stMeta = promoStatusMeta(p);
+      let benefitLines = [];
+      if (p.discount_kind === "PERCENT" && Number(p.discount_value) > 0) {
+        let b = "Giảm <strong>" + Number(p.discount_value) + "%</strong>";
+        if (Number(p.max_discount_vnd) > 0) b += " (tối đa " + formatVnd(p.max_discount_vnd) + ")";
+        benefitLines.push(b);
+      } else if (p.discount_kind === "FIXED_VND" && Number(p.discount_value) > 0) {
+        benefitLines.push("Giảm <strong>" + formatVnd(p.discount_value) + "</strong>");
+      }
+      if (p.gift_product_code && Number(p.gift_qty) > 0) {
+        const gProd = (state.products || []).find((x) => x.product_code === p.gift_product_code);
+        const gLabel = gProd ? gProd.product_name : p.gift_product_code;
+        benefitLines.push("Tặng <strong>" + Number(p.gift_qty) + " × " + escapeHtml(gLabel) + "</strong>");
+      }
+      if (p.voucher_code) {
+        benefitLines.push('Mã nhập: <code>' + escapeHtml(p.voucher_code) + "</code>");
+      }
+
+      let scopeHtml = "";
+      if (p.scope_type === "ALL") {
+        scopeHtml = "<span>Toàn cửa hàng (44 SP)</span>";
+      } else {
+        const vals = String(p.target_values || "").split("|").filter(Boolean);
+        const preview = vals.slice(0, 5).map((v) => "<code>" + escapeHtml(v) + "</code>").join(" ");
+        const more = vals.length > 5 ? ' <span class="muted-text">+' + (vals.length - 5) + " mã</span>" : "";
+        scopeHtml =
+          "<div>" + (p.scope_type === "CATEGORY" ? "Danh mục:" : "Sản phẩm (" + vals.length + " mã):") + "</div>" +
+          '<div class="promo-target-chips">' + preview + more + "</div>";
+      }
+      const condBits = [];
+      if (Number(p.min_qty) > 1) condBits.push("SL từ " + Number(p.min_qty) + " SP");
+      if (Number(p.min_subtotal_vnd) > 0) condBits.push("Đơn từ " + formatVnd(p.min_subtotal_vnd));
+      const condHtml = condBits.length
+        ? '<div class="muted-text" style="font-size:0.74rem;margin-top:3px;">Điều kiện: ' + escapeHtml(condBits.join(" · ")) + "</div>"
+        : "";
+
+      const dateHtml =
+        p.start_date || p.end_date
+          ? escapeHtml((p.start_date || "Ngay") + " → " + (p.end_date || "Không giới hạn"))
+          : '<span class="muted-text">Luôn mở</span>';
+
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td style='white-space:nowrap;'>" +
+          '<span class="pill ' + stMeta.cls + '">' + escapeHtml(stMeta.text) + "</span><br/>" +
+          '<button type="button" class="btn btn-sm ' + (p.is_active ? "btn-outline" : "btn-primary") + ' btn-toggle-promo" style="margin-top:6px;">' +
+            (p.is_active ? "Tạm dừng" : "Bật ngay") +
+          "</button>" +
+          (p.stackable ? '<div style="margin-top:5px;"><span class="pill pill-blue" style="font-size:0.67rem;">Cho cộng dồn</span></div>' : "") +
+        "</td>" +
+        "<td>" +
+          "<strong>" + escapeHtml(p.title) + "</strong><br/>" +
+          "<code style='font-size:0.71rem;color:#64748b;'>" + escapeHtml(p.promo_id) + "</code><br/>" +
+          "<span class='muted-text' style='font-size:0.76rem;'>Chatbot báo: " + escapeHtml(p.public_summary) + "</span>" +
+        "</td>" +
+        "<td>" +
+          '<span class="pill pill-amber" style="margin-bottom:4px;display:inline-block;">' + escapeHtml(promoTypeLabel(p.promo_type)) + "</span><br/>" +
+          benefitLines.join("<br/>") +
+        "</td>" +
+        "<td>" + scopeHtml + condHtml + "</td>" +
+        "<td style='white-space:nowrap;font-size:0.77rem;'>" + dateHtml + "</td>" +
+        "<td style='white-space:nowrap;'>" +
+          '<button type="button" class="btn btn-ghost btn-sm btn-edit-promo">Sửa</button> ' +
+          '<button type="button" class="btn btn-danger btn-sm btn-del-promo">Xóa</button>' +
+        "</td>";
+
+      tr.querySelector(".btn-toggle-promo").addEventListener("click", async function () {
+        try {
+          await api("/api/v1/admin/promotions/" + encodeURIComponent(p.promo_id) + "/toggle", {
+            method: "PATCH",
+            body: JSON.stringify({ is_active: !p.is_active }),
+          });
+          showToast((!p.is_active ? "Đã kích hoạt " : "Đã tạm dừng ") + p.promo_id + ".");
+          await loadPromotions();
+          await loadOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+
+      tr.querySelector(".btn-edit-promo").addEventListener("click", function () {
+        openPromoModal(p);
+      });
+
+      tr.querySelector(".btn-del-promo").addEventListener("click", async function () {
+        if (!confirm("Xác nhận xóa chính sách khuyến mãi [" + p.promo_id + "]?")) return;
+        try {
+          await api("/api/v1/admin/promotions/" + encodeURIComponent(p.promo_id), { method: "DELETE" });
+          showToast("Đã xóa chính sách " + p.promo_id + ".");
+          await loadPromotions();
+          await loadOverview();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+
+      tb.appendChild(tr);
+    });
+  }
+
+  function populatePromoGiftSelect(selectedCode) {
+    const sel = $("promo-gift-code");
+    if (!sel) return;
+    sel.innerHTML = '<option value="">-- Không tặng kèm sản phẩm --</option>';
+    (state.products || []).forEach(function (prod) {
+      const inStock = String(prod.in_stock || "").toUpperCase() === "TRUE";
+      const opt = document.createElement("option");
+      opt.value = prod.product_code;
+      opt.textContent =
+        "[" + prod.product_code + "] " + prod.product_name + " (" + formatVnd(prod.price_vnd) + (inStock ? "" : " - Tạm hết") + ")";
+      if (selectedCode && prod.product_code === selectedCode) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+
+  function renderPromoTargetChecklist() {
+    const scope = $("promo-scope-type") ? $("promo-scope-type").value : "ALL";
+    const box = $("promo-target-box");
+    const listEl = $("promo-target-checklist");
+    const countEl = $("promo-target-count");
+    if (!box || !listEl) return;
+
+    if (scope === "ALL") {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    const q = (($("promo-target-search") && $("promo-target-search").value) || "").trim().toLowerCase();
+    listEl.innerHTML = "";
+
+    let entries = [];
+    if (scope === "CATEGORY") {
+      const cats = Array.from(new Set((state.products || []).map((p) => String(p.category || "").trim()).filter(Boolean)));
+      entries = cats.map((c) => ({ value: c, label: c }));
+    } else {
+      entries = (state.products || []).map((p) => ({
+        value: p.product_code,
+        label: "[" + p.product_code + "] " + p.product_name + " (" + formatVnd(p.price_vnd) + ")",
+      }));
+    }
+
+    const visibleEntries = entries.filter((e) => !q || e.label.toLowerCase().includes(q) || e.value.toLowerCase().includes(q));
+    visibleEntries.forEach(function (entry) {
+      const lbl = document.createElement("label");
+      lbl.className = "promo-check-item";
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.value = entry.value;
+      chk.checked = state.promoSelectedTargets.has(entry.value);
+      chk.addEventListener("change", function () {
+        if (chk.checked) state.promoSelectedTargets.add(entry.value);
+        else state.promoSelectedTargets.delete(entry.value);
+        if (countEl) countEl.textContent = state.promoSelectedTargets.size + " mục đã chọn";
+      });
+      const span = document.createElement("span");
+      span.textContent = entry.label;
+      lbl.appendChild(chk);
+      lbl.appendChild(span);
+      listEl.appendChild(lbl);
+    });
+    if (countEl) countEl.textContent = state.promoSelectedTargets.size + " mục đã chọn";
+  }
+
+  function buildAutoPromoSummaryText() {
+    const pType = $("promo-type").value;
+    const dKind = $("promo-discount-kind").value;
+    const dVal = Number($("promo-discount-value").value || 0);
+    const maxCap = Number($("promo-max-discount").value || 0);
+    const minQty = Number($("promo-min-qty").value || 1);
+    const minSub = Number($("promo-min-subtotal").value || 0);
+    const vCode = ($("promo-voucher-code").value || "").trim().toUpperCase();
+    const gCode = $("promo-gift-code").value;
+    const gQty = Number($("promo-gift-qty").value || 0);
+    const scope = $("promo-scope-type").value;
+
+    const parts = [];
+    if (pType === "VOUCHER" && vCode) {
+      parts.push("Nhập mã " + vCode);
+    } else if (minQty > 1) {
+      parts.push("Mua từ " + minQty + " sản phẩm");
+    } else if (minSub > 0) {
+      parts.push("Đơn hàng từ " + formatVnd(minSub));
+    } else {
+      parts.push("Ưu đãi");
+    }
+
+    if (scope === "CATEGORY" && state.promoSelectedTargets.size > 0) {
+      parts.push("nhóm " + Array.from(state.promoSelectedTargets).join(", "));
+    } else if (scope === "PRODUCTS" && state.promoSelectedTargets.size > 0 && state.promoSelectedTargets.size <= 3) {
+      const names = Array.from(state.promoSelectedTargets).map((c) => {
+        const pr = (state.products || []).find((x) => x.product_code === c);
+        return pr ? pr.product_name : c;
+      });
+      parts.push("cho " + names.join(", "));
+    }
+
+    if (dKind === "PERCENT" && dVal > 0) {
+      parts.push("giảm " + dVal + "%" + (maxCap > 0 ? " (tối đa " + formatVnd(maxCap) + ")" : ""));
+    } else if (dKind === "FIXED_VND" && dVal > 0) {
+      parts.push("giảm ngay " + formatVnd(dVal));
+    }
+
+    if (gCode && gQty > 0) {
+      const gp = (state.products || []).find((x) => x.product_code === gCode);
+      parts.push("tặng kèm " + gQty + " " + (gp ? gp.product_name : gCode));
+    }
+
+    if (pType === "VOUCHER" && minSub > 0) {
+      parts.push("cho đơn từ " + formatVnd(minSub));
+    }
+    return parts.join(" ");
+  }
+
+  async function openPromoModal(p) {
+    if (!state.products || !state.products.length) {
+      try {
+        const prodRes = await api("/api/v1/admin/products");
+        state.products = prodRes.products || [];
+      } catch (_) {}
+    }
+    $("promo-modal-title").textContent = p
+      ? "Chỉnh sửa Chính sách [" + p.promo_id + "]"
+      : "Thêm Chính sách Giảm giá / Khuyến mãi mới";
+    $("promo-id").value = p ? p.promo_id : "KM_UUDAI_" + Math.floor(100 + Math.random() * 899);
+    $("promo-id").readOnly = Boolean(p);
+    $("promo-type").value = p ? p.promo_type : "PRODUCT_DISCOUNT";
+    $("promo-voucher-code").value = p ? p.voucher_code || "" : "";
+    $("promo-title").value = p ? p.title : "";
+    $("promo-discount-kind").value = p ? p.discount_kind : "PERCENT";
+    $("promo-discount-value").value = p ? Number(p.discount_value || 0) : 5;
+    $("promo-max-discount").value = p ? Number(p.max_discount_vnd || 0) : 0;
+    $("promo-min-qty").value = p ? Number(p.min_qty || 1) : 1;
+    $("promo-min-subtotal").value = p ? Number(p.min_subtotal_vnd || 0) : 0;
+    populatePromoGiftSelect(p ? p.gift_product_code : "");
+    $("promo-gift-qty").value = p && p.gift_product_code ? Number(p.gift_qty || 1) : 0;
+    $("promo-scope-type").value = p ? p.scope_type : "ALL";
+    state.promoSelectedTargets = new Set(
+      p && p.target_values ? String(p.target_values).split("|").map((x) => x.trim()).filter(Boolean) : []
+    );
+    if ($("promo-target-search")) $("promo-target-search").value = "";
+    renderPromoTargetChecklist();
+    $("promo-start-date").value = p ? p.start_date || "" : "";
+    $("promo-end-date").value = p ? p.end_date || "" : "";
+    $("promo-is-active").checked = p ? Boolean(p.is_active) : true;
+    $("promo-stackable").checked = p ? Boolean(p.stackable) : false;
+    $("promo-public-summary").value = p ? p.public_summary || "" : "";
+    $("promo-modal").classList.remove("hidden");
+  }
+
   // ==================== SỰ KIỆN GIAO DIỆN ====================
   function switchTab(tabName) {
     state.activeTab = tabName;
@@ -774,6 +1261,7 @@
     if (tabName === "training") loadTrainingData();
     if (tabName === "products") loadProducts();
     if (tabName === "orders") loadOrdersAndSupport();
+    if (tabName === "promotions") loadPromotions();
   }
 
   document.querySelectorAll(".tab-btn").forEach(function (btn) {
@@ -942,22 +1430,118 @@
     $("policy-modal").classList.add("hidden");
   });
 
+  if ($("btn-clear-pol-images")) {
+    $("btn-clear-pol-images").addEventListener("click", function () {
+      state.policyModalImages = [];
+      state.policyImagesModified = true;
+      renderPolicyModalImages();
+    });
+  }
+
+  if ($("btn-upload-pol-img") && $("pol-img-file")) {
+    $("btn-upload-pol-img").addEventListener("click", function () {
+      $("pol-img-file").value = "";
+      $("pol-img-file").click();
+    });
+
+    $("pol-img-file").addEventListener("change", async function (e) {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const uploadBtn = $("btn-upload-pol-img");
+      const origTxt = uploadBtn.textContent;
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Đang tải ảnh...";
+      try {
+        for (const file of files) {
+          const dataUrl = await new Promise(function (resolve, reject) {
+            const reader = new FileReader();
+            reader.onload = function () {
+              resolve(String(reader.result || ""));
+            };
+            reader.onerror = function () {
+              reject(new Error("Không đọc được tệp ảnh."));
+            };
+            reader.readAsDataURL(file);
+          });
+          const uploaded = await api("/api/v1/admin/policies/upload-image", {
+            method: "POST",
+            body: JSON.stringify({
+              image_data_url: dataUrl,
+              image_name: file.name,
+            }),
+          });
+          if (uploaded && uploaded.url) {
+            addPolicyModalImage(uploaded.url);
+          }
+        }
+        showToast("Đã tải và gắn ảnh vào mục tri thức.");
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = origTxt;
+      }
+    });
+  }
+
+  if ($("btn-add-prod-img")) {
+    $("btn-add-prod-img").addEventListener("click", function () {
+      const sel = $("pol-prod-img-select");
+      const code = sel ? sel.value : "";
+      if (!code) {
+        showToast("Vui lòng chọn một sản phẩm trong danh sách trước khi gắn ảnh.");
+        return;
+      }
+      const prod = (state.products || []).find(function (x) {
+        return x.product_code === code;
+      });
+      if (prod && prod.image_url) {
+        const added = addPolicyModalImage(prod.image_url);
+        showToast(added ? "Đã gắn ảnh sản phẩm " + prod.product_name + "." : "Ảnh sản phẩm này đã có trong danh sách.");
+      }
+    });
+  }
+
+  if ($("btn-add-pol-url")) {
+    $("btn-add-pol-url").addEventListener("click", function () {
+      const inp = $("pol-img-url-input");
+      const raw = inp ? inp.value.trim() : "";
+      if (!raw) return;
+      if (!raw.startsWith("/") && !raw.startsWith("https://") && !raw.startsWith("http://")) {
+        showToast("Đường dẫn ảnh cần bắt đầu bằng /static/..., /uploads/... hoặc https://...");
+        return;
+      }
+      addPolicyModalImage(raw);
+      inp.value = "";
+    });
+  }
+
   $("policy-form").addEventListener("submit", async function (e) {
     e.preventDefault();
     try {
+      const imgs = state.policyModalImages || [];
+      const payloadBody = {
+        policy_id: $("pol-id").value.trim(),
+        topic: $("pol-topic").value.trim() || "faq",
+        title: $("pol-title").value.trim(),
+        keywords: $("pol-keywords").value.trim(),
+        content: $("pol-content").value.trim(),
+        priority_tier: Number(($("pol-tier") && $("pol-tier").value) || 1),
+        resolved_message_id: state.trainingSourceMessageId,
+        resolved_question: state.trainingSourceQuestion,
+      };
+      if (imgs.length > 0) {
+        payloadBody.image_urls = imgs.join("|");
+        payloadBody.clear_images = false;
+      } else if (state.policyImagesModified) {
+        payloadBody.image_urls = "";
+        payloadBody.clear_images = true;
+      }
       await api("/api/v1/admin/policies", {
         method: "POST",
-        body: JSON.stringify({
-          policy_id: $("pol-id").value.trim(),
-          topic: $("pol-topic").value.trim() || "faq",
-          title: $("pol-title").value.trim(),
-          keywords: $("pol-keywords").value.trim(),
-          content: $("pol-content").value.trim(),
-          priority_tier: Number(($("pol-tier") && $("pol-tier").value) || 1),
-          resolved_message_id: state.trainingSourceMessageId,
-          resolved_question: state.trainingSourceQuestion,
-        }),
+        body: JSON.stringify(payloadBody),
       });
+      state.policyImagesModified = false;
       state.trainingSourceMessageId = null;
       state.trainingSourceQuestion = null;
       $("policy-modal").classList.add("hidden");
@@ -1008,6 +1592,122 @@
     $("product-modal").classList.add("hidden");
   });
 
+  if ($("promo-filters")) {
+    $("promo-filters").addEventListener("click", function (e) {
+      const pill = e.target.closest(".filter-pill");
+      if (!pill) return;
+      state.promoFilter = pill.dataset.pfilter || "all";
+      document.querySelectorAll("#promo-filters .filter-pill").forEach((p) => p.classList.toggle("active", p === pill));
+      renderPromotionsTable();
+    });
+  }
+
+  if ($("promo-search")) {
+    $("promo-search").addEventListener("input", renderPromotionsTable);
+  }
+
+  if ($("btn-new-promo")) {
+    $("btn-new-promo").addEventListener("click", function () {
+      openPromoModal(null);
+    });
+  }
+
+  if ($("btn-close-promo-modal")) {
+    $("btn-close-promo-modal").addEventListener("click", function () {
+      $("promo-modal").classList.add("hidden");
+    });
+  }
+
+  if ($("promo-scope-type")) {
+    $("promo-scope-type").addEventListener("change", function () {
+      state.promoSelectedTargets = new Set();
+      renderPromoTargetChecklist();
+    });
+  }
+
+  if ($("promo-target-search")) {
+    $("promo-target-search").addEventListener("input", renderPromoTargetChecklist);
+  }
+
+  if ($("btn-promo-select-visible")) {
+    $("btn-promo-select-visible").addEventListener("click", function () {
+      document.querySelectorAll("#promo-target-checklist input[type='checkbox']").forEach(function (chk) {
+        chk.checked = true;
+        state.promoSelectedTargets.add(chk.value);
+      });
+      if ($("promo-target-count")) $("promo-target-count").textContent = state.promoSelectedTargets.size + " mục đã chọn";
+    });
+  }
+
+  if ($("btn-promo-clear-targets")) {
+    $("btn-promo-clear-targets").addEventListener("click", function () {
+      state.promoSelectedTargets = new Set();
+      renderPromoTargetChecklist();
+    });
+  }
+
+  if ($("promo-gift-code")) {
+    $("promo-gift-code").addEventListener("change", function () {
+      if ($("promo-gift-code").value && Number($("promo-gift-qty").value || 0) === 0) {
+        $("promo-gift-qty").value = 1;
+      } else if (!$("promo-gift-code").value) {
+        $("promo-gift-qty").value = 0;
+      }
+    });
+  }
+
+  if ($("btn-auto-promo-summary")) {
+    $("btn-auto-promo-summary").addEventListener("click", function () {
+      $("promo-public-summary").value = buildAutoPromoSummaryText();
+    });
+  }
+
+  if ($("promo-form")) {
+    $("promo-form").addEventListener("submit", async function (e) {
+      e.preventDefault();
+      try {
+        const scopeVal = $("promo-scope-type").value;
+        const targetsArr = scopeVal === "ALL" ? [] : Array.from(state.promoSelectedTargets);
+        if (scopeVal !== "ALL" && targetsArr.length === 0) {
+          showToast("Vui lòng tích chọn ít nhất 1 danh mục hoặc sản phẩm áp dụng.");
+          return;
+        }
+        const giftCode = $("promo-gift-code").value.trim();
+        const giftQty = giftCode ? Math.max(1, Number($("promo-gift-qty").value || 1)) : 0;
+        const summaryVal = $("promo-public-summary").value.trim() || buildAutoPromoSummaryText();
+        await api("/api/v1/admin/promotions", {
+          method: "POST",
+          body: JSON.stringify({
+            promo_id: $("promo-id").value.trim().toUpperCase(),
+            title: $("promo-title").value.trim(),
+            promo_type: $("promo-type").value,
+            discount_kind: $("promo-discount-kind").value,
+            discount_value: Number($("promo-discount-value").value || 0),
+            max_discount_vnd: Number($("promo-max-discount").value || 0),
+            scope_type: scopeVal,
+            target_values: targetsArr.join("|"),
+            min_qty: Math.max(1, Number($("promo-min-qty").value || 1)),
+            min_subtotal_vnd: Math.max(0, Number($("promo-min-subtotal").value || 0)),
+            voucher_code: ($("promo-voucher-code").value || "").trim().toUpperCase(),
+            gift_product_code: giftCode,
+            gift_qty: giftQty,
+            stackable: $("promo-stackable").checked,
+            is_active: $("promo-is-active").checked,
+            start_date: $("promo-start-date").value || "",
+            end_date: $("promo-end-date").value || "",
+            public_summary: summaryVal,
+          }),
+        });
+        $("promo-modal").classList.add("hidden");
+        showToast("Đã lưu chính sách khuyến mãi và đồng bộ sang CSV + PostgreSQL.");
+        await loadPromotions();
+        await loadOverview();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
   $("product-form").addEventListener("submit", async function (e) {
     e.preventDefault();
     try {
@@ -1053,6 +1753,7 @@
       if (state.activeTab === "training") await loadTrainingData();
       if (state.activeTab === "products") await loadProducts();
       if (state.activeTab === "orders") await loadOrdersAndSupport();
+      if (state.activeTab === "promotions") await loadPromotions();
     } catch (err) {
       if ($("engine-pill-text")) $("engine-pill-text").textContent = "Đang chờ kết nối FastAPI...";
       showToast(err.message);

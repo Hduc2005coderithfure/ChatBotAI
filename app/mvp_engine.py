@@ -20,6 +20,8 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from app.ai_prompt_spec import (
+    build_off_topic_safe_reply,
+    classify_message_domain,
     has_ambiguous_order_quantity,
     is_inappropriate_or_abusive_message,
     is_prompt_injection_attempt,
@@ -32,15 +34,22 @@ from app.catalog_lookup import (
     build_friendly_recipient_and_need_question,
     build_policy_gallery_items,
     build_product_gallery_items,
+    build_shipping_consultation_reply,
     detect_fractional_or_split_request,
     detect_requested_attributes,
+    detect_short_format_reply,
     empty_session_context,
     extract_keywords,
     extract_needs_from_message,
+    extract_shipping_location_info,
+    filter_products_by_format,
     format_policy_reply,
+    get_line_products,
+    infer_active_format_for_products,
     infer_product_line_for_code,
     is_medical_treatment_query,
     is_out_of_scope_policy_query,
+    is_pure_shipping_inquiry,
     match_product_line_showcase,
     normalize_messenger_slang,
     normalize_vn,
@@ -48,6 +57,14 @@ from app.catalog_lookup import (
     sanitize_known_needs_for_products,
 )
 from app.n8n_client import UpstreamServiceError
+from app.promotions_engine import (
+    build_promotions_consultation_reply,
+    evaluate_cart_promotions,
+    evaluate_promotion_status,
+    extract_voucher_action_from_message,
+    get_product_promo_badge_line,
+    is_promotion_or_bargain_query,
+)
 from app.sheets_store import (
     LocalCsvSheetsStore,
     SheetsServiceUnavailableError,
@@ -270,6 +287,205 @@ def is_customer_complaint(message: str) -> bool:
         return False
     return any(p in norm_msg for p in COMPLAINT_PATTERNS)
 
+
+def is_cancel_order_or_shipping_request(message: str) -> bool:
+    """
+    Nhận diện yêu cầu hủy đơn nháp hoặc hủy ship của khách hàng ('tôi hủy ship', 'hủy đơn', 'tôi không muốn lấy đơn nữa').
+    Không bắt nhầm câu hỏi chính sách ('hủy đơn nếu giao trễ') hoặc câu đổi món ('không lấy nữa, đổi sang...').
+    """
+    norm = normalize_messenger_slang(message)
+    if not norm:
+        return False
+    if any(k in norm for k in ("doi sang", "thay bang", "chuyen sang", "chinh sach", "giao tre", "co duoc huy")):
+        return False
+    if "?" in (message or "") and not re.search(r"\b(?:huy don|huy ship|khong lay don nua)\b", norm):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:"
+            r"huy ship|huy giao hang|khong ship nua|khong giao nua"
+            r"|huy don(?: hang| nhap)?|bo don|xoa don|huy gio hang|huy dat hang"
+            r"|khong muon lay don nua|khong lay don nua|khong muon mua nua|khong mua nua"
+            r"|thoi khong lay nua|thoi khong dat nua|khong dat nua|khong lay nua"
+            r")\b",
+            norm,
+        )
+    )
+
+
+def is_sour_or_spoiled_complaint(message: str) -> bool:
+    """Nhận diện phản ánh sản phẩm có mùi/vị bất thường (chua, tanh, thiu, hỏng)."""
+    norm = normalize_vn(message)
+    if not norm:
+        return False
+    if any(
+        k in norm
+        for k in (
+            "co tanh khong",
+            "khong bi tanh",
+            "ko bi tanh",
+            "khong tanh",
+            "ko tanh",
+            "do tanh",
+            "het tanh",
+            "khu tanh",
+            "cach ngam",
+            "ngam nuoc",
+            "ngam the nao",
+            "ngam sao",
+            "cho gion",
+            "so che",
+            "ngam rong nho",
+            "bi loi nuoc",
+            "qua dem",
+        )
+    ):
+        return False
+    return bool(
+        re.search(
+            r"(?<!khong )(?<!ko )(?<!do )(?<!het )\b(?:chua qua|bi chua|co vi chua|bi tanh|tanh nua|con tanh|mui la|bi thiu)\b",
+            norm,
+        )
+    )
+
+
+def is_over_48h_damage_complaint(message: str) -> bool:
+    """Nhận diện phản ánh hư hỏng/vỡ đã quá thời hạn báo lỗi 48 giờ (VD: 'vỡ từ 5 ngày trước rồi', 'nhận 3 ngày trước')."""
+    norm = normalize_vn(message)
+    if not norm:
+        return False
+    if any(q in norm for q in POLICY_INQUIRY_EXCLUSIONS):
+        return False
+    m_days = re.search(r"\b(\d+)\s*ngay\s*truoc\b", norm)
+    if m_days and int(m_days.group(1)) > 2:
+        return True
+    return bool(re.search(r"\b(?:tuan truoc|thang truoc|qua 48\s*(?:h|gio)|qua 2 ngay|tu may ngay truoc)\b", norm))
+
+
+def is_photo_request_message(message: str) -> bool:
+    """Nhận diện khách hàng xin xem hình ảnh của sản phẩm đang tư vấn ('gửi hình xem nào', 'gửi hình sản phẩm đấy qua đây')."""
+    norm = normalize_vn(message)
+    if not norm:
+        return False
+    return bool(
+        re.search(r"\b(?:gui hinh|xem hinh|gui anh|xem anh|cho xem hinh|cho xem anh|hinh anh cua san pham)\b", norm)
+    )
+
+
+def detect_ambiguous_order_clarification(
+    *,
+    message: str,
+    catalog: CatalogStore,
+    last_codes: list[str],
+    active_product_line: str | None = None,
+    has_active_draft: bool = False,
+) -> dict[str, Any] | None:
+    """
+    Kiểm tra lệnh đặt hàng ngắn/mơ hồ khớp nhiều biến thể ('m lay 2 yen', 'đặt 1 hộp thạch rong nho', 'lấy 1 hộp')
+    để HỎI BỔ SUNG 1 câu kèm nút chọn nhanh thay vì tự ý nhét sai mã sản phẩm vào đơn nháp.
+    """
+    if catalog.extract_explicit_codes(message) or catalog.match_single_product_by_name(message) is not None:
+        return None
+    norm = normalize_messenger_slang(message)
+    if not _has_order_verb_signal(message, norm, has_active_draft=has_active_draft):
+        return None
+
+    padded = f" {norm} "
+    # Nếu khách đã chỉ định thứ tự rõ ràng ('loại đầu tiên', 'số 2', 'loại này') và có last_codes -> không mơ hồ
+    if any(p in norm for p in ("dau tien", "thu nhat", "thu hai", "thu 2", "thu ba", "thu 3", "so 1", "so 2", "so 3", "loai 1", "loai 2", "cuoi")):
+        return None
+
+    # Trường hợp 1: Đặt 'thạch rong nho' dạng hộp nhưng chưa nói rõ Hộp 15 cây (70k) hay Hộp 12 gói thạch mềm (216k)
+    if " thach " in padded and " hop " in padded and not re.search(
+        r"\b(?:15 cay|3 vi|thach thanh|12 goi|4 vi|thach mem|70k|216k)\b", norm
+    ):
+        cands = [p for c in ("TTRN", "TM4V") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if len(cands) >= 2:
+            return {
+                "reply": (
+                    "Dạ Thạch rong nho dạng hộp có 2 mẫu nên em hỏi lại cho chuẩn trước khi ghi đơn ạ:\n"
+                    f"- {cands[0]['product_name']}: {format_vnd(cands[0]['price_vnd'])}/{cands[0]['unit']}\n"
+                    f"- {cands[1]['product_name']}: {format_vnd(cands[1]['price_vnd'])}/{cands[1]['unit']}\n"
+                    "Anh/chị lấy loại hộp nào ạ?"
+                ),
+                "products": cands,
+                "line_id": "thach_rong_nho",
+            }
+
+    # Trường hợp 2: Đặt 'thạch rong nho' dạng túi nhưng chưa nói 500g hay 1kg
+    if " thach " in padded and " tui " in padded and not re.search(r"\b(?:500g|500gr|1kg|1000g|1000gr|60k|120k)\b", norm):
+        cands = [p for c in ("TTRN500", "TTRN1000") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if len(cands) >= 2:
+            return {
+                "reply": (
+                    "Dạ Thạch rong nho dạng túi lưới có 2 cỡ, anh/chị chọn giúp em loại nào ạ:\n"
+                    f"- {cands[0]['product_name']}: {format_vnd(cands[0]['price_vnd'])}/{cands[0]['unit']}\n"
+                    f"- {cands[1]['product_name']}: {format_vnd(cands[1]['price_vnd'])}/{cands[1]['unit']}"
+                ),
+                "products": cands,
+                "line_id": "thach_rong_nho",
+            }
+
+    # Trường hợp 3: Đặt chung chung '2 yen' / 'lấy 2 yến' không rõ dòng (KhaNest/DTNest) & quy cách (hũ lẻ/hộp quà)
+    has_specific_yen = bool(
+        re.search(
+            r"\b(?:khanest|dtnest|duong phen|khong duong|isomalt|dong trung|tu vi|tre em|cho be|sua yen|che yen|tho 800g|yen tuoi|hu le|hop qua|loc|khay|chen|canxi|taurine|lysine)\b",
+            norm,
+        )
+    )
+    if re.search(r"\b(?:yen|to yen|yen sao|yen chung)\b", norm) and not has_specific_yen:
+        if len(last_codes) != 1:
+            kn_hu = catalog.get_by_code("KN-YDP70")
+            dt_hu = catalog.get_by_code("DT-YDP70")
+            cands = [p for p in (kn_hu, dt_hu) if p and p.get("in_stock")]
+            return {
+                "reply": (
+                    "Dạ anh/chị muốn lấy hũ lẻ hay hộp quà 6 hũ ạ? Hiện bên em có 2 dòng phổ biến nhất:\n"
+                    "- KhaNest đường phèn: 37.000đ/hũ lẻ hoặc 240.000đ/hộp quà 6 hũ\n"
+                    "- DTNest đường phèn (25% tổ yến): 45.000đ/hũ lẻ hoặc 290.000đ/hộp quà 6 hũ\n"
+                    "Anh/chị chọn giúp em loại nào để em lên đơn nhé ạ."
+                ),
+                "products": cands,
+                "line_id": "yen_duong_phen",
+            }
+
+    # Trường hợp 4: Đặt ngắn theo định dạng ('đặt 1 hộp', 'lấy 2 túi') khi dòng đang xem có >= 2 mẫu cùng định dạng đó
+    order_tokens = {
+        "dat", "mua", "lay", "them", "chon", "chot", "len", "don", "tao", "di", "cho",
+        "minh", "em", "anh", "chi", "giup", "nhe", "nha", "a",
+        "hop", "qua", "hu", "loc", "khay", "chen", "goi", "tui", "chai", "tho",
+    }
+    remaining = [t for t in extract_keywords(norm) if t not in order_tokens]
+    if not remaining and active_product_line and len(last_codes) != 1:
+        line_pool = [p for p in get_line_products(catalog, active_product_line) if p.get("in_stock")]
+        fmt = None
+        if " hop " in padded:
+            fmt = "hop"
+        elif " tui " in padded:
+            fmt = "tui"
+        elif " goi " in padded:
+            fmt = "goi"
+        elif " chen " in padded:
+            fmt = "chen"
+        if fmt and line_pool:
+            fmt_cands = filter_products_by_format(line_pool, fmt)
+            if len(fmt_cands) >= 2:
+                cand_lines = [
+                    f"- {p['product_name']}: {format_vnd(p['price_vnd'])}/{p['unit']}"
+                    for p in fmt_cands[:3]
+                ]
+                return {
+                    "reply": (
+                        "Dạ quy cách này hiện có nhiều mẫu nên em hỏi lại cho chuẩn trước khi ghi đơn ạ:\n"
+                        + "\n".join(cand_lines)
+                        + "\nAnh/chị muốn lấy mẫu nào ạ?"
+                    ),
+                    "products": fmt_cands[:3],
+                    "line_id": active_product_line,
+                }
+
+    return None
+
 CONSENT_YES_PATTERNS = {
     "dong y", "ok", "oke", "ok em", "vang", "vang a", "duoc", "duoc a",
     "duoc nhe", "chuyen giup", "chuyen giup minh", "nho nhan vien", "co a", "co",
@@ -287,15 +503,25 @@ def format_vnd(amount: int) -> str:
 
 def compute_shipping_policy(subtotal_vnd: int, shipping_address: str | None) -> tuple[int | None, str]:
     """
-    Tính phí vận chuyển theo dữ liệu chính sách POL_SHIP_02:
-    Vì hệ thống chưa đo khoảng cách km GPS tự động, luôn hiển thị minh bạch phần cần xác nhận.
+    Tính phí vận chuyển theo dữ liệu chính sách POL_SHIP_01 & POL_SHIP_02:
+    - Freeship đơn từ 300.000đ chỉ áp dụng tại nội thành Nha Trang (bán kính <= 5km).
+    - Vì hệ thống chưa đo km GPS tự động, luôn giữ shipping_fee_vnd=None (CAN_XAC_NHAN) và hiển thị ghi chú minh bạch theo vùng.
     """
-    norm_addr = normalize_vn(shipping_address or "")
-    is_hcm = any(k in norm_addr for k in ("hcm", "ho chi minh", "sai gon", "quan ", "thu duc"))
-    if subtotal_vnd >= 300_000 and is_hcm:
+    loc = extract_shipping_location_info(shipping_address or "")
+    if loc and loc["zone"] in ("nha_trang_local", "nha_trang_hotel") and not loc.get("outer_5km"):
+        if subtotal_vnd >= 300_000:
+            return (
+                None,
+                "Miễn phí nội thành Nha Trang <= 5km (đơn từ 300.000đ); nhân viên sẽ xác nhận khoảng cách thực tế",
+            )
         return (
             None,
-            "Miễn phí nội thành <= 5km (đơn từ 300.000đ); nhân viên sẽ xác nhận khoảng cách thực tế",
+            "Nội thành Nha Trang (đơn dưới 300.000đ): nhân viên xác nhận phí cụ thể trước khi giao",
+        )
+    if loc and loc["zone"] == "provincial":
+        return (
+            None,
+            f"Giao đi {loc['label']} (2–4 ngày làm việc): nhân viên xác nhận cước vận chuyển chính xác trước khi gửi",
         )
     return (
         None,
@@ -367,7 +593,7 @@ def _extract_shipping_address(message: str) -> str | None:
         return None
 
     m = re.search(
-        r"(?:địa chỉ nhận hàng|địa chỉ giao hàng|địa chỉ|giao đến|giao tới|giao về|nhận tại)\s*(?:là|:|-)?\s*([^\n;]{6,180})",
+        r"(?:địa chỉ nhận hàng của mình ở|địa chỉ nhận hàng|địa chỉ giao hàng|địa chỉ|giao đến|giao tới|giao về|nhận tại)\s*(?:của mình\s*)?(?:ở|tại|là|:|-)*\s*([^\n;]{3,180})",
         message,
         re.IGNORECASE,
     )
@@ -377,8 +603,14 @@ def _extract_shipping_address(message: str) -> str | None:
             r"\b(?:sđt|sdt|số điện thoại|người nhận|họ tên)\b",
             addr,
             flags=re.IGNORECASE,
-        )[0].strip(" ,.-")
-        if len(addr) >= 6 and "?" not in addr:
+        )[0].strip(" ,.-:")
+        addr = re.sub(
+            r"^(?:của mình|nhà mình|mình|em|anh|chị)\s*(?:ở|tại|là|:|-)*\s*",
+            "",
+            addr,
+            flags=re.IGNORECASE,
+        ).strip(" ,.-:")
+        if len(addr) >= 5 and "?" not in addr:
             return addr
 
     # Nhận diện câu chỉ chứa địa chỉ có số nhà + Quận/Phường/TP (không kích hoạt trên câu hỏi có dấu '?')
@@ -437,6 +669,7 @@ def _extract_item_requests(
     catalog: CatalogStore,
     last_codes: list[str],
     has_active_draft: bool,
+    active_product_line: str | None = None,
 ) -> tuple[list[tuple[dict[str, Any], int]], str | None]:
     """
     Trích xuất danh sách (product_dict, qty) và thông báo lỗi nếu khách nhập số lượng <= 0
@@ -530,7 +763,12 @@ def _extract_item_requests(
         if exact_prod is not None:
             matched_one = exact_prod
         else:
-            search_res = catalog.search_products(message, last_session_codes=last_codes, limit=1)
+            search_res = catalog.search_products(
+                message,
+                last_session_codes=last_codes,
+                limit=1,
+                active_product_line=active_product_line,
+            )
             matched_one = search_res["matched"][0] if search_res["matched"] else None
             if matched_one is None and last_codes:
                 order_tokens = {
@@ -620,10 +858,13 @@ class MvpBusinessEngine:
             ctx = self._session_ctx.setdefault(session_id, empty_session_context())
             ctx.setdefault("active_product_codes", [])
             ctx.setdefault("active_product_line", None)
+            ctx.setdefault("active_format", None)
             ctx.setdefault("last_product_codes", [])
             ctx.setdefault("pending_handoff_reason", None)
             ctx.setdefault("awaiting_expiry_photo", False)
+            ctx.setdefault("awaiting_shipping_location", False)
             ctx.setdefault("pending_support_id", None)
+            ctx.setdefault("complaint_repeat_count", 0)
             ctx.setdefault(
                 "known_needs",
                 {
@@ -633,6 +874,8 @@ class MvpBusinessEngine:
                     "budget_min": None,
                     "budget_max": None,
                     "qty": None,
+                    "shipping_zone": None,
+                    "shipping_location": None,
                 },
             )
             return ctx
@@ -656,6 +899,7 @@ class MvpBusinessEngine:
             or loaded.get("active_product_line")
             or loaded.get("pending_handoff_reason")
             or loaded.get("awaiting_expiry_photo")
+            or loaded.get("awaiting_shipping_location")
             or loaded.get("pending_support_id")
             or any(v is not None for v in (loaded.get("known_needs") or {}).values())
         )
@@ -791,12 +1035,13 @@ class MvpBusinessEngine:
         ctx = await self._load_ctx(session_id)
         ctx["pending_handoff_reason"] = None
         ctx["awaiting_expiry_photo"] = False
+        ctx["complaint_repeat_count"] = 0
         await self._save_ctx(session_id, ctx)
 
         notify_note = (
             " và đã gửi thông báo tới kênh nhân viên trực ca"
             if staff_notified
-            else " vào hàng đợi hỗ trợ của siêu thị (nhân viên trực ca sẽ kiểm tra trên hệ thống)"
+            else " vào hàng đợi hỗ trợ của siêu thị để nhân viên trực ca kiểm tra ngay"
         )
         if trigger_type == "COMPLAINT":
             reply_msg = (
@@ -823,6 +1068,45 @@ class MvpBusinessEngine:
                 "staff_notified": staff_notified,
             },
             "draft_order": active_draft,
+            "integration_mode": "local_mvp_engine",
+        }
+
+    async def handle_cancel_draft(
+        self,
+        session_id: str,
+        message: str = "",
+    ) -> dict[str, Any]:
+        """Hủy/xóa sạch đơn nháp đang thu thập khi khách báo 'tôi hủy ship' hoặc 'không muốn lấy đơn nữa'."""
+        cancelled = None
+        if hasattr(self.storage, "cancel_active_draft"):
+            cancelled = await self.storage.cancel_active_draft(session_id)
+        ctx = await self._load_ctx(session_id)
+        ctx["awaiting_shipping_location"] = False
+        await self._save_ctx(session_id, ctx)
+        if cancelled is not None:
+            reply_msg = (
+                "Dạ vâng, em đã hủy đơn hàng nháp hiện tại cho anh/chị rồi ạ. "
+                "Khi nào cần tư vấn hoặc đặt lại, anh/chị cứ nhắn em nhé."
+            )
+        else:
+            reply_msg = (
+                "Dạ hiện phiên của anh/chị chưa có đơn nháp nào đang chờ ạ. "
+                "Khi nào cần xem sản phẩm hay đặt hàng, anh/chị cứ nhắn em nhé."
+            )
+        return {
+            "status": "ok",
+            "reply": reply_msg,
+            "business_state": "CONSULTING",
+            "reference_id": None,
+            "session_id": session_id,
+            "handoff": {
+                "requested": False,
+                "support_id": None,
+                "saved_to_queue": False,
+                "staff_notified": False,
+            },
+            "draft_order": None,
+            "images": [],
             "integration_mode": "local_mvp_engine",
         }
 
@@ -1162,6 +1446,7 @@ class MvpBusinessEngine:
             ctx["active_product_codes"] = [matched_prod["product_code"]]
             ctx["last_product_codes"] = [matched_prod["product_code"]]
             ctx["active_product_line"] = infer_product_line_for_code(matched_prod["product_code"])
+            ctx["active_format"] = infer_active_format_for_products([matched_prod])
             ctx["known_needs"] = sanitize_known_needs_for_products(
                 ctx.get("known_needs"), [matched_prod], switched_line=switched
             )
@@ -1311,13 +1596,15 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
-        if is_unrelated_general_query(message):
+        # 0B-2. Xử lý yêu cầu hủy đơn nháp / hủy ship ngay lập tức (không giữ đơn kẹt, không bung sản phẩm)
+        if is_cancel_order_or_shipping_request(message):
+            return await self.handle_cancel_draft(session_id, message)
+
+        domain_kind = classify_message_domain(message, catalog=catalog, ctx=ctx)
+        if domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message):
             return {
                 "status": "ok",
-                "reply": (
-                    "Dạ em chỉ hỗ trợ các thông tin mua sắm, sản phẩm, đơn hàng và chính sách tại Siêu thị DT ạ. "
-                    "Anh/chị có muốn tham khảo các dòng tổ yến chưng sẵn, rong nho Okinawa hay phí giao hàng không ạ?"
-                ),
+                "reply": build_off_topic_safe_reply(message, domain_kind=domain_kind),
                 "business_state": "CONSULTING",
                 "reference_id": None,
                 "session_id": session_id,
@@ -1372,14 +1659,37 @@ class MvpBusinessEngine:
                 trigger_type="MISSING_DATA_ACCEPTED",
             )
 
-        # 1B. Khách chủ động yêu cầu gặp nhân viên trực tiếp
+               # 1B. Khách yêu cầu gặp nhân viên: chỉ chuyển ngay nếu đang bức xúc/khiếu nại hoặc đòi gặp lần 2
         if any(p in norm_msg for p in HANDOFF_DIRECT_PATTERNS):
-            return await self._handle_support_handoff(
-                session_id=session_id,
-                reason=message,
-                contact_phone=None,
-                trigger_type="USER_REQUEST",
-            )
+            if (
+                ctx.get("asked_handoff_reason")
+                or is_customer_complaint(message)
+                or is_inappropriate_or_abusive_message(message)
+            ):
+                ctx["asked_handoff_reason"] = False
+                await self._save_ctx(session_id, ctx)
+                return await self._handle_support_handoff(
+                    session_id=session_id,
+                    reason=message,
+                    contact_phone=None,
+                    trigger_type="USER_REQUEST",
+                )
+            ctx["asked_handoff_reason"] = True
+            await self._save_ctx(session_id, ctx)
+            return {
+                "status": "ok",
+                "reply": (
+                    "Dạ anh/chị đang cần hỗ trợ về sản phẩm, đơn hàng hay vấn đề nào ạ? "
+                    "Anh/chị nhắn giúp em để em giải quyết nhanh ngay ạ."
+                ),
+                "business_state": "CONSULT_CLARIFY",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": active_draft,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
 
         # 1C. Nếu đang chờ khách gửi ảnh HSD nhưng khách báo không chụp/gửi ảnh được -> tạo phiếu CSKH hỗ trợ ngay
         if ctx.get("awaiting_expiry_photo") and any(
@@ -1392,7 +1702,7 @@ class MvpBusinessEngine:
                 trigger_type="COMPLAINT",
             )
 
-        # 2A. Khách phản ánh sản phẩm nhận được bị HẾT HẠN / CẬN DATE (chưa kèm ảnh) -> Mời gửi ảnh NSX/HSD để AI kiểm định
+        # 2A. Khách phản ánh sản phẩm nhận được bị HẾT HẠN / CẬN DATE (chưa kèm ảnh) -> Mời gửi ảnh NSX/HSD để kiểm tra
         if detect_expiry_complaint_text(message):
             ctx["awaiting_expiry_photo"] = True
             await self._save_ctx(session_id, ctx)
@@ -1400,9 +1710,9 @@ class MvpBusinessEngine:
                 "status": "ok",
                 "reply": (
                     "Dạ em rất xin lỗi anh/chị vì sự bất tiện này ạ. Anh/chị tạm thời chưa sử dụng sản phẩm "
-                    "và bấm nút Đính kèm ảnh bên dưới khung chat để chụp rõ dòng NSX / HSD in trên viền nắp hũ "
-                    "hoặc bao bì giúp em nhé. Ngay khi nhận ảnh, hệ thống sẽ kiểm tra hạn sử dụng và xử lý đổi mới 1-1 "
-                    "hoặc hoàn tiền 100% ngay cho mình ạ."
+                    "và bấm nút Đính kèm ảnh bên dưới để chụp rõ dòng NSX / HSD in trên nắp hũ "
+                    "hoặc bao bì giúp em nhé. Nhận được ảnh em sẽ kiểm tra ngay để hỗ trợ đổi mới 1-1 "
+                    "hoặc hoàn tiền 100% cho mình ạ."
                 ),
                 "business_state": "AWAITING_EXPIRY_PHOTO",
                 "reference_id": None,
@@ -1417,6 +1727,72 @@ class MvpBusinessEngine:
         if ctx.get("awaiting_expiry_photo"):
             ctx["awaiting_expiry_photo"] = False
             await self._save_ctx(session_id, ctx)
+
+        # 2A-2. Khách phản ánh mùi vị bất thường (chua, tanh, mùi lạ) -> Dặn ngưng dùng ngay & chuyển CSKH kiểm tra lô
+        if is_sour_or_spoiled_complaint(message):
+            sup_id, staff_notified, curr_draft = await self._create_support_ticket(
+                session_id=session_id,
+                reason=f"Khiếu nại chất lượng/mùi vị sản phẩm: {message}",
+                contact_phone=None,
+                trigger_type="COMPLAINT",
+            )
+            ctx["complaint_repeat_count"] = 0
+            await self._save_ctx(session_id, ctx)
+            return {
+                "status": "ok",
+                "reply": (
+                    "Dạ em rất xin lỗi anh/chị ạ. Nếu sản phẩm có vị chua hoặc mùi lạ, anh/chị vui lòng tạm ngưng sử dụng ngay nhé. "
+                    f"Em đã chuyển gấp phản ánh sang nhân viên CSKH (Mã hỗ trợ: {sup_id}) để kiểm tra lô hàng và hỗ trợ đổi mới/hoàn tiền cho mình — "
+                    "anh/chị bấm nút Đính kèm ảnh chụp nắp hũ và dòng NSX/HSD giúp em nếu tiện ạ."
+                ),
+                "business_state": "HANDOFF_SAVED",
+                "reference_id": sup_id,
+                "session_id": session_id,
+                "handoff": {"requested": True, "support_id": sup_id, "saved_to_queue": True, "staff_notified": staff_notified},
+                "draft_order": curr_draft,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
+
+        # 2A-3. Khiếu nại quá hạn 48 giờ (lần 1 từ chối mềm mỏng không dạy đời; lặp lại / bức xúc -> chuyển thẳng CSKH)
+        if is_over_48h_damage_complaint(message):
+            repeat_cnt = int(ctx.get("complaint_repeat_count") or 0)
+            if repeat_cnt >= 1:
+                return await self._handle_support_handoff(
+                    session_id=session_id,
+                    reason=f"Khiếu nại khách hàng lặp lại (quá 48h): {message}",
+                    contact_phone=None,
+                    trigger_type="COMPLAINT",
+                )
+            ctx["complaint_repeat_count"] = repeat_cnt + 1
+            await self._save_ctx(session_id, ctx)
+            return {
+                "status": "ok",
+                "reply": (
+                    "Dạ em rất tiếc về sự cố sản phẩm bị hư hỏng ạ. Theo quy định của Siêu thị DT, thời hạn tiếp nhận "
+                    "đổi trả hoặc hoàn tiền với hàng nứt vỡ vận chuyển là trong vòng 48 giờ kể từ lúc nhận hàng, "
+                    "nên trường hợp đã quá thời hạn này bên em rất mong anh/chị thông cảm vì không thể áp dụng chính sách đổi trả được ạ."
+                ),
+                "business_state": "CONSULTING",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": active_draft,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
+
+        # 2A-4. Khách tỏ thái độ bức xúc hoặc lặp lại yêu cầu khiếu nại sau khi đã được giải thích quy định 48h -> chuyển CSKH ngay
+        if int(ctx.get("complaint_repeat_count") or 0) >= 1 and re.search(
+            r"\b(?:khong duoc|san pham loi|bi loi|hang loi|phai doi|doi tra|hoan tien|khieu nai|gap nhan vien|noi chuyen|giai quyet)\b",
+            norm_msg,
+        ):
+            return await self._handle_support_handoff(
+                session_id=session_id,
+                reason=f"Khiếu nại khách hàng yêu cầu hỗ trợ tiếp: {message}",
+                contact_phone=None,
+                trigger_type="COMPLAINT",
+            )
 
         # 2B. Khiếu nại sản phẩm hư hỏng / giao sai / giao trễ bằng văn bản
         if is_customer_complaint(message):
@@ -1492,6 +1868,37 @@ class MvpBusinessEngine:
                 "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
                 "draft_order": active_draft,
                 "images": med_images,
+                "integration_mode": "local_mvp_engine",
+            }
+
+        # 3A. Rào chắn an toàn trẻ dưới 1 tuổi (1–11 tháng tuổi chưa nên dùng yến chưng)
+        is_pregnancy_q = any(k in norm_msg for k in ("mang thai", "ba bau", "me bau", "thai ky", "thang thu"))
+        is_infant_under_1 = (
+            not is_pregnancy_q
+            and bool(re.search(r"\b(?:[1-9]|1[01])\s*thang(?:\s*tuoi)?\b|\bduoi\s*1\s*tuoi\b", norm_msg))
+            and bool(re.search(r"\b(?:be|tre|con|so sinh|yen|sua yen|an|uong|dung)\b", norm_msg))
+        )
+        if is_infant_under_1:
+            kids_pol = next((p for p in catalog.policies if p.get("policy_id") == "POL_CTX_KIDS_AGE"), None)
+            infant_reply = (
+                f"Dạ {kids_pol['content']}"
+                if kids_pol and kids_pol.get("content")
+                else (
+                    "Dạ theo hướng dẫn sử dụng của Siêu thị DT, trẻ dưới 1 tuổi chưa nên dùng yến chưng ạ. "
+                    "Các dòng yến trẻ em và sữa yến của shop chỉ khuyến nghị cho bé từ 1 tuổi trở lên; "
+                    "anh/chị nên tham khảo thêm ý kiến bác sĩ nhi khoa trước khi bổ sung thực phẩm mới cho bé nhé ạ."
+                )
+            )
+            await self._save_ctx(session_id, ctx)
+            return {
+                "status": "ok",
+                "reply": infant_reply,
+                "business_state": "CONSULT_MEDICAL_DISCLAIMER",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": active_draft,
+                "images": [],
                 "integration_mode": "local_mvp_engine",
             }
 
@@ -1595,6 +2002,37 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
+        # 4A. Kiểm tra lệnh đặt ngắn/mơ hồ khớp nhiều mã ('m lay 2 yen', 'đặt 1 hộp thạch rong nho') -> hỏi bổ sung, KHÔNG tự đoán
+        ambig_order = detect_ambiguous_order_clarification(
+            message=message,
+            catalog=catalog,
+            last_codes=last_codes,
+            active_product_line=ctx.get("active_product_line"),
+            has_active_draft=active_draft is not None,
+        )
+        if ambig_order is not None:
+            cand_prods = ambig_order.get("products") or []
+            if cand_prods:
+                ctx["active_product_codes"] = [p["product_code"] for p in cand_prods[:3]]
+                ctx["last_product_codes"] = [p["product_code"] for p in cand_prods[:3]]
+                if ambig_order.get("line_id"):
+                    ctx["active_product_line"] = ambig_order["line_id"]
+                await self._save_ctx(session_id, ctx)
+            ambig_imgs: list[dict[str, str]] = []
+            for p in cand_prods[:3]:
+                ambig_imgs.extend(build_product_gallery_items(p, max_images=1))
+            return {
+                "status": "ok",
+                "reply": ambig_order["reply"],
+                "business_state": "DRAFT_COLLECTING" if active_draft else "CONSULT_CLARIFY",
+                "reference_id": active_draft.get("order_id") if active_draft else None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": active_draft,
+                "images": ambig_imgs,
+                "integration_mode": "local_mvp_engine",
+            }
+
         valid_phone, invalid_phone = _extract_phone_candidate(message)
         extracted_name = _extract_customer_name(message)
         extracted_addr = _extract_shipping_address(message)
@@ -1603,13 +2041,26 @@ class MvpBusinessEngine:
             catalog=catalog,
             last_codes=last_codes,
             has_active_draft=active_draft is not None,
+            active_product_line=ctx.get("active_product_line"),
         )
+        promotions = (
+            self.sheets_store.load_promotions()
+            if hasattr(self.sheets_store, "load_promotions")
+            else []
+        )
+        turn_voucher_code, turn_clear_voucher = extract_voucher_action_from_message(message, promotions)
+        if turn_clear_voucher:
+            ctx["pending_voucher_code"] = None
+            await self._save_ctx(session_id, ctx)
+        elif turn_voucher_code:
+            ctx["pending_voucher_code"] = turn_voucher_code
+            await self._save_ctx(session_id, ctx)
 
         is_confirm_phrase_in_chat = any(
             p in norm_msg for p in ("xac nhan dat hang", "chot don luon", "ok chot don")
         )
         if is_confirm_phrase_in_chat and active_draft and active_draft["status"] == "READY_TO_CONFIRM" and not (
-            extracted_items or valid_phone or invalid_phone or extracted_name or extracted_addr
+            extracted_items or valid_phone or invalid_phone or extracted_name or extracted_addr or turn_voucher_code or turn_clear_voucher
         ):
             # Nhánh chat KHÔNG ĐƯỢC GHI ORDERS — nhắc khách bấm nút Xác nhận đặt hàng chính thức
             return {
@@ -1626,9 +2077,15 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
+        has_voucher_update_on_draft = bool(
+            active_draft is not None
+            and active_draft["status"] in ("COLLECTING", "READY_TO_CONFIRM")
+            and (turn_voucher_code or turn_clear_voucher)
+        )
         has_order_signal = bool(
             item_err
             or extracted_items
+            or has_voucher_update_on_draft
             or _has_order_verb_signal(message, norm_msg, has_active_draft=active_draft is not None)
             or (
                 active_draft is not None
@@ -1656,7 +2113,42 @@ class MvpBusinessEngine:
                 extracted_addr=extracted_addr,
                 replace_items=replace_existing,
                 ask_freeship=ask_freeship,
+                was_awaiting_ship_loc=bool(ctx.get("awaiting_shipping_location")),
+                voucher_action=(turn_voucher_code, turn_clear_voucher),
             )
+
+        if (turn_voucher_code or turn_clear_voucher) and active_draft is None and not is_promotion_or_bargain_query(message):
+            if turn_clear_voucher:
+                v_reply = "Dạ em đã hủy ghi nhận mã giảm giá trước đó. Anh/chị muốn xem hay đặt sản phẩm nào cứ nhắn em nhé ạ!"
+            else:
+                v_pol = next((p for p in promotions if p.get("voucher_code") == turn_voucher_code), None)
+                if not v_pol:
+                    ctx["pending_voucher_code"] = None
+                    await self._save_ctx(session_id, ctx)
+                    v_reply = f"Dạ mã giảm giá '{turn_voucher_code}' hiện không tồn tại trên hệ thống ạ. Anh/chị nhắn 'khuyến mãi' để xem các ưu đãi đang mở nhé ạ."
+                else:
+                    v_live, v_st = evaluate_promotion_status(v_pol)
+                    if not v_live:
+                        ctx["pending_voucher_code"] = None
+                        await self._save_ctx(session_id, ctx)
+                        st_vi = "đã hết hạn" if v_st == "EXPIRED" else ("chưa tới ngày mở" if v_st == "SCHEDULED" else "đang tạm dừng")
+                        v_reply = f"Dạ mã giảm giá '{turn_voucher_code}' hiện {st_vi} nên chưa áp dụng được ạ. Anh/chị nhắn 'khuyến mãi' để xem các ưu đãi đang mở nhé ạ."
+                    else:
+                        v_reply = (
+                            f"Dạ em đã ghi nhận sẵn mã ưu đãi {turn_voucher_code} ({v_pol['public_summary']}) cho phiên mua sắm này ạ. "
+                            "Anh/chị muốn chọn sản phẩm và số lượng nào để em lên đơn áp mã luôn ạ?"
+                        )
+            return {
+                "status": "ok",
+                "reply": v_reply,
+                "business_state": "CONSULTING",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": None,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
 
         # 5. Luồng Tra cứu & Tư vấn Sản phẩm / Chính sách
         consult_res = self._compose_consultation_response(
@@ -1682,6 +2174,8 @@ class MvpBusinessEngine:
         extracted_addr: str | None,
         replace_items: bool = False,
         ask_freeship: bool = False,
+        was_awaiting_ship_loc: bool = False,
+        voucher_action: tuple[str | None, bool] = (None, False),
     ) -> dict[str, Any]:
         # Gộp thông tin khách đã cung cấp ở các lượt trước với lượt mới
         customer_name = extracted_name or (existing_draft.get("customer_name") if existing_draft else None)
@@ -1717,9 +2211,49 @@ class MvpBusinessEngine:
             }
 
         merged_items = list(items_by_code.values())
-        subtotal_vnd = sum(it["line_total_vnd"] for it in merged_items)
-        shipping_fee_vnd, shipping_fee_note = compute_shipping_policy(subtotal_vnd, shipping_address)
-        total_vnd = subtotal_vnd + (shipping_fee_vnd or 0)
+        promotions = (
+            self.sheets_store.load_promotions()
+            if hasattr(self.sheets_store, "load_promotions")
+            else []
+        )
+        ctx = await self._load_ctx(session_id, catalog)
+        v_turn, v_clear = voucher_action
+        if v_clear:
+            effective_voucher = None
+            ctx["pending_voucher_code"] = None
+        elif v_turn:
+            effective_voucher = v_turn
+        else:
+            effective_voucher = (
+                (existing_draft.get("voucher_code") if existing_draft else None)
+                or ctx.get("pending_voucher_code")
+            )
+
+        promo_eval = evaluate_cart_promotions(
+            merged_items,
+            catalog,
+            promotions,
+            voucher_code=effective_voucher,
+        )
+        if effective_voucher:
+            v_match = next((p for p in promotions if p.get("voucher_code") == effective_voucher), None)
+            v_is_live = bool(v_match and evaluate_promotion_status(v_match)[0])
+            ctx["pending_voucher_code"] = effective_voucher if v_is_live else None
+
+        subtotal_vnd = promo_eval["subtotal_vnd"]
+        discount_vnd = promo_eval["discount_vnd"]
+        subtotal_after_discount = promo_eval["subtotal_after_discount_vnd"]
+        applied_voucher = promo_eval["voucher_code"]
+        promotion_meta = {
+            "subtotal_after_discount_vnd": subtotal_after_discount,
+            "promotion_summary": promo_eval["promotion_summary"],
+            "upsell_hint": promo_eval["upsell_hint"],
+            "applied_promotions": promo_eval["applied_promotions"],
+            "free_gifts": promo_eval["free_gifts"],
+        }
+
+        shipping_fee_vnd, shipping_fee_note = compute_shipping_policy(subtotal_after_discount, shipping_address)
+        total_vnd = subtotal_after_discount + (shipping_fee_vnd or 0)
 
         # Kiểm tra các trường còn thiếu hoặc bị lỗi
         warnings: list[str] = []
@@ -1768,36 +2302,85 @@ class MvpBusinessEngine:
             shipping_fee_note=shipping_fee_note,
             total_vnd=total_vnd,
             is_ready=is_ready,
+            discount_vnd=discount_vnd,
+            voucher_code=applied_voucher,
+            promotion_meta=promotion_meta,
         )
 
         if merged_items:
-            ctx = await self._load_ctx(session_id, catalog)
             codes = [it["product_code"] for it in merged_items]
             ctx["active_product_codes"] = codes[:3]
             ctx["last_product_codes"] = codes[:3]
             ctx["active_product_line"] = infer_product_line_for_code(codes[0])
-            await self._save_ctx(session_id, ctx)
+            if shipping_address:
+                ctx["awaiting_shipping_location"] = False
+        await self._save_ctx(session_id, ctx)
 
         reply_parts: list[str] = []
         if warnings:
             reply_parts.extend(warnings)
+        if v_clear:
+            reply_parts.append("Dạ em đã gỡ mã giảm giá khỏi đơn nháp theo yêu cầu của anh/chị ạ.")
+        if promo_eval["voucher_notice"]:
+            reply_parts.append(f"Lưu ý ưu đãi: {promo_eval['voucher_notice']}")
 
         honoree = f" cho anh/chị {customer_name}" if customer_name else ""
         items_brief = ", ".join(f"{it['product_name']} x{it['qty']}" for it in merged_items)
         summary_txt = f"Dạ em đã ghi nhận{honoree}: {items_brief}" if items_brief else f"Dạ em đã lưu thông tin{honoree}"
+        promo_line = (
+            f"\n- Ưu đãi áp dụng: {promo_eval['promotion_summary']} (tạm tính sau giảm: {format_vnd(subtotal_after_discount)})"
+            if promo_eval["promotion_summary"]
+            else ""
+        )
+        upsell_line = (
+            f"\n- {promo_eval['upsell_hint']}"
+            if (promo_eval["upsell_hint"] and merged_items)
+            else ""
+        )
+        ship_loc_prefix = ""
+        if was_awaiting_ship_loc and extracted_addr:
+            loc_detail = extract_shipping_location_info(extracted_addr)
+            if loc_detail:
+                if loc_detail["zone"] == "provincial":
+                    ship_loc_prefix = (
+                        f"Dạ giao về {loc_detail['label']} mất 2–4 ngày làm việc (đóng gói chống sốc niêm phong, được mở hộp đồng kiểm COD; "
+                        "phí ship tính theo đơn vị vận chuyển và nhân viên sẽ báo chính xác trước khi gửi ạ).\n"
+                    )
+                elif loc_detail["zone"] == "nha_trang_hotel":
+                    ship_loc_prefix = (
+                        f"Dạ giao tới {loc_detail['label']} trong 2 giờ (miễn phí ship bán kính 5km cho đơn từ 300.000đ).\n"
+                    )
+                else:
+                    ship_loc_prefix = (
+                        f"Dạ giao tại {loc_detail['label']} nhanh 2–4 giờ (miễn phí ship bán kính 5km cho đơn từ 300.000đ).\n"
+                    )
         freeship_note = ""
         if ask_freeship and merged_items:
-            if subtotal_vnd >= 300_000:
-                freeship_note = f"\nVề phí giao hàng: đơn tạm tính {format_vnd(subtotal_vnd)} đã đạt từ 300.000đ nên được miễn phí giao nội thành bán kính 5km ạ."
-            else:
-                remain = 300_000 - subtotal_vnd
+            addr_loc = extract_shipping_location_info(shipping_address or "")
+            if addr_loc and addr_loc["zone"] == "provincial":
                 freeship_note = (
-                    f"\nVề phí giao hàng: đơn tạm tính hiện là {format_vnd(subtotal_vnd)}, chưa đạt mốc 300.000đ để miễn phí giao nội thành bán kính 5km "
-                    f"(chọn thêm từ {format_vnd(remain)} sẽ được freeship nội thành ạ)."
+                    f"\nVề phí giao hàng: ưu đãi freeship đơn từ 300.000đ chỉ áp dụng nội thành Nha Trang bán kính 5km; "
+                    f"đơn giao về {addr_loc['label']} (2–4 ngày làm việc) nhân viên sẽ báo cước vận chuyển chính xác trước khi gửi ạ."
+                )
+            elif subtotal_after_discount >= 300_000:
+                freeship_note = (
+                    f"\nVề phí giao hàng: đơn tạm tính sau ưu đãi {format_vnd(subtotal_after_discount)} đã đạt từ 300.000đ nên được miễn phí giao nội thành Nha Trang bán kính 5km "
+                    "(nếu giao đi tỉnh nhân viên sẽ báo cước chính xác trước khi gửi) ạ."
+                )
+            else:
+                remain = 300_000 - subtotal_after_discount
+                freeship_note = (
+                    f"\nVề phí giao hàng: đơn tạm tính hiện là {format_vnd(subtotal_after_discount)}, chưa đạt mốc 300.000đ để miễn phí giao nội thành Nha Trang bán kính 5km "
+                    f"(chọn thêm từ {format_vnd(remain)} sẽ được freeship nội thành 5km; nếu giao đi tỉnh nhân viên sẽ báo cước cụ thể khi có địa chỉ ạ)."
                 )
         if is_ready:
+            price_label = (
+                f"tạm tính gốc: {format_vnd(subtotal_vnd)}, sau ưu đãi còn: {format_vnd(subtotal_after_discount)}"
+                if discount_vnd > 0
+                else f"tạm tính: {format_vnd(subtotal_vnd)}"
+            )
             reply_parts.append(
-                f"{summary_txt} (tạm tính: {format_vnd(subtotal_vnd)}).{freeship_note}\n"
+                f"{ship_loc_prefix}{summary_txt} ({price_label}).{promo_line}{upsell_line}{freeship_note}\n"
                 "Anh/chị vui lòng kiểm tra lại đơn nháp hiển thị trên giao diện và bấm nút 'Xác nhận đặt hàng' để hoàn tất ạ."
             )
             b_state = "DRAFT_READY"
@@ -1805,8 +2388,11 @@ class MvpBusinessEngine:
             b_state = "CONSULTING"
         else:
             next_missing = missing_fields[0]
+            extra_notes = f"{promo_line}{upsell_line}{freeship_note}"
             reply_parts.append(
-                f"{summary_txt}.{freeship_note}\nAnh/chị cho em xin {next_missing} ạ." if freeship_note else f"{summary_txt}. Anh/chị cho em xin {next_missing} ạ."
+                f"{ship_loc_prefix}{summary_txt}.{extra_notes}\nAnh/chị cho em xin {next_missing} ạ."
+                if extra_notes
+                else f"{ship_loc_prefix}{summary_txt}. Anh/chị cho em xin {next_missing} ạ."
             )
             b_state = "DRAFT_COLLECTING"
 
@@ -1978,26 +2564,72 @@ class MvpBusinessEngine:
                     }
                 )
 
-            # Nếu giá thay đổi trước thời điểm xác nhận -> cập nhật tóm tắt (version + 1) và yêu cầu xác nhận lại
-            if price_changes:
-                new_subtotal = sum(x["line_total_vnd"] for x in recalculated_items)
-                ship_fee, ship_note = compute_shipping_policy(new_subtotal, draft.get("shipping_address"))
-                new_total = new_subtotal + (ship_fee or 0)
+            # Kiểm tra lại giá hiện hành VÀ hiệu lực khuyến mãi / quà tặng trước thời điểm xác nhận
+            promotions = (
+                self.sheets_store.load_promotions()
+                if hasattr(self.sheets_store, "load_promotions")
+                else []
+            )
+            old_discount = int(draft.get("discount_vnd") or 0)
+            old_voucher = draft.get("voucher_code")
+            old_gifts_sig = sorted(
+                (str(g.get("product_code")), int(g.get("qty") or 0))
+                for g in (draft.get("free_gifts") or [])
+            )
+            promo_eval = evaluate_cart_promotions(
+                recalculated_items,
+                catalog,
+                promotions,
+                voucher_code=old_voucher,
+            )
+            new_subtotal = promo_eval["subtotal_vnd"]
+            new_discount = promo_eval["discount_vnd"]
+            new_sub_after = promo_eval["subtotal_after_discount_vnd"]
+            new_voucher = promo_eval["voucher_code"]
+            new_gifts_sig = sorted(
+                (str(g.get("product_code")), int(g.get("qty") or 0))
+                for g in (promo_eval["free_gifts"] or [])
+            )
+            new_promo_meta = {
+                "subtotal_after_discount_vnd": new_sub_after,
+                "promotion_summary": promo_eval["promotion_summary"],
+                "upsell_hint": promo_eval["upsell_hint"],
+                "applied_promotions": promo_eval["applied_promotions"],
+                "free_gifts": promo_eval["free_gifts"],
+            }
+            ship_fee, ship_note = compute_shipping_policy(new_sub_after, draft.get("shipping_address"))
+            new_total = new_sub_after + (ship_fee or 0)
+            promo_changed = (
+                new_discount != old_discount
+                or new_gifts_sig != old_gifts_sig
+                or new_total != int(draft.get("total_vnd") or 0)
+            )
+
+            # Nếu giá hoặc chính sách khuyến mãi thay đổi trước thời điểm xác nhận -> cập nhật tóm tắt (version + 1) và yêu cầu xác nhận lại
+            if price_changes or promo_changed:
                 repriced_draft = await self.storage.finalize_confirm_draft(
                     draft_id,
                     "READY_TO_CONFIRM",
                     updated_items=recalculated_items,
                     subtotal_vnd=new_subtotal,
+                    discount_vnd=new_discount,
+                    voucher_code=new_voucher,
+                    clear_voucher_code=(new_voucher is None),
+                    promotion_meta=new_promo_meta,
                     shipping_fee_vnd=ship_fee,
                     shipping_fee_note=ship_note,
                     total_vnd=new_total,
                     bump_version=True,
                 )
-                diff_text = "; ".join(price_changes)
+                if price_changes:
+                    diff_text = "; ".join(price_changes)
+                    change_reason = f"đơn giá sản phẩm trên hệ thống vừa thay đổi ({diff_text})"
+                else:
+                    change_reason = "chính sách khuyến mãi / mã giảm giá áp dụng trên đơn vừa thay đổi hoặc hết hiệu lực"
                 return {
                     "status": "ok",
                     "reply": (
-                        f"Dạ đơn giá sản phẩm trên hệ thống vừa thay đổi ({diff_text}). "
+                        f"Dạ {change_reason}. "
                         f"Em đã cập nhật lại tổng tiền hàng mới là {format_vnd(new_total)} trên thẻ đơn nháp (phiên bản v{repriced_draft['version']}). "
                         "Anh/chị kiểm tra và bấm 'Xác nhận đặt hàng' lại giúp em nhé ạ!"
                     ),
@@ -2044,6 +2676,15 @@ class MvpBusinessEngine:
                 f"{it['product_code']} - {it['product_name']} x {it['qty']} ({it['unit_price_vnd']})"
                 for it in recalculated_items
             )
+            extra_order_tags: list[str] = []
+            if new_discount > 0:
+                v_lbl = f" ({new_voucher})" if new_voucher else ""
+                extra_order_tags.append(f"Giảm {format_vnd(new_discount)}{v_lbl}")
+            for fg in promo_eval["free_gifts"]:
+                extra_order_tags.append(f"Tặng {fg['qty']}x {fg['product_code']} ({fg['product_name']})")
+            if extra_order_tags:
+                items_summary = f"{items_summary} | [ƯU ĐÃI: {'; '.join(extra_order_tags)}]"
+
             order_row = {
                 "order_id": order_id,
                 "created_at": now_iso_vn(),
@@ -2091,13 +2732,23 @@ class MvpBusinessEngine:
                 ) from exc
 
             confirmed_draft = await self.storage.finalize_confirm_draft(draft_id, "CONFIRMED")
+            ctx_after = await self._load_ctx(session_id, catalog)
+            if ctx_after.get("pending_voucher_code"):
+                ctx_after["pending_voucher_code"] = None
+                await self._save_ctx(session_id, ctx_after)
+            promo_conf_line = (
+                f"- Ưu đãi & Quà tặng: {confirmed_draft['promotion_summary']}\n"
+                if confirmed_draft.get("promotion_summary")
+                else ""
+            )
             return {
                 "status": "ok",
                 "reply": (
                     f"Dạ Siêu thị DT cảm ơn anh/chị {confirmed_draft['customer_name']} và xác nhận đơn hàng đã được ghi nhận:\n"
                     f"- Mã đơn hàng: {order_id}\n"
                     f"- Người nhận: {confirmed_draft['customer_name']} ({confirmed_draft['customer_phone']}) – {confirmed_draft['shipping_address']}\n"
-                    f"- Tổng tiền hàng: {format_vnd(confirmed_draft['total_vnd'])} ({confirmed_draft['shipping_fee_note']})\n"
+                    f"{promo_conf_line}"
+                    f"- Tổng tiền thanh toán: {format_vnd(confirmed_draft['total_vnd'])} ({confirmed_draft['shipping_fee_note']})\n"
                     "- Giao nhận: Dự kiến giao 2–4 giờ (nội thành Nha Trang) hoặc 2–4 ngày làm việc (toàn quốc), hỗ trợ mở hộp đồng kiểm trước khi thanh toán ạ."
                 ),
                 "business_state": "ORDER_CONFIRMED",
@@ -2131,8 +2782,35 @@ class MvpBusinessEngine:
         ctx["known_needs"] = known_needs
         turn_needs = extract_needs_from_message(message, None)
 
+        # 0. Yêu cầu xem / gửi hình ảnh sản phẩm đang xem ('gửi hình xem nào', 'hãy gửi hình của sản phẩm đấy qua đây')
+        if is_photo_request_message(message) and not catalog.extract_explicit_codes(message) and active_codes:
+            photo_prods = [p for c in active_codes[:2] if (p := catalog.get_by_code(c))]
+            if photo_prods:
+                p0 = photo_prods[0]
+                imgs = build_product_gallery_items(p0, max_images=3)
+                return {
+                    "status": "ok",
+                    "reply": (
+                        f"Dạ em gửi hình ảnh mẫu {p0['product_name']} ({format_vnd(p0['price_vnd'])}/{p0['unit']}) "
+                        "ngay bên dưới tin nhắn này để anh/chị xem ạ. Anh/chị cần xem thêm mẫu nào hoặc lên đơn cứ nhắn em nhé."
+                    ),
+                    "business_state": "CONSULTING",
+                    "reference_id": None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft,
+                    "images": imgs,
+                    "integration_mode": "local_mvp_engine",
+                }
+
         explicit_codes = catalog.extract_explicit_codes(message)
-        prod_search = catalog.search_products(message, last_session_codes=last_codes, limit=3)
+        prod_search = catalog.search_products(
+            message,
+            last_session_codes=last_codes,
+            limit=3,
+            active_product_line=ctx.get("active_product_line"),
+            active_format=ctx.get("active_format"),
+        )
         matched_products = prod_search["matched"]
         exact_named_prod = None if explicit_codes else catalog.match_single_product_by_name(message)
         if exact_named_prod is not None:
@@ -2143,6 +2821,8 @@ class MvpBusinessEngine:
         matched_policies = [p for _, _, p in pol_scored]
         top_pol_direct = pol_scored[0][1] if pol_scored else 0
         req_attrs = detect_requested_attributes(message)
+        is_context_locked_fmt = bool(prod_search.get("context_locked_format"))
+        is_excluded_yen = bool(prod_search.get("excluded_yen"))
 
         has_product_exploration_intent = any(
             k in norm_msg
@@ -2170,19 +2850,27 @@ class MvpBusinessEngine:
                 slang_norm_msg,
             )
         )
-        is_strong_specific_faq = bool(
+        is_explicit_pricelist_overview = bool(
             matched_policies
-            and top_pol_direct >= 34
-            and matched_policies[0].get("topic") not in ("greeting_intro", "price_overview")
-            and exact_named_prod is None
-            and not explicit_codes
-            and max_budget is None
-            and min_budget is None
-            and not prod_search.get("resolved_from_memory")
-            and not (
-                mentions_product_anchor
-                and "price" in req_attrs
-                and matched_policies[0].get("topic") in ("shipping", "shipping_fee")
+            and matched_policies[0].get("topic") == "price_overview"
+            and any(k in norm_msg for k in ("bang gia cac san pham", "xin bang gia", "menu san pham", "shop ban nhung gi"))
+        )
+        is_strong_specific_faq = bool(
+            is_explicit_pricelist_overview
+            or (
+                matched_policies
+                and top_pol_direct >= 34
+                and matched_policies[0].get("topic") not in ("greeting_intro", "price_overview")
+                and exact_named_prod is None
+                and not explicit_codes
+                and max_budget is None
+                and min_budget is None
+                and not prod_search.get("resolved_from_memory")
+                and not (
+                    mentions_product_anchor
+                    and "price" in req_attrs
+                    and matched_policies[0].get("topic") in ("shipping", "shipping_fee")
+                )
             )
         )
 
@@ -2202,21 +2890,31 @@ class MvpBusinessEngine:
 
         showcase = (
             None
-            if prod_search.get("resolved_from_memory")
+            if (prod_search.get("resolved_from_memory") or is_context_locked_fmt or is_excluded_yen)
             else match_product_line_showcase(catalog, message, known_needs=known_needs)
         )
-        explicit_switch = bool(explicit_codes or exact_named_prod is not None or showcase is not None)
+        explicit_switch = bool(
+            explicit_codes
+            or exact_named_prod is not None
+            or showcase is not None
+            or is_context_locked_fmt
+            or is_excluded_yen
+            or prod_search.get("asking_for_gift_box")
+        )
         has_rejection = bool(
-            re.search(
+            not is_excluded_yen
+            and re.search(
                 r"\b(?:khong thich|khong chon|doi loai|san pham khac|loai khac|mon khac|dong khac|xem loai khac|bo qua loai nay)\b",
                 norm_msg,
             )
         )
+        if is_context_locked_fmt or is_excluded_yen:
+            is_pure_policy_or_factory_question = False
 
         for_elderly = bool(re.search(r"\b(?:ong ba|cha me|bo me|lon tuoi|nguoi gia|cao tuoi)\b", norm_msg))
         for_kids = bool(re.search(r"\b(?:cho be|tre em|tre nho|be nha minh|con minh)\b", norm_msg))
         for_recovery = bool(re.search(r"\b(?:tham benh|tham nguoi om|nguoi om|moi om day|phau thuat)\b", norm_msg))
-        wants_gift = bool(re.search(r"\b(?:hop qua|qua bieu|bieu tang|di bieu|bieu sep|doi tac)\b", norm_msg))
+        wants_gift = bool(re.search(r"\b(?:hop qua|qua bieu|bieu tang|di bieu|bieu sep|doi tac|dong nghiep|nhan vien|yen hop)\b", norm_msg))
         wants_daily = bool(re.search(r"\b(?:hang ngay|gia dinh|ca nha|tai nha|tiet kiem|dung thu|ban than)\b", norm_msg))
 
         prev_line_codes: list[str] = list(ctx.get("last_product_line_codes") or [])
@@ -2355,6 +3053,86 @@ class MvpBusinessEngine:
             )
         )
 
+        was_awaiting_ship_loc = bool(ctx.get("awaiting_shipping_location"))
+        turn_loc_info = extract_shipping_location_info(message)
+        shipping_ask = is_pure_shipping_inquiry(message)
+        is_street_only_ship_attempt = bool(
+            was_awaiting_ship_loc
+            and turn_loc_info is None
+            and not explicit_codes
+            and exact_named_prod is None
+            and not re.search(
+                r"\b(?:yen|rong nho|thach|baby joy|hop qua|dtnest|khanest|che yen|sua yen|bang gia|thanh phan|cong dung|cach dung|doi tra|bao hanh|hoan tien|thanh toan)\b",
+                norm_msg,
+            )
+            and re.search(r"\b(?:so nha|duong|pho|hem|ngo|thon|phuong|xa|thi tran|chung cu)\b|\b\d+\s+[a-z]", norm_msg)
+        )
+        if not explicit_codes and exact_named_prod is None and max_budget is None and min_budget is None:
+            if shipping_ask or (was_awaiting_ship_loc and turn_loc_info is not None):
+                effective_loc = turn_loc_info
+                if effective_loc is None and active_draft and active_draft.get("shipping_address"):
+                    effective_loc = extract_shipping_location_info(str(active_draft["shipping_address"]))
+                if effective_loc is None and known_needs.get("shipping_location") and known_needs.get("shipping_zone"):
+                    effective_loc = {
+                        "zone": known_needs["shipping_zone"],
+                        "label": known_needs["shipping_location"],
+                        "is_detailed": False,
+                        "outer_5km": known_needs["shipping_zone"] == "provincial",
+                    }
+                ship_res = build_shipping_consultation_reply(
+                    message=message,
+                    catalog=catalog,
+                    location_info=effective_loc,
+                    active_codes=active_codes,
+                    active_draft=active_draft,
+                )
+                ctx["awaiting_shipping_location"] = bool(ship_res["awaiting_shipping_location"])
+                return {
+                    "status": "ok",
+                    "reply": ship_res["reply"],
+                    "business_state": "CONSULTING",
+                    "reference_id": active_draft.get("order_id") if active_draft else None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft,
+                    "images": [],
+                    "integration_mode": "local_mvp_engine",
+                }
+            if is_street_only_ship_attempt:
+                ctx["awaiting_shipping_location"] = True
+                return {
+                    "status": "ok",
+                    "reply": (
+                        "Dạ địa chỉ anh/chị vừa nhắn thuộc TP. Nha Trang hay tỉnh/thành phố nào ạ? "
+                        "Anh/chị bổ sung thêm tên tỉnh/thành giúp em để em báo chính xác thời gian giao (2–4 giờ nội thành Nha Trang hay 2–4 ngày đi tỉnh) và phí ship nhé ạ."
+                    ),
+                    "business_state": "CONSULTING",
+                    "reference_id": active_draft.get("order_id") if active_draft else None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft,
+                    "images": [],
+                    "integration_mode": "local_mvp_engine",
+                }
+        if was_awaiting_ship_loc:
+            ctx["awaiting_shipping_location"] = False
+
+        promotions = (
+            self.sheets_store.load_promotions()
+            if hasattr(self.sheets_store, "load_promotions")
+            else []
+        )
+        promo_consult_reply = (
+            build_promotions_consultation_reply(
+                message,
+                promotions,
+                catalog=catalog,
+                active_codes=active_codes,
+            )
+            if is_promotion_or_bargain_query(message)
+            else None
+        )
+
         response_images: list[dict[str, str]] = []
         b_state = "CONSULTING"
         if is_out_of_scope_policy_query(message, catalog.policies):
@@ -2378,6 +3156,8 @@ class MvpBusinessEngine:
                 response_images = build_product_gallery_items(yt800, max_images=2)
             ctx["pending_handoff_reason"] = message
             b_state = "CONSULT_SUGGEST_HANDOFF"
+        elif promo_consult_reply is not None:
+            reply = promo_consult_reply
         elif showcase is not None:
             sc_prods = [p for c in showcase["codes"] if (p := catalog.get_by_code(c))]
             switched = bool(showcase["line_id"] != ctx.get("active_product_line"))
@@ -2387,8 +3167,17 @@ class MvpBusinessEngine:
             ctx["last_product_codes"] = list(showcase["codes"])
             ctx["last_product_line_codes"] = list(showcase["codes"])
             ctx["active_product_line"] = showcase["line_id"]
+            ctx["active_format"] = infer_active_format_for_products(sc_prods)
             response_images = list(showcase["images"])
             reply = showcase["reply"]
+            sc_promo_badge = get_product_promo_badge_line(sc_prods, promotions)
+            if sc_promo_badge:
+                sc_lines = reply.splitlines()
+                if len(sc_lines) >= 2 and not sc_lines[-1].lstrip().startswith("-"):
+                    sc_lines.insert(-1, sc_promo_badge)
+                    reply = "\n".join(sc_lines)
+                else:
+                    reply = f"{reply}\n{sc_promo_badge}"
         elif matched_policies and (not matched_products or is_pure_policy_or_factory_question):
             rong_nho_codes = {"DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100"}
             if (
@@ -2422,30 +3211,67 @@ class MvpBusinessEngine:
             ctx["known_needs"] = known_needs
             ctx["active_product_codes"] = [p["product_code"] for p in matched_products[:3]]
             ctx["last_product_codes"] = [p["product_code"] for p in matched_products[:3]]
-            if len(matched_products) == 1 or switched:
+            same_matched_line = bool(
+                new_line
+                and all(infer_product_line_for_code(p["product_code"]) == new_line for p in matched_products[:3])
+            )
+            if len(matched_products) == 1 or switched or is_excluded_yen or same_matched_line:
                 ctx["active_product_line"] = new_line
+            inferred_fmt = infer_active_format_for_products(matched_products[:3])
+            if inferred_fmt is not None or switched or is_excluded_yen:
+                ctx["active_format"] = inferred_fmt
             wants_gallery_detail = len(matched_products) == 1 or bool(explicit_codes)
             if len(matched_products) == 1 and (req_attrs or wants_gallery_detail):
                 p = matched_products[0]
+                unit_txt = str(p.get("unit") or "").strip()
+                price_unit = (
+                    format_vnd(p["price_vnd"])
+                    if (unit_txt and normalize_vn(unit_txt) in normalize_vn(p["product_name"]))
+                    else f"{format_vnd(p['price_vnd'])}/{unit_txt}"
+                )
                 stock_note = ", còn hàng" if p["in_stock"] else ", hiện đang tạm hết hàng"
-                parts = [
-                    f"Dạ {p['product_name']} có giá {format_vnd(p['price_vnd'])}/{p['unit']}{stock_note}:"
-                ]
+                detail_attrs = [a for a in req_attrs if a not in ("price", "in_stock")]
+                asks_pack_spec = bool(
+                    re.search(r"\b(?:thung|quy cach thung|bao nhieu hu mot thung|dong thung)\b", norm_msg)
+                )
+                if detail_attrs:
+                    parts = [f"Dạ em gửi anh/chị thông tin {p['product_name']} ({price_unit}{stock_note}):"]
+                else:
+                    parts = [f"Dạ {p['product_name']} giá {price_unit}{stock_note} ạ."]
                 missing_labels: list[str] = []
-                attrs_to_show = req_attrs if req_attrs else ["published_benefits", "usage_guide"]
-                if set(attrs_to_show).issubset({"price", "in_stock"}):
-                    if p.get("published_benefits"):
-                        parts.append(f"- Điểm nổi bật: {p['published_benefits']}.")
+                neg_diet_single = bool(
+                    re.search(
+                        r"\b(?:khong can|chua can|chang can|khong phai|khong he|binh thuong khong|khong)\s+(?:kieng ngot|kieng duong|an kieng|it ngot)\b",
+                        norm_msg,
+                    )
+                )
+                wants_sf_single = (not neg_diet_single) and any(
+                    k in norm_msg for k in ("kieng ngot", "it ngot", "khong duong", "kieng duong", "an kieng")
+                )
+                if detail_attrs:
+                    attrs_to_show = list(detail_attrs)
+                    if "isomalt" in norm_msg and "ingredients" not in attrs_to_show:
+                        attrs_to_show.insert(0, "ingredients")
+                elif wants_sf_single or "isomalt" in norm_msg:
+                    attrs_to_show = ["ingredients", "usage_guide"]
+                else:
+                    attrs_to_show = []
+
+                if not attrs_to_show:
+                    if p.get("published_benefits") and p["in_stock"]:
+                        short_hl = _short_clause(p["published_benefits"], max_words=15)
+                        if short_hl:
+                            parts.append(f"- Điểm nổi bật: {short_hl}.")
                 else:
                     for attr in attrs_to_show:
-                        if attr in ("price", "in_stock"):
-                            continue
                         val = p.get(attr, "")
                         if val:
+                            if wants_sf_single and not detail_attrs:
+                                val = str(val).split(";")[0].split(".")[0].strip()
                             parts.append(f"- {ATTRIBUTE_LABELS_VI[attr].capitalize()}: {val}.")
                         elif attr in req_attrs:
                             missing_labels.append(ATTRIBUTE_LABELS_VI[attr])
-                if p.get("pack_spec") and len(" ".join(parts).split()) < 75:
+                if asks_pack_spec and p.get("pack_spec"):
                     parts.append(f"- Quy cách thùng: {p['pack_spec']}.")
                 explicit_policy_topics = {"shipping", "shipping_fee", "payment", "cod_inspection", "return"}
                 if matched_policies and matched_policies[0].get("topic") in explicit_policy_topics:
@@ -2468,19 +3294,29 @@ class MvpBusinessEngine:
                     alts = _find_in_stock_alternatives(catalog, p, limit=1)
                     if alts:
                         alt = alts[0]
+                        alt_unit = str(alt.get("unit") or "").strip()
+                        alt_pu = (
+                            format_vnd(alt["price_vnd"])
+                            if (alt_unit and normalize_vn(alt_unit) in normalize_vn(alt["product_name"]))
+                            else f"{format_vnd(alt['price_vnd'])}/{alt_unit}"
+                        )
                         ctx["last_product_codes"] = [p["product_code"], alt["product_code"]]
                         parts.append(
-                            f"Em gợi ý 1 sản phẩm tương tự cùng nhóm {p['category']} đang còn hàng:\n"
-                            f"- {alt['product_name']}: {format_vnd(alt['price_vnd'])}/{alt['unit']}, còn hàng"
+                            f"Em gợi ý 1 sản phẩm tương tự đang còn hàng:\n"
+                            f"- {alt['product_name']}: {alt_pu}, còn hàng"
                         )
                     parts.append(
-                        "Anh/chị có muốn chọn sản phẩm đang còn hàng này không ạ?"
+                        "Anh/chị có muốn chọn mẫu đang còn hàng này không ạ?"
                     )
                     response_images = build_product_gallery_items(p, max_images=2)
                     for alt in alts:
                         response_images.extend(build_product_gallery_items(alt, max_images=1))
                 else:
-                    is_pure_attr_fact = bool(req_attrs) and not any(a == "price" for a in req_attrs) and not (wants_gift or wants_daily)
+                    if not detail_attrs:
+                        promo_badge = get_product_promo_badge_line([p], promotions)
+                        if promo_badge:
+                            parts.append(promo_badge)
+                    is_pure_attr_fact = bool(detail_attrs) and "price" not in req_attrs and not (wants_gift or wants_daily)
                     if not is_pure_attr_fact:
                         parts.append(
                             build_friendly_recipient_and_need_question(
@@ -2500,19 +3336,23 @@ class MvpBusinessEngine:
                 )
                 if dietary_switch_note:
                     hdr = dietary_switch_note
+                elif is_excluded_yen:
+                    hdr = "Dạ ngoài yến sào, bên em có rong nho và thạch rong nho Khánh Hòa:"
+                elif is_context_locked_fmt:
+                    hdr = "Dạ quy cách anh/chị chọn hiện có các mẫu sẵn hàng:"
                 elif max_budget is not None and min_budget is not None:
-                    hdr = f"Dạ trong tầm giá từ {format_vnd(min_budget)} đến {format_vnd(max_budget)}, em gợi ý:"
+                    hdr = f"Dạ tầm giá từ {format_vnd(min_budget)} đến {format_vnd(max_budget)}, em gợi ý:"
                 elif max_budget is not None:
-                    hdr = f"Dạ với ngân sách dưới {format_vnd(max_budget)}, em gợi ý:"
+                    hdr = f"Dạ dưới {format_vnd(max_budget)}, em gợi ý:"
                 elif min_budget is not None:
-                    hdr = f"Dạ với ngân sách từ {format_vnd(min_budget)} trở lên, em gợi ý:"
+                    hdr = f"Dạ từ {format_vnd(min_budget)} trở lên, em gợi ý:"
                 elif is_benefits_multi_query:
                     hdr = (
                         f"Dạ theo thông tin công bố của dòng {top3[0]['product_name']}: "
                         f"{str(top3[0]['published_benefits']).rstrip('.')}. Các quy cách hiện có:"
                     )
                 else:
-                    hdr = "Dạ em gợi ý các sản phẩm phù hợp:"
+                    hdr = "Dạ em gợi ý các mẫu phù hợp:"
                 lines = [hdr]
                 neg_diet_msg = bool(
                     re.search(
@@ -2527,10 +3367,25 @@ class MvpBusinessEngine:
                 has_extra_policy = bool(matched_policies and matched_policies[0].get("topic") in explicit_policy_topics)
                 for p in top3:
                     stock_txt = "còn hàng" if p["in_stock"] else "tạm hết hàng"
-                    short_reason = "" if (has_extra_policy or is_benefits_multi_query) else _short_clause(p["published_benefits"] or "", max_words=12)
-                    reason_suffix = f" {short_reason}." if short_reason else ""
+                    unit_txt = str(p.get("unit") or "").strip()
+                    name_n = normalize_vn(p["product_name"])
+                    unit_n = normalize_vn(unit_txt)
+                    has_unit_already = bool(
+                        unit_n
+                        and (
+                            unit_n in name_n
+                            or (
+                                "(" in p["product_name"]
+                                and any(
+                                    k in name_n and k in unit_n
+                                    for k in ("hop", "goi", "hu", "loc", "khay", "tui", "chen")
+                                )
+                            )
+                        )
+                    )
+                    p_label = p["product_name"] if has_unit_already else f"{p['product_name']} ({unit_txt})"
                     lines.append(
-                        f"- {p['product_name']} ({p['unit']}): {format_vnd(p['price_vnd'])}, {stock_txt}.{reason_suffix}"
+                        f"- {p_label}: {format_vnd(p['price_vnd'])}, {stock_txt}"
                     )
                     response_images.extend(build_product_gallery_items(p, max_images=1))
                 if wants_sugar_free_detail and top3:

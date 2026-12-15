@@ -1,0 +1,186 @@
+<mxfile host="app.diagrams.net" modified="2026-12-10T15:30:00.000Z" agent="Antigravity-DTGroup" version="24.7.17" type="device">
+  <diagram id="dt-chatbot-3-brains" name="Kiến trúc 3 Bộ não Chatbot Siêu thị DT">
+    <mxGraphModel dx="1550" dy="920" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1560" pageHeight="1500" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- TIÊU ĐỀ SƠ ĐỒ -->
+        <mxCell id="title_banner" value="&lt;b style=&quot;font-size:17px;&quot;&gt;SƠ ĐỒ LUỒNG HOẠT ĐỘNG 3 BỘ NÃO · CHATBOT AI SIÊU THỊ DT (D&amp;amp;T GROUP)&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:12px;&quot;&gt;Phân tải tự động: Chặng 0 Tất định &amp;rarr; Bộ não 1 (Local &amp;lt;50ms) &amp;rarr; Bộ não 2 (Qwen ai.upbase.vn) &amp;rarr; Bộ não 3 (Google Gemini) &amp;rarr; Hậu kiểm Python&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#075b3d;strokeColor=#05422c;fontColor=#ffffff;arcSize=12;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="180" y="20" width="1200" height="65" as="geometry" />
+        </mxCell>
+
+        <!-- ĐẦU VÀO ĐA KÊNH -->
+        <mxCell id="n_input" value="&lt;b style=&quot;font-size:13px;&quot;&gt;KHÁCH HÀNG GỬI TIN NHẮN / ẢNH / BẤM NÚT NHANH&lt;/b&gt;&lt;br&gt;• Fanpage Facebook Messenger (&lt;code&gt;/api/v1/webhooks/facebook&lt;/code&gt;)&lt;br&gt;• Website Siêu thị DT (&lt;code&gt;/api/v1/chat/messages&lt;/code&gt;)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e8f5e9;strokeColor=#075b3d;fontColor=#13261c;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="510" y="115" width="540" height="75" as="geometry" />
+        </mxCell>
+
+        <!-- KIỂM TRA ADMIN LIVE TAKEOVER -->
+        <mxCell id="d_takeover" value="&lt;b&gt;Nhân viên CSKH đang bật&lt;br&gt;Tiếp quản (Live Takeover)?&lt;/b&gt;" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff8e1;strokeColor=#d69e2e;fontColor=#13261c;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="620" y="220" width="320" height="85" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n_human" value="&lt;b&gt;TẠM DỪNG AI TỰ ĐỘNG&lt;/b&gt;&lt;br&gt;Lưu thẳng tin nhắn vào phiên để&lt;br&gt;Nhân viên chat trực tiếp 1-1 trên &lt;code&gt;/admin&lt;/code&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="228" width="380" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- CHẶNG 0: CHỐT CHẶN TẤT ĐỊNH -->
+        <mxCell id="d_step0" value="&lt;b&gt;CHẶNG 0 · Chốt chặn Tất định?&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:11px;&quot;&gt;(Hủy ship · Đặt thiếu từ · Ảnh HSD · Hàng chua/Quá 48h)&lt;/span&gt;" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff8e1;strokeColor=#d69e2e;fontColor=#13261c;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="580" y="340" width="400" height="95" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n_step0_act" value="&lt;b&gt;XỬ LÝ TẤT ĐỊNH NGAY TẠI CỬA NGÕ (app/mvp_engine.py)&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Hủy ship / hủy đơn:&lt;/b&gt; Đổi DB sang &lt;code&gt;CANCELLED&lt;/code&gt; (~15ms), xóa giỏ nháp&lt;br&gt;• &lt;b&gt;Đặt mơ hồ (&apos;đặt 1 hộp thạch&apos;):&lt;/b&gt; Giữ giỏ trống, hỏi chọn rõ mẫu + Nút nhanh&lt;br&gt;• &lt;b&gt;Có ảnh nắp hũ:&lt;/b&gt; Gọi &lt;code&gt;Gemini Vision&lt;/code&gt; đọc NSX/HSD &amp;rarr; lỗi tạo phiếu &lt;code&gt;SUP-...&lt;/code&gt;&lt;br&gt;• &lt;b&gt;Chua/tanh hoặc Quá 48h:&lt;/b&gt; Dặn ngưng dùng / từ chối mềm, bức xúc &amp;rarr; chuyển CSKH" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=10;fillColor=#fffbeb;strokeColor=#b7791f;fontColor=#13261c;strokeWidth=1.5;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="1060" y="330" width="430" height="115" as="geometry" />
+        </mxCell>
+
+        <!-- BỘ NÃO 1: LOCAL CHẠY MÁY -->
+        <mxCell id="d_brain1" value="&lt;b&gt;BỘ NÃO 1 · LOCAL CHẠY MÁY&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:11px;&quot;&gt;Câu đơn giản, đủ ngữ cảnh &amp;amp; chưa có đơn nháp?&lt;br&gt;(Chào · Bảng giá · Ship 2 bước · Xem hình · FAQ Cấp 1)&lt;/span&gt;" style="rhombus;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#15803d;fontColor=#14532d;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="570" y="475" width="420" height="105" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n_brain1_act" value="&lt;b style=&quot;color:#075b3d;&quot;&gt;TRẢ LỜI TỨC THÌ BỘ NÃO 1 (&amp;lt; 50ms · 0 Token API)&lt;/b&gt;&lt;br&gt;• Chào gọn 2 câu (&lt;code&gt;POL_TOP_GREET&lt;/code&gt;), báo bảng giá, gửi ảnh SP đang khóa&lt;br&gt;• Ship 2 bước: Chưa rõ địa chỉ &amp;rarr; hỏi tỉnh/thành; Có địa chỉ &amp;rarr; báo SLA &amp;amp; phí&lt;br&gt;• Ghi tóm tắt nền (&lt;code&gt;compact memory&lt;/code&gt;) để lượt sau hỏi tiếp vẫn nhớ mạch" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=10;fillColor=#ecfdf5;strokeColor=#075b3d;fontColor=#13261c;strokeWidth=2;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="70" y="478" width="430" height="100" as="geometry" />
+        </mxCell>
+
+        <!-- KHÓA NGỮ CẢNH & LỌC DỮ LIỆU -->
+        <mxCell id="n_context" value="&lt;b style=&quot;font-size:13px;color:#0b5394;&quot;&gt;BỘ KHÓA NGỮ CẢNH (Context Lock) &amp;amp; RÀO CHẮN NGOÀI LỀ&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Ngoài lề / Xã giao (&apos;ăn cơm chưa&apos;, &apos;cầu lông&apos;):&lt;/b&gt; Cắt sạch &lt;code&gt;&amp;lt;san_pham&amp;gt;&lt;/code&gt; &amp;amp; &lt;code&gt;&amp;lt;lich_su&amp;gt;&lt;/code&gt; cũ, bật cờ khóa cứng &lt;b&gt;0 ảnh&lt;/b&gt;&lt;br&gt;• &lt;b&gt;Trong miền Siêu thị DT:&lt;/b&gt; So khớp nguyên từ (&lt;code&gt;\b&lt;/code&gt;), khóa chặt &lt;code&gt;active_product_line&lt;/code&gt; + &lt;code&gt;active_format&lt;/code&gt; khi khách gõ ngắn&lt;br&gt;• &lt;b&gt;Lọc cứng:&lt;/b&gt; &lt;i&gt;Kiêng ngọt &amp;rarr; Chỉ Isomalt&lt;/i&gt;  |  &lt;i&gt;Ngoài yến &amp;rarr; Loại sạch Yến&lt;/i&gt;  |  &lt;i&gt;Tách cứng Thạch &amp;ne; Rong nho tách nước&lt;/i&gt;" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=12;fillColor=#e6f2ff;strokeColor=#1d4ed8;fontColor=#1e293b;strokeWidth=2;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="430" y="620" width="700" height="105" as="geometry" />
+        </mxCell>
+
+        <!-- CHẤM ĐỘ KHÓ PHÂN TẢI 3 BỘ NÃO -->
+        <mxCell id="d_route" value="&lt;b&gt;Phân tải Độ khó Câu hỏi&lt;/b&gt;&lt;br&gt;&lt;code style=&quot;font-size:11px;&quot;&gt;select_llm_brain_route()&lt;/code&gt;" style="rhombus;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#4338ca;fontColor=#1e1b4b;strokeWidth=2;" vertex="1" parent="1">
+          <mxGeometry x="600" y="760" width="360" height="95" as="geometry" />
+        </mxCell>
+
+        <!-- BỘ NÃO 2: QWEN CÔNG TY (AI.UPBASE.VN) -->
+        <mxCell id="n_brain2" value="&lt;b style=&quot;font-size:13px;color:#075b3d;&quot;&gt;BỘ NÃO 2 · MODEL QWEN CÔNG TY (app/qwen_chat.py)&lt;/b&gt;&lt;br&gt;&lt;i&gt;[Ngoài lề Messenger · Đổi quy cách ngắn &apos;hộp đi&apos; · Hỏi thông tin/lịch sử 1 chiều]&lt;/i&gt;&lt;br&gt;• Gọi cổng nội bộ &lt;code&gt;https://ai.upbase.vn/v1/chat/completions&lt;/code&gt; (Bearer &lt;code&gt;Key AI&lt;/code&gt;)&lt;br&gt;• Đóng gói &lt;code&gt;{&quot;question&quot;: ...}&lt;/code&gt; gọn &amp;lt; 2.1KB kèm ngữ cảnh khóa dòng, tự gọt &lt;code&gt;&amp;lt;think&amp;gt;&lt;/code&gt;&lt;br&gt;• Tiết kiệm 70–80% quota Gemini · &lt;b&gt;Circuit Breaker 30s&lt;/b&gt; khi bảo trì/timeout" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=12;fillColor=#ecfdf5;strokeColor=#075b3d;fontColor=#13261c;strokeWidth=2;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="95" y="895" width="545" height="135" as="geometry" />
+        </mxCell>
+
+        <!-- BỘ NÃO 3: GOOGLE GEMINI & N8N -->
+        <mxCell id="n_brain3" value="&lt;b style=&quot;font-size:13px;color:#0b5394;&quot;&gt;BỘ NÃO 3 · GOOGLE GEMINI &amp;amp; N8N (app/gemini_chat.py)&lt;/b&gt;&lt;br&gt;&lt;i&gt;[Tư vấn khó &amp;ge; 2 trục điều kiện · So sánh · Lên đơn nháp / SĐT / Địa chỉ · Khiếu nại / VAT]&lt;/i&gt;&lt;br&gt;• Gọi qua &lt;code&gt;n8n&lt;/code&gt; (Breaker 45s) hoặc gọi thẳng &lt;code&gt;DirectGeminiChatClient&lt;/code&gt; (~0.9s)&lt;br&gt;• Bóc tách JSON giỏ hàng nhiều lượt (&lt;code&gt;draft_update&lt;/code&gt;), tư vấn chuẩn văn phong 32–45&lt;br&gt;• Rào chắn y tế (thực phẩm không thay thế thuốc) &amp;amp; tạo phiếu hỗ trợ &lt;code&gt;SUP-...&lt;/code&gt;" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=12;fillColor=#eff6ff;strokeColor=#1d4ed8;fontColor=#1e293b;strokeWidth=2;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="920" y="895" width="545" height="135" as="geometry" />
+        </mxCell>
+
+        <!-- ĐỘNG CƠ DỰ PHÒNG NỘI BỘ KHI MẤT MẠNG HOÀN TOÀN -->
+        <mxCell id="n_safe_local" value="&lt;b&gt;LOCAL SAFE ENGINE (app/mvp_engine.py)&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:11px;&quot;&gt;Lớp dự phòng cuối khi mất hoàn toàn mạng ngoài (đã vá chuỗi con &amp;amp; khóa ngoài lề)&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#64748b;fontColor=#334155;dashed=1;strokeWidth=1.5;" vertex="1" parent="1">
+          <mxGeometry x="540" y="1065" width="480" height="65" as="geometry" />
+        </mxCell>
+
+        <!-- CHỐT CUỐI: HẬU KIỂM AN TOÀN PYTHON -->
+        <mxCell id="n_postcheck" value="&lt;b style=&quot;font-size:13px;color:#78350f;&quot;&gt;CHỐT CUỐI · HẬU KIỂM AN TOÀN PYTHON (apply_validated_llm_output &amp;amp; sanitize_plain_text_reply)&lt;/b&gt;&lt;br&gt;1. &lt;b&gt;Khóa Ngoài lề Tuyệt đối:&lt;/b&gt; Cưỡng bức &lt;code&gt;0 sản phẩm, 0 ảnh&lt;/code&gt;, bảo toàn dòng sản phẩm khách đang xem trước đó&lt;br&gt;2. &lt;b&gt;Kiểm toán Giỏ hàng Nháp:&lt;/b&gt; Tính lại &lt;b&gt;100% giá từ Products.csv&lt;/b&gt;, chặn gộp món thừa, chặn mã hết hàng (&lt;code&gt;BJVVQ&lt;/code&gt;), làm sạch địa chỉ&lt;br&gt;3. &lt;b&gt;Chuẩn hóa Đầu ra:&lt;/b&gt; Xóa mã &lt;code&gt;[DT-...]&lt;/code&gt;, dấu &lt;code&gt;**&lt;/code&gt;, từ kỹ thuật; tự đính kèm ảnh thật từ CSV &amp;amp; sinh Nút bấm nhanh Quick Replies" style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=14;fillColor=#fffbeb;strokeColor=#d97706;fontColor=#1e293b;strokeWidth=2;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="360" y="1175" width="840" height="115" as="geometry" />
+        </mxCell>
+
+        <!-- ĐỒNG BỘ DB & TRẢ LỜI ĐA KÊNH -->
+        <mxCell id="n_output" value="&lt;b style=&quot;font-size:13px;&quot;&gt;ĐỒNG BỘ POSTGRESQL / ADMIN &amp;amp; GỬI PHẢN HỒI VỀ KHÁCH HÀNG&lt;/b&gt;&lt;br&gt;• Lưu bền vững &lt;code&gt;session_context&lt;/code&gt; vào PostgreSQL · Đẩy câu thiếu dữ liệu (&lt;code&gt;CONSULT_MISSING_FIELD&lt;/code&gt;) &amp;amp; phiếu &lt;code&gt;SUP-...&lt;/code&gt; lên &lt;code&gt;/admin&lt;/code&gt;&lt;br&gt;• Gửi tin nhắn văn bản sạch + Bộ ảnh sản phẩm + Hàng nút chọn nhanh ra &lt;b&gt;Facebook Messenger&lt;/b&gt; &amp;amp; &lt;b&gt;Website&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#075b3d;strokeColor=#05422c;fontColor=#ffffff;strokeWidth=2;fontSize=11.5;" vertex="1" parent="1">
+          <mxGeometry x="430" y="1340" width="700" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CÁC ĐƯỜNG MŨI TÊN KẾT NỐI ==================== -->
+        <mxCell id="e_in_take" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#075b3d;" edge="1" parent="1" source="n_input" target="d_takeover">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_take_yes" value="Có (Nhân viên tiếp quản)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=1.8;strokeColor=#d97706;fontStyle=1;" edge="1" parent="1" source="d_takeover" target="n_human">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_take_no" value="Không (AI tự động)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#075b3d;" edge="1" parent="1" source="d_takeover" target="d_step0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_s0_yes" value="Có" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=1.8;strokeColor=#b7791f;fontStyle=1;" edge="1" parent="1" source="d_step0" target="n_step0_act">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_s0_no" value="Không" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#075b3d;" edge="1" parent="1" source="d_step0" target="d_brain1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_b1_yes" value="Khớp câu đơn giản" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#15803d;fontStyle=1;" edge="1" parent="1" source="d_brain1" target="n_brain1_act">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_b1_no" value="Cần hiểu ngữ cảnh / Ngoài lề / Đơn nháp" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#1d4ed8;" edge="1" parent="1" source="d_brain1" target="n_context">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_ctx_route" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2;strokeColor=#1d4ed8;" edge="1" parent="1" source="n_context" target="d_route">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_route_qwen" value="Ngoài lề / Nối mạch ngắn / Độ khó vừa" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0;exitY=0.5;entryX=0.5;entryY=0;strokeWidth=2;strokeColor=#075b3d;fontStyle=1;" edge="1" parent="1" source="d_route" target="n_brain2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_route_gemini" value="Ca khó &amp;ge;2 trục / Lên đơn nháp / Khiếu nại" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=0.5;entryY=0;strokeWidth=2;strokeColor=#1d4ed8;fontStyle=1;" edge="1" parent="1" source="d_route" target="n_brain3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- DỰ PHÒNG CHÉO 2 CHIỀU GIỮA NÃO 2 VÀ NÃO 3 -->
+        <mxCell id="e_fail_q2g" value="Qwen tắt / Timeout &amp;rarr; Tự nâng 0ms sang Gemini" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.33;entryX=0;entryY=0.33;dashed=1;strokeWidth=1.8;strokeColor=#d97706;" edge="1" parent="1" source="n_brain2" target="n_brain3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_fail_g2q" value="Gemini hết quota 429 &amp;rarr; Tự mượn Qwen nội bộ" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0;exitY=0.7;entryX=1;entryY=0.7;dashed=1;strokeWidth=1.8;strokeColor=#0284c7;" edge="1" parent="1" source="n_brain3" target="n_brain2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- DỰ PHÒNG CUỐI VỀ LOCAL SAFE ENGINE -->
+        <mxCell id="e_q_local" value="Mất mạng" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.82;exitY=1;entryX=0;entryY=0.5;dashed=1;strokeColor=#64748b;" edge="1" parent="1" source="n_brain2" target="n_safe_local">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_g_local" value="Mất mạng" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.18;exitY=1;entryX=1;entryY=0.5;dashed=1;strokeColor=#64748b;" edge="1" parent="1" source="n_brain3" target="n_safe_local">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- VÀO CHỐT HẬU KIỂM PYTHON -->
+        <mxCell id="e_qwen_post" value="Kết quả Bộ não 2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.35;exitY=1;entryX=0;entryY=0.5;strokeWidth=2;strokeColor=#075b3d;" edge="1" parent="1" source="n_brain2" target="n_postcheck">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="285" y="1232" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_gemini_post" value="Kết quả Bộ não 3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0.65;exitY=1;entryX=1;entryY=0.5;strokeWidth=2;strokeColor=#1d4ed8;" edge="1" parent="1" source="n_brain3" target="n_postcheck">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1275" y="1232" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_safe_post" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;dashed=1;strokeWidth=1.6;strokeColor=#64748b;" edge="1" parent="1" source="n_safe_local" target="n_postcheck">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- TỪ HẬU KIỂM & CHẶNG 0 & NÃO 1 VỀ ĐẦU RA CUỐI -->
+        <mxCell id="e_post_out" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeWidth=2.2;strokeColor=#075b3d;" edge="1" parent="1" source="n_postcheck" target="n_output">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_b1_out" value="Phản hồi tức thì (&amp;lt;50ms)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeWidth=2;strokeColor=#15803d;" edge="1" parent="1" source="n_brain1_act" target="n_output">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="40" y="528" />
+              <mxPoint x="40" y="1385" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_s0_out" value="Phản hồi tất định" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeWidth=1.8;strokeColor=#b7791f;" edge="1" parent="1" source="n_step0_act" target="n_output">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1520" y="388" />
+              <mxPoint x="1520" y="1385" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

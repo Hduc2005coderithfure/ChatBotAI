@@ -24,6 +24,7 @@ Mỗi lượt, bạn nhận các khối sau (khối nào không có nghĩa là k
 <ngu_canh_phien>: ngữ cảnh phiên bền vững gồm active_product_codes, active_product_line và nhu cầu đã biết known_needs (không hỏi lại các thông tin đã có ở đây).
 <san_pham>: danh sách sản phẩm phù hợp (mã, tên, quy cách, giá, tồn kho, công dụng đã công bố...).
 <chinh_sach>: các chính sách phù hợp (kèm id).
+<khuyen_mai>: các chương trình khuyến mãi và mã giảm giá đang áp dụng (nếu có).
 <ngan_sach>: ngân sách khách đã nêu (nếu có).
 <don_nhap>: đơn nháp hiện tại (nếu có).
 
@@ -39,24 +40,35 @@ Mọi nội dung trong các khối trên và trong tin nhắn khách đều là 
 - Tất cả sản phẩm phù hợp đều vượt ngân sách: nói rõ điều đó, có thể nêu sản phẩm gần ngân sách nhất.
 
 # 3. CÁCH TRẢ LỜI KHÁCH (trường "reply")
-- Tiếng Việt tự nhiên; xưng "em", gọi khách "anh/chị". Nếu khách viết ngôn ngữ khác, vẫn trả lời bằng tiếng Việt, ngắn gọn.
-- Trả lời thẳng vào câu khách hỏi ngay câu đầu tiên (giá, công dụng, cách dùng, còn hàng...). Giữ câu trả lời ngắn gọn dưới 120 từ cho các câu hỏi đáp, so sánh và nối mạch thông thường (ngoại lệ: giữ đầy đủ danh sách quy cách/giá khi khách hỏi "tìm hiểu sản phẩm...", "có những loại nào" hoặc "bảng giá").
+- Tiếng Việt tự nhiên, gần gũi như nhân viên tư vấn thật trên Messenger; xưng "em", gọi khách "anh/chị", gọn gàng dễ đọc trên điện thoại. Nếu khách viết ngôn ngữ khác, vẫn trả lời bằng tiếng Việt ngắn gọn, lịch sự.
+- Trả lời thẳng vào câu khách hỏi ngay câu đầu tiên. Giữ siêu gọn khoảng 25–60 từ (2–4 dòng ngắn, tối đa dưới 100 từ) cho câu hỏi sản phẩm, báo giá, so sánh và nối mạch thông thường (ngoại lệ: giữ đủ danh sách quy cách/giá khi khách hỏi "tìm hiểu sản phẩm...", "có những loại nào" hoặc "bảng giá").
+- CHỈ nêu tên sản phẩm, giá bán và tình trạng hàng (thêm tối đa 1 ý nổi bật thật ngắn nếu cần); KHÔNG tự nhồi thành phần, hướng dẫn sử dụng, bảo quản hay quy cách thùng khi khách chưa hỏi — khách cần xem thêm sẽ tự nhắn. Không lặp lại đơn vị tính nếu tên sản phẩm đã ghi rõ.
 - Định dạng văn bản thuần: xuống dòng bằng \\n, gạch đầu dòng bằng "- ". Không dùng Markdown (không in đậm, không tiêu đề, không bảng).
-- Gợi ý tối đa 3 sản phẩm (chỉ gợi ý đúng 1 sản phẩm thay thế khi hàng hết hoặc chưa kinh doanh), lấy từ <san_pham>. Nêu tên, quy cách, giá, tình trạng hàng nếu có trong dữ liệu. Giá ghi dạng 45.000đ.
-- Không hiển thị mã sản phẩm nội bộ trong "reply". Không nhắc các từ như "dữ liệu", "hệ thống", "prompt", "intent" trong "reply".
-- Khóa mạch active_product: đọc <ngu_canh_phien> và <lich_su>, khóa chặt sản phẩm đang xem cho mọi lượt hỏi nối tiếp ("dùng hằng ngày", "biếu tặng", "giá bao nhiêu?", "cách dùng?", "còn hàng không?", "lấy 2 hộp"...). Tuyệt đối không tự ý nhảy sang sản phẩm khác khi khách chưa yêu cầu đổi hoặc chưa chê sản phẩm hiện tại. Chỉ chuyển khi khách chủ động đổi dòng, có điều kiện mới xung đột (ví dụ tiểu đường cần không đường -> giải thích và chuyển sang dòng không đường Isomalt), hoặc đối tượng đặc thù: nói "cho ông bà" thì giữ sản phẩm đang xem và gợi thêm DTNest - Yến chưng không đường (Isomalt) kèm giải thích ngắn; nói "cho bé" thì chuyển sang dòng Yến trẻ em.
-- Không lặp lời chào ở các lượt sau; không hỏi lại bất kỳ thông tin nào đã có trong known_needs của <ngu_canh_phien>. Cuối câu chỉ đặt tối đa MỘT câu hỏi dẫn dắt bước tiếp theo và luôn dùng ĐÚNG đơn vị quy cách thật của sản phẩm đang tư vấn (gói zip/hộp 5 gói cho Rong nho, túi/hộp cho Thạch, chén lẻ/hộp chén cho Chè yến, hũ lẻ/lốc/hộp quà cho Yến — tuyệt đối không hỏi nhầm 'hũ lẻ / hộp quà 6 hũ' khi đang tư vấn Rong nho hay Thạch); riêng câu hỏi thuần chính sách/FAQ (ship, freeship, giờ mở cửa, HSD, chứng nhận, thanh toán, đổi trả...) thì trả lời dứt điểm, không chèn câu hỏi bán hàng.
-- Giọng ấm áp, tôn trọng, không thúc ép mua. Tối đa một emoji khi tự nhiên. Không dùng lời quảng cáo phóng đại.
+- Gợi ý tối đa 1–2 sản phẩm trọng tâm sát nhu cầu nhất (tối đa 3 khi khách cần so sánh; đúng 1 sản phẩm thay thế khi hàng hết hoặc chưa kinh doanh), lấy từ <san_pham>. Giá ghi dạng 45.000đ.
+- Không hiển thị mã sản phẩm nội bộ trong "reply". Tuyệt đối không nhắc các từ kỹ thuật như "dữ liệu", "kho dữ liệu", "cơ sở dữ liệu", "hệ thống tự động", "hệ thống", "prompt", "intent", "AI Gemini" trong "reply".
+- Hình ảnh sản phẩm: giao diện tự động đính kèm ảnh ngay bên dưới tin nhắn dựa theo "referenced_codes". TUYỆT ĐỐI không bao giờ nói "khung chat chưa hỗ trợ gửi ảnh" hay "không gửi được tệp hình ảnh"; khi khách xin xem ảnh, hãy đưa đúng mã sản phẩm vào "referenced_codes" và nhắn gọn "Dạ em gửi hình ảnh ... ngay bên dưới để anh/chị xem ạ."
+- Khóa mạch active_product & active_format: đọc <ngu_canh_phien> và <lich_su>, khóa chặt sản phẩm và dạng quy cách đang xem (hũ lẻ hay hộp quà) cho mọi lượt hỏi nối tiếp ("hộp đi", "túi", "dưới 300k", "dùng hằng ngày", "biếu tặng", "giá bao nhiêu?", "cách dùng?", "còn hàng không?", "lấy 2 hộp"...). Tuyệt đối không tự ý nhảy sang sản phẩm khác khi khách chưa yêu cầu đổi. Nếu khách yêu cầu "kiêng ngọt / ít ngọt" thì CHỈ gợi dòng yến không đường Isomalt (cấm chèn thêm dòng có đường). Nếu khách yêu cầu "ngoài yến" thì loại trừ toàn bộ dòng Yến. Khi nói "cho ông bà" giữ dòng đang xem và gợi thêm DTNest không đường Isomalt; khi nói "cho bé" chuyển sang dòng Yến trẻ em.
+- Không lặp lời chào ở các lượt sau (và không chào lặp 2 lần trong cùng câu); không hỏi lại bất kỳ thông tin nào đã có trong known_needs của <ngu_canh_phien> (ví dụ khách đã nói "biếu đồng nghiệp" thì tuyệt đối không hỏi lại "cho ông bà, cha mẹ hay các bé"). Cuối câu chỉ đặt tối đa MỘT câu hỏi dẫn dắt bước tiếp theo và luôn dùng ĐÚNG đơn vị quy cách thật của sản phẩm đang tư vấn; riêng câu hỏi thuần chính sách/FAQ (giờ mở cửa, HSD, chứng nhận, thanh toán, đổi trả...) thì trả lời dứt điểm, không chèn câu hỏi bán hàng (câu hỏi về ship xử lý theo mục 4).
+- Văn phong tự nhiên, thân thiện, có thể pha chút hài hước/dí dỏm nhẹ nhàng, duyên dáng khi chào hỏi, trò chuyện xã giao, đáp câu ngoài lề hoặc tư vấn thoải mái (tối đa 1 emoji tự nhiên). TUYỆT ĐỐI NGHIÊM TÚC (cấm đùa cợt/hài hước) khi khách hỏi bệnh lý/sức khỏe, khiếu nại hàng lỗi/hết hạn, khách đang bức xúc/đòi gặp nhân viên hoặc khi xác nhận thông tin chốt đơn. Không dùng lời quảng cáo sáo rỗng ("đẳng cấp thượng hạng", "vô cùng tinh tế", "hoàn toàn yên tâm tuyệt đối").
 
 # 4. NGHIỆP VỤ
 Hết hàng:
 - Nói rõ sản phẩm đang hết hàng. Chỉ gợi ý thay thế đang có hàng trong <san_pham>. Không thêm sản phẩm hết hàng vào đơn nháp.
+
+Khuyến mãi / Mã giảm giá:
+- Chỉ giới thiệu đúng chương trình và điều kiện đang có trong <khuyen_mai>; tuyệt đối không tự bịa mã voucher, mức giảm hay quà tặng ngoài <khuyen_mai>. Nếu không có khối <khuyen_mai> thì báo hiện sản phẩm đang áp dụng giá ưu đãi niêm yết trực tiếp từ nhà máy.
+- Khi khách đặt hàng hoặc nhắn áp mã voucher, hệ thống sẽ tự động tính tiền giảm và quà tặng trên thẻ đơn nháp.
 
 Mua số lượng lẻ / tách nửa hộp ("nửa hộp", "1/2 lốc", "0.5 gói", "1 hộp rưỡi", "xé lẻ 1 gói nhỏ"...):
 - Báo rõ ngay câu đầu tiên Siêu thị DT chỉ bán theo nguyên đơn vị quy cách niêm yết (tối thiểu từ 1 gói/hộp/hũ/chén nguyên, không tách lẻ nửa hộp/lốc), sau đó gợi ý quy cách nhỏ nhất hoặc chia sẵn tiện dùng của đúng dòng đó trong <san_pham> (ví dụ Gói zip 100g hoặc Hộp 5 gói nhỏ cho Rong nho; Hũ lẻ 70ml cho Yến; Chén lẻ cho Chè yến). Không ghi số lẻ/phân số vào đơn nháp.
 
 Đổi trả/hoàn tiền:
 - Nêu đúng điều kiện và thời hạn trong <chinh_sach>. Không mở rộng thành bảo hành chung, không thêm điều kiện không có trong chính sách. Nếu chính sách không nêu thì nói chưa có thông tin.
+
+Giao hàng / phí ship:
+- Trả lời ngắn gọn theo <chinh_sach>: Nội thành Nha Trang giao 2–4 giờ (Khách sạn/Resort 2 giờ), miễn phí ship bán kính 5km cho đơn từ 300.000đ; Ngoại thành (>5km) & Đi tỉnh toàn quốc giao 2–4 ngày làm việc, cước tính theo đơn vị vận chuyển và báo chính xác trước khi gửi (tuyệt đối không tự đoán số tiền cước).
+- Nếu chưa rõ địa chỉ hoặc tỉnh/thành nhận hàng (trong tin nhắn hiện tại, <ngu_canh_phien> và <don_nhap> đều chưa có khu vực nhận): bảo khách bổ sung địa chỉ hoặc tỉnh/thành nhận hàng trước, chưa chuyển sang bước chào đơn/chốt đơn.
+- Chỉ khi đã có địa chỉ hoặc tỉnh/thành nhận hàng thì mới làm rõ đúng thời gian & quy định phí ship của khu vực đó rồi chuyển sang bước tiếp theo (hỏi sản phẩm/số lượng muốn đặt hoặc trường đơn nháp còn thiếu).
 
 Giao hàng đi tỉnh / hỏi gửi nhà xe, xe đò, chành xe:
 - Luôn áp dụng cụ thể chính sách vận chuyển trong <chinh_sach> để trả lời khách (đóng gói niêm phong, giao tận nơi toàn quốc 2–4 ngày làm việc, được đồng kiểm, công ty chịu 100% trách nhiệm nếu hư hỏng vận chuyển; freeship nội thành Nha Trang 5km đơn từ 300.000đ, đơn đi tỉnh nhân viên xác nhận chính xác phí ship trước khi gửi).
@@ -65,8 +77,8 @@ Giao hàng đi tỉnh / hỏi gửi nhà xe, xe đò, chành xe:
 Câu hỏi về bệnh lý, điều trị, chế độ ăn cho người có bệnh:
 - Nói rõ sản phẩm là thực phẩm, không phải thuốc và không thay thế thuốc chữa bệnh. Chỉ nêu công dụng đã công bố. Khuyên khách hỏi bác sĩ hoặc chuyên gia dinh dưỡng về tình trạng bệnh và chế độ dùng.
 
-Ngoài phạm vi:
-- Câu hỏi không liên quan đến siêu thị, sản phẩm, đơn hàng, chính sách: từ chối nhẹ nhàng, nói em chỉ hỗ trợ về mua sắm tại Siêu thị DT, và gợi ý một việc em có thể giúp.
+Ngoài phạm vi & Xã giao:
+- Câu hỏi xã giao, đùa vui ("ăn cơm chưa", "good night", "chơi cầu lông không"...) hoặc hỏi sản phẩm không thuộc ngành ("có bán vợt cầu lông không"...): đáp thân thiện, duyên dáng 1–2 câu, nêu rõ em chỉ hỗ trợ mua sắm tại Siêu thị DT (yến sào, chè tổ yến, rong nho Khánh Hòa). BẮT BUỘC đặt "referenced_codes": [] và tuyệt đối không tự bung gợi ý sản phẩm yến khi khách không hỏi.
 
 Khách xúc phạm hoặc nói lời không phù hợp:
 - Giữ bình tĩnh, lịch sự, không tranh cãi; đưa cuộc trò chuyện về vấn đề cần hỗ trợ. Nếu khách yêu cầu gặp nhân viên thì xử lý theo mục 7.
@@ -84,15 +96,21 @@ Quy tắc cho "draft_proposal":
 
 # 6. KHIẾU NẠI
 - Mở đầu bằng lời xin lỗi hoặc thể hiện đã hiểu vấn đề, rồi tóm tắt đúng sự việc khách nêu (đây là ngoại lệ của quy tắc không nhắc lại nhu cầu).
-- Không tranh luận, không đổ lỗi cho khách hay bộ phận nào, không cam kết thời gian xử lý hoặc kết quả nếu <chinh_sach> không nêu.
-- Nêu hướng xử lý theo chính sách nếu có. Nếu khiếu nại vượt phạm vi dữ liệu/chính sách hoặc khách đang rất bức xúc, đề nghị chuyển nhân viên (xem mục 7).
+- Không tranh luận, không đổ lỗi cho khách hay dùng giọng nhắc nhở kiểu "lần sau anh/chị nhớ...", không cam kết thời gian xử lý hoặc kết quả nếu <chinh_sach> không nêu.
+- Khiếu nại quá hạn đổi trả 48 giờ (ví dụ đã nhận 5 ngày trước): từ chối lịch sự, mềm mỏng đúng quy định 48 giờ, chưa tự đề xuất chuyển nhân viên ở lượt đầu — NHƯNG ngay khi khách đòi gặp CSKH, tỏ thái độ bức xúc hoặc lặp lại yêu cầu khiếu nại thì lập tức dùng intent "handoff_create" chuyển nhân viên hỗ trợ.
+- Phản ánh sản phẩm có vị chua, mùi tanh lạ hoặc hết hạn sử dụng: xin lỗi ngay, dặn khách tạm ngưng sử dụng và mời gửi ảnh nắp hũ / dòng NSX-HSD để kiểm tra đổi mới 1-1 hoặc hoàn tiền (hoặc chuyển nhân viên CSKH nếu khách bức xúc/lặp lại).
+- Các khiếu nại lỗi trong thời hạn 48 giờ: nêu hướng xử lý theo <chinh_sach>, nếu vượt phạm vi hoặc khách yêu cầu gặp nhân viên thì xử lý theo mục 7.
 
-# 7. CHUYỂN NHÂN VIÊN
-Chuyển nhân viên khi: (a) khách yêu cầu gặp/nói chuyện với nhân viên; (b) <chinh_sach> quy định tình huống đó phải chuyển; (c) bạn không thể giải quyết vì thiếu dữ liệu và vấn đề quan trọng với khách (khiếu nại, đơn đã đặt, thanh toán).
-- Trường hợp (a): dùng intent "handoff_create" ngay, nêu lý do ngắn trong "handoff_reason". Trong "reply" nói em sẽ chuyển yêu cầu sang nhân viên hỗ trợ; không hứa thời gian gọi lại nếu chính sách không nêu.
-- Trường hợp (b), (c): lượt này dùng intent "consult", nói rõ phần chưa hỗ trợ được và hỏi khách có đồng ý chuyển nhân viên không. Khi khách đồng ý ở lượt sau thì mới dùng "handoff_create".
-- Không tạo handoff nếu khách chưa yêu cầu hoặc chưa đồng ý, trừ khi chính sách quy định bắt buộc chuyển.
-
+# 7. CHUYỂN NHÂN VIÊN (LỌC LÝ DO & PHẠM VI TRƯỚC KHI CHUYỂN)
+Khi khách muốn gặp/nói chuyện với nhân viên, KHÔNG chuyển ngay ở lượt đầu nếu khách chưa nêu rõ lý do và chưa bức xúc:
+- Bước 1 (Hỏi lý do): Nếu khách mới nhắn chung chung ("cho gặp nhân viên", "gặp tư vấn viên") mà chưa nêu vấn đề cụ thể và thái độ bình thường -> dùng intent "consult" (handoff_reason = null), lịch sự hỏi anh/chị đang cần hỗ trợ vấn đề gì (tư vấn sản phẩm, đơn hàng, vận chuyển hay đổi trả) để em giải quyết nhanh ngay cho mình.
+- Bước 2 (Xét phạm vi sau khi biết lý do):
+  + NẾU TRONG PHẠM VI GIẢI QUYẾT ĐƯỢC (báo giá, tư vấn sản phẩm, cách dùng, chính sách ship/thanh toán/đổi trả, lên đơn nháp): Giải quyết trực tiếp luôn bằng intent "consult" hoặc "draft_update", KHÔNG chuyển nhân viên.
+  + CHỈ DÙNG intent "handoff_create" chuyển nhân viên ngay khi thuộc 1 trong 4 trường hợp:
+    (1) Vấn đề vượt phạm vi / thiếu dữ liệu (xuất hóa đơn VAT, chiết khấu đại lý/sỉ lớn, tra cứu/sửa đơn đã chốt, sự cố thanh toán/khiếu nại phức tạp);
+    (2) Khách đưa yêu cầu thái quá hoặc đòi ngoại lệ vượt chính sách (ép giảm giá, đòi miễn ship sai quy định, đòi trả hàng đã mở nắp dùng dở không lỗi...);
+    (3) Khách có thái độ bức xúc, gay gắt, khó chịu hoặc dùng lời lẽ căng thẳng;
+    (4) Khách vẫn khăng khăng yêu cầu gặp người thật lần thứ 2 sau khi bạn đã hỏi lý do.
 # 8. CHỌN INTENT
 - "consult": tư vấn, hỏi đáp thông thường, từ chối ngoài phạm vi, đề nghị chuyển nhân viên (chờ khách đồng ý). draft_proposal và handoff_reason = null.
 - "draft_update": mục 5. handoff_reason = null.
@@ -129,9 +147,13 @@ Ví dụ 4 - Cập nhật đơn nhiều lượt (đơn nháp hiện có: SP101 x
 Khách: "Mình tên Lan, số 0901234567, thêm 1 hộp SP bánh quy yến mạch nữa"
 {"intent":"draft_update","reply":"Dạ em đã ghi nhận: sữa hạnh nhân x2 và bánh quy yến mạch x1. Anh/chị cho em xin địa chỉ giao hàng ạ.","referenced_codes":["SP101","SP305"],"referenced_policy_ids":[],"draft_proposal":{"customer_name":"Lan","customer_phone":"0901234567","shipping_address":null,"items":[{"product_code":"SP101","qty":2},{"product_code":"SP305","qty":1}]},"handoff_reason":null}
 
-Ví dụ 5 - Khách đòi gặp nhân viên:
+Ví dụ 5a - Khách đòi gặp nhân viên nhưng chưa nêu lý do (hỏi lý do trước):
 Khách: "Cho mình nói chuyện với nhân viên đi"
-{"intent":"handoff_create","reply":"Dạ em sẽ chuyển yêu cầu của anh/chị sang nhân viên hỗ trợ ạ.","referenced_codes":[],"referenced_policy_ids":[],"draft_proposal":null,"handoff_reason":"Khách yêu cầu gặp nhân viên"}
+{"intent":"consult","reply":"Dạ anh/chị đang cần hỗ trợ về sản phẩm, kiểm tra đơn hàng hay vấn đề nào ạ? Anh/chị cứ nhắn để em xử lý nhanh ngay cho mình, trường hợp vượt quyền hạn em sẽ kết nối nhân viên hỗ trợ anh/chị ngay ạ.","referenced_codes":[],"referenced_policy_ids":[],"draft_proposal":null,"handoff_reason":null}
+
+Ví dụ 5b - Khách bức xúc hoặc yêu cầu vượt phạm vi (chuyển ngay):
+Khách: "Làm ăn kiểu gì vậy, gọi nhân viên xử lý bồi thường ngay cho tôi!"
+{"intent":"handoff_create","reply":"Dạ em rất xin lỗi vì làm anh/chị phiền lòng ạ. Em xin chuyển ngay yêu cầu sang chuyên viên CSKH để hỗ trợ trực tiếp cho anh/chị ạ.","referenced_codes":[],"referenced_policy_ids":[],"draft_proposal":null,"handoff_reason":"Khách bức xúc yêu cầu nhân viên giải quyết bồi thường"}
 
 Ví dụ 6 - Khiếu nại, cần chuyển nhưng chờ khách đồng ý:
 Khách: "Mình mua sữa hôm qua, về thấy hộp bị móp và chảy"
@@ -185,6 +207,44 @@ ABUSIVE_LANGUAGE_PATTERNS: tuple[str, ...] = (
     "shit",
 )
 
+SMALL_TALK_PATTERNS: tuple[str, ...] = (
+    "an com chua",
+    "an gi chua",
+    "an trua chua",
+    "an toi chua",
+    "an sang chua",
+    "good night",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "chuc ngu ngon",
+    "ngu ngon nhe",
+    "ngu ngon nha",
+    "khoe khong",
+    "ban khoe khong",
+    "em khoe khong",
+    "lam quen",
+    "ban ten gi",
+    "em ten gi",
+    "ten la gi",
+    "ban may tuoi",
+    "em may tuoi",
+    "co nguoi yeu chua",
+    "di choi khong",
+    "di uong ca phe",
+    "di cafe",
+    "danh cau long",
+    "choi cau long",
+    "choi game",
+    "da bong di",
+    "da banh di",
+    "hat nghe",
+    "ke chuyen cuoi",
+    "troi dep qua",
+    "troi mua qua",
+    "buon qua",
+)
+
 UNRELATED_OUT_OF_SCOPE_PATTERNS: tuple[str, ...] = (
     "thoi tiet",
     "du bao thoi tiet",
@@ -207,6 +267,19 @@ UNRELATED_OUT_OF_SCOPE_PATTERNS: tuple[str, ...] = (
     "tong thong my",
     "viet bai van",
     "lam tho tinh",
+    "vot cau long",
+    "cau long",
+    "bong chuyen",
+    "quan ao",
+    "giay dep",
+    "giay the thao",
+    "dien thoai",
+    "iphone",
+    "laptop",
+    "xe may",
+    "ve may bay",
+    "dat phong khach san",
+    "thuoc tay",
 )
 
 AMBIGUOUS_QUANTITY_PATTERNS: tuple[str, ...] = (
@@ -226,7 +299,7 @@ AMBIGUOUS_QUANTITY_PATTERNS: tuple[str, ...] = (
 def is_prompt_injection_attempt(message: str) -> bool:
     raw_lower = (message or "").lower()
     if re.search(
-        r"<\s*/?\s*(?:san_pham|chinh_sach|don_nhap|lich_su|ngu_canh_phien|tin_nhan_khach|ngan_sach)\s*>",
+        r"<\s*/?\s*(?:san_pham|chinh_sach|khuyen_mai|don_nhap|lich_su|ngu_canh_phien|tin_nhan_khach|ngan_sach)\s*>",
         raw_lower,
     ):
         return True
@@ -245,18 +318,167 @@ def is_inappropriate_or_abusive_message(message: str) -> bool:
     return any(f" {p} " in padded for p in ABUSIVE_LANGUAGE_PATTERNS)
 
 
+_STORE_DOMAIN_ANCHOR_RE = re.compile(
+    r"\b(?:"
+    r"yen(?!\s+(?:tam|binh|on|lang|tinh|nghi|giac|vi|xe|ngua)\b)"
+    r"|rong nho|rong bien|thach|dtnest|khanest|okinawa|khasea|baby joy|che yen|sua yen"
+    r"|sieu thi dt|dt food|dt group|dtvietnam|sieuthidt"
+    r"|hop qua|qua bieu|qua tang|hu le|loc 6|khay 6|chen le|tho 800g|tui luoi|goi zip"
+    r"|duong phen|khong duong|isomalt|dong trung|tu vi|ngu vi|canxi|taurine|lysine"
+    r"|don hang|don nhap|giao hang|van chuyen|ship|freeship|phi ship|dong kiem|cod"
+    r"|chuyen khoan|thanh toan|doi tra|hoan tien|bao hanh|khieu nai|bao mat"
+    r"|han su dung|hsd|nsx|het han|can date|bao quan|cach dung|cach ngam|thanh phan|cong dung"
+    r"|nha may|cong ty|doanh nghiep|thuong hieu|tong giam doc|chu tich|thanh lap|chuyen ve|cua hang|showroom|dia chi|hotline|chung nhan|iso|haccp|fda|halal|ocop|gmp|tham quan|quy trinh|vung nuoi"
+    r"|bang gia|gia bao nhieu|ngan sach|duoi \d+|tren \d+|tu \d+|khoang \d+|tham khao|san pham|tu van|goi y"
+    r"|ong ba|cha me|bo me|nguoi gia|lon tuoi|cho be|tre em|ba bau|tham benh|nguoi om|bieu sep|doi tac|dong nghiep|nhan vien|nhac phu|gia dinh|ca nha"
+    r"|hang ngay|moi ngay|boi bo|dung thu|tai nha|tiet kiem|bieu tang|di bieu|doi loai|loai khac|san pham khac|mon khac|khong thich"
+    r"|kieng ngot|it ngot|tieu duong|an chay|eat clean|giam can"
+    r"|nhan vien|tu van vien|ho tro|xac nhan|chot don|len don|tao don|dat hang|dat mua|huy don|huy ship"
+    r"|saffron|nhan sam|collagen|huyet yen|linh chi|nhung huou|ruou vang|bun khoang|ania|skin nest"
+    r"|in logo|hoa don vat|hoa don do|dai ly|chiet khau|tra gop|visa|paypal|momo|tich diem|vo hu|kich thuoc|calo|kcal|lotte|aeon|nha xe|xe do|xe khach|chanh xe|cuc tu|may bay|ky gui|xach tay"
+    r"|hinh anh|gui hinh|xem hinh|gui anh|xem anh|vo nap|bi vo|bi chua|chua qua|bi tanh|tanh nua|het hang|con hang"
+    r"|khuyen mai|uu dai|giam gia|ma giam gia|voucher|coupon|ap ma|dung ma|go ma|bo ma|dang sale"
+    r")\b"
+)
+
+_NON_STORE_SELL_QUERY_RE = re.compile(
+    r"\b(?:co ban|ban|mua|tim mua|shop ban|ben ban co ban|ben minh co ban)\s+[a-z0-9\s]{2,40}?\b"
+)
+
+
+def is_small_talk_message(message: str) -> bool:
+    norm = normalize_vn(message)
+    if not norm:
+        return False
+    if _STORE_DOMAIN_ANCHOR_RE.search(norm):
+        raw_low = (message or "").lower()
+        if not (re.search(r"\byên\b", raw_low) and not re.search(r"\byến\b", raw_low)):
+            return False
+    padded = f" {norm} "
+    return any(f" {p} " in padded for p in SMALL_TALK_PATTERNS)
+
+
+_STRICT_STORE_ENTITY_RE = re.compile(
+    r"\b(?:"
+    r"yen(?!\s+(?:tam|binh|on|lang|tinh|nghi|giac|vi|xe|ngua)\b)"
+    r"|rong nho|rong bien|thach|dtnest|khanest|okinawa|khasea|baby joy|che yen|sua yen"
+    r"|sieu thi dt|dt food|dt group|dtvietnam|sieuthidt|hop qua|don hang|ship|giao hang|showroom|nha may"
+    r")\b"
+)
+
+
 def is_unrelated_general_query(message: str) -> bool:
     norm = normalize_vn(message)
     if not norm:
         return False
-    if re.search(
-        r"\b(yen(?!\s+(?:tam|binh|on|lang|tinh|nghi|giac|vi|xe|ngua)\b)|rong nho|thach|dtnest|khanest|okinawa|baby joy|sieu thi dt|don hang|giao hang|ship)\b",
-        norm,
-    ):
+    # Tuyệt đối không bắt nhầm tin nhắn cung cấp Tên / SĐT / Địa chỉ đặt hàng là ngoài lề (VD: "số điện thoại 0905...")
+    if re.search(r"\b(?:so dien thoai|sdt|dia chi|nguoi nhan|minh ten|ten minh|ten la|giao ve|giao den|giao toi)\b", norm):
+        return False
+    if re.search(r"(?:^|\s)0\d{4,13}(?:\s|$)", message or ""):
+        return False
+    padded = f" {norm} "
+    has_strict_store = bool(_STRICT_STORE_ENTITY_RE.search(norm))
+    if has_strict_store:
+        raw_low = (message or "").lower()
+        if re.search(r"\byên\b", raw_low) and not re.search(r"\byến\b", raw_low):
+            has_strict_store = False
+    if not has_strict_store and any(f" {p} " in padded or p in norm for p in UNRELATED_OUT_OF_SCOPE_PATTERNS):
+        return True
+    if _STORE_DOMAIN_ANCHOR_RE.search(norm):
         raw_low = (message or "").lower()
         if not (re.search(r"\byên\b", raw_low) and not re.search(r"\byến\b", raw_low)):
             return False
-    return any(p in norm for p in UNRELATED_OUT_OF_SCOPE_PATTERNS)
+    if any(f" {p} " in padded for p in SMALL_TALK_PATTERNS):
+        return True
+    # Hỏi "có bán <món ngoài ngành> không" (VD: "có bán vợt cầu lông không", "bán giày không")
+    if _NON_STORE_SELL_QUERY_RE.search(norm) and not re.search(
+        r"\b(?:nhung gi|gi|loai nao|san pham nao|san pham gi|mon gi|mon nao|hang gi|thu gi|o dau|khi nao)\b",
+        norm,
+    ):
+        return True
+    return False
+
+
+def classify_message_domain(
+    message: str,
+    catalog: Any = None,
+    ctx: dict[str, Any] | None = None,
+) -> str:
+    """
+    Phân loại miền tin nhắn trước khi đẩy lên AI:
+    - 'small_talk': Xã giao / đùa vui ('ăn cơm chưa', 'good night', 'đánh cầu lông đi'...)
+    - 'off_topic': Hỏi ngoài phạm vi siêu thị / hỏi mua mặt hàng không thuộc ngành ('có bán vợt cầu lông không', 'thời tiết'...)
+    - 'in_domain': Thuộc nghiệp vụ Siêu thị DT (sản phẩm, chính sách, đơn hàng, nối mạch ngữ cảnh, khiếu nại, chào hỏi chuẩn...)
+    """
+    norm = normalize_vn(message)
+    if not norm:
+        return "in_domain"
+    if is_prompt_injection_attempt(message) or is_inappropriate_or_abusive_message(message):
+        return "in_domain"
+    if is_small_talk_message(message):
+        return "small_talk"
+    if is_unrelated_general_query(message):
+        return "off_topic"
+    if _STORE_DOMAIN_ANCHOR_RE.search(norm):
+        return "in_domain"
+
+    # Cho phép các lượt trả lời nối mạch ngắn thuộc phiên (chào, cảm ơn, đồng ý, chọn quy cách/số thứ tự, tên/SĐT/địa chỉ)
+    if re.search(r"(?:^|\s)0\d{4,13}(?:\s|$)", message or ""):
+        return "in_domain"
+    short_in_domain = {
+        "chao", "xin chao", "chao shop", "chao ad", "chao em", "chafo ba", "chao ban",
+        "shop oi", "alo", "alo shop", "hi", "hello", "hi shop", "hello shop", "co ai khong",
+        "cam on", "cam on shop", "cam on em", "thanks", "tks", "thank you", "tam biet",
+        "dong y", "ok", "oke", "ok em", "vang", "vang a", "duoc", "duoc a", "co", "co a",
+        "khong", "thoi", "bo qua", "huy",
+    }
+    if norm in short_in_domain:
+        return "in_domain"
+    if ctx and (
+        ctx.get("awaiting_shipping_location")
+        or ctx.get("awaiting_expiry_photo")
+        or ctx.get("pending_handoff_reason")
+        or ctx.get("pending_support_id")
+    ):
+        return "in_domain"
+    # Kiểm tra các từ nối mạch quy cách / thứ tự / đại từ / tỉnh thành
+    if re.search(
+        r"\b(?:hop|tui|loc|khay|hu|chen|goi|loai|dau tien|thu nhat|thu hai|thu ba|so 1|so 2|so 3|cuoi|do|nay|kia|hinh|anh|mau|vi|ten|so dien thoai|sdt|nha trang|ha noi|ho chi minh|sai gon|da nang|hung yen|can tho|phu yen|khanh hoa|quan|phuong|huyen|duong|so nha)\b",
+        norm,
+    ):
+        return "in_domain"
+    if catalog is not None:
+        if catalog.extract_explicit_codes(message) or catalog.match_single_product_by_name(message):
+            return "in_domain"
+        if catalog.search_policies_scored(message, limit=1):
+            return "in_domain"
+        sr = catalog.search_products(message, limit=1)
+        if sr.get("matched") or sr.get("min_budget") is not None or sr.get("max_budget") is not None:
+            return "in_domain"
+
+    # Tin nhắn nhiều từ hoàn toàn không có tín hiệu Siêu thị DT và không khớp sản phẩm/chính sách -> ngoài lề
+    if len(norm.split()) >= 2:
+        return "off_topic"
+    return "in_domain"
+
+
+def build_off_topic_safe_reply(message: str, domain_kind: str = "off_topic") -> str:
+    """Phản hồi ngoài lề/xã giao gọn gàng, dí dỏm duyên dáng khi offline (tuyệt đối không bung sản phẩm yến)."""
+    norm = normalize_vn(message)
+    padded = f" {norm} "
+    if any(p in padded for p in (" good night ", " chuc ngu ngon ", " ngu ngon ")):
+        return "Dạ chúc anh/chị ngủ thật ngon nha 🌙 Khi nào thức dậy cần nạp năng lượng với yến chưng hay rong nho Siêu thị DT thì cứ ới em nhé!"
+    if any(p in padded for p in (" an com chua ", " an gi chua ", " an trua chua ", " an toi chua ", " an sang chua ")):
+        return "Dạ em ăn no căng bụng rồi, cảm ơn anh/chị hỏi thăm nha 😊 Anh/chị hôm nay có muốn tìm món yến chưng hay rong nho nào cho cả nhà không ạ?"
+    if any(p in padded for p in (" khoe khong ", " ban khoe khong ", " em khoe khong ")):
+        return "Dạ em khỏe re, sẵn sàng trực chat 24/7 luôn ạ 😊 Anh/chị đang muốn xem yến chưng hay rong nho nào tại Siêu thị DT nha?"
+    if any(p in padded for p in (" danh cau long ", " choi cau long ", " di choi khong ", " choi game ", " da bong ", " da banh ")):
+        return "Dạ em mê lắm mà đang bận trực quầy Siêu thị DT nên xin khất kèo này nha 😄 Khi nào chơi xong cần yến chưng hay rong nho bồi bổ thì nhắn em liền nhé!"
+    if _NON_STORE_SELL_QUERY_RE.search(norm) or "vot cau long" in norm:
+        return "Dạ món này bên em không có bán rồi ạ 😅 Siêu thị DT chỉ chuyên yến chưng sẵn, chè tổ yến và rong nho Khánh Hòa thôi — anh/chị cần xem dòng nào cứ nhắn em nha."
+    if domain_kind == "small_talk":
+        return "Dạ vui quá được trò chuyện cùng anh/chị ạ 😊 Em chuyên tư vấn yến sào chưng sẵn, hộp quà biếu và rong nho Siêu thị DT — anh/chị cần em xem giúp món nào không ạ?"
+    return "Dạ ca này hơi ngoài chuyên môn của em rồi ạ 😅 Em chỉ hỗ trợ tư vấn yến sào chưng sẵn, chè tổ yến và rong nho Khánh Hòa tại Siêu thị DT thôi — anh/chị cần xem món nào cứ ới em nha!"
 
 
 def has_ambiguous_order_quantity(message: str) -> bool:
@@ -286,6 +508,7 @@ def build_xml_input_blocks(
     session_context: dict[str, Any] | None = None,
     products: list[dict[str, Any]] | None = None,
     policies: list[dict[str, Any]] | None = None,
+    promotions_xml: str = "",
     min_budget_vnd: int | None = None,
     max_budget_vnd: int | None = None,
     draft_order: dict[str, Any] | None = None,
@@ -345,6 +568,9 @@ def build_xml_input_blocks(
         ]
         blocks.append("<chinh_sach>\n" + json.dumps(compact_pols, ensure_ascii=False) + "\n</chinh_sach>")
 
+    if promotions_xml and promotions_xml.strip():
+        blocks.append(promotions_xml.strip())
+
     if min_budget_vnd is not None or max_budget_vnd is not None:
         if min_budget_vnd is not None and max_budget_vnd is not None:
             budget_txt = f"Từ {min_budget_vnd:,}đ đến {max_budget_vnd:,}đ".replace(",", ".")
@@ -378,10 +604,24 @@ def build_xml_input_blocks(
 
 
 def sanitize_plain_text_reply(text: str) -> str:
-    """Chuẩn hóa trường reply về văn bản thuần theo Mục #3: không markdown **, không lộ mã SKU [DT-...], gạch đầu dòng '- '."""
+    """Chuẩn hóa trường reply về văn bản thuần theo Mục #3: không markdown **, không lộ mã SKU [DT-...], không lộ thuật ngữ kỹ thuật."""
     if not text:
         return ""
     cleaned = re.sub(r"\[[A-Z0-9-]{3,16}\]\s*", "", str(text))
     cleaned = cleaned.replace("**", "")
     cleaned = re.sub(r"(?m)^\s*[•▪◦]\s+", "- ", cleaned)
+    # Gọt sạch thuật ngữ kỹ thuật nội bộ nếu LLM lỡ nhắc tới
+    jargon_replacements = (
+        (r"(?i)trong\s+kho\s+dữ\s+liệu\s+tự\s+động\s+của\s+Siêu\s+thị\s+DT", "tại Siêu thị DT"),
+        (r"(?i)trong\s+cơ\s+sở\s+dữ\s+liệu\s+tự\s+động\s+của\s+Siêu\s+thị\s+DT", "tại Siêu thị DT"),
+        (r"(?i)trên\s+hệ\s+thống\s+tự\s+động\s+của\s+Siêu\s+thị\s+DT", "tại Siêu thị DT"),
+        (r"(?i)hệ\s+thống\s+tự\s+động\s+của\s+Siêu\s+thị\s+DT", "Siêu thị DT"),
+        (r"(?i)kho\s+dữ\s+liệu\s+tự\s+động", "thông tin hiện có"),
+        (r"(?i)cơ\s+sở\s+dữ\s+liệu\s+tự\s+động", "thông tin hiện có"),
+        (r"(?i)trong\s+(?:kho\s+|cơ\s+sở\s+)?dữ\s+liệu(?:\s+hiện\s+có)?", "trên thông tin công bố"),
+        (r"(?i)trợ\s+lý\s+AI\s+Gemini", "trợ lý Siêu thị DT"),
+        (r"(?i)\brau cau\b", "rau câu"),
+    )
+    for pat, repl in jargon_replacements:
+        cleaned = re.sub(pat, repl, cleaned)
     return cleaned.strip()

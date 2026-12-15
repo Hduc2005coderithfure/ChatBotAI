@@ -727,7 +727,7 @@ body {
   border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  max-height: 245px;
+  max-height: 285px;
 }
 
 .draft-card.price-warning {
@@ -857,6 +857,50 @@ body {
   gap: 8px;
   padding-top: 4px;
   font-size: 0.78rem;
+}
+
+.draft-gift-row {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.draft-gift-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.draft-promo-box {
+  background: #ecfdf5;
+  border: 1px dashed #6ee7b7;
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-size: 0.76rem;
+  color: #065f46;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.draft-promo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-upsell-hint {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 0.74rem;
+  color: #92400e;
 }
 
 .draft-actions {

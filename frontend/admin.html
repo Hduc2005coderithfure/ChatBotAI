@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#075b3d" />
   <title>Quản trị Hội thoại &amp; Huấn luyện AI | Siêu thị DT</title>
-  <link rel="stylesheet" href="/static/css/admin.css" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=20261211_5" />
 </head>
 <body>
   <div class="admin-app">
@@ -72,6 +72,10 @@
       <button type="button" class="tab-btn" data-tab="orders">
         <span>Đơn hàng &amp; Phiếu hỗ trợ</span>
         <span class="tab-badge" id="badge-orders">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="promotions">
+        <span>Khuyến mãi &amp; Giảm giá</span>
+        <span class="tab-badge" id="badge-promotions">0</span>
       </button>
     </nav>
 
@@ -363,11 +367,71 @@
         </div>
       </div>
     </section>
+
+    <!-- TAB 5: KHUYẾN MÃI & CHÍNH SÁCH GIẢM GIÁ -->
+    <section class="tab-panel" id="tab-promotions">
+      <div class="training-layout">
+        <div class="kpi-strip kpi-strip-3">
+          <div class="kpi-card kpi-success">
+            <span class="kpi-label">Chính sách đang chạy</span>
+            <strong class="kpi-value" id="promo-kpi-live">0 chương trình</strong>
+            <span class="kpi-sub">Tự động tính tiền giảm &amp; quà tặng trên Đơn nháp</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Mã Voucher đang mở</span>
+            <strong class="kpi-value" id="promo-kpi-vouchers">0 mã</strong>
+            <span class="kpi-sub">Khách nhập mã trực tiếp trong khung chat Website &amp; Messenger</span>
+          </div>
+          <div class="kpi-card kpi-warn">
+            <span class="kpi-label">Tạm dừng / Hết hạn</span>
+            <strong class="kpi-value" id="promo-kpi-paused">0 chương trình</strong>
+            <span class="kpi-sub">Bật/tắt 1 chạm hoặc lên lịch ngày hiệu lực linh hoạt</span>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="card-header">
+            <div>
+              <h2>Quản lý Chính sách Giảm giá, Combo Quà tặng &amp; Mã Voucher</h2>
+              <p class="card-desc">Thiết kế để thay đổi liên tục không cần sửa code: bật/tắt tức thì, chọn nhiều sản phẩm/danh mục bằng hộp kiểm, hỗ trợ cộng dồn có kiểm soát và tự động đồng bộ sang CSV + PostgreSQL.</p>
+              <div class="filter-pills" id="promo-filters" style="margin-top:10px;">
+                <button type="button" class="filter-pill active" data-pfilter="all">Tất cả</button>
+                <button type="button" class="filter-pill" data-pfilter="live">Đang áp dụng</button>
+                <button type="button" class="filter-pill" data-pfilter="product">Theo SP / Combo SL</button>
+                <button type="button" class="filter-pill" data-pfilter="order">Theo mốc đơn hàng</button>
+                <button type="button" class="filter-pill" data-pfilter="voucher">Mã Voucher</button>
+                <button type="button" class="filter-pill" data-pfilter="inactive">Tạm dừng / Hết hạn</button>
+              </div>
+            </div>
+            <div class="toolbar-inline">
+              <input type="search" id="promo-search" placeholder="Tìm tên chương trình, mã SP, voucher..." />
+              <button type="button" class="btn btn-primary" id="btn-new-promo">Thêm chính sách giảm giá</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Trạng thái</th>
+                  <th>Tên chương trình &amp; Mô tả khách xem</th>
+                  <th>Hình thức &amp; Mức ưu đãi</th>
+                  <th>Phạm vi &amp; Điều kiện</th>
+                  <th>Hiệu lực</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="promotions-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- MODAL THÊM / SỬA FAQ CHÍNH SÁCH -->
   <div class="modal-backdrop hidden" id="policy-modal">
-    <div class="modal-card">
+    <div class="modal-card modal-wide">
       <h2 id="policy-modal-title">Cập nhật Tri thức &amp; Chính sách</h2>
       <p class="modal-desc" id="policy-modal-hint">Điền từ khóa tra cứu và nội dung chuẩn để trợ lý sử dụng ở các lượt hội thoại tiếp theo.</p>
       <form id="policy-form">
@@ -396,6 +460,32 @@
 
         <label for="pol-content">Nội dung trả lời chuẩn *</label>
         <textarea id="pol-content" rows="4" required placeholder="Nhập nội dung chính xác theo quy định của Siêu thị DT..."></textarea>
+
+        <div class="pol-img-manager">
+          <div class="pol-img-header">
+            <label style="margin:0;">Hình ảnh đính kèm khi trả lời <span id="pol-img-count" class="pill pill-blue" style="margin-left:6px;">0 ảnh</span></label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-pol-images">Xóa tất cả ảnh</button>
+          </div>
+          <p class="muted-text" style="font-size:0.75rem;margin:4px 0 8px;">Mặc định giữ nguyên các ảnh đang có. Bấm dấu × trên từng ảnh để gỡ bỏ, hoặc tải ảnh mới / chọn ảnh sản phẩm để thay đổi.</p>
+          <div id="pol-image-preview-list" class="pol-img-grid"></div>
+
+          <div class="pol-img-controls">
+            <input type="file" id="pol-img-file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+            <button type="button" class="btn btn-outline btn-sm" id="btn-upload-pol-img">Tải ảnh từ máy</button>
+
+            <div class="pol-img-prod-picker">
+              <select id="pol-prod-img-select" class="status-select">
+                <option value="">-- Chọn ảnh từ sản phẩm có sẵn --</option>
+              </select>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-add-prod-img">Gắn ảnh SP</button>
+            </div>
+          </div>
+
+          <div class="pol-img-url-row">
+            <input type="text" id="pol-img-url-input" placeholder="Hoặc dán đường dẫn ảnh (/static/media/... hoặc https://...)" />
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-add-pol-url">Thêm link</button>
+          </div>
+        </div>
 
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" id="btn-close-policy-modal">Hủy</button>
@@ -477,6 +567,131 @@
     </div>
   </div>
 
-  <script src="/static/js/admin.js"></script>
+  <!-- MODAL THÊM / SỬA CHÍNH SÁCH KHUYẾN MÃI & GIẢM GIÁ -->
+  <div class="modal-backdrop hidden" id="promo-modal">
+    <div class="modal-card modal-wide">
+      <h2 id="promo-modal-title">Thiết lập Chính sách Giảm giá / Khuyến mãi</h2>
+      <p class="modal-desc">Thay đổi lưu xong có hiệu lực ngay lập tức cho cả khung chat Website, Fanpage Messenger và bộ tính Đơn nháp.</p>
+      <form id="promo-form">
+        <div class="form-row-3">
+          <div>
+            <label for="promo-id">Mã chính sách *</label>
+            <input type="text" id="promo-id" required placeholder="VD: KM_TET_2027" />
+          </div>
+          <div>
+            <label for="promo-type">Loại chính sách *</label>
+            <select id="promo-type" class="status-select" style="width:100%;height:37px;">
+              <option value="PRODUCT_DISCOUNT">Giảm trực tiếp trên Sản phẩm / Danh mục</option>
+              <option value="BULK_QTY">Combo Số lượng (Mua từ X giảm hoặc Mua X tặng Y)</option>
+              <option value="ORDER_THRESHOLD">Giảm tự động theo Mốc tổng đơn hàng</option>
+              <option value="VOUCHER">Mã giảm giá (Voucher khách nhắn trong chat)</option>
+            </select>
+          </div>
+          <div id="promo-voucher-wrap">
+            <label for="promo-voucher-code">Mã Voucher (nếu có)</label>
+            <input type="text" id="promo-voucher-code" placeholder="VD: DTFOOD10" style="text-transform:uppercase;" />
+          </div>
+        </div>
+
+        <label for="promo-title">Tên chương trình quản lý *</label>
+        <input type="text" id="promo-title" required placeholder="VD: Combo Quà Biếu: Mua từ 3 Hộp quà Yến giảm 5% + tặng 1 hũ lẻ" />
+
+        <div class="form-row-3">
+          <div>
+            <label for="promo-discount-kind">Hình thức giảm *</label>
+            <select id="promo-discount-kind" class="status-select" style="width:100%;height:37px;">
+              <option value="PERCENT">Giảm theo Phần trăm (%)</option>
+              <option value="FIXED_VND">Giảm số tiền cố định (VND)</option>
+              <option value="GIFT_ONLY">Chỉ tặng quà hiện vật (0đ tiền giảm)</option>
+            </select>
+          </div>
+          <div>
+            <label for="promo-discount-value">Mức giảm (% hoặc VND) *</label>
+            <input type="number" id="promo-discount-value" min="0" value="5" required />
+          </div>
+          <div>
+            <label for="promo-max-discount">Trần giảm tối đa (VND, 0 = không trần)</label>
+            <input type="number" id="promo-max-discount" min="0" value="0" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div>
+            <label for="promo-min-qty">Số lượng SP tối thiểu cần mua *</label>
+            <input type="number" id="promo-min-qty" min="1" value="1" required />
+          </div>
+          <div>
+            <label for="promo-min-subtotal">Giá trị đơn tối thiểu (VND)</label>
+            <input type="number" id="promo-min-subtotal" min="0" value="0" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div>
+            <label for="promo-gift-code">Quà tặng kèm hiện vật (Tùy chọn, tự kiểm tra tồn kho)</label>
+            <select id="promo-gift-code" class="status-select" style="width:100%;height:37px;">
+              <option value="">-- Không tặng kèm sản phẩm --</option>
+            </select>
+          </div>
+          <div>
+            <label for="promo-gift-qty">Số lượng quà tặng kèm</label>
+            <input type="number" id="promo-gift-qty" min="0" value="0" />
+          </div>
+        </div>
+
+        <label for="promo-scope-type">Phạm vi mặt hàng áp dụng *</label>
+        <select id="promo-scope-type" class="status-select" style="width:100%;height:37px;margin-bottom:8px;">
+          <option value="ALL">Áp dụng Toàn cửa hàng (Tất cả 44 sản phẩm)</option>
+          <option value="CATEGORY">Áp dụng theo Nhóm danh mục sản phẩm</option>
+          <option value="PRODUCTS">Chọn tích từng Sản phẩm cụ thể (Nhiều mặt hàng)</option>
+        </select>
+
+        <div id="promo-target-box" class="promo-target-box hidden">
+          <div class="promo-target-toolbar">
+            <input type="text" id="promo-target-search" placeholder="Gõ lọc nhanh tên hoặc mã sản phẩm..." />
+            <button type="button" class="btn btn-outline btn-sm" id="btn-promo-select-visible">Chọn nhóm đang lọc</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-promo-clear-targets">Bỏ chọn hết</button>
+            <span class="pill pill-blue" id="promo-target-count">0 mục đã chọn</span>
+          </div>
+          <div id="promo-target-checklist" class="promo-target-checklist"></div>
+        </div>
+
+        <div class="form-row-2" style="margin-top:8px;">
+          <div>
+            <label for="promo-start-date">Ngày bắt đầu (để trống = hiệu lực ngay)</label>
+            <input type="date" id="promo-start-date" class="date-input" />
+          </div>
+          <div>
+            <label for="promo-end-date">Ngày kết thúc (để trống = không giới hạn)</label>
+            <input type="date" id="promo-end-date" class="date-input" />
+          </div>
+        </div>
+
+        <div class="promo-flags-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="promo-is-active" checked />
+            <span><strong>Kích hoạt ngay</strong> (Tắt đi để tạm dừng chương trình mà không cần xóa)</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="promo-stackable" />
+            <span><strong>Cho phép cộng dồn</strong> với 1 chương trình chính khác trên cùng đơn hàng</span>
+          </label>
+        </div>
+
+        <div class="promo-summary-label-row">
+          <label for="promo-public-summary" style="margin:0;">Câu tóm tắt ngắn Chatbot báo cho khách *</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-auto-promo-summary">Tự tạo câu mô tả</button>
+        </div>
+        <textarea id="promo-public-summary" rows="2" required placeholder="VD: Mua từ 3 Hộp quà Yến chưng giảm 5% và tặng kèm 1 hũ DTNest Yến đường phèn 70ml (45.000đ)"></textarea>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="btn-close-promo-modal">Hủy</button>
+          <button type="submit" class="btn btn-primary">Lưu chính sách &amp; Đồng bộ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/js/admin.js?v=20261211_5"></script>
 </body>
 </html>
