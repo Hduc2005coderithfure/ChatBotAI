@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     # URL HTTPS công khai (ngrok / Cloudflare Tunnel / tên miền thật) để gửi ảnh sản phẩm sang Messenger
     PUBLIC_BASE_URL: str = ""
 
+    # Tài khoản vào /admin từ máy khác (qua Cloudflare Tunnel). Trên chính máy chạy server không cần nhập.
+    # Để trống = chặn hoàn toàn trang quản trị từ bên ngoài.
+    ADMIN_USERNAME: str = ""
+    ADMIN_PASSWORD: str = ""
+
     MAX_MESSAGE_LENGTH: int = 1000
     RATE_LIMIT_MAX_REQUESTS: int = 10
     RATE_LIMIT_WINDOW_SECONDS: int = 60

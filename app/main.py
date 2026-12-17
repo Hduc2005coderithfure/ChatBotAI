@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 
 from app.admin_api import admin_router
+from app.admin_auth import check_admin_access, is_admin_path
 from app.ai_prompt_spec import (
     classify_message_domain,
     has_ambiguous_order_quantity,
@@ -1913,6 +1914,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
         return response
+
+    @app.middleware("http")
+    async def require_admin_login_from_outside(request: Request, call_next):
+        if is_admin_path(request.url.path):
+            cfg_admin: Settings = request.app.state.settings
+            denied = check_admin_access(request, cfg_admin.ADMIN_USERNAME, cfg_admin.ADMIN_PASSWORD)
+            if denied is not None:
+                return denied
+        return await call_next(request)
 
     app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
     if FRONTEND_DIR.exists():
