@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.ai_prompt_spec import OFFICIAL_DT_SYSTEM_PROMPT
+from app.ai_prompt_spec import classify_message_domain
 from app.mvp_engine import MvpBusinessEngine
 from app.sanitizer import hash_session_token
 from app.storage import build_storage
@@ -106,32 +106,63 @@ async def _test_brain1(request: Request, message: str) -> dict[str, Any]:
     )
 
 
-def _llm_reply(parsed: dict[str, Any] | None) -> str:
-    if not parsed:
-        return ""
-    reply = parsed.get("reply")
-    if isinstance(reply, str) and reply.strip():
-        return reply.strip()
-    return json.dumps(parsed, ensure_ascii=False)[:600]
+async def _run_llm_brain_like_customer(request: Request, client: Any, message: str) -> dict[str, Any] | None:
+    """Chạy một bộ não LLM theo đúng đường khách thật: có dữ liệu sản phẩm, chính sách, khuyến mãi và hậu kiểm.
+
+    Dùng phiên tạm trong kho lưu trữ tạm để không ghi lịch sử chạy thử vào dữ liệu thật.
+    """
+    sheets = request.app.state.sheets_store
+    catalog = sheets.load_catalog()
+    with tempfile.TemporaryDirectory() as tmp:
+        storage = build_storage("", str(Path(tmp) / "status_llm_test.db"))
+        await storage.init()
+        try:
+            engine = MvpBusinessEngine(storage=storage, sheets_store=sheets)
+            sid = await storage.create_session(hash_session_token("status-page-llm-test", "status-page-test-secret-32-chars!"))
+            ctx = await engine._load_ctx(sid, catalog)
+            domain_kind = classify_message_domain(message, catalog=catalog, ctx=ctx)
+            return await client.generate_chat_turn(
+                session_id=sid,
+                user_message=message,
+                catalog=catalog,
+                storage=storage,
+                mvp_engine=engine,
+                ctx=ctx,
+                active_draft=None,
+                domain_kind=domain_kind,
+            )
+        finally:
+            await storage.close()
+
+
+def _llm_result(res: dict[str, Any] | None, brain_name: str, warnings: list[str], started: float) -> dict[str, Any]:
+    reply = str((res or {}).get("reply") or "").strip()
+    if reply:
+        return _result(
+            True,
+            f"{brain_name} trả lời được (đã qua hậu kiểm với dữ liệu sản phẩm).",
+            started,
+            reply=reply,
+            details={"business_state": (res or {}).get("business_state")},
+        )
+    reason = warnings[-1] if warnings else "Không nhận được JSON hợp lệ."
+    return _result(False, f"{brain_name} không trả lời được: {reason}", started)
 
 
 async def _test_qwen(request: Request, message: str) -> dict[str, Any]:
     started = time.perf_counter()
     client = request.app.state.qwen_chat
     if not client.is_available:
-        return _result(False, "Qwen chưa bật: điền QWEN_API_BASE_URL trong .env.", started, status="off")
+        hint = (
+            "Qwen đang tắt (QWEN_ENABLED=false trong .env), câu hỏi chuyển thẳng sang Gemini."
+            if not request.app.state.settings.QWEN_ENABLED
+            else "Qwen chưa bật: điền QWEN_API_BASE_URL trong .env."
+        )
+        return _result(False, hint, started, status="off")
     client.reset_circuit()
     with _capture_warnings("chatbot_dt.qwen_chat") as warnings:
-        parsed = await client._call_qwen_json(
-            system_prompt=OFFICIAL_DT_SYSTEM_PROMPT,
-            user_xml_prompt=f"<tin_nhan_khach>{message}</tin_nhan_khach>",
-            user_message=message,
-        )
-    reply = _llm_reply(parsed)
-    if reply:
-        return _result(True, "Qwen trả lời đúng định dạng JSON.", started, reply=reply)
-    reason = warnings[-1] if warnings else "Không nhận được JSON hợp lệ."
-    return _result(False, f"Qwen không trả lời được: {reason}", started)
+        res = await _run_llm_brain_like_customer(request, client, message)
+    return _llm_result(res, "Qwen", warnings, started)
 
 
 async def _test_gemini(request: Request, message: str) -> dict[str, Any]:
@@ -140,15 +171,8 @@ async def _test_gemini(request: Request, message: str) -> dict[str, Any]:
     if not client.is_available:
         return _result(False, "Gemini chưa bật: điền GEMINI_API_KEY trong .env.", started, status="off")
     with _capture_warnings("chatbot_dt.gemini_chat") as warnings:
-        parsed = await client._call_gemini_json(
-            system_prompt=OFFICIAL_DT_SYSTEM_PROMPT,
-            user_xml_prompt=f"<tin_nhan_khach>{message}</tin_nhan_khach>",
-        )
-    reply = _llm_reply(parsed)
-    if reply:
-        return _result(True, "Gemini trả lời đúng định dạng JSON.", started, reply=reply)
-    reason = warnings[-1] if warnings else "Không nhận được JSON hợp lệ."
-    return _result(False, f"Gemini không trả lời được: {reason}", started)
+        res = await _run_llm_brain_like_customer(request, client, message)
+    return _llm_result(res, "Gemini", warnings, started)
 
 
 async def _test_messenger(request: Request, message: str) -> dict[str, Any]:
@@ -242,6 +266,7 @@ async def get_system_status(request: Request, live: bool = True) -> dict[str, An
         storage=state.storage,
         sheets_store=state.sheets_store,
         live=live,
+        qwen_client=getattr(state, "qwen_chat", None),
     )
 
 

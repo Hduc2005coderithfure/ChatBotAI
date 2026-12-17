@@ -284,7 +284,12 @@ def _check_ai_training() -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 
 
-async def _check_qwen(settings: Settings, client: httpx.AsyncClient, live: bool) -> dict[str, str]:
+async def _check_qwen(
+    settings: Settings,
+    client: httpx.AsyncClient,
+    live: bool,
+    qwen_client: Any | None = None,
+) -> dict[str, Any]:
     name = "Bộ não 2: Qwen"
     if not settings.QWEN_ENABLED:
         return _item("qwen", name, "off", "Đang tắt (QWEN_ENABLED=false). Câu hỏi sẽ chuyển thẳng sang Gemini.", "Đặt QWEN_ENABLED=true trong .env.")
@@ -299,6 +304,19 @@ async def _check_qwen(settings: Settings, client: httpx.AsyncClient, live: bool)
         )
     host = urlparse(endpoint).netloc
     key_note = "có khóa API" if (settings.QWEN_API_KEY or "").strip() else "không dùng khóa API"
+    if qwen_client is not None and qwen_client.is_circuit_open():
+        remaining = int(qwen_client.circuit_seconds_remaining())
+        item: dict[str, Any] = _item(
+            "qwen",
+            name,
+            "warn",
+            f"Máy chủ {host} vừa quá thời gian chờ hoặc lỗi mạng nên đang tạm ngắt, còn {remaining} giây. "
+            "Trong lúc này câu hỏi chuyển thẳng sang Gemini.",
+            f"Máy chủ Qwen trả lời chậm hơn {settings.QWEN_TIMEOUT_SECONDS:g} giây (QWEN_TIMEOUT_SECONDS). "
+            "Tăng thời gian chờ hoặc kiểm tra máy chủ Qwen.",
+        )
+        item["circuit_seconds"] = remaining
+        return item
     if not live:
         return _item("qwen", name, "ok", f"Đã cấu hình máy chủ {host}, model {settings.QWEN_MODEL}, {key_note}. Chưa thử kết nối.")
     try:
@@ -324,6 +342,7 @@ async def _check_gemini_model(
     name: str,
     model: str,
     purpose_when_off: str,
+    env_name: str,
     enabled: bool = True,
 ) -> dict[str, str]:
     key = (settings.GEMINI_API_KEY or "").strip()
@@ -335,15 +354,28 @@ async def _check_gemini_model(
         return _item(item_id, name, "warn", "Khóa Gemini trông như khóa mẫu/khóa test.", "Thay GEMINI_API_KEY bằng khóa thật.")
     if not live:
         return _item(item_id, name, "ok", f"Đã điền khóa, model {model}. Chưa thử kết nối.")
+    # Gọi thử generateContent siêu ngắn: model "còn trong danh sách" vẫn có thể đã ngừng cho khóa mới (HTTP 404)
+    ping_body = {"contents": [{"role": "user", "parts": [{"text": "ping"}]}], "generationConfig": {"maxOutputTokens": 1}}
     try:
-        resp = await client.get(f"{GEMINI_API_BASE}/models/{model}", headers={"x-goog-api-key": key})
+        resp = await client.post(
+            f"{GEMINI_API_BASE}/models/{model}:generateContent",
+            headers={"x-goog-api-key": key},
+            json=ping_body,
+        )
     except Exception as exc:  # noqa: BLE001
         return _item(item_id, name, "error", f"Gọi Google thất bại: {_short_error(exc)}.")
     if resp.status_code == 200:
-        display = str(resp.json().get("displayName") or model)
-        return _item(item_id, name, "ok", f"Khóa hợp lệ, model “{display}” sẵn sàng.")
+        return _item(item_id, name, "ok", f"Khóa hợp lệ, model “{model}” trả lời được.")
     if resp.status_code == 404:
-        return _item(item_id, name, "error", f"Google không có model “{model}”.", "Đổi tên model trong .env (ví dụ gemini-2.5-flash).")
+        return _item(
+            item_id,
+            name,
+            "error",
+            f"Model “{model}” không dùng được (Google đã ngừng hoặc không có). Bot phải thử model dự phòng nên chậm hơn.",
+            f"Đổi {env_name} trong .env (ví dụ gemini-3.5-flash-lite).",
+        )
+    if resp.status_code in (429, 503):
+        return _item(item_id, name, "warn", f"Model “{model}” đang quá tải hoặc hết hạn mức. {_api_error_message(resp)}")
     if resp.status_code in (400, 401, 403):
         return _item(item_id, name, "error", f"Khóa bị từ chối. {_api_error_message(resp)}", "Kiểm tra lại GEMINI_API_KEY.")
     return _item(item_id, name, "error", _api_error_message(resp))
@@ -509,6 +541,7 @@ async def collect_system_status(
     sheets_store: Any,
     live: bool = True,
     http_client: httpx.AsyncClient | None = None,
+    qwen_client: Any | None = None,
 ) -> dict[str, Any]:
     """Chạy toàn bộ kiểm tra. `live=False` chỉ đọc cấu hình, không gọi mạng."""
     own_client = http_client is None
@@ -524,7 +557,7 @@ async def collect_system_status(
             public_item,
         ) = await asyncio.gather(
             _check_database(storage),
-            _check_qwen(settings, client, live),
+            _check_qwen(settings, client, live, qwen_client),
             _check_gemini_model(
                 settings,
                 client,
@@ -533,6 +566,7 @@ async def collect_system_status(
                 name="Bộ não 3: Gemini (tư vấn khó, lên đơn)",
                 model=settings.GEMINI_CHAT_MODEL,
                 purpose_when_off="Câu hỏi khó chỉ được trả lời bằng luật cục bộ.",
+                env_name="GEMINI_CHAT_MODEL",
                 enabled=settings.GEMINI_DIRECT_FALLBACK_ENABLED,
             ),
             _check_gemini_model(
@@ -543,6 +577,7 @@ async def collect_system_status(
                 name="Gemini Vision (đọc ảnh NSX/HSD)",
                 model=settings.GEMINI_VISION_MODEL,
                 purpose_when_off="Bot chưa đọc được ảnh khách gửi.",
+                env_name="GEMINI_VISION_MODEL",
             ),
             _check_n8n(settings, client, live),
             _check_facebook(settings, client, live),

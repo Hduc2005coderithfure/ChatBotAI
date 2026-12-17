@@ -26,6 +26,7 @@ from app.ai_prompt_spec import (
     sanitize_plain_text_reply,
 )
 from app.catalog_lookup import (
+    PRODUCT_LINE_DEFINITIONS,
     CatalogStore,
     build_policy_gallery_items,
     build_product_gallery_items,
@@ -34,6 +35,7 @@ from app.catalog_lookup import (
     get_line_products,
     infer_active_format_for_products,
     infer_product_line_for_code,
+    normalize_messenger_slang,
     normalize_vn,
     sanitize_known_needs_for_products,
 )
@@ -65,6 +67,41 @@ def _clean_address_prefix(addr: str | None) -> str | None:
         flags=re.IGNORECASE,
     ).strip(" ,.-:")
     return cleaned or str(addr).strip()
+
+
+MAX_PRODUCTS_IN_LLM_PROMPT = 8
+
+# Model chat mặc định và danh sách dự phòng. gemini-2.5-flash / 2.5-flash-lite đã bị Google ngừng cho khóa mới (HTTP 404).
+DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_CHAT_FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+)
+
+
+def find_named_product_lines(user_message: str) -> list[str]:
+    """Các dòng sản phẩm khách gọi đúng tên (VD "sữa yến", "chè tổ yến"), theo thứ tự ưu tiên của PRODUCT_LINE_DEFINITIONS.
+
+    Khớp theo ranh giới từ. Cụm đã khớp được xóa khỏi câu trước khi xét dòng tiếp theo, để
+    "sữa yến cho bé" chỉ ra dòng Sữa yến (không kéo thêm dòng Yến trẻ em qua cụm "yến cho bé"),
+    còn "so sánh sữa yến và chè yến" ra đủ 2 dòng.
+    """
+    remaining = f" {normalize_messenger_slang(user_message)} "
+    if not remaining.strip():
+        return []
+    original = remaining
+    found: list[str] = []
+    for line_def in PRODUCT_LINE_DEFINITIONS:
+        if any(re.search(rf"\b{re.escape(ex)}\b", original) for ex in line_def["exclusions"]):
+            continue
+        hit = [trig for trig in line_def["triggers"] if re.search(rf"\b{re.escape(trig)}\b", remaining)]
+        if not hit:
+            continue
+        found.append(str(line_def["line_id"]))
+        for trig in hit:
+            remaining = re.sub(rf"\b{re.escape(trig)}\b", " ", remaining)
+    return found
 
 
 async def prepare_llm_turn_context(
@@ -134,7 +171,17 @@ async def prepare_llm_turn_context(
             min_budget = prod_search.get("min_budget")
             max_budget = prod_search.get("max_budget")
             seen_p: set[str] = set()
-            for p in prod_search.get("matched") or []:
+            # Khách gọi đúng tên dòng sản phẩm (VD "sữa yến cho bé") -> chỉ đưa đủ mọi quy cách của (các) dòng đó,
+            # giống Bộ não 1, để AI không bỏ sót (VD thiếu Khay 4 hũ) hay lẫn sang dòng khác khách không hỏi.
+            named_lines = find_named_product_lines(user_message)
+            for line_id in named_lines:
+                for p in get_line_products(catalog, line_id):
+                    if p["product_code"] not in seen_p:
+                        products_for_prompt.append(p)
+                        seen_p.add(p["product_code"])
+            for p in [] if named_lines else prod_search.get("matched") or []:
+                if len(products_for_prompt) >= MAX_PRODUCTS_IN_LLM_PROMPT:
+                    break
                 if p["product_code"] not in seen_p:
                     products_for_prompt.append(p)
                     seen_p.add(p["product_code"])
@@ -465,6 +512,8 @@ class DirectGeminiChatClient:
         self.settings = settings
         self._injected_client = http_client
         self._preferred_working_model: str | None = None
+        # Model Google báo 404 (đã ngừng/không tồn tại) -> bỏ qua suốt vòng đời tiến trình, khỏi tốn thêm 1 lượt gọi mỗi câu
+        self._retired_models: set[str] = set()
         self._client = http_client or httpx.AsyncClient(
             timeout=httpx.Timeout(
                 timeout=float(settings.GEMINI_CHAT_TIMEOUT_SECONDS or 15.0),
@@ -494,19 +543,15 @@ class DirectGeminiChatClient:
         if not clean_key:
             return None
 
-        primary_model = (self.settings.GEMINI_CHAT_MODEL or "gemini-2.5-flash").strip()
+        primary_model = (self.settings.GEMINI_CHAT_MODEL or DEFAULT_GEMINI_CHAT_MODEL).strip()
         ordered_candidates: list[str] = []
         if self._preferred_working_model:
             ordered_candidates.append(self._preferred_working_model)
-        ordered_candidates.extend(
-            [
-                primary_model,
-                "gemini-2.5-flash",
-                "gemini-2.5-flash-lite",
-                "gemini-flash-lite-latest",
-            ]
-        )
-        candidate_models = list(dict.fromkeys(ordered_candidates))
+        ordered_candidates.append(primary_model)
+        ordered_candidates.extend(GEMINI_CHAT_FALLBACK_MODELS)
+        candidate_models = [m for m in dict.fromkeys(ordered_candidates) if m not in self._retired_models]
+        if not candidate_models:
+            candidate_models = [primary_model]
         headers = {
             "x-goog-api-key": clean_key,
             "Content-Type": "application/json",
@@ -533,6 +578,9 @@ class DirectGeminiChatClient:
                 if resp.status_code == 200:
                     self._preferred_working_model = cand_m
                     break
+                if resp.status_code == 404:
+                    self._retired_models.add(cand_m)
+                    logger.warning("Gemini model %s không dùng được (HTTP 404) -> thử model dự phòng", cand_m)
                 if resp.status_code not in (404, 429, 503) or idx == len(candidate_models) - 1:
                     break
 
