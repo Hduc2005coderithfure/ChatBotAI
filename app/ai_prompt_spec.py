@@ -608,6 +608,8 @@ def sanitize_plain_text_reply(text: str) -> str:
     if not text:
         return ""
     cleaned = re.sub(r"\[[A-Z0-9-]{3,16}\]\s*", "", str(text))
+    # Mô hình đôi khi trả chuỗi "\\n" (gạch chéo + n) thay vì ký tự xuống dòng
+    cleaned = cleaned.replace("\\r\\n", "\n").replace("\\n", "\n")
     cleaned = cleaned.replace("**", "")
     cleaned = re.sub(r"(?m)^\s*[•▪◦]\s+", "- ", cleaned)
     # Gọt sạch thuật ngữ kỹ thuật nội bộ nếu LLM lỡ nhắc tới

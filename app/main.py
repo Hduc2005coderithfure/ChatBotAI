@@ -27,6 +27,7 @@ from app.brain_tiers import (
     try_tier1_instant_brain,
 )
 from app.config import Settings, get_settings
+from app.followup_answers import context_codes, match_followup, remember_budget, resolve_order_unit
 from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
@@ -363,16 +364,33 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ):
             return None
         promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
-        ans = match_curated_answer(
-            user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
-        )
+        ans = None
+        if not post_order_route and context_codes(ctx):
+            last_bot_reply = ""
+            try:
+                hist = await storage.get_session_history(session_id)
+                for turn in reversed(hist[-6:]):
+                    if turn.get("role") == "assistant":
+                        last_bot_reply = str(turn.get("content") or "")
+                        break
+            except Exception:
+                last_bot_reply = ""
+            ans = match_followup(user_msg, catalog, ctx, last_bot_reply)
         if ans is None:
+            ans = match_curated_answer(
+                user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
+            )
+        remember_budget(ctx, user_msg)
+        if ans is None:
+            if ctx.get("budget_range"):
+                await engine._save_ctx(session_id, ctx)
             return None
         if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER:
             return None
         if ans.product_codes:
             ctx["active_product_codes"] = list(ans.product_codes[:3])
             ctx["last_product_codes"] = list(ans.product_codes[:3])
+            ctx["shown_codes"] = list(dict.fromkeys(list(ans.product_codes) + list(ctx.get("shown_codes") or [])))[:12]
         if "bổ sung giúp em địa chỉ" in ans.reply:
             ctx["awaiting_shipping_location"] = True
         if ans.business_state == "CONSULT_SUGGEST_HANDOFF":
@@ -451,6 +469,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     )
             except Exception as route_err:
                 logger.warning("Không thể kiểm tra định tuyến CRM hậu chốt đơn | sess=%s err=%s", short_session_id(session_id), type(route_err).__name__)
+
+        # "tôi một lốc đi": gắn đúng mã sản phẩm đang xem để luồng đặt hàng không chọn nhầm dòng khác
+        if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
+            try:
+                order_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                resolved = resolve_order_unit(user_msg, request.app.state.sheets_store.load_catalog(), order_ctx)
+                if resolved:
+                    user_msg = resolved
+                    payload = {**payload, "message": resolved}
+            except Exception as ord_err:
+                logger.warning("Bỏ qua gắn mã cho câu đặt hàng ngắn: %s", type(ord_err).__name__)
 
         # ==================== BƯỚC 0: XỬ LÝ TẤT ĐỊNH LỆNH HỦY ĐƠN / HỦY SHIP ====================
         if (

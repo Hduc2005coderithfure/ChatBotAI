@@ -318,6 +318,8 @@ def _parse_money_token(num_str: str, unit_str: str) -> int | None:
 
 
 def parse_budget_range(query: str) -> tuple[int | None, int | None]:
+    # "1 dòng" (dòng sản phẩm) không phải "1 đồng": đổi trước khi bỏ dấu để không hiểu nhầm thành tiền
+    query = re.sub(r"(?i)\bdòng\b", "loại", query)
     # Gộp số tiền có dấu chấm phân cách nghìn (250.000đ -> 250000đ) trước khi chuẩn hóa dấu
     dot_collapsed = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", query)
     range_ready_query = re.sub(
@@ -370,7 +372,7 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
             return (None, amt)
 
     max_re = re.search(
-        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?",
+        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
         norm,
     )
     if max_re:
