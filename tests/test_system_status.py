@@ -26,6 +26,7 @@ async def status_app(tmp_path: Path):
         FB_PAGE_ACCESS_TOKEN=FAKE_FB_TOKEN,
         FB_APP_SECRET="",
         QWEN_API_BASE_URL="",
+        PUBLIC_BASE_URL="",  # Isolate the offline check from local tunnel settings.
     )
     app = create_app(settings)
     async with app.router.lifespan_context(app):

@@ -1566,11 +1566,25 @@ class MvpBusinessEngine:
         }
 
     async def medical_consultation(self, session_id: str, message: str) -> dict[str, Any]:
-        """No catalog lookup, promotions, model call or draft mutation."""
+        """Only identify an explicit SKU. No recommendation or draft mutation."""
+        text = normalize_vn(message)
+        subject = "Sản phẩm bên em"
+        if re.search(r"\b[A-Za-z]{2,}[-A-Za-z]*[0-9]", message):
+            catalog = self.sheets_store.load_catalog()
+            codes = catalog.extract_explicit_codes(message)
+            if len(codes) == 1:
+                product = catalog.get_by_code(codes[0])
+                if product:
+                    subject = product["product_name"]
         reply = (
-            "Dạ, em không thể tư vấn chọn sản phẩm theo bệnh lý. "
-            "Anh/chị nên hỏi bác sĩ điều trị trước khi sử dụng ạ."
+            f"Dạ, {subject} là thực phẩm, không phải là thuốc và không thay thế thuốc chữa bệnh. "
+            "Em không tư vấn điều trị. Anh/chị nên hỏi bác sĩ điều trị trước khi sử dụng ạ."
         )
+        if "rong nho" in text and any(term in text for term in ("tuyen giap", "cuong giap", "buou co", "i ot", "iot")):
+            reply = (
+                "Dạ, thông tin sản phẩm rong nho hiện chưa ghi hàm lượng i-ốt cụ thể. "
+                "Anh/chị nên hỏi bác sĩ điều trị trước khi dùng ạ."
+            )
         if re.fullmatch(r"(?:(?:cho|xin|gui) )?(?:(?:1|mot) )?vai (?:ung thu|ungthu)", normalize_vn(message)):
             reply = (
                 "Dạ, em chưa rõ ý anh/chị. Anh/chị muốn hỏi thông tin trên nhãn "

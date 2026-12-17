@@ -3174,7 +3174,7 @@ def _browse_description(p):
 
 def _browse_choice(i, p):
     hint = _browse_description(p)
-    return f"{i}. {p['product_name']} • {_browse_price(p)}" + (f'\n   {hint}.' if hint else '')
+    return f"- Số {i} · {p['product_name']} — {_browse_price(p)}" + (f'\n   {hint}.' if hint else '')
 
 def _browse_buttons(rows):
     return [{'label': f'Xem số {i}', 'message': f'Xem sản phẩm số {i}'} for i in range(1, len(rows) + 1)] + [{'label': 'Xem thêm', 'message': 'Còn sản phẩm khác không?'}]
