@@ -335,6 +335,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def _enrich_history_quick_replies(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not history:
             return history
+        for turn in history:
+            if turn.get("role") == "assistant" and turn.get("business_state") == "CONSULT_MEDICAL_DISCLAIMER":
+                turn["images"] = []
+                turn["quick_replies"] = []
         for idx in range(len(history) - 1, -1, -1):
             m = history[idx]
             if m.get("role") == "assistant":
@@ -384,6 +388,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 cancel_res.get("integration_mode", ""),
             )
             return _enrich_bot_result(cancel_res, user_msg)
+
+        # Medical questions must not reach FAQ, product search or external models.
+        if action == "chat" and is_medical_treatment_query(user_msg):
+            medical = await request.app.state.mvp_engine.medical_consultation(session_id, user_msg)
+            medical["brain_tier"] = classify_response_brain_tier(
+                medical["business_state"], medical["integration_mode"]
+            )
+            return _enrich_bot_result(medical, user_msg)
 
         # ==================== BỘ NÃO CẤP 1: PHẢN XẠ HÀNG ĐẦU (< 20ms, 0 TOKEN) ====================
         if (

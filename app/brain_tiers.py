@@ -36,6 +36,7 @@ from app.ai_prompt_spec import (
 from app.catalog_lookup import (
     ATTRIBUTE_LABELS_VI,
     CatalogStore,
+    browse_products,
     build_fractional_pack_reply,
     build_friendly_recipient_and_need_question,
     build_policy_gallery_items,
@@ -369,6 +370,13 @@ async def try_tier1_instant_brain(
     if active_draft is not None:
         return None
 
+    if norm_msg in {"khong", "thoi", "khong can", "khong can nua", "khong muon mua", "de khi khac"} or message.strip().lower().strip("!? .") == "vãi":
+        result = _build_tier1_payload(
+            session_id=session_id, reply="Dạ, em hiểu rồi ạ.", images=[]
+        )
+        result["business_state"] = "BROWSE_PAUSED"
+        return result
+
     promotions = (
         sheets_store.load_promotions()
         if hasattr(sheets_store, "load_promotions")
@@ -383,7 +391,6 @@ async def try_tier1_instant_brain(
         is_prompt_injection_attempt(message)
         or is_inappropriate_or_abusive_message(message)
         or is_unrelated_general_query(message)
-        or classify_message_domain(message, catalog=catalog, ctx=ctx) in ("small_talk", "off_topic")
         or has_ambiguous_order_quantity(message)
         or detect_expiry_complaint_text(message)
         or is_cancel_order_or_shipping_request(message)
@@ -406,6 +413,25 @@ async def try_tier1_instant_brain(
     if re.search(r"\bDT-\d{8}-[A-Z0-9]{4,8}\b", message, re.IGNORECASE) or any(
         k in norm_msg for k in ("dang toi dau", "kiem tra don hang", "tra cuu don hang")
     ):
+        return None
+
+    page = browse_products(message, catalog, ctx, session_id)
+    if page is not None:
+        body, cards, options, codes = page
+        await mvp_engine._save_ctx(session_id, ctx)
+        await _record_tier1_hit_and_memory(
+            session_id=session_id, user_msg=message, bot_reply=body, policy_ids=[],
+            referenced_codes=codes, sheets_store=sheets_store, storage=storage,
+        )
+        result = _build_tier1_payload(session_id=session_id, reply=body, images=cards)
+        result["quick_replies"] = options
+        result["business_state"] = (
+            "BROWSE_DETAIL" if options and len(codes) == 1 and not body.startswith("Dạ,")
+            else "BROWSE_LIST" if options else "BROWSE_CLARIFY"
+        )
+        return result
+
+    if classify_message_domain(message, catalog=catalog, ctx=ctx) in ("small_talk", "off_topic"):
         return None
 
     # 2B. Khách xin xem hình ảnh của sản phẩm đang xem ('gửi hình xem nào', 'cho xem ảnh') -> gửi ngay ảnh thật (<20ms)
