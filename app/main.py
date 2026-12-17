@@ -27,6 +27,7 @@ from app.brain_tiers import (
     try_tier1_instant_brain,
 )
 from app.config import Settings, get_settings
+from app.followup_answers import codes_mentioned_in_reply, context_codes, match_followup, remember_budget, resolve_order_unit
 from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
@@ -363,16 +364,33 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ):
             return None
         promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
-        ans = match_curated_answer(
-            user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
-        )
+        ans = None
+        if not post_order_route and context_codes(ctx):
+            last_bot_reply = ""
+            try:
+                hist = await storage.get_session_history(session_id)
+                for turn in reversed(hist[-6:]):
+                    if turn.get("role") == "assistant":
+                        last_bot_reply = str(turn.get("content") or "")
+                        break
+            except Exception:
+                last_bot_reply = ""
+            ans = match_followup(user_msg, catalog, ctx, last_bot_reply)
         if ans is None:
+            ans = match_curated_answer(
+                user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
+            )
+        remember_budget(ctx, user_msg)
+        if ans is None:
+            if ctx.get("budget_range"):
+                await engine._save_ctx(session_id, ctx)
             return None
         if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER:
             return None
         if ans.product_codes:
             ctx["active_product_codes"] = list(ans.product_codes[:3])
             ctx["last_product_codes"] = list(ans.product_codes[:3])
+            ctx["shown_codes"] = list(dict.fromkeys(list(ans.product_codes) + list(ctx.get("shown_codes") or [])))[:12]
         if "bổ sung giúp em địa chỉ" in ans.reply:
             ctx["awaiting_shipping_location"] = True
         if ans.business_state == "CONSULT_SUGGEST_HANDOFF":
@@ -391,6 +409,46 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "integration_mode": f"curated_answer:{ans.rule}",
             "brain_tier": "TIER_1_INSTANT",
         }
+
+    async def _remember_products_in_reply(request: Request, session_id: str, result: dict[str, Any]) -> None:
+        """Ghi nhớ sản phẩm vừa nêu trong câu trả lời (khi nhánh trả lời chưa tự lưu ngữ cảnh).
+
+        Nhờ vậy câu nối tiếp như "sản phẩm này", "giá bao nhiêu", "còn loại nào khác" luôn bám đúng
+        sản phẩm khách vừa xem, kể cả khi câu trả lời đến từ FAQ, Gemini hay n8n.
+        """
+        reply = str(result.get("reply") or "")
+        if not reply or result.get("draft_order") or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED"):
+            return
+        catalog = request.app.state.sheets_store.load_catalog()
+        found = codes_mentioned_in_reply(reply, catalog)
+        if not found:
+            return
+        engine = request.app.state.mvp_engine
+        ctx = await engine._load_ctx(session_id, catalog)
+        current = context_codes(ctx)
+        if set(found) & set(current[:6]):
+            return
+        ctx["last_product_codes"] = found[:6]
+        ctx["active_product_codes"] = found[:3]
+        ctx["shown_codes"] = list(dict.fromkeys(found + list(ctx.get("shown_codes") or [])))[:12]
+        line = infer_product_line_for_code(found[0])
+        if line:
+            ctx["active_product_line"] = line
+        await engine._save_ctx(session_id, ctx)
+
+    async def dispatch_action(
+        request: Request,
+        action: str,
+        session_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        result = await _dispatch_action_core(request, action, session_id, payload)
+        if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
+            try:
+                await _remember_products_in_reply(request, session_id, result)
+            except Exception as track_err:
+                logger.warning("Bỏ qua ghi nhớ sản phẩm trong câu trả lời: %s", type(track_err).__name__)
+        return result
 
     def is_mock_reply_passthrough(res: dict[str, Any]) -> bool:
         mode = str(res.get("integration_mode") or "")
@@ -414,7 +472,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 break
         return history
 
-    async def dispatch_action(
+    async def _dispatch_action_core(
         request: Request,
         action: str,
         session_id: str,
@@ -451,6 +509,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     )
             except Exception as route_err:
                 logger.warning("Không thể kiểm tra định tuyến CRM hậu chốt đơn | sess=%s err=%s", short_session_id(session_id), type(route_err).__name__)
+
+        # "tôi một lốc đi": gắn đúng mã sản phẩm đang xem để luồng đặt hàng không chọn nhầm dòng khác
+        if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
+            try:
+                order_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                resolved = resolve_order_unit(user_msg, request.app.state.sheets_store.load_catalog(), order_ctx)
+                if resolved:
+                    user_msg = resolved
+                    payload = {**payload, "message": resolved}
+            except Exception as ord_err:
+                logger.warning("Bỏ qua gắn mã cho câu đặt hàng ngắn: %s", type(ord_err).__name__)
 
         # ==================== BƯỚC 0: XỬ LÝ TẤT ĐỊNH LỆNH HỦY ĐƠN / HỦY SHIP ====================
         if (
