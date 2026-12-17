@@ -63,6 +63,7 @@ from app.mvp_engine import (
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
 from app.post_order_crm_engine import has_post_order_signal
+from app.promo_answers import match_promo_answer
 from app.promotions_engine import (
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
@@ -365,7 +366,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return None
         promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
         ans = None
-        if not post_order_route and context_codes(ctx):
+        if not post_order_route:
+            # Câu hỏi giảm giá / quà tặng: trả lời ngắn, đúng sản phẩm/mức đơn, không lộ mã giảm giá
+            ans = match_promo_answer(user_msg, catalog, ctx, promos)
+        was_promo_followup = bool(ctx.get("promo_followup"))
+        ctx["promo_followup"] = bool(ans is not None and ans.rule.startswith("promo_"))
+        if ans is None and not post_order_route and context_codes(ctx):
             last_bot_reply = ""
             try:
                 hist = await storage.get_session_history(session_id)
@@ -382,7 +388,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
         remember_budget(ctx, user_msg)
         if ans is None:
-            if ctx.get("budget_range"):
+            if ctx.get("budget_range") or was_promo_followup:
                 await engine._save_ctx(session_id, ctx)
             return None
         if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER:
