@@ -30,16 +30,12 @@ if (-not (Test-Path $thuMuc)) {
 }
 Write-Host "Agent: $Agent | Nhanh: $nhanh | Thu muc: $thuMuc"
 
-# PowerShell 5.1 lam vo dau ngoac kep khi truyen cho chuong trinh ngoai: doi sang ngoac don.
-$Viec = $Viec -replace '"', "'"
-
 $loiNhac = "Doc AGENTS.md truoc. $Viec`nKhi xong: chay python -m pytest -q, tom tat ngan bang tieng Viet: file da doi, ket qua test. Khong push, khong sua .env."
 
 Push-Location $thuMuc
 try {
   if ($Agent -eq 'codex') {
-    # Codex 0.178 bo co --full-auto; dung sandbox ghi trong thu muc lam viec.
-    codex exec --sandbox workspace-write $loiNhac
+    codex exec --full-auto $loiNhac
   } else {
     gemini --approval-mode auto_edit -p $loiNhac
   }
