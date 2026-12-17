@@ -52,6 +52,7 @@ from app.mvp_engine import (
     MvpBusinessEngine,
     compute_shipping_policy,
     detect_ambiguous_order_clarification,
+    detect_adverse_reaction_report,
     format_vnd,
     is_cancel_order_or_shipping_request,
     is_over_48h_damage_complaint,
@@ -405,6 +406,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 cancel_res.get("integration_mode", ""),
             )
             return _enrich_bot_result(cancel_res, user_msg)
+
+        # Khách báo khó chịu sức khỏe sau khi dùng -> xử lý tất định (khuyên ngưng dùng, chuyển CSKH), không qua model
+        adverse_kind = detect_adverse_reaction_report(user_msg) if action == "chat" and not has_uploaded_image else None
+        if adverse_kind:
+            adverse = await request.app.state.mvp_engine.handle_adverse_reaction_report(session_id, user_msg, adverse_kind)
+            adverse["brain_tier"] = classify_response_brain_tier(adverse["business_state"], adverse["integration_mode"])
+            return _enrich_bot_result(adverse, user_msg)
 
         # Medical questions must not reach FAQ, product search or external models.
         if action == "chat" and is_medical_treatment_query(user_msg):

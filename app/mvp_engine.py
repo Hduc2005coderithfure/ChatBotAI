@@ -292,6 +292,31 @@ POLICY_INQUIRY_EXCLUSIONS = (
 )
 
 
+_ADVERSE_SYMPTOM_RE = re.compile(
+    r"\b(?:dau bung|dau da day|buon non|non oi|oi mua|bi non|tieu chay|di ngoai|ngo doc|trung thuc"
+    r"|noi man|man ngua|noi me day|di ung|chong mat|kho tho|sung moi|sung mat)\b"
+)
+_AFTER_USE_RE = re.compile(
+    r"\b(?:uong|an|dung|cho be (?:uong|an)|cho (?:ong|ba|me|bo|con) (?:uong|an))\s*(?:xong|vao|roi|het)"
+    r"|\bsau khi (?:uong|an|dung)\b|\b(?:uong|an|dung) (?:yen|hu|san pham|rong nho|thach|sua yen|baby joy)\b"
+)
+
+
+def detect_adverse_reaction_report(message: str) -> str | None:
+    """
+    Khách báo khó chịu sức khỏe (đau bụng, nôn, nổi mẩn, dị ứng...):
+    - "after_use": nói rõ sau khi dùng sản phẩm -> tạo yêu cầu hỗ trợ ngay.
+    - "symptom_only": chỉ kể triệu chứng -> hỏi lại có phải sau khi dùng sản phẩm không, đề nghị chuyển CSKH.
+    Câu hỏi tư vấn kiểu "bị dị ứng thì dùng được không?" không tính là báo sự cố.
+    """
+    norm = normalize_vn(message)
+    if not norm or not _ADVERSE_SYMPTOM_RE.search(norm):
+        return None
+    if "?" in (message or "") or re.search(r"\b(?:co duoc khong|dung duoc khong|uong duoc khong|an duoc khong|co nen)\b", norm):
+        return None
+    return "after_use" if _AFTER_USE_RE.search(norm) else "symptom_only"
+
+
 def is_customer_complaint(message: str) -> bool:
     norm_msg = normalize_vn(message)
     if not norm_msg:
@@ -619,6 +644,52 @@ def _extract_customer_name(message: str) -> str | None:
             if len(candidate) >= 2 and normalize_vn(candidate) not in {"minh", "anh", "chi", "em", "shop"}:
                 return candidate
     return None
+
+
+_VN_UPPER = "A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ"
+_BARE_NAME_RE = re.compile(rf"^\s*((?:[{_VN_UPPER}][^\s\d,.;:!?]*\s+){{1,4}}[{_VN_UPPER}][^\s\d,.;:!?]*)\s*[.!]?\s*$")
+_PHONE_SEGMENT_RE = re.compile(r"^\s*(?:\+?84|0)\d{9}\s*$")
+# Từ không thể là tên người (tên sản phẩm, lời chào, đồng ý...)
+_NOT_NAME_WORDS = frozenset({
+    "yen", "rong", "nho", "thach", "hop", "hu", "che", "sua", "khanest", "dtnest", "okinawa", "khasea",
+    "baby", "joy", "ok", "oke", "cam", "on", "chao", "shop", "em", "anh", "chi", "dat", "mua", "lay",
+    "chot", "dong", "y", "vang", "khong", "co", "qua", "loc", "khay", "tui", "goi", "gia", "ship",
+})
+
+
+def _looks_like_person_name(text: str) -> bool:
+    m = _BARE_NAME_RE.match(text or "")
+    if not m:
+        return False
+    words = normalize_vn(m.group(1)).split()
+    return 2 <= len(words) <= 5 and not any(w in _NOT_NAME_WORDS for w in words)
+
+
+def _extract_unlabeled_contact(message: str) -> tuple[str | None, str | None]:
+    """
+    Khách trả lời thông tin nhận hàng không kèm nhãn khi bot đang hỏi:
+    - "Nguyễn Văn An" (chỉ họ tên)
+    - "Nguyễn Văn An, 0912345678, 12 Lê Lợi, Nha Trang" (tên, SĐT, địa chỉ cách nhau dấu phẩy/xuống dòng)
+    Trả về (tên, địa chỉ); SĐT do _extract_phone_candidate xử lý.
+    """
+    text = (message or "").strip()
+    if not text or "?" in text:
+        return (None, None)
+    if _looks_like_person_name(text):
+        return (_BARE_NAME_RE.match(text).group(1).strip(), None)
+    segments = [s.strip() for s in re.split(r"[,\n;]+", text) if s.strip()]
+    phone_idx = next((i for i, s in enumerate(segments) if _PHONE_SEGMENT_RE.match(s)), None)
+    if phone_idx is None:
+        return (None, None)
+    name = None
+    before = segments[:phone_idx]
+    if len(before) == 1 and _looks_like_person_name(before[0]):
+        name = before[0].strip()
+    after = segments[phone_idx + 1:]
+    addr = ", ".join(after) if after and re.search(r"\d|[A-Za-zÀ-ỹ]{3,}", " ".join(after)) else None
+    if addr is not None and len(addr) < 5:
+        addr = None
+    return (name, addr)
 
 
 def _extract_shipping_address(message: str) -> str | None:
@@ -1359,20 +1430,17 @@ class MvpBusinessEngine:
                     "integration_mode": "gemini_vision_fallback",
                 }
 
-            return {
-                "status": "ok",
-                "reply": (
-                    "Dạ em đã nhận được hình ảnh anh/chị gửi ạ. "
+            return await self._photo_unclear_reply(
+                session_id=session_id,
+                message=message,
+                img_url=img_url,
+                ctx=ctx,
+                active_draft=active_draft,
+                question=(
                     "Anh/chị đang cần kiểm tra hạn sử dụng, phản ánh tình trạng đơn hàng hay hỏi giá sản phẩm nào để em hỗ trợ ngay nhé ạ?"
                 ),
-                "business_state": "CONSULT_CLARIFY",
-                "reference_id": None,
-                "session_id": session_id,
-                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-                "draft_order": active_draft,
-                "images": [],
-                "integration_mode": "gemini_vision_fallback",
-            }
+                integration_mode="gemini_vision_fallback",
+            )
 
         # 2. Phát hiện sản phẩm bị hư hỏng vật lý (vỡ hũ, bể/bung nắp, chảy nước, móp rách hộp)
         if bool(vision.get("damage_detected")) and exp_info["status"] not in ("EXPIRED", "NEAR_EXPIRY"):
@@ -1629,19 +1697,100 @@ class MvpBusinessEngine:
                 "integration_mode": "gemini_vision",
             }
 
-        return {
-            "status": "ok",
-            "reply": (
-                "Dạ em đã nhận được hình ảnh anh/chị gửi ạ. "
+        return await self._photo_unclear_reply(
+            session_id=session_id,
+            message=message,
+            img_url=img_url,
+            ctx=ctx,
+            active_draft=active_draft,
+            question=(
                 "Để em tư vấn chính xác nhất, anh/chị nhắn thêm giúp em mình đang muốn kiểm tra hạn sử dụng (NSX/HSD), báo giá sản phẩm hay hỗ trợ đơn hàng nhé ạ?"
             ),
+            integration_mode="gemini_vision",
+        )
+
+    async def _photo_unclear_reply(
+        self,
+        *,
+        session_id: str,
+        message: str,
+        img_url: str,
+        ctx: dict[str, Any],
+        active_draft: dict[str, Any] | None,
+        question: str,
+        integration_mode: str,
+    ) -> dict[str, Any]:
+        """
+        Ảnh chưa nhận diện được: lần đầu hỏi khách cần gì; nếu khách gửi tiếp ảnh mà vẫn chưa rõ
+        thì chuyển nhân viên xem ảnh thay vì lặp lại đúng câu hỏi cũ.
+        """
+        unclear = int(ctx.get("photo_unclear_count") or 0)
+        if unclear >= 1:
+            ctx["photo_unclear_count"] = 0
+            await self._save_ctx(session_id, ctx)
+            valid_phone, _ = _extract_phone_candidate(message)
+            res = await self._handle_support_handoff(
+                session_id=session_id,
+                reason=f"Khách gửi ảnh nhiều lần, bot chưa nhận diện được [Ảnh: {img_url}]" + (f" - Ghi chú: {message}" if message else ""),
+                contact_phone=valid_phone,
+                trigger_type="PHOTO_MANUAL_CHECK",
+            )
+            res["reply"] = (
+                "Dạ em chưa đọc rõ được hình anh/chị gửi ạ. Em đã chuyển ảnh sang nhân viên CSKH "
+                f"(mã {res['reference_id']}) để xem trực tiếp và phản hồi anh/chị sớm nhất. "
+                "Trong lúc chờ, anh/chị có thể nhắn thêm mình cần kiểm tra HSD, hỏi giá hay hỗ trợ đơn hàng nhé ạ."
+            )
+            res["images"] = []
+            res["integration_mode"] = integration_mode
+            return res
+        ctx["photo_unclear_count"] = unclear + 1
+        await self._save_ctx(session_id, ctx)
+        return {
+            "status": "ok",
+            "reply": f"Dạ em đã nhận được hình ảnh anh/chị gửi ạ. {question}",
             "business_state": "CONSULT_CLARIFY",
             "reference_id": None,
             "session_id": session_id,
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
             "draft_order": active_draft,
             "images": [],
-            "integration_mode": "gemini_vision",
+            "integration_mode": integration_mode,
+        }
+
+    async def handle_adverse_reaction_report(self, session_id: str, message: str, kind: str) -> dict[str, Any]:
+        """Khách báo khó chịu sức khỏe: khuyên ngưng dùng / đi khám và chuyển CSKH (không chẩn đoán, không hứa bồi hoàn)."""
+        ctx = await self._load_ctx(session_id)
+        if kind == "after_use":
+            valid_phone, _ = _extract_phone_candidate(message)
+            res = await self._handle_support_handoff(
+                session_id=session_id,
+                reason=f"Khách báo khó chịu sức khỏe sau khi dùng sản phẩm: {message}",
+                contact_phone=valid_phone,
+                trigger_type="HEALTH_ADVERSE_REACTION",
+            )
+            ask_phone = "" if valid_phone else " Anh/chị nhắn giúp em số điện thoại để CSKH gọi lại ngay nhé ạ."
+            res["reply"] = (
+                "Dạ em rất xin lỗi khi anh/chị gặp tình trạng này ạ. Anh/chị tạm ngưng dùng sản phẩm, "
+                "nếu khó chịu nhiều hãy đến cơ sở y tế gần nhất để được kiểm tra ngay nhé ạ.\n"
+                f"Em đã chuyển phản ánh sang nhân viên CSKH (mã {res['reference_id']}) để liên hệ hỗ trợ anh/chị.{ask_phone}"
+            )
+            res["images"] = []
+            return res
+        ctx["pending_handoff_reason"] = f"Khách báo khó chịu sức khỏe: {message}"
+        await self._save_ctx(session_id, ctx)
+        return {
+            "status": "ok",
+            "reply": (
+                "Dạ em rất tiếc khi nghe anh/chị đang không khỏe ạ. Nếu khó chịu nhiều, anh/chị nên đến cơ sở y tế để được kiểm tra nhé. "
+                "Nếu tình trạng này xảy ra sau khi dùng sản phẩm bên em, anh/chị tạm ngưng dùng và nhắn \"đồng ý\" để em chuyển ngay nhân viên CSKH hỗ trợ ạ."
+            ),
+            "business_state": "CONSULT_SUGGEST_HANDOFF",
+            "reference_id": None,
+            "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": await self.storage.get_active_draft(session_id),
+            "images": [],
+            "integration_mode": "local_mvp_engine",
         }
 
     async def medical_consultation(self, session_id: str, message: str) -> dict[str, Any]:
@@ -1686,6 +1835,10 @@ class MvpBusinessEngine:
         message: str,
         uploaded_image: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        adverse_kind = detect_adverse_reaction_report(message)
+        if adverse_kind:
+            return await self.handle_adverse_reaction_report(session_id, message, adverse_kind)
+
         if is_medical_treatment_query(message):
             return await self.medical_consultation(session_id, message)
 
@@ -2172,6 +2325,13 @@ class MvpBusinessEngine:
         valid_phone, invalid_phone = _extract_phone_candidate(message)
         extracted_name = _extract_customer_name(message)
         extracted_addr = _extract_shipping_address(message)
+        if active_draft is not None and not extracted_name:
+            # Khách trả lời không kèm nhãn: "Nguyễn Văn An" / "Nguyễn Văn An, 09xxxxxxxx, 12 Lê Lợi"
+            un_name, un_addr = _extract_unlabeled_contact(message)
+            if un_name:
+                extracted_name = un_name
+            if un_addr and (not extracted_addr or (valid_phone and valid_phone in extracted_addr)):
+                extracted_addr = un_addr
         extracted_items, item_err = _extract_item_requests(
             message=message,
             catalog=catalog,

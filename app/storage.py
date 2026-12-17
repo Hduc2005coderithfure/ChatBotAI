@@ -97,6 +97,7 @@ def default_session_context() -> dict[str, Any]:
         "pending_support_id": None,
         "pending_voucher_code": None,
         "complaint_repeat_count": 0,
+        "photo_unclear_count": 0,
         "fb_psid": None,
         "web_visitor_hash": None,
         "awaiting_profile_confirmation": False,
@@ -159,6 +160,10 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
         ctx["complaint_repeat_count"] = max(0, int(raw.get("complaint_repeat_count") or 0))
     except (TypeError, ValueError):
         ctx["complaint_repeat_count"] = 0
+    try:
+        ctx["photo_unclear_count"] = max(0, int(raw.get("photo_unclear_count") or 0))
+    except (TypeError, ValueError):
+        ctx["photo_unclear_count"] = 0
 
     psid_val = raw.get("fb_psid")
     ctx["fb_psid"] = str(psid_val).strip() if psid_val else None
