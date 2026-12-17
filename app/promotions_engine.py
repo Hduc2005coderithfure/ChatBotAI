@@ -582,6 +582,14 @@ def is_promotion_or_bargain_query(message: str) -> bool:
     return bool(_PROMO_INQUIRY_RE.search(slang))
 
 
+_VOUCHER_HIDDEN_INTRO = "Dạ shop có ưu đãi theo đơn hàng, em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ. Hiện có:"
+_VOUCHER_HIDDEN_REPLY = "Dạ shop có ưu đãi theo đơn hàng, em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ. Anh/chị chọn sản phẩm nào để em báo giá ạ?"
+
+
+def _is_voucher_promo(p: dict[str, Any]) -> bool:
+    return p.get("promo_type") == "VOUCHER" or bool(p.get("voucher_code"))
+
+
 def build_promotions_consultation_reply(
     message: str,
     promotions: list[dict[str, Any]] | None,
@@ -610,26 +618,24 @@ def build_promotions_consultation_reply(
     asks_all_promos = asks_voucher_specifically or any(
         k in slang for k in ("khuyen mai", "uu dai", "chuong trinh", "dang sale")
     )
-    if asks_voucher_specifically and not any(k in slang for k in ("khuyen mai", "uu dai", "chuong trinh")):
-        vouchers_only = [p for p in live if p["promo_type"] == "VOUCHER" or p["voucher_code"]]
-        others = [p for p in live if p not in vouchers_only][:3]
-        chosen = (vouchers_only + others)[:6]
-    elif focused_prods and not asks_all_promos:
+    # Quy tắc của chủ shop: KHÔNG tiết lộ mã giảm giá (voucher) cho khách. Chỉ nêu ưu đãi không cần mã.
+    live = [p for p in live if not _is_voucher_promo(p)]
+    if not live:
+        return _VOUCHER_HIDDEN_REPLY
+    if focused_prods and not asks_all_promos:
         matched_specific = [
             p for p in live
             if p["scope_type"] != "ALL" and any(item_matches_promotion_scope(prod, p) for prod in focused_prods)
         ]
-        order_promos = [p for p in live if p["promo_type"] in ("ORDER_THRESHOLD", "VOUCHER")][:3]
+        order_promos = [p for p in live if p["promo_type"] == "ORDER_THRESHOLD"][:3]
         chosen = (matched_specific + order_promos)[:6]
     else:
-        vouchers = [p for p in live if p["promo_type"] == "VOUCHER" or p["voucher_code"]]
-        non_vouchers = [p for p in live if p not in vouchers]
-        chosen = (non_vouchers[:6] + vouchers[:3])[:8]
+        chosen = live[:8]
 
     if not chosen:
         chosen = live[:5]
 
-    lines = ["Dạ hiện Siêu thị DT đang có các ưu đãi hấp dẫn sau ạ:"]
+    lines = [_VOUCHER_HIDDEN_INTRO if asks_voucher_specifically else "Dạ hiện Siêu thị DT đang có các ưu đãi hấp dẫn sau ạ:"]
     for p in chosen:
         lines.append(f"- {p['public_summary']}")
     lines.append("Anh/chị đang nhắm dòng nào hoặc muốn em lên đơn áp ưu đãi luôn cho mình ạ?")
@@ -641,12 +647,12 @@ def format_promotions_xml_block(
     today_str: str | None = None,
 ) -> str:
     """Đóng gói thẻ <khuyen_mai> gọn nhẹ cho Qwen, Gemini và n8n."""
-    live = filter_live_promotions(promotions, today_str=today_str)
+    live = [p for p in filter_live_promotions(promotions, today_str=today_str) if not _is_voucher_promo(p)]
     if not live:
         return ""
     rows = []
     for p in live[:8]:
-        v_tag = f" [Mã: {p['voucher_code']}]" if p["voucher_code"] else ""
+        v_tag = ""
         stk = "có cộng dồn" if p["stackable"] else "không cộng dồn"
         rows.append(f"- ({p['promo_id']}){v_tag} {p['public_summary']} ({stk})")
     return "<khuyen_mai>\n" + "\n".join(rows) + "\n</khuyen_mai>"
