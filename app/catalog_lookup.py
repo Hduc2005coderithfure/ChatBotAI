@@ -361,6 +361,13 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
         if amt:
             return (amt, None)
 
+    near_re = re.search(r"\b(?:gan|sat)\s*(\d{2,3})\s*(?:k|nghin|ngan)?\b", norm)
+    if near_re:
+        # Customers commonly omit the thousands marker in questions like
+        # "lựa chọn gần 250 nhất"; in product-price context this means 250k.
+        near_amount = int(near_re.group(1)) * 1_000
+        return (near_amount, near_amount)
+
     ascii_raw = unicodedata.normalize("NFD", raw_lower).encode("ascii", "ignore").decode("ascii")
     dot_match = re.search(
         r"(?:duoi|toi da|khong qua|nho hon|ngan sach|tam|khoang|co)\s*(\d{4,9})\s*(d|dong|vnd)?",
@@ -372,7 +379,7 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
             return (None, amt)
 
     max_re = re.search(
-        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
+        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|gan|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
         norm,
     )
     if max_re:
@@ -658,14 +665,26 @@ class CatalogStore:
 
         if explicit_codes:
             exact = [p for p in self.products if p["product_code"] in explicit_codes]
-            return {
-                "matched": exact[:limit],
-                "min_budget": min_budget,
-                "max_budget": max_budget,
-                "resolved_from_memory": False,
-                "is_budget_only": False,
-                "asking_for_gift_box": False,
-            }
+            asks_for_alternative = bool(
+                (min_budget is not None or max_budget is not None)
+                and re.search(
+                    r"\b(?:qua cao|hoi cao|vuot ngan sach|san pham khac|mau khac|doi sang|thay the|goi y khac|co qua nao)\b",
+                    padded_raw,
+                )
+            )
+            if not asks_for_alternative or not exact or any(
+                (max_budget is None or int(p["price_vnd"]) <= max_budget)
+                and (min_budget is None or int(p["price_vnd"]) >= min_budget)
+                for p in exact
+            ):
+                return {
+                    "matched": exact[:limit],
+                    "min_budget": min_budget,
+                    "max_budget": max_budget,
+                    "resolved_from_memory": False,
+                    "is_budget_only": False,
+                    "asking_for_gift_box": False,
+                }
 
         ref_code = resolve_ordinal_reference(query, last_session_codes or [])
         if ref_code:
@@ -706,7 +725,7 @@ class CatalogStore:
         # 0B. Phát hiện yêu cầu loại trừ Yến ("sản phẩm khác ngoài yến", "ngoài yến", "không lấy yến")
         exclude_yen = bool(
             re.search(
-                r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|tru yen|ngoai to yen|khong an yen|khong dung yen)\b",
+                r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|khong co yen|tru yen|ngoai to yen|khong an yen|khong dung yen)\b",
                 padded_raw,
             )
         )
@@ -749,6 +768,7 @@ class CatalogStore:
             "thanh", "phan", "cong", "dung", "tac", "huong", "dan", "su",
             "cach", "bao", "quan", "gia", "don", "muc", "ngan", "sach",
             "duoi", "tren", "tam", "khoang", "tu", "van", "goi", "y",
+            "gan", "nhat", "lua", "chon", "minh", "xem", "mau", "loai",
         }
         tokens = [
             t
@@ -757,7 +777,7 @@ class CatalogStore:
         ]
 
         asking_for_kids = bool(
-            re.search(r"\b(?:cho be|tre em|tre nho|baby joy|con minh|be nha minh|be \d+)\b", padded_raw)
+            re.search(r"\b(?:cho be|tre em|tre nho|baby joy|con minh|be nha minh|be \d+|chau \d+\s*(?:tuoi|thang))\b", padded_raw)
         )
         asking_for_colleague = bool(
             re.search(r"\b(?:dong nghiep|nhan vien|co quan)\b", padded_raw)
@@ -765,7 +785,7 @@ class CatalogStore:
         asking_for_adults_or_elderly = (
             bool(
                 re.search(
-                    r"\b(?:ong ba|cha me|bo me|nguoi gia|lon tuoi|cao tuoi|bieu sep|doi tac|dong nghiep|nhan vien|nhac phu)\b",
+                    r"\b(?:ong ba|cha me|bo me|nguoi gia|lon tuoi|cao tuoi|sep|doi tac|dong nghiep|nhan vien|nhac phu)\b",
                     padded_raw,
                 )
             )
@@ -773,7 +793,7 @@ class CatalogStore:
         )
         asking_for_gift_box = bool(
             re.search(
-                r"\b(?:hop qua|qua bieu|qua tang|bieu sep|doi tac|yen hop|bieu nhan vien|bieu dong nghiep|cho dong nghiep|tang dong nghiep)\b",
+                r"\b(?:hop qua|qua bieu|qua tang|sep|doi tac|yen hop|bieu nhan vien|bieu dong nghiep|cho dong nghiep|tang dong nghiep)\b",
                 padded_raw,
             )
         )
@@ -960,7 +980,9 @@ class CatalogStore:
             "max_budget": max_budget,
             "resolved_from_memory": False,
             "is_budget_only": (min_budget is not None or max_budget is not None) and not tokens,
-            "asking_for_gift_box": bool(asking_for_gift_box),
+            # Preserve inherited gift-box intent so the caller's no-match answer
+            # does not fall back to unrelated jars or general catalog items.
+            "asking_for_gift_box": bool(asking_for_gift_box or inherited_gift_box),
         }
 
     def search_policies_scored(self, query: str, limit: int = 3) -> list[tuple[int, int, dict[str, Any]]]:
@@ -1680,6 +1702,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
 def empty_known_needs() -> dict[str, Any]:
     return {
         "recipient": None,
+        "child_age": None,
         "purpose": None,
         "dietary": None,
         "budget_min": None,
@@ -2183,10 +2206,11 @@ def extract_needs_from_message(
     elif re.search(r"\b(?:nguoi gia|nguoi lon tuoi|lon tuoi|cao tuoi)\b", combined):
         needs["recipient"] = "ong_ba"
     elif re.search(
-        r"\b(?:cho be|tre em|tre nho|con nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang))\b",
+        r"\b(?:cho be|tre em|tre nho|con nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang)|chau \d+\s*(?:tuoi|thang))\b",
         combined,
     ):
         needs["recipient"] = "be"
+
     elif re.search(r"\b(?:ba bau|me bau|mang thai|phu nu sau sinh)\b", combined):
         needs["recipient"] = "ba_bau"
     elif re.search(r"\b(?:nguoi om|tham nguoi om|moi om day|phau thuat|nguoi benh)\b", combined):
@@ -2197,6 +2221,14 @@ def extract_needs_from_message(
         needs["recipient"] = "dong_nghiep"
     elif re.search(r"\b(?:gia dinh|ca nha|nha minh)\b", combined) and not needs.get("recipient"):
         needs["recipient"] = "gia_dinh"
+
+    age_match = re.search(r"\b(\d+)\s*(tuoi|thang)\b", combined)
+    if age_match:
+        needs["child_age"] = f"{age_match.group(1)} {age_match.group(2)}"
+        if re.search(r"\b(?:be|chau|con nho)\b", combined):
+            # In phrases such as "đổi sang cho cháu 5 tuổi", the new recipient
+            # takes precedence over an older recipient mentioned earlier.
+            needs["recipient"] = "be"
 
     # Mục đích (purpose)
     if re.search(
@@ -2741,6 +2773,7 @@ def _build_friendly_recipient_and_need_question_raw(
                 return "Anh/chị muốn chọn Hũ lẻ dùng hằng ngày hay Hộp quà 6 hũ để biếu ạ?"
     purpose = merged_needs.get("purpose")
     dietary = merged_needs.get("dietary")
+    child_age = merged_needs.get("child_age")
     qty = merged_needs.get("qty")
 
     # Nhánh riêng theo đơn vị thật cho Rong nho, Thạch, Chè yến, Baby Joy, Yến thố
@@ -2777,7 +2810,7 @@ def _build_friendly_recipient_and_need_question_raw(
         return "Ông bà nhà mình có cần kiêng ngọt không ạ?"
 
     if recipient == "be":
-        if re.search(r"\b\d+\s*(?:tuoi|thang)\b", norm_msg) or (purpose and qty is None):
+        if child_age or re.search(r"\b\d+\s*(?:tuoi|thang)\b", norm_msg) or (purpose and qty is None):
             return "Anh/chị muốn chọn hũ lẻ cho bé dùng thử hay Lốc 6 hũ dùng định kỳ ạ?"
         return "Bé nhà mình hiện mấy tuổi để em gợi ý dòng và liều dùng phù hợp ạ?"
 
@@ -2803,6 +2836,8 @@ def _build_friendly_recipient_and_need_question_raw(
 
     cats = {str(p.get("category") or "") for p in products if p}
     if cats == {"Sản phẩm Trẻ em"}:
+        if child_age:
+            return "Anh/chị chọn dùng hằng ngày hay làm quà tặng cho bé ạ?"
         return "Bé nhà mình hiện mấy tuổi và anh/chị chọn dùng hằng ngày hay làm quà tặng ạ?"
 
     return "Anh/chị đang chọn cho ông bà, cha mẹ, các bé dùng hằng ngày hay làm quà biếu tặng ạ?"

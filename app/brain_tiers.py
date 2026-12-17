@@ -319,7 +319,7 @@ def select_llm_brain_route(
     ):
         complexity_axes += 1
     if re.search(
-        r"\b(?:kieng ngot|it ngot|khong duong|an kieng|tieu duong|an chay|eat clean|ngoai yen|khong lay yen|khong phai yen)\b",
+        r"\b(?:kieng ngot|it ngot|khong duong|an kieng|tieu duong|an chay|eat clean|ngoai yen|khong lay yen|khong phai yen|khong co yen)\b",
         norm_msg,
     ):
         complexity_axes += 1
@@ -356,6 +356,11 @@ async def try_tier1_instant_brain(
     # 1. Nếu phiên đang có đơn nháp dở dang, đang chờ xác nhận chuyển nhân viên hoặc đang xử lý kiểm tra ảnh HSD -> Đẩy lên Cấp 2/3
     ctx = await mvp_engine._load_ctx(session_id, catalog)
     ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
+    budget_min, budget_max = parse_budget_range(message)
+    has_contextual_budget = bool(
+        (ctx.get("active_product_codes") or ctx.get("last_product_codes"))
+        and (budget_min is not None or budget_max is not None)
+    )
     if ctx.get("awaiting_expiry_photo") or ctx.get("pending_support_id"):
         return None
     if ctx.get("pending_handoff_reason"):
@@ -395,7 +400,7 @@ async def try_tier1_instant_brain(
     if (
         is_prompt_injection_attempt(message)
         or is_inappropriate_or_abusive_message(message)
-        or is_unrelated_general_query(message)
+        or (is_unrelated_general_query(message) and not has_contextual_budget)
         or has_ambiguous_order_quantity(message)
         or detect_expiry_complaint_text(message)
         or is_cancel_order_or_shipping_request(message)
@@ -408,16 +413,21 @@ async def try_tier1_instant_brain(
         return None
     if is_customer_complaint(message) or any(p in norm_msg for p in HANDOFF_DIRECT_PATTERNS):
         return None
-    if is_out_of_scope_policy_query(message, catalog.policies):
+    if is_out_of_scope_policy_query(message, catalog.policies) and not has_contextual_budget:
         return None
     if re.search(
-        r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|tru yen)\b",
+        r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|khong co yen|tru yen)\b",
         norm_msg,
     ):
         return None
     if re.search(r"\bDT-\d{8}-[A-Z0-9]{4,8}\b", message, re.IGNORECASE) or any(
         k in norm_msg for k in ("dang toi dau", "kiem tra don hang", "tra cuu don hang")
     ):
+        return None
+
+    # Let the context-aware consultation layer apply the current product family,
+    # recipient, and format constraints to a budget-only follow-up.
+    if has_contextual_budget:
         return None
 
     page = browse_products(message, catalog, ctx, session_id)
