@@ -123,3 +123,22 @@ async def test_status_check_reports_retired_gemini_model():
     assert item["status"] == "error"
     assert "GEMINI_CHAT_MODEL" in item["fix"]
     assert FAKE_GEMINI_KEY not in str(item)
+
+
+def test_policy_hit_count_does_not_rewrite_seed(tmp_path: Path):
+    import shutil
+
+    seed_dir = tmp_path / "seed"
+    shutil.copytree(BASE_DIR / "seed", seed_dir)
+    runtime_dir = tmp_path / "data" / "sheets"  # đúng bố cục thật -> store coi là runtime chính
+    store = LocalCsvSheetsStore(seed_dir=seed_dir, runtime_dir=runtime_dir)
+    store.load_catalog()
+    seed_before = (seed_dir / "Policies_FAQ.csv").read_bytes()
+    first_pid = store.list_policies_raw()[0]["policy_id"]
+
+    store.increment_policy_hits([first_pid])
+
+    # Thống kê lượt hỏi chỉ ghi vào runtime, seed/ (file commit lên Git) giữ nguyên
+    assert (seed_dir / "Policies_FAQ.csv").read_bytes() == seed_before
+    hits = {r["policy_id"]: r["hit_count"] for r in store.list_policies_raw()}
+    assert hits[first_pid] != ""
