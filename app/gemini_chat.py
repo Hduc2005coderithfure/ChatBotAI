@@ -21,8 +21,8 @@ from typing import Any
 import httpx
 
 from app.ai_prompt_spec import (
-    OFFICIAL_DT_SYSTEM_PROMPT,
     build_xml_input_blocks,
+    select_system_prompt,
     sanitize_plain_text_reply,
 )
 from app.catalog_lookup import (
@@ -127,7 +127,7 @@ async def prepare_llm_turn_context(
             prod_search = catalog.search_products(
                 user_message,
                 last_session_codes=active_codes,
-                limit=6,
+                limit=6 if re.search(r"\b(?:bang gia|nhung loai|may loai|loai nao|tat ca|so sanh)\b", norm_u) else 4,
                 active_product_line=active_line,
                 active_format=ctx.get("active_format"),
             )
@@ -151,6 +151,16 @@ async def prepare_llm_turn_context(
                         seen_p.add(p["product_code"])
 
     promotions_xml = "" if is_off_topic else format_promotions_xml_block(promotions)
+
+    # Nhiều sản phẩm mà khách không hỏi chi tiết thì không gửi các trường mô tả dài
+    wants_detail = re.search(
+        r"\b(?:thanh phan|cach|dung|uong|an|ngam|bao quan|han|hsd|duong|ngot|be|tuoi|mo nap|cong dung|tac dung|calo)\b",
+        normalize_vn(user_message),
+    )
+    if len(products_for_prompt) > 2 and not wants_detail:
+        products_for_prompt = [
+            {**p, "ingredients": None, "usage_guide": None, "storage_guide": None} for p in products_for_prompt
+        ]
     xml_input = build_xml_input_blocks(
         user_message=user_message,
         history=[] if is_off_topic else history,
@@ -163,7 +173,14 @@ async def prepare_llm_turn_context(
         draft_order=None if is_off_topic else active_draft,
     )
 
-    effective_system_prompt = OFFICIAL_DT_SYSTEM_PROMPT
+    effective_system_prompt = select_system_prompt(
+        message=user_message,
+        history=history,
+        has_draft=active_draft is not None,
+        has_promotions=bool(promotions_xml),
+        has_out_of_stock=any(not p.get("in_stock", True) for p in products_for_prompt),
+        is_off_topic=is_off_topic,
+    )
     if is_off_topic:
         effective_system_prompt += (
             "\n\n# LƯU Ý RIÊNG CHO LƯỢT NÀY (NGOÀI PHẠM VI / XÃ GIAO)\n"

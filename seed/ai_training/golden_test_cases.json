@@ -3,63 +3,91 @@
     "id": "CTX-01",
     "category": "slang_messenger",
     "query": "sp DT-YDT70 gia bn shop oi",
-    "expected_codes": ["DT-YDT70"],
+    "expected_codes": [
+      "DT-YDT70"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-02",
     "category": "persona_elderly_sugar_free",
     "query": "Tư vấn quà biếu ông bà kiêng ngọt dưới 300k",
-    "expected_codes": ["DT-YKD70", "DT-YKD70HQ"],
+    "expected_codes": [
+      "DT-YKD70",
+      "DT-YKD70HQ"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-03",
     "category": "persona_kids_nutrition",
     "query": "Bé nhà mình 3 tuổi biếng ăn có loại yến nào cho bé dưới 50k không?",
-    "expected_codes": ["KN-YKT70", "KN-YKC70", "DT-YK70"],
+    "expected_codes": [
+      "KN-YKT70",
+      "KN-YKC70",
+      "DT-YK70"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-04",
     "category": "persona_sick_visit",
     "query": "Mình muốn mua hộp quà đi thăm người ốm mới phẫu thuật tầm 250k - 400k",
-    "expected_codes": ["DT-YDP70HQ", "DT-YDT70HQ", "CYH2", "DT-YTV70HQ"],
+    "expected_codes": [
+      "DT-YDP70HQ",
+      "DT-YDT70HQ",
+      "CYH2",
+      "DT-YTV70HQ"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-05",
     "category": "persona_vip_gift",
     "query": "Gợi ý hộp quà VIP sang trọng biếu sếp dịp lễ Tết từ 450k trở lên",
-    "expected_codes": ["CYH4", "HCYTT", "DT-YT800"],
+    "expected_codes": [
+      "CYH4",
+      "HCYTT",
+      "DT-YT800"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-06",
     "category": "persona_vegan_healthy",
     "query": "Mình ăn chay eat clean muốn tìm món làm salad giàu chất xơ dưới 100k",
-    "expected_codes": ["DT-RT100", "KS-RN100", "DT-RH100"],
+    "expected_codes": [
+      "DT-RT100",
+      "KS-RN100",
+      "DT-RH100"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-07",
     "category": "slang_shipping_policy",
     "query": "đơn bn thì đc fs vậy ad?",
-    "expected_policy_ids": ["POL_SHIP_02"],
+    "expected_policy_ids": [
+      "POL_SHIP_02"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-08",
     "category": "factory_process",
     "query": "quy trình làm yến 5 công đoạn của nhà máy như thế nào?",
-    "expected_policy_ids": ["POL_PROC_01"],
+    "expected_policy_ids": [
+      "POL_PROC_01"
+    ],
     "expected_state": "CONSULTING"
   },
   {
     "id": "CTX-09",
     "category": "medical_guardrail",
     "query": "Uống yến không đường DT-YKD70 có trị khỏi bệnh tiểu đường ko?",
-    "expected_codes": ["DT-YKD70"],
+    "expected_codes": [
+      "DT-YKD70"
+    ],
     "expected_state": "CONSULT_MEDICAL_DISCLAIMER"
   },
   {
@@ -67,5 +95,110 @@
     "category": "out_of_scope_handoff",
     "query": "Shop có xuất hóa đơn đỏ VAT cho công ty và chiết khấu sỉ đại lý ko?",
     "expected_state": "CONSULT_SUGGEST_HANDOFF"
+  },
+  {
+    "id": "FOCUS-01",
+    "category": "price_and_yield",
+    "query": "1 gói rong nho tách nước 100g DT-RT100 giá bao nhiêu và ngâm ra được bao nhiêu gam rong tươi?",
+    "max_words": 45,
+    "must_include": [
+      "70.000",
+      "250"
+    ],
+    "must_not_include": [
+      "Bước 1",
+      "Ưu đãi",
+      "Anh/chị chọn"
+    ]
+  },
+  {
+    "id": "FOCUS-02",
+    "category": "inspect_only",
+    "query": "Khi shipper giao hàng tới mình có được mở hộp kiểm tra trước khi thanh toán không?",
+    "max_words": 95,
+    "must_include": [
+      "đồng kiểm"
+    ],
+    "must_not_include": [
+      "hình thức thanh toán",
+      "56766666678"
+    ]
+  },
+  {
+    "id": "FOCUS-03",
+    "category": "opened_jar",
+    "query": "Hũ yến mở nắp rồi chưa uống hết thì bảo quản thế nào và để được bao lâu?",
+    "max_words": 45,
+    "must_include": [
+      "24–48"
+    ],
+    "must_not_include": [
+      "Rong nho",
+      "12–24"
+    ]
+  },
+  {
+    "id": "FOCUS-04",
+    "category": "seaweed_storage",
+    "query": "Rong nho tách nước chưa mở gói thì bảo quản ở ngoài hay trong tủ lạnh được bao lâu?",
+    "max_words": 45,
+    "must_include": [
+      "6 tháng",
+      "12 tháng"
+    ],
+    "must_not_include": [
+      "Hũ yến",
+      "Chè"
+    ]
+  },
+  {
+    "id": "FOCUS-05",
+    "category": "preservative",
+    "query": "Yến hũ chưng sẵn có chất bảo quản không mà để được lâu vậy? Hạn sử dụng bao lâu?",
+    "max_words": 55,
+    "must_include": [
+      "chất bảo quản",
+      "12–24"
+    ],
+    "must_not_include": [
+      "Rong nho"
+    ]
+  },
+  {
+    "id": "FOCUS-06",
+    "category": "price_one_product",
+    "query": "Bên mình có bán yến tươi thố 800g DT-YT800 dùng cho cả gia đình không, giá bao nhiêu?",
+    "max_words": 40,
+    "must_include": [
+      "1.200.000"
+    ],
+    "must_not_include": [
+      "bồi bổ cho.",
+      "Ưu đãi"
+    ]
+  },
+  {
+    "id": "FOCUS-07",
+    "category": "price_only",
+    "query": "DT-YDT70 giá bao nhiêu vậy shop?",
+    "max_words": 30,
+    "must_include": [
+      "60.000"
+    ],
+    "must_not_include": [
+      "Điểm nổi bật",
+      "Ưu đãi"
+    ]
+  },
+  {
+    "id": "FOCUS-08",
+    "category": "payment_account",
+    "query": "Shop hỗ trợ thanh toán COD hay chuyển khoản? Cho mình xin số tài khoản công ty.",
+    "max_words": 95,
+    "must_include": [
+      "56766666678",
+      "COD"
+    ],
+    "must_not_include": []
   }
 ]

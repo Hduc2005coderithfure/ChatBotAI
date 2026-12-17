@@ -13,7 +13,6 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +20,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.ai_prompt_spec import OFFICIAL_DT_SYSTEM_PROMPT, build_xml_input_blocks
+from app.ai_evaluation import evaluate_cases
 from app.ai_training import resolve_ai_training_file
 from app.catalog_lookup import _CONTEXT_RULES_CACHE, load_context_rules, normalize_vn
 from app.facebook_messenger import send_facebook_messages
-from app.mvp_engine import MvpBusinessEngine
 from app.promotions_engine import (
     VALID_DISCOUNT_KINDS,
     VALID_PROMO_TYPES,
@@ -34,7 +33,6 @@ from app.promotions_engine import (
     format_promotions_xml_block,
     normalize_promotion_row,
 )
-from app.sanitizer import hash_session_token
 from app.sheets_store import LocalCsvSheetsStore
 from app.storage import VN_TZ, build_storage
 from app.vision_inspector import decode_and_save_customer_image
@@ -690,57 +688,20 @@ async def admin_run_ai_context_evaluation(request: Request):
         return {"status": "ok", "passed": 0, "total": 0, "score_percent": 0.0, "details": []}
 
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
-    catalog = sheets.load_catalog()
-
-    with tempfile.TemporaryDirectory() as tmp:
-        eval_storage = build_storage("", str(Path(tmp) / "admin_eval.db"))
-        await eval_storage.init()
-        eval_engine = MvpBusinessEngine(storage=eval_storage, sheets_store=sheets)
-        details: list[dict[str, Any]] = []
-        passed = 0
-        try:
-            for tc in cases:
-                sid = await eval_storage.create_session(
-                    hash_session_token(tc["id"], "admin-eval-secret-key-32-chars-min")
-                )
-                res = await eval_engine.process_action("chat", sid, {"message": tc["query"]})
-                reply = res["reply"]
-                state = res["business_state"]
-
-                exp_state = tc.get("expected_state")
-                exp_codes = tc.get("expected_codes") or []
-                exp_pols = tc.get("expected_policy_ids") or []
-
-                state_ok = (not exp_state) or (state == exp_state)
-                reply_lower = reply.lower()
-                code_ok = (not exp_codes) or any(
-                    c in reply
-                    or (
-                        catalog.get_by_code(c) is not None
-                        and catalog.get_by_code(c)["product_name"].lower() in reply_lower
-                    )
-                    for c in exp_codes
-                )
-                pol_ok = True
-                if exp_pols:
-                    matched_pols = [p["policy_id"] for p in catalog.search_policies(tc["query"], limit=3)]
-                    pol_ok = any(pid in matched_pols for pid in exp_pols)
-
-                ok = state_ok and code_ok and pol_ok
-                if ok:
-                    passed += 1
-                details.append(
-                    {
-                        "id": tc["id"],
-                        "category": tc.get("category", ""),
-                        "query": tc["query"],
-                        "passed": ok,
-                        "actual_state": state,
-                        "reply_preview": reply[:180],
-                    }
-                )
-        finally:
-            await eval_storage.close()
+    results = await evaluate_cases(cases, sheets.runtime_dir)
+    details = [
+        {
+            "id": r["id"],
+            "category": r["category"],
+            "query": r["query"],
+            "passed": r["passed"],
+            "problems": r["problems"],
+            "actual_state": r["actual_state"],
+            "reply_preview": r["reply"][:180],
+        }
+        for r in results
+    ]
+    passed = sum(1 for r in results if r["passed"])
 
     total = len(cases)
     pct = round((passed / total * 100.0), 1) if total else 0.0

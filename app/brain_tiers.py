@@ -68,6 +68,7 @@ from app.mvp_engine import (
     _extract_phone_candidate,
     _extract_shipping_address,
     _has_order_verb_signal,
+    _short_clause,
     detect_ambiguous_order_clarification,
     format_vnd,
     is_cancel_order_or_shipping_request,
@@ -195,6 +196,12 @@ PRONOUN_MEMORY_HINTS = (
     "hop do",
     "hu do",
     "goi do",
+)
+
+
+# Chính sách dịch vụ được phép ghép kèm câu trả lời về một sản phẩm (ví dụ "giá ... và phí ship?")
+CROSS_CUTTING_POLICY_TOPICS = frozenset(
+    {"shipping", "shipping_fee", "payment", "return", "cod_inspection", "warranty_policy", "store_hours"}
 )
 
 
@@ -698,6 +705,8 @@ async def try_tier1_instant_brain(
                 else f"{format_vnd(prod['price_vnd'])}/{unit_txt}"
             )
             detail_attrs = [a for a in req_attrs if a not in ("price", "in_stock")]
+            # Hỏi gì đáp nấy: khách đã hỏi một thuộc tính cụ thể thì không chèn thêm điểm nổi bật, ưu đãi, câu gợi mở
+            asks_fact = bool(req_attrs)
             if "isomalt" in norm_msg and prod.get("ingredients") and "ingredients" not in detail_attrs:
                 detail_attrs.insert(0, "ingredients")
             asks_pack_spec = bool(re.search(r"\b(?:thung|quy cach thung|bao nhieu hu mot thung|dong thung)\b", norm_msg))
@@ -721,13 +730,15 @@ async def try_tier1_instant_brain(
                     val = prod.get(attr, "")
                     if val:
                         parts.append(f"- {ATTRIBUTE_LABELS_VI[attr].capitalize()}: {val}.")
-            elif prod.get("published_benefits") and prod["in_stock"]:
-                first_clause = str(prod["published_benefits"]).split(";")[0].split(".")[0].strip()
-                words = first_clause.split()
-                if len(words) > 15:
-                    first_clause = " ".join(words[:15]).rstrip(",;:")
+            elif prod.get("published_benefits") and prod["in_stock"] and not asks_fact:
+                # Chỉ lấy mệnh đề trọn vẹn, không cắt ngang câu
+                first_clause = _short_clause(prod["published_benefits"], max_words=15)
                 if first_clause:
                     parts.append(f"- Điểm nổi bật: {first_clause}.")
+
+            yield_match = re.search(r"nở ra khoảng ([\d–\-]+\s?g)", str(prod.get("published_benefits") or ""))
+            if yield_match and re.search(r"\b(?:ngam ra|no ra|bao nhieu gam|bao nhieu g)\b", norm_msg):
+                parts.append(f"- Ngâm nước nở ra khoảng {yield_match.group(1)} rong tươi.")
 
             if asks_pack_spec and prod.get("pack_spec"):
                 parts.append(f"- Quy cách thùng: {prod['pack_spec']}.")
@@ -736,17 +747,16 @@ async def try_tier1_instant_brain(
             _, extra_t1_pols = catalog.match_tier1_instant_policies(message, limit=1)
             hit_ids: list[str] = []
             for ep in extra_t1_pols:
-                if ep["topic"] not in ("greeting_intro", "price_overview", "cskh_thanks_bye"):
+                if ep["topic"] in CROSS_CUTTING_POLICY_TOPICS:
                     parts.append(f"- {ep['content']}")
                     hit_ids.append(ep["policy_id"])
 
             if prod["in_stock"]:
-                if not detail_attrs:
+                if not asks_fact:
                     promo_badge = get_product_promo_badge_line([prod], promotions)
                     if promo_badge:
                         parts.append(promo_badge)
-                is_pure_attr_fact = bool(detail_attrs) and "price" not in req_attrs
-                if not is_pure_attr_fact:
+                if not asks_fact:
                     parts.append(
                         build_friendly_recipient_and_need_question(
                             [prod], message, known_needs=ctx.get("known_needs")
@@ -847,6 +857,15 @@ async def try_tier1_instant_brain(
             return None
         # Nếu khách đang nhờ tư vấn chọn sản phẩm theo đối tượng/nhu cầu (và không phải câu FAQ/CSKH khớp cụm rõ >= 30 điểm) -> Nhường Cấp 2
         if is_consultative and t1_score < 30:
+            return None
+        # Chỉ ghép chính sách thứ 2 khi khách thực sự hỏi gộp hai ý
+        asks_two = message.count("?") >= 2 or bool(
+            re.search(r"\b(?:va|voi lai|dong thoi|the con)\b", norm_msg)
+        )
+        second_is_service = len(t1_policies) > 1 and t1_policies[1].get("topic") in CROSS_CUTTING_POLICY_TOPICS
+        if not (asks_two and second_is_service):
+            t1_policies = t1_policies[:1]
+        elif message.count("?") >= 2 and len(t1_policies) < 2 and t1_score < 80:
             return None
         if t1_score >= 25 and t1_policies:
             reply_txt = format_policy_reply(t1_policies)

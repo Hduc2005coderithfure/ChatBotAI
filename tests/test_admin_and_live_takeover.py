@@ -382,7 +382,8 @@ async def test_product_line_showcase_specific_variants_images_and_purpose_questi
         assert r_single.status_code == 200
         rep_single = r_single.json()["reply"].lower()
         assert "45.000đ" in rep_single
-        assert "ông bà" in rep_single and "cha mẹ" in rep_single
+        # Hỏi giá thì chỉ trả giá, không chèn câu hỏi đối tượng sử dụng hay ưu đãi
+        assert "ông bà" not in rep_single and "ưu đãi" not in rep_single
 
         await cust_client.post("/api/v1/sessions", json={"reset": True})
         await cust_client.post(

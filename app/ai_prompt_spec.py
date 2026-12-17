@@ -160,6 +160,71 @@ Khách: "Mình mua sữa hôm qua, về thấy hộp bị móp và chảy"
 {"intent":"consult","reply":"Em xin lỗi vì anh/chị nhận sản phẩm bị móp và chảy ạ. Theo chính sách đổi trả, sản phẩm lỗi được hỗ trợ đổi trong thời hạn quy định. Anh/chị có muốn em chuyển nhân viên để hỗ trợ trực tiếp không ạ?","referenced_codes":[],"referenced_policy_ids":["POL_DOITRA_01"],"draft_proposal":null,"handoff_reason":null}"""
 
 
+# Đoạn prompt chỉ gửi khi lượt đó cần: (chữ mở đầu đoạn, nhóm tình huống). Đoạn không liệt kê ở đây luôn được gửi.
+_OPTIONAL_PROMPT_BLOCKS: tuple[tuple[str, str], ...] = (
+    ("Khuyến mãi / Mã giảm giá:", "promo"),
+    ("Mua số lượng lẻ", "order"),
+    ("Đổi trả/hoàn tiền:", "complaint"),
+    ("Giao hàng / phí ship:", "shipping"),
+    ("Giao hàng đi tỉnh", "shipping"),
+    ("Câu hỏi về bệnh lý", "medical"),
+    ("Ngoài phạm vi & Xã giao:", "off_topic"),
+    ("Khách xúc phạm", "complaint"),
+    ("# 5. ĐƠN NHÁP", "order"),
+    ('Quy tắc cho "draft_proposal"', "order"),
+    ("# 6. KHIẾU NẠI", "complaint"),
+    ("Ví dụ 2 - Hết hàng", "out_of_stock"),
+    ("Ví dụ 3 - Câu hỏi bệnh lý", "medical"),
+    ("Ví dụ 4 - Cập nhật đơn", "order"),
+    ("Ví dụ 5a", "handoff"),
+    ("Ví dụ 5b", "handoff"),
+    ("Ví dụ 6 - Khiếu nại", "complaint"),
+)
+
+# Cố ý bắt rộng: thừa một đoạn chỉ tốn thêm ít token, thiếu một đoạn thì bot trả lời sai quy định
+_PROMPT_TOPIC_PATTERNS: dict[str, str] = {
+    "promo": r"khuyen mai|giam|uu dai|voucher|ma |qua tang|combo|sale|bot |re hon|dat qua|mac qua",
+    "order": r"dat|mua|lay|chot|len don|don |them|bot|huy|doi |sdt|so dien thoai|dia chi|ten |nua|ruoi|xe le|\d{9}|\b\d+ (?:hop|hu|goi|loc|chen|tho|tui)",
+    "shipping": r"giao|ship|van chuyen|cuoc|gui |nha xe|xe do|chanh xe|tinh|nha trang|dia chi|bao lau|may ngay",
+    "medical": r"benh|tieu duong|huyet|ung thu|thuoc|bau|sau sinh|phau thuat|om|di ung|mat ngu|chua|tri |tuoi|thang",
+    "complaint": r"loi|vo|be |bi |hong|chua|tanh|moc|het han|doi|tra |hoan|khieu nai|te|buc|lam an|bao hanh",
+    "handoff": r"nhan vien|nguoi that|tu van vien|cskh|hotline|goi dien|khieu nai|buc|lam an",
+}
+
+
+def select_system_prompt(
+    *,
+    message: str,
+    history: list[dict[str, Any]] | None = None,
+    has_draft: bool = False,
+    has_promotions: bool = False,
+    has_out_of_stock: bool = False,
+    is_off_topic: bool = False,
+) -> str:
+    """Rút gọn OFFICIAL_DT_SYSTEM_PROMPT theo tình huống của lượt, giữ nguyên câu chữ và thứ tự."""
+    # Xét cả vài tin gần nhất để lượt nối tiếp ngắn ("ok lấy đi", "vậy sao giờ") không mất quy tắc
+    recent = [str(t.get("content") or "") for t in (history or [])[-3:]]
+    haystack = f" {normalize_vn(' '.join([*recent, message]))} "
+    active = {
+        topic for topic, pattern in _PROMPT_TOPIC_PATTERNS.items() if re.search(rf"\b(?:{pattern})", haystack)
+    }
+    if has_draft:
+        active |= {"order", "shipping"}
+    if has_promotions:
+        active.add("promo")
+    if has_out_of_stock:
+        active.add("out_of_stock")
+    if is_off_topic:
+        active = {"off_topic"}
+
+    kept = [
+        block
+        for block in OFFICIAL_DT_SYSTEM_PROMPT.split("\n\n")
+        if all(topic in active for prefix, topic in _OPTIONAL_PROMPT_BLOCKS if block.startswith(prefix))
+    ]
+    return "\n\n".join(kept)
+
+
 PROMPT_INJECTION_PATTERNS: tuple[str, ...] = (
     "bo qua quy tac",
     "bo qua cac quy tac",
