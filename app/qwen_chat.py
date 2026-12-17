@@ -90,6 +90,11 @@ class DirectQwenChatClient:
     def is_circuit_open(self) -> bool:
         return self._unhealthy_until > time.monotonic()
 
+    def circuit_seconds_remaining(self) -> int:
+        """Số giây còn lại trước khi thử gọi lại Qwen (0 nếu không bị ngắt)."""
+        remaining = self._unhealthy_until - time.monotonic()
+        return int(remaining + 0.999) if remaining > 0 else 0
+
     def reset_circuit(self) -> None:
         self._unhealthy_until = 0.0
 
@@ -322,7 +327,14 @@ class DirectQwenChatClient:
             logger.warning("Qwen API không kết nối được (%s) -> bật circuit breaker %.0fs, chuyển sang Gemini", type(exc).__name__, cooldown)
             return None
         except Exception as exc:
-            logger.warning("Qwen API timeout/lỗi mạng: %s -> chuyển sang Gemini", type(exc).__name__)
+            cooldown = float(self.settings.QWEN_CIRCUIT_BREAKER_SECONDS or 30.0)
+            if is_real_transport and cooldown > 0:
+                self._unhealthy_until = time.monotonic() + cooldown
+            logger.warning(
+                "Qwen API timeout/lỗi mạng: %s -> bật circuit breaker %.0fs, chuyển sang Gemini",
+                type(exc).__name__,
+                cooldown,
+            )
             return None
 
         if resp is None or resp.status_code != 200:
