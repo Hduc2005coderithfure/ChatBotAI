@@ -18,3 +18,19 @@
 - **Không sửa tay CSV bằng văn bản thô**: Luôn sinh/cập nhật `Policies_FAQ.csv` bằng `csv.DictWriter(..., quoting=csv.QUOTE_MINIMAL)` để tránh dấu phẩy trong `title`/`content` làm lệch cột.
 - **Khớp từ khóa tiếng Việt không dấu**: Dùng ranh giới từ regex (`\byen\b`, `\bship\b`), không dùng substring `"yen" in text` vì sẽ khớp nhầm `"van chuyen"`, `"chuyen khoan"`, `"nguyen"`.
 - **Giữ bất biến kiểm thử**: Duy trì `POL_EDGE_FLIGHT` ở `priority_tier=3` (nội dung có `"máy bay"`), giữ `BJVVQ` `in_stock=FALSE`, và luôn giữ nguyên định dạng JSON 10 mục trong prompt n8n/Gemini.
+
+## 4. Quy tắc làm việc của duc (áp dụng cho mọi agent: Claude, Codex, Gemini)
+- **Phạm vi**: chỉ làm tích hợp Facebook Messenger. Không thêm Telegram/Zalo/nền tảng khác, không thêm đăng nhập admin, **không sửa giao diện** (frontend/) nếu chưa được duc yêu cầu.
+- **Câu trả lời cho khách phải ngắn**: khách không đọc tin dài. Không viết "còn hàng"; chỉ nói khi hết hàng.
+- **Chuyển nhân viên**: chỉ khi khách nhất quyết đòi, hoặc đơn hàng thật sự phức tạp. Còn lại cứ trả lời.
+- **Không bịa dữ liệu sản phẩm** (xem mục 1). Thiếu dữ liệu thì dùng câu chuẩn, không đoán.
+- **Không đụng vào**: `.env`, khóa API, `data/*.db`, workflow n8n (duc tự dán prompt vào n8n).
+- **Trước khi báo xong**: chạy `python -m pytest -q` và nêu rõ kết quả. Test hỏng thì báo đúng sự thật, không tắt/bỏ qua test.
+- **Git**: làm trên nhánh riêng, không push vào `main`, không viết lại lịch sử. Cả team cùng pull repo nên sửa ít, đúng chỗ, tránh xung đột. duc tự merge PR.
+- **Báo cáo**: tóm tắt ngắn bằng tiếng Việt: đã đổi file nào, vì sao, test ra sao.
+
+## 5. Phân vai khi nhiều agent cùng làm
+- **Claude** (quản lý): lập kế hoạch, chia việc, review, viết báo cáo Word cho duc duyệt trước khi đổi code.
+- **Codex**: sửa code theo việc nhỏ, rõ ràng, có tiêu chí hoàn thành.
+- **Gemini**: đọc khối lượng lớn (CSV, log phiên chat), rà soát, tìm lỗi, viết thêm test. Dùng ít để tiết kiệm hạn mức chung với bot.
+- Mỗi agent làm trên **một nhánh/worktree riêng** (xem `scripts/giao_viec.ps1`), không sửa cùng một file cùng lúc.
