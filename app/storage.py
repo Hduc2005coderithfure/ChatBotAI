@@ -96,6 +96,8 @@ def default_session_context() -> dict[str, Any]:
         "awaiting_shipping_location": False,
         "pending_support_id": None,
         "pending_voucher_code": None,
+        "pending_cart_choice": None,
+        "pending_cart_remove": None,
         "complaint_repeat_count": 0,
         "photo_unclear_count": 0,
         "fb_psid": None,
@@ -154,6 +156,18 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
     ctx["awaiting_shipping_location"] = bool(raw.get("awaiting_shipping_location", False))
     sup_val = raw.get("pending_support_id")
     ctx["pending_support_id"] = str(sup_val).strip() if sup_val else None
+    pending = raw.get("pending_cart_choice")
+    if isinstance(pending, dict) and isinstance(pending.get("codes"), list):
+        codes = [c for c in pending["codes"][:6] if isinstance(c, str)]
+        qty = pending.get("qty")
+        if codes and isinstance(qty, int) and qty > 0:
+            ctx["pending_cart_choice"] = {"codes": codes, "qty": qty}
+    pending_remove = raw.get("pending_cart_remove")
+    if isinstance(pending_remove, dict) and isinstance(pending_remove.get("codes"), list):
+        codes = [c for c in pending_remove["codes"] if isinstance(c, str)]
+        draft_id, version = pending_remove.get("draft_id"), pending_remove.get("version")
+        if codes and isinstance(draft_id, str) and isinstance(version, int):
+            ctx["pending_cart_remove"] = {"draft_id": draft_id, "version": version, "codes": codes}
     v_val = raw.get("pending_voucher_code")
     ctx["pending_voucher_code"] = str(v_val).strip().upper() if v_val else None
     try:

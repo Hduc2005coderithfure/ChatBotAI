@@ -544,6 +544,22 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             adverse["brain_tier"] = classify_response_brain_tier(adverse["business_state"], adverse["integration_mode"])
             return _enrich_bot_result(adverse, user_msg)
 
+        # Định tuyến các yêu cầu chỉnh đơn / chọn quy cách rõ ràng trước AI.
+        if (
+            action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
+            and not request.app.state.sheets_store.simulate_read_error
+            and not post_order_local_route and "[TEST_" not in user_msg
+            and not is_medical_treatment_query(user_msg)
+            and not is_prompt_injection_attempt(user_msg)
+            and not is_inappropriate_or_abusive_message(user_msg)
+        ):
+            verified = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, user_msg)
+            if verified is not None:
+                verified["brain_tier"] = classify_response_brain_tier(
+                    verified["business_state"], verified["integration_mode"]
+                )
+                return _enrich_bot_result(verified, user_msg)
+
         # Câu trả lời ngắn đã duyệt cho các câu hỏi thường gặp (bộ 40 câu), chỉ khi phiên không có đơn nháp/việc dở dang
         if (
             action == "chat"

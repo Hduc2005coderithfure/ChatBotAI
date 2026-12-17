@@ -379,13 +379,7 @@ async def apply_validated_llm_output(
                 voucher_action=v_action,
                 raw_message=user_message,
             )
-            saved_d = draft_res.get("draft_order") or {}
-            if not invalid_phone and not saved_d.get("awaiting_profile_confirmation"):
-                promo_sum = saved_d.get("promotion_summary")
-                merged_reply = reply
-                if promo_sum and promo_sum.lower() not in merged_reply.lower():
-                    merged_reply = f"{merged_reply}\n- Ưu đãi áp dụng: {promo_sum}"
-                draft_res["reply"] = merged_reply
+            # Không ghi đè lời xác nhận/tổng tiền từ engine bằng văn bản do model suy đoán.
             draft_res["integration_mode"] = integration_mode
             return draft_res
 

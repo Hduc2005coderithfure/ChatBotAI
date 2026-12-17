@@ -1,0 +1,189 @@
+"""Hồi quy hội thoại thật 17/12: lựa chọn, hỏi quy cách và sửa đơn nháp."""
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+
+from app.config import Settings
+from app.main import create_app
+
+
+@pytest_asyncio.fixture
+async def shop(tmp_path: Path):
+    app = create_app(Settings(
+        ORCHESTRATOR_MODE="local", DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "cart.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"), GEMINI_API_KEY="", QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=100, SESSION_SECRET_KEY="cart-regression-test-secret-32chars",
+    ))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            await c.post("/api/v1/sessions", json={"reset": True})
+            yield c
+
+
+async def say(c, msg):
+    r = await c.post("/api/v1/chat/messages", json={"message": msg})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def items(r):
+    return {i["product_code"]: i["qty"] for i in (r.get("draft_order") or {}).get("items", [])}
+
+
+@pytest.mark.asyncio
+async def test_actual_conversation(shop):
+    a = await say(shop, "có loại nào ăn vui vui hong")
+    assert "thạch" in a["reply"].lower() and "chè" in a["reply"].lower()
+    assert len(a["images"]) >= 2
+    a = await say(shop, "ăn vui vui á kiểu dai dai")
+    assert all(x in a["reply"] for x in ("60.000", "70.000", "120.000"))
+    a = await say(shop, "Cho mình xin bảng giá các sản phẩm yến sào và rong nho hiện có của shop?")
+    assert "Chè" in a["reply"] and "Thạch" in a["reply"]
+    a = await say(shop, "Cho mình đặt 2 DTNest - Yến chưng đường phèn 70ml")
+    assert items(a) == {"DT-YDP70": 2}, a
+    assert a["draft_order"]["subtotal_vnd"] == 90000
+    a = await say(shop, "cho tôi thêm 2 phần thạch rong nho")
+    assert items(a) == {"DT-YDP70": 2}
+    assert "70.000" in a["reply"] and len(a["images"]) >= 2
+    a = await say(shop, "lấy cái 70k á")
+    assert items(a) == {"DT-YDP70": 2, "TTRN": 2}
+    a = await say(shop, "lấy 1 hợp yến sữa cho trẻ em nữa")
+    assert items(a) == {"DT-YDP70": 2, "TTRN": 2}
+    assert "Sữa yến" in a["reply"] and "60.000" in a["reply"]
+    a = await say(shop, "1 hũ thôi k lấy 1 lốc")
+    assert items(a) == {"DT-YDP70": 2, "TTRN": 2, "DT-STK70": 1}
+    version = a["draft_order"]["version"]
+    a = await say(shop, "có loại trẻ em nào bán hũ không")
+    assert items(a) == {"DT-YDP70": 2, "TTRN": 2, "DT-STK70": 1}
+    assert a["draft_order"]["version"] == version
+
+
+@pytest.mark.asyncio
+async def test_remove_existing_wrong_pack_and_recheck(shop):
+    await say(shop, "đặt 2 hũ DT-YDP70")
+    await say(shop, "thêm 2 hộp TTRN")
+    await say(shop, "thêm 1 lốc KN-YKT70L6")
+    old = await say(shop, "thêm 1 hũ KN-YKT70")
+    assert old["draft_order"]["subtotal_vnd"] == 496000, old
+    a = await say(shop, "bỏ cái lốc ik hết tiền rồi")
+    assert items(a) == {"DT-YDP70": 2, "TTRN": 2, "KN-YKT70": 1}, a
+    assert a["draft_order"]["subtotal_vnd"] == 268000
+    total = a["draft_order"]["total_vnd"]
+    assert total == 268000 - a["draft_order"]["discount_vnd"]
+    assert not any("KN-YKT70L6" in str(i) for i in a["images"])
+    a = await say(shop, "ủa thấy trên đơn còn kìa")
+    assert "Lốc" not in a["reply"] and a["draft_order"]["total_vnd"] == total
+    assert items(a) == {"DT-YDP70": 2, "TTRN": 2, "KN-YKT70": 1}
+
+
+@pytest.mark.asyncio
+async def test_replace_pack_keeps_other_items(shop):
+    await say(shop, "đặt 2 hũ DT-YDP70")
+    await say(shop, "thêm 1 lốc KN-YKT70L6")
+    a = await say(shop, "1 hũ thôi k lấy 1 lốc")
+    assert items(a) == {"DT-YDP70": 2, "KN-YKT70": 1}, a
+    assert a["draft_order"]["subtotal_vnd"] == 128000
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_remove_does_not_guess(shop):
+    await say(shop, "đặt 1 lốc KN-YKT70L6")
+    await say(shop, "thêm 1 lốc KN-YDP70L6")
+    a = await say(shop, "bỏ cái lốc đi")
+    assert items(a) == {"KN-YKT70L6": 1, "KN-YDP70L6": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "Bỏ sản phẩm sữa yến ra khỏi đơn",
+    "ủa đang kêu bỏ món sữa yến ra khỏi đơn mà",
+    "bỏ yến sữa đi",
+    "xoa DT-STK70",
+    "không lấy sữa yến nữa",
+])
+async def test_remove_milk_by_spoken_name(shop, message):
+    await say(shop, "đặt 2 hũ DT-YDP70")
+    await say(shop, "thêm 2 hộp TTRN")
+    before = await say(shop, "thêm 1 hũ DT-STK70")
+    assert before["draft_order"]["subtotal_vnd"] == 290000
+    after = await say(shop, message)
+    assert items(after) == {"DT-YDP70": 2, "TTRN": 2}, after
+    assert after["draft_order"]["subtotal_vnd"] == 230000
+    assert after["draft_order"]["total_vnd"] == 230000 - after["draft_order"]["discount_vnd"]
+    assert after["draft_order"]["version"] > before["draft_order"]["version"]
+    assert not any("DT-STK70" in str(im) for im in after["images"])
+    again = await say(shop, "vẫn còn trên đơn kìa")
+    assert items(again) == items(after)
+    assert again["draft_order"]["version"] == after["draft_order"]["version"]
+    assert "sữa yến" not in again["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_pending_remove_is_not_product_consultation(shop):
+    await say(shop, "đặt 2 hũ DT-YDP70")
+    before = await say(shop, "thêm 1 hũ DT-STK70")
+    a = await say(shop, "bỏ cái hũ đi")
+    assert items(a) == items(before)
+    assert a["draft_order"]["version"] == before["draft_order"]["version"]
+    a = await say(shop, "sữa yến ấy")
+    assert items(a) == {"DT-YDP70": 2}
+    assert a["draft_order"]["subtotal_vnd"] == 90000
+
+
+@pytest.mark.asyncio
+async def test_remove_quantity_does_not_delete_entire_line(shop):
+    await say(shop, "đặt 2 hộp TTRN")
+    a = await say(shop, "bỏ 1 hộp thạch rong nho")
+    assert items(a) == {"TTRN": 1}
+    assert a["draft_order"]["subtotal_vnd"] == 70000
+
+
+@pytest.mark.asyncio
+async def test_wrong_product_name_does_not_remove_other_product(shop):
+    await say(shop, "đặt 2 hũ DT-YDP70")
+    a = await say(shop, "bỏ hũ sữa yến")
+    assert items(a) == {"DT-YDP70": 2}
+
+
+@pytest.mark.asyncio
+async def test_named_order_numbered_line_has_verified_total(shop):
+    a = await say(shop, "4. Cho mình đặt 2 DTNest - Yến chưng đường phèn 70ml")
+    assert items(a) == {"DT-YDP70": 2}
+    assert "90.000đ" in a["reply"], a
+    assert a["integration_mode"] == "local_mvp_engine"
+
+
+@pytest.mark.asyncio
+async def test_removal_questions_or_negation_do_not_mutate(shop):
+    before = await say(shop, "đặt 2 hũ DT-YDP70")
+    a = await say(shop, "bỏ hũ yến được không?")
+    assert items(a) == items(before)
+    assert a["draft_order"]["version"] == before["draft_order"]["version"]
+    a = await say(shop, "đừng bỏ hũ yến")
+    assert items(a) == items(before)
+    assert a["draft_order"]["version"] == before["draft_order"]["version"]
+
+
+@pytest.mark.asyncio
+async def test_n8n_mode_cart_edit_bypasses_model_even_after_context_reload(tmp_path, monkeypatch):
+    app = create_app(Settings(
+        ORCHESTRATOR_MODE="n8n", DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "cart.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"), GEMINI_API_KEY="", QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=100, SESSION_SECRET_KEY="cart-regression-test-secret-32chars",
+    ))
+    async with app.router.lifespan_context(app):
+        async def unexpected_dispatch(*args, **kwargs):
+            pytest.fail("Thao tác đơn rõ ràng không được gửi sang n8n")
+        monkeypatch.setattr(app.state.n8n_client, "dispatch", unexpected_dispatch)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            await c.post("/api/v1/sessions", json={"reset": True})
+            await say(c, "4. Cho mình đặt 2 DTNest - Yến chưng đường phèn 70ml")
+            await say(c, "lấy 1 hũ sữa yến cho trẻ em")
+            before = await say(c, "bỏ cái hũ")
+            assert items(before) == {"DT-YDP70": 2, "DT-STK70": 1}
+            app.state.mvp_engine._session_ctx.clear()
+            after = await say(c, "sữa yến ấy")
+            assert items(after) == {"DT-YDP70": 2}
+            assert after["draft_order"]["subtotal_vnd"] == 90000
