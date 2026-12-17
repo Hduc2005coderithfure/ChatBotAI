@@ -262,7 +262,7 @@ async def test_support_handoff_saves_queue_even_when_notification_fails_and_audi
 
     wf_path = BASE_DIR / "n8n" / "workflow_website_mvp.json"
     wf = json.loads(wf_path.read_text(encoding="utf-8"))
-    assert len(wf["nodes"]) == 40
+    assert len(wf["nodes"]) == 43
     raw = json.dumps(wf)
     assert "AIza" not in raw and "replace_me" not in raw and "dev-internal-n8n-token" not in raw
 

@@ -22,3 +22,7 @@ tools/
 .DS_Store
 Thumbs.db
 .vscode/settings.json
+
+# Runtime logs & editor scratch files
+logs/
+tempCodeRunnerFile.*

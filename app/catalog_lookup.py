@@ -2946,9 +2946,14 @@ def build_contextual_quick_replies(
             {"label": "📷 Gửi thêm ảnh sản phẩm", "message": "", "action": "open_image_picker"},
         ]
 
-    if business_state in ("ORDER_CONFIRMED", "HUMAN_TAKEOVER_WAITING"):
+    if business_state == "HUMAN_TAKEOVER_WAITING":
+        return []
+
+    if business_state == "ORDER_CONFIRMED":
         return [
-            {"label": "Xem thêm sản phẩm khác", "message": "Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn"},
+            {"label": "📝 Thêm ghi chú giờ giao hàng", "message": "", "prefill": "Ghi chú giao hàng: "},
+            {"label": "💳 Đổi sang chuyển khoản", "message": "Đổi sang chuyển khoản giúp mình"},
+            {"label": "🛍️ Xem & đặt thêm sản phẩm khác", "message": "Cho mình xin bảng giá các dòng sản phẩm"},
         ]
 
     if business_state in ("CONSULT_MISSING_FIELD", "CONSULT_SUGGEST_HANDOFF"):

@@ -5,47 +5,46 @@ POL_CSKH_HESITATE,cskh_hesitate,Phản hồi lịch sự khi khách cần thời
 POL_CSKH_PRICE_OBJECTION,cskh_price_objection,Giải đáp băn khoăn về giá & Gợi ý phương án tiết kiệm tối ưu,"gia cao, sao dat vay, sao mac vay, dat the, cho khac re hon, cho khac ban, tram may thoi, bot gia, giam gia them, mac qua","Em rất hiểu băn khoăn của anh/chị ạ. Yến sào DTNest & KhaNest sản xuất từ 100% sợi tổ yến thật phòng sạch 5S (tới 35% ở dòng Đông trùng), không độn mủ trôm, đạt chuẩn ISO 22000 & HACCP, đồng kiểm khi nhận và đổi 1-1 trong 48h. Giá bán là giá gốc nhà máy nên không giảm thêm; để tiết kiệm anh/chị có thể chọn KhaNest từ 37.000đ/hũ hoặc Lốc 6 hũ từ 216.000đ, đơn từ 300.000đ được Freeship nội thành bán kính 5km ạ.",2026-12-08,,1,0
 POL_CSKH_THANKS,cskh_thanks_bye,Lời cảm ơn chân thành & Chúc sức khỏe khách hàng,"cam on shop, cam on em, cam on ad, thanks shop, tam biet shop, chuc shop dat hang","Dạ không có gì đâu ạ! Siêu thị DT cảm ơn anh/chị nhiều, chúc gia đình mình luôn khỏe mạnh và thật nhiều năng lượng nha. Cần gì cứ ới em bất cứ lúc nào ạ 😊",2026-12-11,,1,0
 POL_CSKH_WORK_HOURS,cskh_after_hours,Khung giờ làm việc & Hỗ trợ đặt hàng ngoài giờ,"ngoai gio lam viec, shop mo cua toi may gio, toi khuya co ship khong, chu nhat co lam viec khong, may gio dong cua, ban dem co ai truc khong, mo cua den may gio, may gio mo cua","Trợ lý AI hỗ trợ 24/7; nhân viên CSKH & giao nhận làm việc từ 07:30 – 21:00 tất cả các ngày (kể cả T7, CN). Đơn đặt sau 21:00 được ưu tiên xác nhận đầu ca sáng hôm sau ạ.",2026-12-08,,1,0
-POL_FAQ_221,customer_faq,"Thôi, không cần nữa.","thoi nua, khong can nua","Dạ vâng ạ, nếu anh/chị cần hỗ trợ gì thêm cứ nhắn em nhé. Chúc anh/chị một ngày tốt lành! 😊",2026-12-16,,1,1
-POL_FAQ_345,customer_faq,tôi muốn biết thêm về dòng yến chưng hủ lẽ,"dong yen chung hu le, yen chung hu le, biet them yen chung hu le","Dạ dòng yến chưng hũ lẻ 70ml gồm các loại phổ biến sau:
-- KhaNest - Yến chưng đường phèn 70ml: 37.000đ, còn hàng
-- DTNest - Yến chưng đường phèn 70ml: 45.000đ, còn hàng
-- DTNest - Yến chưng đông trùng hạ thảo 70ml: 60.000đ, còn hàng
-Anh/chị thích dùng loại thanh nhẹ hay bồi bổ cao cấp hơn ạ?",2026-12-11,/static/media/datachinh/khanest_to_yen_chung_duong_phen_hu_le/khanest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_duong_phen_hu_le/dtnest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le_01.jpg,1,2
-POL_FAQ_382,customer_faq,chào],chao,"Dạ Siêu thị DT chào anh/chị ạ 😊 Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng D&T Khánh Hòa. Hôm nay anh/chị tìm món cho nhà dùng hay đi biếu ạ?",2026-12-11,,1,1
+POL_FAQ_202,customer_faq,chuyển liền cho tao,"chuyen lien tao, chuyen lien, lien tao","Dạ em sẽ chuyển cho nhân viên tư vấn liền ạ, xin anh chị đợi trong ít phút!",2026-12-15,,1,0
+POL_FAQ_345,customer_faq,công thức chế biến rong nho,"cong thuc, thuc che, che bien,","Dạ, công thức và tỷ lệ pha chế là thông tin nội bộ của bên em ạ. mong anh/chị thông cảm.",2026-12-15,,1,4
+POL_FAQ_382,customer_faq,chào],chao,"Dạ Siêu thị DT chào anh/chị ạ 😊 Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng D&T Khánh Hòa. Hôm nay anh/chị tìm món cho nhà dùng hay đi biếu ạ?",2026-12-11,,1,2
 POL_FAQ_413,customer_faq,tôi muốn biết thêm về dòng yến chưng hủ lẽ,"yen chung hu le, dong yen chung hu le","Dạ dòng yến chưng hũ lẻ 70ml gồm các loại phổ biến sau:
 - KhaNest - Yến chưng đường phèn 70ml: 37.000đ, còn hàng
 - DTNest - Yến chưng đường phèn 70ml: 45.000đ, còn hàng
 - DTNest - Yến chưng đông trùng hạ thảo 70ml: 60.000đ, còn hàng
 Anh/chị thích dùng loại thanh nhẹ hay bồi bổ cao cấp hơn ạ?",2026-12-11,/static/media/datachinh/khanest_to_yen_chung_duong_phen_hu_le/khanest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_duong_phen_hu_le/dtnest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le_01.jpg,1,1
 POL_FAQ_526,customer_faq,cậu,"cau ,cu , teo, nhoc,",Dạ em chào anh/chị ạ! Em hỗ trợ tư vấn các sản phẩm yến sào và rong nho Khánh Hòa cho mình nhé ạ.,2026-12-11,,1,0
-POL_FAQ_583,product_introduction,Giới thiệu một số sản phẩm của Siêu thị DT,"giới thiệu vài sản phẩm, giới thiệu một vài sản phẩm, giới thiệu 1 vài sản phẩm, giới thiệu sản phẩm đi, có sản phẩm gì, bên mình bán gì, shop bán gì, có những sản phẩm nào, tư vấn vài sản phẩm, gợi ý vài sản phẩm, cho xem vài sản phẩm, shop có gì hay, giới thiệu sp, có gì ngon, có những loại nào","Dạ, em giới thiệu anh/chị một vài sản phẩm bên em ạ! 😊
-
-🪹 Yến chưng đường phèn KhaNest – 216.000đ/lốc 6 hũ
-Tiện lợi, phù hợp để sử dụng hằng ngày.
-
-🌿 Rong nho tách nước Okinawa – 85.000đ/hộp 5 gói
-Giòn ngon, dễ kết hợp với các món ăn gia đình.
-
-🍓 Thạch thanh rong nho Okinawa 3 vị – 70.000đ/hộp 15 cây
-Món ăn vặt với nhiều hương vị để lựa chọn.
-
-🎁 Hộp quà yến chưng không đường DTNest – 290.000đ/hộp 6 hũ
-Phù hợp để làm quà biếu người thân, bạn bè.
-
-Anh/chị đang tìm sản phẩm để dùng cho gia đình, cho bé hay làm quà biếu để em tư vấn phù hợp hơn ạ?",2026-12-16,/static/media/datachinh/khanest_to_yen_chung_duong_phen_loc/khanest_to_yen_chung_duong_phen_loc_01.jpg|/static/media/datachinh/rong_nho_tach_nuoc_okinawa_hop_100gr/rong_nho_tach_nuoc_okinawa_hop_100gr_01.jpg|/static/media/datachinh/okinawa_thach_rong_nho_3_vi/okinawa_thach_rong_nho_3_vi_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_khong_duong_hop_qua/dtnest_to_yen_chung_khong_duong_hop_qua_01.jpg,1,1
 POL_FAQ_769,customer_faq,cậu,cau,Dạ em chào anh/chị ạ! Em hỗ trợ tư vấn các sản phẩm yến sào và rong nho Khánh Hòa cho mình nhé ạ.,2026-12-11,,1,0
+POL_FAQ_851,customer_faq,"Chào shop, bên mình bán những sản phẩm gì?",chao,"- Siêu thị DT chào anh/chị ạ 😊 Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng D&T Khánh Hòa. Hôm nay anh/chị tìm món cho nhà dùng hay đi biếu để em chọn nhanh ạ?",2026-12-17,,1,0
+POL_FAQ_856,customer_faq,Tôi muốn xem các sản phẩm hiện có của siêu thị,"cac san pham, tat ca san pham","Dạ Siêu thị DT cung cấp các dòng sản phẩm chính hãng từ Khánh Hòa:
+- DTNest - Yến chưng đông trùng hạ thảo 70ml: 60.000đ
+- DTNest - Yến chưng đường phèn 70ml: 45.000đ
+- DTNest - Yến chưng đường phèn tứ vị 70ml: 50.000đ
+- Okinawa - Rong nho tách nước (Gói zip 100g): 70.000đ
+- Okinawa - Thạch thanh rong nho túi lưới 500gr: 60.000đ
+Anh/chị đang quan tâm dòng sản phẩm nào ạ?
+Anh/chị cũng có thể truy cập trực tiếp đường link dưới đây để biết thêm chi tiết ạ
+https://sieuthidt.com/",2026-12-17,/static/media/datachinh/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_duong_phen_hu_le/dtnest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_tu_vi_hu_le/dtnest_to_yen_chung_tu_vi_hu_le_01.jpg,1,1
 POL_FAQ_879,customer_faq,yến sào khánh hòa có những loại nào,"yen sao khanh hoa co nhung loai nao, yen sao khanh hoa","Dạ Siêu thị DT cung cấp các dòng yến sào Khánh Hòa chính hãng như:
 - DTNest - Yến chưng đường phèn 70ml: 45.000đ
 - DTNest - Yến chưng đường phèn tứ vị 70ml: 50.000đ
 Anh/chị đang quan tâm dòng sản phẩm nào ạ?",2026-12-11,/static/media/datachinh/dtnest_to_yen_chung_duong_phen_hu_le/dtnest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_tu_vi_hu_le/dtnest_to_yen_chung_tu_vi_hu_le_01.jpg,1,2
 POL_FAQ_914,customer_faq,công ty gì đây,"cong ty gi day, cong ty gi","Dạ Siêu thị DT thuộc D&T Group tại Khánh Hòa, chuyên cung cấp các dòng sản phẩm yến sào chính hãng (DTNest, KhaNest) và rong nho với tiêu chí vì sức khỏe người Việt ạ.
 Anh/chị đang quan tâm đến sản phẩm nào ạ?",2026-12-11,,1,1
+POL_FAQ_957,customer_faq,tôi muốn xem các sản phẩm khác nữa,"xem khac nua, xem khac, khac nua","Dạ Siêu thị DT cung cấp các dòng sản phẩm chính hãng từ Khánh Hòa:
+- DTNest - Yến chưng đông trùng hạ thảo 70ml: 60.000đ
+- DTNest - Yến chưng đường phèn 70ml: 45.000đ
+- DTNest - Yến chưng đường phèn tứ vị 70ml: 50.000đ
+- Okinawa - Rong nho tách nước (Gói zip 100g): 70.000đ
+- Okinawa - Thạch thanh rong nho túi lưới 500gr: 60.000đ
+Anh/chị đang quan tâm dòng sản phẩm nào ạ?
+Anh/chị cũng có thể truy cập trực tiếp đường link dưới đây để biết thêm chi tiết ạ",2026-12-17,/static/media/datachinh/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le/dtnest_to_yen_chung_dong_trung_ha_thao_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_duong_phen_hu_le/dtnest_to_yen_chung_duong_phen_hu_le_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_tu_vi_hu_le/dtnest_to_yen_chung_tu_vi_hu_le_01.jpg|https://sieuthidt.com/,1,1
 POL_HOUR_01,store_hours,"Thông tin Liên hệ, Địa chỉ Showroom & Giờ mở cửa Siêu thị DT","dia chi shop, dia chi cua hang, dia chi nha may, dia chi sieu thi, shop o dau, cua hang o dau, nha may o dau, showroom o dau, hotline, so dien thoai shop, email shop, website sieuthidt, sieuthidt, dtvietnam, vinh luong, luong hoa, cat loi, kcn dac loc, vinh phuong, bac nha trang, bo cong thuong, gpkd, thong tin lien he","Công ty CP DT Food (D&T Group – GPKD/MST: 4201794039 cấp ngày 23/05/2018, đã thông báo Bộ Công Thương) vận hành Nhà máy & Showroom tại Thôn Lương Hòa & Cát Lợi, xã Vĩnh Lương (Phường Bắc Nha Trang) và cơ sở KCN Đắc Lộc, Vĩnh Phương, TP. Nha Trang, Khánh Hòa; mở cửa 07:30 – 21:00 hằng ngày (kể cả T7, CN). Website: sieuthidt.com, www.dtvietnam.com | Email: info@dtvietnam.com | Hotline: 0833.41.6868 - 0258.222.6999 - 0833.831.183 - (0258)6 53 54 55 ạ.",2026-12-09,/static/media/khuon_vien/main/main_01.jpg|/static/media/khuon_vien/main/main_02.jpg|/static/media/khuon_vien/main/main_03.jpg,1,2
 POL_PAY_01,payment,Phương thức thanh toán & Thông tin chuyển khoản chính thức,"thanh toan, chinh sach thanh toan, hinh thuc thanh toan, cod, ship cod, chuyen khoan, ck truoc, so tai khoan, ngan hang, tien mat, quet qr, stk shop, noi dung chuyen khoan","Siêu thị DT hỗ trợ 03 hình thức thanh toán: (1) Tiền mặt trực tiếp tại Showroom/Cửa hàng; (2) Thanh toán tiền mặt khi nhận hàng (COD, được đồng kiểm trước khi trả tiền, không bắt buộc chuyển khoản trước); (3) Chuyển khoản qua tài khoản Công ty Cổ phần DT Food – STK: 56766666678 tại Ngân hàng Vietcombank CN Khánh Hòa (nội dung ghi rõ Số điện thoại hoặc Mã đơn hàng). Khách mua sỉ số lượng lớn liên hệ trực tiếp để thanh toán theo hợp đồng ạ.",2026-12-09,,1,6
 POL_RET_01,return,Chính sách Đổi trả & Hoàn tiền (Báo 48 giờ – Gửi trả 14 ngày – Hoàn tiền 07 ngày),"doi tra, hoan tien, chinh sach doi tra, doi tra hoan tien, hang loi, be vo, giao sai, thieu so luong, dieu kien doi tra, bao lau hoan tien, 14 ngay, 7 ngay lam viec","Công ty CP DT Food hỗ trợ đổi mới 1-1 đúng sản phẩm (hoặc sản phẩm tương đương nếu mã cũ hết hàng và khách đồng ý) khi giao sai mẫu mã, thiếu số lượng, rách bao bì hoặc nứt vỡ nắp chân không do vận chuyển/nhà sản xuất (còn nguyên nhãn mác, bao bì gốc). Thời hạn: thông báo đổi trả trong vòng 48 giờ và gửi trả hàng trong 14 ngày kể từ lúc nhận (trực tiếp hoặc qua bưu điện); trường hợp hoàn tiền được xử lý chuyển khoản trong 07 ngày làm việc từ khi nhận yêu cầu ạ.",2026-12-09,,1,1
 POL_SHIP_01,shipping,Thời gian và phạm vi giao hàng,"giao hang, chinh sach van chuyen, van chuyen va giao nhan, ship hang, ship gap, giao trong 2 tieng, bao lau nhan duoc, thoi gian giao, noi thanh nha trang, ngoai tinh, giao di tinh, giao vao tp hcm, giao vao ho chi minh, toan quoc, ship tinh may ngay, mat may ngay, giao tre, hu hong van chuyen, gui di tinh, gui ve tinh, ship ve tinh, giao ve tinh, co ship khong, ship bao lau, giao bao lau, giao mat bao lau, ship mat bao lau","Siêu thị DT giao nhanh 2–4 giờ tại nội thành Nha Trang (Khách sạn/Resort Nha Trang 2 giờ) và 2–4 ngày làm việc đi tỉnh toàn quốc (xác nhận đơn trong 24h, đóng gói niêm phong, chịu 100% rủi ro hư hỏng và hỗ trợ Hủy đơn nếu giao trễ). Anh/chị bổ sung giúp em địa chỉ hoặc tỉnh/thành nhận hàng để em báo thời gian và phí giao cụ thể nhé ạ.",2026-12-10,/static/media/khach_tham_quan/main/main_03.jpg,1,4
 POL_SHIP_02,shipping_fee,Biểu phí giao hàng & Chính sách Freeship,"phi giao hang, phi ship, tien ship, freeship, mien phi van chuyen, don bao nhieu freeship, phi ship tinh nhu the nao, tien cuoc, cuoc van chuyen, cuoc phi, cuoc ship, ship bao nhieu tien","Đơn lẻ từ 300.000đ được miễn phí giao hàng nội thành Nha Trang trong bán kính 5km; đơn dưới 300.000đ, ngoài 5km hoặc giao đi tỉnh sẽ tính theo đơn vị vận chuyển và báo phí chính xác trước khi gửi. Anh/chị bổ sung giúp em địa chỉ hoặc tỉnh/thành nhận hàng để em kiểm tra phí ship cụ thể nhé ạ.",2026-12-10,,1,5
-POL_TOP_GREET,greeting_intro,Lời chào & Giới thiệu các dòng đặc sản chính hãng Siêu thị DT,"xin chao, chao shop, chao ad, alo shop, shop oi co ai khong, bat dau tu van","Siêu thị DT chào anh/chị ạ 😊 Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng D&T Khánh Hòa. Hôm nay anh/chị tìm món cho nhà dùng hay đi biếu để em chọn nhanh ạ?",2026-12-11,,1,39
+POL_TOP_GREET,greeting_intro,Lời chào & Giới thiệu các dòng đặc sản chính hãng Siêu thị DT,"xin chao, chao shop, chao ad, alo shop, shop oi co ai khong, bat dau tu van","Siêu thị DT chào anh/chị ạ 😊 Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng D&T Khánh Hòa. Hôm nay anh/chị tìm món cho nhà dùng hay đi biếu để em chọn nhanh ạ?",2026-12-11,,1,44
 POL_TOP_INSPECT,cod_inspection,Chính sách đồng kiểm – Mở hộp kiểm tra hàng trước khi thanh toán,"kiem hang, dong kiem, chinh sach kiem hang, kiem tra hang truoc khi thanh toan, khui thung kiem tra, kiem tra tung hu, boc hang xem truoc, xem hang truoc khi tra tien, shipper khong cho kiem, tu choi nhan hang, phi hoan hang, mo hop kiem tra, kiem tra truoc khi thanh toan","Tại Siêu thị DT, trước khi nhận hàng và thanh toán COD, anh/chị được mở kiện đồng kiểm cùng shipper (kiểm tra đúng mẫu mã, đủ số lượng, hũ yến nguyên nắp chân không; không hỗ trợ dùng thử và tránh dùng vật sắc nhọn làm hỏng hàng). Shipper bắt buộc đợi khách kiểm hàng; nếu từ chối cho kiểm, anh/chị gọi ngay hotline 0258.222.6999. Trường hợp hàng đúng đơn, không lỗi nhưng khách không ưng ý từ chối nhận lúc giao sẽ chịu phí hoàn hàng tương đương phí ship ạ.",2026-12-09,,1,3
 POL_TOP_PRICELIST,price_overview,"Bảng giá tổng quan các dòng Yến sào, Rong nho & Hộp quà Siêu thị DT","xin gia, bang gia, cho xin bang gia, bang gia cac san pham, menu san pham, shop ban nhung gi, gia cac loai","Em gửi anh/chị bảng giá bán lẻ niêm yết tại Siêu thị DT:
 - Yến chưng hũ lẻ 70ml (KhaNest / DTNest đường phèn, không đường Isomalt, tứ vị, trẻ em, đông trùng 35%): 37.000đ – 60.000đ/hũ
@@ -114,3 +113,19 @@ POL_EDGE_FLIGHT,airport_overseas,Quy định mang Yến chưng & Rong nho lên m
 - Bay nội địa: Rong nho tách nước nhẹ gọn có thể xách tay hoặc ký gửi; các hộp quà Yến chưng hũ thủy tinh 70ml nên đóng thùng ký gửi để qua cửa an ninh chất lỏng (shop bọc chống sốc miễn phí).
 - Đi nước ngoài: Rong nho Okinawa đạt chuẩn FDA/Hữu cơ dễ mang theo; riêng Tổ yến cần kiểm tra quy định kiểm dịch hải quan từng nước nhập cảnh (như Mỹ, Úc kiểm soát chặt chế phẩm chim yến) ạ.",2026-12-08,,3,0
 POL_EDGE_HOTEL_GIFT,nha_trang_hotel_ship,Giao quà đặc sản tận Khách sạn / Resort Nha Trang,"giao khach san nha trang, giao resort nha trang, dong thung di may bay, khach du lich, khach san, tran phu, giao mat bao lau","Với anh/chị lưu trú tại Khách sạn / Resort khu vực Nha Trang – Khánh Hòa cần mua quà mang về, Siêu thị DT hỗ trợ giao nhanh tận sảnh lễ tân trong 2 giờ và đóng thùng carton đai nẹp chắc chắn sẵn sàng ký gửi sân bay Cam Ranh ạ.",2026-12-08,,3,0
+POL_FAQ_221,customer_faq,"Thôi, không cần nữa.","thoi nua, khong can nua","Dạ vâng ạ, nếu anh/chị cần hỗ trợ gì thêm cứ nhắn em nhé. Chúc anh/chị một ngày tốt lành! 😊",2026-12-16,,1,1
+POL_FAQ_583,product_introduction,Giới thiệu một số sản phẩm của Siêu thị DT,"giới thiệu vài sản phẩm, giới thiệu một vài sản phẩm, giới thiệu 1 vài sản phẩm, giới thiệu sản phẩm đi, có sản phẩm gì, bên mình bán gì, shop bán gì, có những sản phẩm nào, tư vấn vài sản phẩm, gợi ý vài sản phẩm, cho xem vài sản phẩm, shop có gì hay, giới thiệu sp, có gì ngon, có những loại nào","Dạ, em giới thiệu anh/chị một vài sản phẩm bên em ạ! 😊
+
+🪹 Yến chưng đường phèn KhaNest – 216.000đ/lốc 6 hũ
+Tiện lợi, phù hợp để sử dụng hằng ngày.
+
+🌿 Rong nho tách nước Okinawa – 85.000đ/hộp 5 gói
+Giòn ngon, dễ kết hợp với các món ăn gia đình.
+
+🍓 Thạch thanh rong nho Okinawa 3 vị – 70.000đ/hộp 15 cây
+Món ăn vặt với nhiều hương vị để lựa chọn.
+
+🎁 Hộp quà yến chưng không đường DTNest – 290.000đ/hộp 6 hũ
+Phù hợp để làm quà biếu người thân, bạn bè.
+
+Anh/chị đang tìm sản phẩm để dùng cho gia đình, cho bé hay làm quà biếu để em tư vấn phù hợp hơn ạ?",2026-12-16,/static/media/datachinh/khanest_to_yen_chung_duong_phen_loc/khanest_to_yen_chung_duong_phen_loc_01.jpg|/static/media/datachinh/rong_nho_tach_nuoc_okinawa_hop_100gr/rong_nho_tach_nuoc_okinawa_hop_100gr_01.jpg|/static/media/datachinh/okinawa_thach_rong_nho_3_vi/okinawa_thach_rong_nho_3_vi_01.jpg|/static/media/datachinh/dtnest_to_yen_chung_khong_duong_hop_qua/dtnest_to_yen_chung_khong_duong_hop_qua_01.jpg,1,1

@@ -330,9 +330,10 @@ async def apply_validated_llm_output(
                 replace_items=bool(validated_items),
                 ask_freeship=False,
                 voucher_action=v_action,
+                raw_message=user_message,
             )
-            if not invalid_phone:
-                saved_d = draft_res.get("draft_order") or {}
+            saved_d = draft_res.get("draft_order") or {}
+            if not invalid_phone and not saved_d.get("awaiting_profile_confirmation"):
                 promo_sum = saved_d.get("promotion_summary")
                 merged_reply = reply
                 if promo_sum and promo_sum.lower() not in merged_reply.lower():

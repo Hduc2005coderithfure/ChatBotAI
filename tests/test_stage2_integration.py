@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 import httpx
 import pytest
@@ -103,6 +104,76 @@ async def test_two_sessions_isolated_and_reset_creates_clean_session(test_env):
         reset_a = (await client_a.post("/api/v1/sessions", json={"reset": True})).json()
         assert reset_a["session_id"] != sa
         assert reset_a["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_post_order_address_change_updates_existing_order_before_n8n(test_env):
+    n8n_requests: list[dict] = []
+
+    class RecordingAsyncTransport(httpx.AsyncHTTPTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            body = json.loads(await request.aread())
+            n8n_requests.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "reply": "Đã đồng bộ đơn hàng.",
+                    "business_state": "ORDER_SYNCED",
+                    "session_id": body["session_id"],
+                },
+                request=request,
+            )
+
+    await test_env.state.n8n_client.close()
+    test_env.state.n8n_client._client = httpx.AsyncClient(transport=RecordingAsyncTransport())
+    transport = httpx.ASGITransport(app=test_env)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        session_id = (await client.post("/api/v1/sessions", json={"reset": False})).json()["session_id"]
+        order_id = "DT-20261216-A1B2C3"
+        await test_env.state.storage.upsert_confirmed_order_record(
+            {
+                "order_id": order_id,
+                "created_at": "2026-12-16T00:00:00+07:00",
+                "session_id": session_id,
+                "draft_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "channel": "WEB",
+                "customer_name": "Khách kiểm thử",
+                "customer_phone": "0900000000",
+                "shipping_address": "Khánh Vĩnh, Khánh Hòa",
+                "items_summary": "DT-YDT70 x 1",
+                "items_json": "[]",
+                "subtotal_vnd": 60000,
+                "shipping_fee_vnd": "CAN_XAC_NHAN",
+                "total_vnd": 60000,
+                "payment_method": "COD",
+                "order_status": "NEW",
+            }
+        )
+
+        change = await client.post(
+            "/api/v1/chat/messages",
+            json={"message": "Đổi địa chỉ sang 123 đường Lê Lợi, Long Thành"},
+        )
+        assert change.status_code == 200
+        assert change.json()["business_state"] == "POST_ORDER_AWAIT_CONFIRM"
+        assert change.json()["reference_id"] == order_id
+
+        confirm = await client.post(
+            "/api/v1/chat/messages",
+            json={"message": "Xác nhận đổi"},
+        )
+        assert confirm.status_code == 200
+        assert confirm.json()["business_state"] == "POST_ORDER_UPDATED"
+        assert confirm.json()["reference_id"] == order_id
+
+        updated = await test_env.state.storage.get_confirmed_order_by_id(order_id)
+        session_orders = await test_env.state.storage.list_session_confirmed_orders(session_id)
+        assert updated["shipping_address"] == "123 đường Lê Lợi, Long Thành"
+        assert len(session_orders) == 1
+        assert [request["action"] for request in n8n_requests] == ["sync_order_update"]
+        assert n8n_requests[0]["order_row"]["order_id"] == order_id
+        assert n8n_requests[0]["order_row"]["shipping_address"] == "123 đường Lê Lợi, Long Thành"
 
 
 @pytest.mark.asyncio

@@ -58,6 +58,7 @@ from app.mvp_engine import (
     is_sour_or_spoiled_complaint,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
+from app.post_order_crm_engine import has_post_order_signal
 from app.promotions_engine import (
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
@@ -76,6 +77,7 @@ from app.schemas import (
 )
 from app.sheets_store import LocalCsvSheetsStore
 from app.storage import build_storage
+from app.system_status_api import system_router
 from app.vision_inspector import (
     decode_and_save_customer_image,
     detect_expiry_complaint_text,
@@ -373,6 +375,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             qwen_chat_ref is not None and getattr(qwen_chat_ref, "_injected_client", None) is not None
         )
 
+        # Các yêu cầu sửa đơn đã chốt phải qua CRM cục bộ trước khi gửi sang AI/n8n.
+        # Lượt xác nhận tiếp theo cũng giữ ở đây nhờ pending_post_order_confirm trong context.
+        post_order_local_route = False
+        if action == "chat" and not has_uploaded_image and not request.app.state.sheets_store.simulate_read_error:
+            try:
+                active_draft_check = await request.app.state.storage.get_active_draft(session_id)
+                if active_draft_check is None:
+                    route_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                    post_order_local_route = bool(
+                        has_post_order_signal(user_msg)
+                        or route_ctx.get("pending_post_order_confirm")
+                    )
+            except Exception as route_err:
+                logger.warning("Không thể kiểm tra định tuyến CRM hậu chốt đơn | sess=%s err=%s", short_session_id(session_id), type(route_err).__name__)
+
         # ==================== BƯỚC 0: XỬ LÝ TẤT ĐỊNH LỆNH HỦY ĐƠN / HỦY SHIP ====================
         if (
             action == "chat"
@@ -420,7 +437,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 logger.warning("Bỏ qua nhánh nhanh Cấp 1, chuyển sang Cấp 2: %s", t1_err)
 
         # Kiểm tra các luồng bắt buộc xử lý tất định tại Engine (Ảnh Vision, Hết hạn HSD, Chua/Tanh, Lệnh đặt mơ hồ, Injection/Abuse/Y tế/Nửa hộp)
-        force_local_vision_flow = False
+        force_local_vision_flow = post_order_local_route
         pre_catalog = None
         pre_ctx: dict[str, Any] | None = None
         pre_draft: dict[str, Any] | None = None
@@ -753,6 +770,29 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             session_id=session_id,
             payload=payload,
         )
+        if (
+            post_order_local_route
+            and cfg.use_n8n_webhook
+            and not is_mock_n8n_transport
+            and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
+            and local_res.get("reference_id")
+        ):
+            try:
+                updated_order = await request.app.state.storage.get_confirmed_order_by_id(
+                    str(local_res["reference_id"])
+                )
+                if updated_order:
+                    await request.app.state.n8n_client.dispatch(
+                        action="sync_order_update",
+                        session_id=session_id,
+                        payload={"order_row": updated_order},
+                    )
+            except Exception as sync_err:
+                logger.error(
+                    "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
+                    str(local_res.get("reference_id"))[:32],
+                    type(sync_err).__name__,
+                )
         local_res["brain_tier"] = classify_response_brain_tier(
             local_res.get("business_state", ""),
             local_res.get("integration_mode", ""),
@@ -1616,6 +1656,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         }
 
     app.include_router(admin_router)
+    app.include_router(system_router)
 
     @app.middleware("http")
     async def disable_browser_cache_for_ui_assets(request: Request, call_next):

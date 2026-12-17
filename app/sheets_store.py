@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import csv
 import shutil
+import subprocess
 import threading
 from pathlib import Path
 from typing import Any
 
 from app.catalog_lookup import CatalogStore
 from app.promotions_engine import PROMO_FIELDNAMES, normalize_promotion_row
+
+LIVE_GSHEET_SPREADSHEET_ID = "1cmJPXBQXA-99zi60ydSwiUmKjoFH1HFqHjTXRDbpklo"
 
 ORDERS_HEADERS = [
     "order_id",
@@ -26,9 +29,29 @@ ORDERS_HEADERS = [
     "items_summary",
     "items_json",
     "subtotal_vnd",
+    "discount_vnd",
+    "voucher_code",
     "shipping_fee_vnd",
     "total_vnd",
+    "payment_method",
+    "delivery_note",
     "order_status",
+    "sheet_sync_status",
+    "updated_at",
+]
+
+CUSTOMERS_HEADERS = [
+    "customer_id",
+    "customer_phone",
+    "customer_name",
+    "shipping_address",
+    "shipping_zone",
+    "fb_psid",
+    "order_count",
+    "total_spent_vnd",
+    "last_order_id",
+    "last_order_at",
+    "updated_at",
 ]
 
 SUPPORT_HEADERS = [
@@ -64,15 +87,27 @@ class LocalCsvSheetsStore:
         self.simulate_support_write_error: bool = False
         self._catalog_cache: tuple[tuple[int, int, int, int], CatalogStore] | None = None
         self._promotions_cache: tuple[tuple[int, int], list[dict[str, Any]]] | None = None
+        self._gsheet_sync_lock = threading.Lock()
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("Products.csv", "Policies_FAQ.csv", "Orders.csv", "Support.csv", "Promotions.csv"):
+        for name in ("Products.csv", "Policies_FAQ.csv", "Orders.csv", "Support.csv", "Promotions.csv", "Customers.csv"):
             src = self.seed_dir / name
             dst = self.runtime_dir / name
             if not dst.exists() and src.exists():
                 shutil.copyfile(src, dst)
+        if not self.customers_path.exists():
+            with self.customers_path.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=CUSTOMERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
+                writer.writeheader()
+
+    def _is_primary_runtime(self) -> bool:
+        try:
+            primary_runtime = (self.seed_dir.resolve().parent / "data" / "sheets").resolve()
+            return self.runtime_dir.resolve() == primary_runtime
+        except Exception:
+            return False
 
     @property
     def products_path(self) -> Path:
@@ -89,6 +124,10 @@ class LocalCsvSheetsStore:
     @property
     def orders_path(self) -> Path:
         return self.runtime_dir / "Orders.csv"
+
+    @property
+    def customers_path(self) -> Path:
+        return self.runtime_dir / "Customers.csv"
 
     @property
     def support_path(self) -> Path:
@@ -309,6 +348,21 @@ class LocalCsvSheetsStore:
             with self.orders_path.open("r", encoding="utf-8-sig", newline="") as f:
                 return [dict(r) for r in csv.DictReader(f)]
 
+    def _normalize_order_csv_dict(self, raw: dict[str, Any]) -> dict[str, str]:
+        out = {col: str(raw.get(col, "") if raw.get(col) is not None else "") for col in ORDERS_HEADERS}
+        out["customer_phone"] = str(raw.get("customer_phone", "") or "").strip()
+        if not out["discount_vnd"]:
+            out["discount_vnd"] = "0"
+        if not out["payment_method"]:
+            out["payment_method"] = "COD"
+        if not out["order_status"]:
+            out["order_status"] = "NEW"
+        if not out["sheet_sync_status"]:
+            out["sheet_sync_status"] = "SYNCED"
+        if not out["updated_at"]:
+            out["updated_at"] = out["created_at"]
+        return out
+
     def append_order_verified(self, order_row: dict[str, Any]) -> dict[str, str]:
         """
         Ghi 1 dòng vào tab Orders (đảm bảo giữ số 0 đầu của customer_phone dạng chuỗi)
@@ -319,17 +373,29 @@ class LocalCsvSheetsStore:
         if self.simulate_order_write_mode == "timeout_before_write":
             raise SheetsWriteUncertainTimeoutError("Timeout khi đang gửi yêu cầu ghi vào tab Orders.")
 
-        clean_row = {col: str(order_row.get(col, "")) for col in ORDERS_HEADERS}
-        # Đảm bảo số điện thoại luôn lưu chuỗi giữ số 0 đầu
-        clean_row["customer_phone"] = str(order_row.get("customer_phone", "")).strip()
+        clean_row = self._normalize_order_csv_dict(order_row)
 
         with self._lock:
             file_exists = self.orders_path.exists() and self.orders_path.stat().st_size > 0
-            with self.orders_path.open("a", encoding="utf-8-sig", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=ORDERS_HEADERS)
-                if not file_exists:
+            needs_header_upgrade = False
+            existing_rows: list[dict[str, str]] = []
+            if file_exists:
+                with self.orders_path.open("r", encoding="utf-8-sig", newline="") as rf:
+                    reader = csv.DictReader(rf)
+                    curr_fields = list(reader.fieldnames or [])
+                    if curr_fields != ORDERS_HEADERS:
+                        needs_header_upgrade = True
+                        existing_rows = [self._normalize_order_csv_dict(dict(r)) for r in reader if str(r.get("order_id") or "").strip()]
+            if not file_exists or needs_header_upgrade:
+                existing_rows.append(clean_row)
+                with self.orders_path.open("w", encoding="utf-8", newline="") as wf:
+                    writer = csv.DictWriter(wf, fieldnames=ORDERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
                     writer.writeheader()
-                writer.writerow(clean_row)
+                    writer.writerows(existing_rows)
+            else:
+                with self.orders_path.open("a", encoding="utf-8", newline="") as af:
+                    writer = csv.DictWriter(af, fieldnames=ORDERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
+                    writer.writerow(clean_row)
 
         if self.simulate_order_write_mode == "timeout_after_write":
             raise SheetsWriteUncertainTimeoutError(
@@ -339,7 +405,34 @@ class LocalCsvSheetsStore:
         verified = self.find_order_by_id(clean_row["order_id"])
         if not verified:
             raise SheetsServiceUnavailableError("Không xác minh được bản ghi đơn hàng vừa ghi.")
+        self.trigger_gsheet_tab_sync_async("Orders")
         return verified
+
+    def upsert_order_row(self, order_row: dict[str, Any]) -> dict[str, str]:
+        """Cập nhật toàn bộ dòng đơn hàng đã chốt theo order_id (phục vụ sửa/hủy/hoàn tác hậu chốt đơn)."""
+        clean_row = self._normalize_order_csv_dict(order_row)
+        target_id = clean_row["order_id"].strip()
+        if not target_id:
+            raise ValueError("order_id không được để trống.")
+        with self._lock:
+            rows: list[dict[str, str]] = []
+            if self.orders_path.exists() and self.orders_path.stat().st_size > 0:
+                with self.orders_path.open("r", encoding="utf-8-sig", newline="") as f:
+                    rows = [self._normalize_order_csv_dict(dict(r)) for r in csv.DictReader(f) if str(r.get("order_id") or "").strip()]
+            replaced = False
+            for idx, r in enumerate(rows):
+                if r.get("order_id", "").strip() == target_id:
+                    rows[idx] = clean_row
+                    replaced = True
+                    break
+            if not replaced:
+                rows.append(clean_row)
+            with self.orders_path.open("w", encoding="utf-8", newline="") as wf:
+                writer = csv.DictWriter(wf, fieldnames=ORDERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
+                writer.writeheader()
+                writer.writerows(rows)
+        self.trigger_gsheet_tab_sync_async("Orders")
+        return dict(clean_row)
 
     def append_support_row(self, support_row: dict[str, Any]) -> dict[str, str]:
         if self.simulate_support_write_error or self.simulate_read_error:
@@ -616,20 +709,123 @@ class LocalCsvSheetsStore:
             if not self.orders_path.exists():
                 return False
             with self.orders_path.open("r", encoding="utf-8-sig", newline="") as f:
-                reader = csv.DictReader(f)
-                fieldnames = list(reader.fieldnames or ORDERS_HEADERS)
-                rows = [dict(r) for r in reader]
+                rows = [self._normalize_order_csv_dict(dict(r)) for r in csv.DictReader(f) if str(r.get("order_id") or "").strip()]
             changed = False
             for r in rows:
                 if r.get("order_id", "").strip() == target:
                     r["order_status"] = new_status.strip().upper()
                     changed = True
             if changed:
-                with self.orders_path.open("w", encoding="utf-8-sig", newline="") as f:
-                    writer = csv.DictWriter(f, fieldnames=fieldnames)
+                with self.orders_path.open("w", encoding="utf-8", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=ORDERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
                     writer.writeheader()
                     writer.writerows(rows)
-            return changed
+        if changed:
+            self.trigger_gsheet_tab_sync_async("Orders")
+        return changed
+
+    def list_customers(self) -> list[dict[str, str]]:
+        with self._lock:
+            if not self.customers_path.exists():
+                return []
+            with self.customers_path.open("r", encoding="utf-8-sig", newline="") as f:
+                return [dict(r) for r in csv.DictReader(f) if str(r.get("customer_phone") or "").strip()]
+
+    def find_customer_by_phone(self, phone: str) -> dict[str, str] | None:
+        target = str(phone or "").strip()
+        if not target:
+            return None
+        for r in self.list_customers():
+            if r.get("customer_phone", "").strip() == target:
+                return r
+        return None
+
+    def upsert_customer_row(self, customer_row: dict[str, Any]) -> dict[str, str]:
+        phone = str(customer_row.get("customer_phone") or "").strip()
+        if not phone:
+            raise ValueError("customer_phone không được để trống.")
+        clean = {col: str(customer_row.get(col, "") if customer_row.get(col) is not None else "") for col in CUSTOMERS_HEADERS}
+        clean["customer_phone"] = phone
+        with self._lock:
+            rows: list[dict[str, str]] = []
+            if self.customers_path.exists() and self.customers_path.stat().st_size > 0:
+                with self.customers_path.open("r", encoding="utf-8-sig", newline="") as f:
+                    rows = [dict(r) for r in csv.DictReader(f) if str(r.get("customer_phone") or "").strip()]
+            replaced = False
+            for idx, r in enumerate(rows):
+                if r.get("customer_phone", "").strip() == phone:
+                    merged = {col: r.get(col, "") for col in CUSTOMERS_HEADERS}
+                    for k, v in clean.items():
+                        if v != "" or k in ("shipping_address", "shipping_zone"):
+                            merged[k] = v
+                    rows[idx] = merged
+                    clean = merged
+                    replaced = True
+                    break
+            if not replaced:
+                rows.append(clean)
+            with self.customers_path.open("w", encoding="utf-8", newline="") as wf:
+                writer = csv.DictWriter(wf, fieldnames=CUSTOMERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
+                writer.writeheader()
+                writer.writerows(rows)
+            # Không chép Customers.csv sang seed/: tệp chứa SĐT, địa chỉ khách thật, không được lên GitHub.
+        self.trigger_gsheet_tab_sync_async("Customers")
+        return dict(clean)
+
+    def mark_order_sheet_sync_status(self, order_id: str, sync_status: str) -> None:
+        target = str(order_id or "").strip()
+        with self._lock:
+            if not self.orders_path.exists():
+                return
+            with self.orders_path.open("r", encoding="utf-8-sig", newline="") as f:
+                rows = [self._normalize_order_csv_dict(dict(r)) for r in csv.DictReader(f) if str(r.get("order_id") or "").strip()]
+            changed = False
+            for r in rows:
+                if (not target and r.get("sheet_sync_status") != sync_status) or (target and r.get("order_id") == target):
+                    r["sheet_sync_status"] = sync_status
+                    changed = True
+            if changed:
+                with self.orders_path.open("w", encoding="utf-8", newline="") as wf:
+                    writer = csv.DictWriter(wf, fieldnames=ORDERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
+                    writer.writeheader()
+                    writer.writerows(rows)
+
+    def trigger_gsheet_tab_sync_async(self, tab_name: str) -> None:
+        """
+        Đồng bộ bất đồng bộ (chịu lỗi mạng) tệp CSV runtime sang tab tương ứng trên Google Sheet thật.
+        Chỉ kích hoạt trên thư mục runtime chính (data/sheets); nếu Google Sheet tạm lỗi/timeout thì
+        gắn trạng thái PENDING mà không làm gián đoạn phản hồi cho khách hàng.
+        """
+        if not self._is_primary_runtime():
+            return
+        csv_file = self.orders_path if tab_name == "Orders" else (self.customers_path if tab_name == "Customers" else None)
+        if csv_file is None or not csv_file.exists():
+            return
+        gsheets_bin = shutil.which("gsheets")
+        if not gsheets_bin:
+            return
+
+        def _worker() -> None:
+            with self._gsheet_sync_lock:
+                try:
+                    proc = subprocess.run(
+                        [gsheets_bin, "mutate", "import-csv", LIVE_GSHEET_SPREADSHEET_ID, str(csv_file), "--sheet", tab_name],
+                        capture_output=True,
+                        text=True,
+                        timeout=18,
+                    )
+                    if proc.returncode == 0:
+                        if tab_name == "Orders":
+                            self.mark_order_sheet_sync_status("", "SYNCED")
+                    else:
+                        if tab_name == "Orders":
+                            self.mark_order_sheet_sync_status("", "PENDING")
+                except Exception:
+                    if tab_name == "Orders":
+                        self.mark_order_sheet_sync_status("", "PENDING")
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
 
     def update_support_status(self, support_id: str, new_status: str) -> bool:
         target = support_id.strip()
