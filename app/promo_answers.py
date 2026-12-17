@@ -22,7 +22,8 @@ _PROMO_RE = re.compile(
     r"|giam (?:khong|k|ko|hok|hong|duoc|bao nhieu|them|toi da|gi|j)|co giam|duoc giam|bot (?:gia|tien|khong)|co bot"
     r"|sale|chiet khau|code giam|ma code"
     r"|tang (?:gi|j|cai nao|kem|them|khong)|duoc tang|qua tang|tang cai|co tang"
-    r"|ma nao|loi nhat|sau giam|sau khi giam)\b"
+    r"|ma nao|loi nhat|sau giam|sau khi giam|giam con|giam \d+|(?:khong|ko|k) giam|km|discount|promotion|promo|(?<!sugar )free gift"
+    r"|(?:dc|duoc) bot|bot (?:\w+ )?(?:khong|ko|k|hk|hok|duoc|dc))\b"
 )
 _STACK_RE = re.compile(r"\b(?:dung chung|cung luc|2 ma|hai ma|cong don|ket hop|gop ma|dung them ma)\b")
 _TOTAL_AFTER_RE = re.compile(r"\b(?:sau giam|sau khi giam|tong (?:bao nhieu|la bao nhieu|cong))\b")
@@ -37,11 +38,15 @@ _SKIP_RE = re.compile(
 )
 _APPLY_CODE_RE = re.compile(r"\b(?:dung ma|ap ma|nhap ma|xai ma|ap dung ma|dung code|ap code)\s+[a-z0-9]{4,}")
 _PHONE_RE = re.compile(r"(?:\+?84|0)\d{9}\b")
-_QTY_FOLLOWUP_RE = re.compile(r"\b(?:mua|lay)\s+\d+\b|\b\d+\s*(?:hop|goi|hu|mon|loc|tho|chen)\b|\bthi sao\b|\bmua nhieu\b")
+_QTY_FOLLOWUP_RE = re.compile(r"\b(?:mua|lay)\s+\d+\b|\b\d+\s*(?:hop|goi|hu|mon|loc|tho|chen)\b|\bthi sao\b|\bmua nhieu\b|\btinh chung\b")
 _PRODUCT_NOUN_RE = re.compile(
     r"\b(?:yen|rong nho|hop qua|qua bieu|che|tho|baby joy|thach|sua yen|tre em|be|loc|okinawa|khasea|khanest|dtnest|premium|chen)\b"
 )
-_MANY_RE = re.compile(r"\b(?:mua nhieu|mua nhiu|mua sl|so luong lon|mua si|mua \d+)\b")
+_MANY_RE = re.compile(r"\b(?:mua nhieu(?! lan)|mua nhiu|mua sl|so luong lon|mua si)\b")
+_GIFT_ITEM_RE = re.compile(r"\btang\b.*\b(?:thiep|tui xach|tui giay|tui|giay goi|no)\b")
+_UNTIL_RE = re.compile(r"\b(?:toi khi nao|den khi nao|bao gio het|toi ngay nao|den ngay nao|keo dai)\b")
+_SHIP_RE = re.compile(r"\b(?:ship|phi giao|van chuyen|giao hang|phi ship)\b")
+_UNKNOWN_CODE_RE = re.compile(r"\bma ([a-z]*\d[a-z0-9]{2,}|[a-z]{2,}\d+[a-z0-9]*)\b")
 
 
 def _vnd(n: int) -> str:
@@ -103,15 +108,21 @@ def _scoped_promos_for(message: str, ctx: dict[str, Any], catalog: Any, live: li
         except Exception:
             ranked = []
     norm = normalize_vn(message)
+    unit_m = re.search(r"\b\d+\s*(hu|hop|goi|loc|tho|chen)\b", norm)
+    unit = unit_m.group(1) if unit_m else None
     best: list[tuple[int, dict[str, Any]]] = []
     for p in scoped:
-        rank = next((i for i, prod in enumerate(ranked) if str(prod.get("product_code") or "").upper() in p["target_codes"]), None)
+        rank = next((i for i, prod in enumerate(ranked[:2]) if str(prod.get("product_code") or "").upper() in p["target_codes"]), None)
         if rank is None:
             # Cụm 2 từ khách nói trùng với mô tả ưu đãi (VD "che to yen", "yen tuoi")
             summ = normalize_vn(_short_summary(p))
             words = norm.split()
-            if any(f"{a} {b}" in summ for a, b in zip(words, words[1:]) if a not in ("mua", "tu", "co", "giam") and len(a) > 1 and len(b) > 1):
+            if any(f"{a} {b}" in summ for a, b in zip(words, words[1:]) if a not in ("mua", "tu", "co", "giam") and (len(a) > 1 or (a.isdigit() and b in ("chen",))) and len(b) > 1):
                 rank = 50
+        if rank is not None and unit:
+            stoks = set(re.findall(r"[a-z]+", normalize_vn(_short_summary(p)).split(" tang ")[0]))
+            if unit not in stoks and stoks & {"hu", "hop", "goi", "loc", "tho", "chen"}:
+                rank = None  # VD hỏi "10 hũ" nhưng ưu đãi chỉ cho "hộp quà"
         if rank is not None:
             best.append((rank, p))
     if best:
@@ -155,7 +166,11 @@ def match_promo_answer(
     raw = normalize_vn(message)
     slang = normalize_messenger_slang(message)
     norm = f"{raw} | {slang}"
-    if _ORDER_RE.search(raw) or _SKIP_RE.search(raw) or _PHONE_RE.search(re.sub(r"[\s.]", "", message)):
+    if _ORDER_RE.search(raw) or _PHONE_RE.search(re.sub(r"[\s.]", "", message)):
+        return None
+    if _GIFT_ITEM_RE.search(raw) and not re.search(r"\bsot\b", raw):
+        return CuratedAnswer(rule="promo_gift_item", reply=MISSING_DATA_REPLY, business_state="CONSULT_MISSING_FIELD", image_mode="none")
+    if _SKIP_RE.search(raw) or (_SHIP_RE.search(raw) and not re.search(r"\b(?:ma|voucher|khuyen mai)\b", raw)):
         return None
 
     live_all = filter_live_promotions(promotions)
@@ -164,6 +179,12 @@ def match_promo_answer(
         return None  # khách muốn áp mã: luồng đơn hàng ghi nhận mã như cũ
     amount = parse_money_vnd(raw)
     is_promo = bool(_PROMO_RE.search(norm) or _STACK_RE.search(norm) or _BEST_CODE_RE.search(norm) or typed)
+    if not is_promo and (_UNKNOWN_CODE_RE.search(raw) or re.search(r"(?<!sugar )\bfree (?:\d|mot|gift)", raw)):
+        is_promo = True
+    if not is_promo and _LOYAL_RE.search(raw) and re.search(r"\b(?:co gi|uu dai|giam|tang|duoc gi)\b", raw):
+        is_promo = True
+    if not is_promo and raw.strip(" ?!.") in ("giam", "giam gia", "km", "sale", "khuyen mai", "uu dai"):
+        is_promo = True
     if not is_promo and amount and re.search(r"\bdon\b", raw) and len(raw.split()) <= 8:
         is_promo = True
     # Câu nối tiếp ngắn ngay sau một câu trả lời giảm giá ("vậy mua 5 hộp thì sao")
@@ -193,8 +214,14 @@ def match_promo_answer(
             "promo_typed_voucher",
         )
 
+    unk = _UNKNOWN_CODE_RE.search(raw)
+    if unk and typed is None and not (catalog is not None and catalog.extract_explicit_codes(message)):
+        return reply(f"Dạ mã {unk.group(1).upper()} hiện không có trên hệ thống ạ. Em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ.", "promo_unknown_code")
+    if _UNTIL_RE.search(raw):
+        return reply(MISSING_DATA_REPLY, "promo_until", "CONSULT_MISSING_FIELD")
+
     # 3. Khách nói mức tiền đơn hàng
-    if amount and amount >= 50_000 and order_promos:
+    if amount and amount >= 100_000 and order_promos and not re.search(r"\bbot\b", raw):
         ok = [p for p in order_promos if amount >= p["min_subtotal_vnd"]]
         if ok:
             best = max(ok, key=lambda p: _discount_amount(p, amount))
@@ -242,6 +269,10 @@ def match_promo_answer(
         ask = "Anh/chị lấy mấy ạ?" if any(p["promo_type"] == "PRODUCT_DISCOUNT" for p in scoped) else "Anh/chị chọn loại nào để em lên đơn ạ?"
         codes = [str(prods[0].get("product_code"))] if prods else []
         return reply("Dạ " + "; ".join(lines) + " ạ. " + ask, "promo_product", codes=codes)
+
+    if _LOYAL_RE.search(raw) or re.search(r"\bkhach quen\b|\bnhieu lan\b", raw):
+        parts0 = [f"đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos[:2]]
+        return reply("Dạ ưu đãi áp dụng cho mọi khách ạ: " + ", ".join(parts0) + ". Anh/chị định mua sản phẩm nào để em báo ưu đãi hợp nhất ạ?", "promo_loyal")
 
     # 7. Mua nhiều / tặng gì nhưng chưa rõ sản phẩm -> nêu ưu đãi theo số lượng, ngắn
     if bulk and (_MANY_RE.search(raw) or re.search(r"\b(?:tang|hop|goi|hu|mon)\b", raw)):

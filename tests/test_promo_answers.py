@@ -59,3 +59,30 @@ def test_parse_money():
     assert parse_money_vnd("don 1tr2") == 1_200_000
     assert parse_money_vnd("don 520k") == 520_000
     assert parse_money_vnd("don 600.000d") == 600_000
+
+
+def test_more_phrasings(data):
+    assert "không có trên hệ thống" in ask(data, "mã ABC123 dùng được ko")
+    assert "xin phép kiểm tra lại" in ask(data, "mua hộp quà có tặng thiệp ko")
+    assert "xin phép kiểm tra lại" in ask(data, "khuyến mãi tới khi nào")
+    assert "mọi khách" in ask(data, "khách cũ có giảm thêm ko")
+    assert ask(data, "có discount ko shop")
+    assert "456.000đ" in ask(data, "hộp chè yến cao cấp 4 chén có giảm ko")
+    assert ask(data, "Hello, how much is the sugar-free gift box") is None
+
+
+def test_question_bank_no_off_topic_or_leaked_codes(data):
+    """Bộ 25 hội thoại giảm giá (tests/fixtures/cau_hoi_giam_gia.json): câu hỏi giảm giá không bị coi là ngoài lề, không lộ mã."""
+    import json
+    from pathlib import Path
+
+    bank = json.loads(Path(__file__).parent.joinpath("fixtures", "cau_hoi_giam_gia.json").read_text(encoding="utf-8"))
+    assert len(bank) == 25
+    for turns in bank.values():
+        for q in turns:
+            r = ask(data, q) or ""
+            assert "ngoài chuyên môn" not in r
+            if "dtfood10" not in q.lower():
+                assert "DTFOOD10" not in r
+            if "khachmoi20" not in q.lower():
+                assert "KHACHMOI20" not in r
