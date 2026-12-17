@@ -77,6 +77,7 @@ from app.schemas import (
 )
 from app.sheets_store import LocalCsvSheetsStore
 from app.storage import build_storage
+from app.system_status_api import system_router
 from app.vision_inspector import (
     decode_and_save_customer_image,
     detect_expiry_complaint_text,
@@ -1643,6 +1644,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         }
 
     app.include_router(admin_router)
+    app.include_router(system_router)
 
     @app.middleware("http")
     async def disable_browser_cache_for_ui_assets(request: Request, call_next):

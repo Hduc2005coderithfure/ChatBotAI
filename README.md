@@ -94,7 +94,19 @@ Khi nhóm đã chuẩn bị xong tài khoản dịch vụ ngoài, thực hiện 
 
 ---
 
-## 4. Chạy Bộ Kiểm thử Tự động
+## 4. Kiểm tra Hệ thống & Chạy Bộ Kiểm thử Tự động
+
+### Trang kiểm tra hệ thống
+- Bật server rồi mở **`http://127.0.0.1:8000/status`**: xem từng phần (cơ sở dữ liệu, dữ liệu sản phẩm, Qwen, Gemini, Fanpage, link HTTPS, n8n…) đang **Hoạt động / Cần chú ý / Lỗi / Chưa bật**, kèm cách xử lý, và bấm **Chạy thử** từng bộ não, giả lập tin nhắn Messenger, chấm điểm bộ câu hỏi mẫu.
+- Trang chỉ mở được trên chính máy chạy server (bị chặn khi truy cập qua đường hầm Cloudflare/ngrok) và không bao giờ hiện khóa bí mật.
+- Không cần bật server, kiểm tra nhanh trong PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_system.py
+.\.venv\Scripts\python.exe scripts\check_system.py --khong-ket-noi   # chỉ đọc .env, không gọi mạng
+```
+
+### Bộ kiểm thử tự động
 
 ```powershell
 .\.venv\Scripts\pytest.exe tests -v
