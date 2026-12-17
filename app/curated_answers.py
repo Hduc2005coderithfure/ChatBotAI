@@ -343,7 +343,7 @@ def _r_rong_nho_diet(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer |
 
 def _r_rong_nho_specs(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if not (_has(n, "rong nho tach nuoc", "rong nho") and _has(n, "quy cach", "goi", "hop", "loai nao", "co nhung")
-            and _has(n, "gia", "bao nhieu", "quy cach")):
+            and _has(n, "gia", "bao nhieu", "quy cach", "loai nao", "co nhung", "nhung loai")):
         return None
     if _has(n, "thach"):
         return None

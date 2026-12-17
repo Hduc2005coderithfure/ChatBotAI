@@ -119,3 +119,27 @@ def test_literal_backslash_n_and_line_budget_parse():
     assert sanitize_plain_text_reply("Dạ\\n- A") == "Dạ\n- A"
     assert parse_budget_range("Sao có 1 dòng yến cho người già thôi hả") == (None, None)
     assert parse_budget("khoảng 200.000–300.000đ") == (200000, 300000)
+
+
+@pytest.mark.parametrize(
+    "opener,follow,must,must_not",
+    [
+        ("Rong nho tách nước có những loại nào", "giá bao nhiêu", "190.000đ", "Anh/chị đang tìm"),
+        ("Rong nho tách nước có những loại nào", "thông tin sản phẩm này", "rong nho", "gửi em tên"),
+        ("Yến tươi thố 800g", "thông tin sản phẩm này", "thố 800g", "gửi em tên"),
+        ("Sữa yến cho bé có không", "tôi lấy 1 lốc đi", "chưa có loại lốc", "đường phèn"),
+        ("Chè tổ yến có gì", "tôi lấy 1 lốc đi", "chưa có loại lốc", "đường phèn"),
+        ("Yến không đường có loại nào", "có loại nào rẻ hơn không", "37.000đ", "trẻ em"),
+        ("Cho tôi xem yến đông trùng hạ thảo", "giá bao nhiêu", "380.000đ", "số mấy"),
+        ("Nước trái cây Baby Joy có vị gì", "tất cả đi", "Việt quất", "Yến chưng"),
+        ("Thạch rong nho có những loại nào", "có loại hộp nào", "216.000đ", "Rong nho tách nước"),
+        ("Yến cho bé 5 tuổi", "có loại hộp nào", "296.000đ", "đường phèn (6"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_followups_keep_context_for_every_line(appf, opener, follow, must, must_not):
+    r = await _talk(appf, [opener, follow])
+    reply = r[1]["reply"]
+    assert must.lower() in reply.lower(), reply
+    assert must_not not in reply, reply
+    assert r[1]["handoff"]["requested"] is False

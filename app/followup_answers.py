@@ -17,6 +17,7 @@ from app.curated_answers import CuratedAnswer, _has, fmt_vnd, parse_budget
 
 # Nhóm sản phẩm theo đối tượng và quy cách, theo thứ tự hiển thị.
 PRODUCT_GROUPS: dict[str, list[str]] = {
+    "baby_joy": ["BJVD", "BJVDL", "BJVX", "BJVV", "BJVVQ"],
     "kids_single": ["KN-YKT70", "KN-YKC70", "DT-YK70", "DT-STK70", "BJVD"],
     "kids_multi": ["KN-YKT70L6", "KN-YKC70L6", "DT-YK70C", "DT-YK70L6", "DT-YK70HQ", "DT-STK70C4"],
     "adult_single": ["KN-YDP70", "DT-YDP70", "DT-YKD70", "DT-YTV70", "DT-YDT70"],
@@ -29,6 +30,7 @@ PRODUCT_GROUPS: dict[str, list[str]] = {
 }
 
 GROUP_LABELS = {
+    "baby_joy": "nước trái cây yến sào Baby Joy",
     "kids_single": "yến trẻ em",
     "kids_multi": "yến trẻ em loại nhiều hũ",
     "adult_single": "yến chưng hũ 70ml",
@@ -42,6 +44,7 @@ GROUP_LABELS = {
 
 # Nhóm gần nhất để gợi tiếp khi nhóm hiện tại đã giới thiệu hết
 _NEXT_GROUP = {
+    "baby_joy": "kids_single",
     "kids_single": "kids_multi",
     "kids_multi": "kids_single",
     "adult_single": "adult_gift",
@@ -55,7 +58,7 @@ _NEXT_GROUP = {
 
 # Đối tượng (gom nhóm) dùng cho câu hỏi về quy cách
 AUDIENCES = {
-    "kids": ["kids_single", "kids_multi"],
+    "kids": ["kids_single", "kids_multi", "baby_joy"],
     "adult": ["adult_single", "adult_multi", "adult_gift", "tho"],
     "sea": ["rong_nho", "thach"],
     "che": ["che"],
@@ -196,10 +199,18 @@ def _more(ctx: dict[str, Any], catalog: CatalogStore, show_all: bool) -> Curated
         return None
     shown = set(context_codes(ctx))
     group_items = _stocked(catalog, PRODUCT_GROUPS[g])
+    sold_out = [p for p in (catalog.get_by_code(c) for c in PRODUCT_GROUPS[g]) if p and not p.get("in_stock")]
+    note = ("\n" + ", ".join(short_name(p) for p in sold_out) + " tạm hết hàng ạ.") if sold_out else ""
     if show_all:
         prods = group_items[:6]
-        return _list_answer("followup_all", f"Dạ, {GROUP_LABELS[g]} bên em có:", prods)
+        ans = _list_answer("followup_all", f"Dạ, {GROUP_LABELS[g]} bên em có:", prods)
+        ans.reply += note
+        return ans
     prods = [p for p in group_items if p["product_code"] not in shown]
+    if prods and note:
+        ans = _list_answer("followup_more", "Dạ, bên em còn có:", prods[:5])
+        ans.reply += note
+        return ans
     if len(prods) < 3:
         nxt = _NEXT_GROUP.get(g)
         if nxt:
@@ -224,15 +235,44 @@ def _format(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer
     # 1) cùng dòng sản phẩm đang xem
     fam = family_variants(codes[0], catalog)
     prods = [p for p in _stocked(catalog, fam) if _unit_matches(p, unit)]
-    # 2) cùng đối tượng (trẻ em / người lớn / rong nho, thạch / chè)
-    aud = audience_of(group_of(codes[0]))
+    # 2) cùng đối tượng (trẻ em / người lớn / rong nho, thạch / chè), ưu tiên nhóm đang xem
+    g0 = group_of(codes[0])
+    aud = audience_of(g0)
     if not prods and aud:
-        pool = [c for g in AUDIENCES[aud] for c in PRODUCT_GROUPS[g]]
+        order = [g0] + [g for g in AUDIENCES[aud] if g != g0]
+        if aud == "sea":
+            order = [g0]  # rong nho và thạch là hai món khác nhau, không trộn khi hỏi quy cách
+        pool = list(dict.fromkeys(c for g in order for c in PRODUCT_GROUPS[g]))
         prods = [p for p in _stocked(catalog, pool) if _unit_matches(p, unit)]
+    # bổ sung các mẫu cùng nhóm có quy cách này (ví dụ thạch hộp 15 cây và thạch mềm hộp 12 gói)
+    if prods and g0:
+        have = {p["product_code"] for p in prods}
+        prods += [p for p in _stocked(catalog, PRODUCT_GROUPS[g0]) if _unit_matches(p, unit) and p["product_code"] not in have]
+    # Baby Joy nhiều vị cùng giá: chỉ giữ 1 dòng đại diện
+    seen_bj = False
+    dedup = []
+    for p in prods:
+        if p["product_code"].startswith("BJ"):
+            if seen_bj:
+                continue
+            seen_bj = True
+        dedup.append(p)
+    prods = dedup
     label = _UNIT_LABEL[unit]
     if not prods:
-        what = GROUP_LABELS.get(group_of(codes[0]) or "", "dòng này")
-        return CuratedAnswer("followup_format", f"Dạ, {what} bên em chưa có loại {label} ạ.", image_mode="none")
+        what = GROUP_LABELS.get(g0 or "", "dòng này")
+        reply = f"Dạ, {what} bên em chưa có loại {label} ạ."
+        other_codes: list[str] = []
+        if aud == "sea":
+            other = [g for g in AUDIENCES["sea"] if g != g0]
+            alt = [p for g in other for p in _stocked(catalog, PRODUCT_GROUPS[g]) if _unit_matches(p, unit)]
+            if alt:
+                reply = (f"Dạ, {what} bên em chưa có loại {label}. {GROUP_LABELS[other[0]].capitalize()} thì có: "
+                         + ", ".join(f"{p['unit']} {fmt_vnd(p['price_vnd'])}" for p in alt) + " ạ.")
+                other_codes = [p["product_code"] for p in alt]
+        if other_codes:
+            return CuratedAnswer("followup_format", reply, product_codes=other_codes)
+        return CuratedAnswer("followup_format", reply, image_mode="none")
     if len(prods) == 1:
         p = prods[0]
         return CuratedAnswer(
@@ -320,6 +360,88 @@ def _audience_followup(n: str, ctx: dict[str, Any], message: str, catalog: Catal
     return _list_answer("followup_budget", "Dạ, trong tầm giá anh/chị nêu có:", prods[:5])
 
 
+def _family_prices(ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
+    """"giá bao nhiêu" không nêu tên: báo giá các quy cách của sản phẩm đang xem."""
+    codes = context_codes(ctx)
+    if not codes:
+        return None
+    fam = _stocked(catalog, family_variants(codes[0], catalog))
+    if not fam:
+        return None
+    g = group_of(codes[0])
+    if len(fam) == 1 and g and len(PRODUCT_GROUPS[g]) > 1:
+        items = _stocked(catalog, PRODUCT_GROUPS[g])
+        prices = {p["price_vnd"] for p in items}
+        if len(prices) == 1:
+            return CuratedAnswer(
+                "followup_price",
+                f"Dạ, {GROUP_LABELS[g]} các loại đều giá {fmt_vnd(prices.pop())} ({items[0]['unit']}) ạ.",
+                product_codes=[p["product_code"] for p in items[:3]],
+            )
+        return _list_answer("followup_price", f"Dạ, {GROUP_LABELS[g]} có giá:", items[:6])
+    if len(fam) == 1:
+        p = fam[0]
+        return CuratedAnswer("followup_price", f"Dạ, {short_name(p)} giá {fmt_vnd(p['price_vnd'])} ({p['unit']}) ạ.", product_codes=[p["product_code"]])
+    base = catalog.get_by_code(family_base(codes[0], catalog)) or fam[0]
+    lines = "\n".join(f"- {p['unit']}: {fmt_vnd(p['price_vnd'])}" for p in fam)
+    # giữ nguyên sản phẩm đang xem làm trọng tâm để câu hỏi tiếp theo (cách dùng, đặt hàng) không bị hỏi lại
+    return CuratedAnswer("followup_price", f"Dạ, {short_name(base)} có giá:\n{lines}", product_codes=[codes[0]])
+
+
+def _cheaper(ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
+    """"có loại nào rẻ hơn không": tìm trong cùng nhóm/đối tượng, rẻ hơn sản phẩm đang xem."""
+    codes = context_codes(ctx)
+    cur = catalog.get_by_code(codes[0]) if codes else None
+    if not cur:
+        return None
+    g = group_of(cur["product_code"])
+    if g is None:
+        return None
+    pool = _stocked(catalog, PRODUCT_GROUPS[g])
+    cheaper = sorted([p for p in pool if p["price_vnd"] < cur["price_vnd"]], key=lambda p: p["price_vnd"])
+    if not cheaper:
+        aud = audience_of(g)
+        same_unit = [
+            p for p in _stocked(catalog, [c for gg in AUDIENCES.get(aud, []) for c in PRODUCT_GROUPS[gg]])
+            if p["price_vnd"] < cur["price_vnd"] and normalize_vn(p["unit"]) == normalize_vn(cur["unit"])
+        ]
+        if not same_unit and _NEXT_GROUP.get(g):
+            same_unit = [p for p in _stocked(catalog, PRODUCT_GROUPS[_NEXT_GROUP[g]]) if p["price_vnd"] < cur["price_vnd"]]
+        if not same_unit:
+            return CuratedAnswer(
+                "followup_cheaper",
+                f"Dạ, {short_name(cur)} ({fmt_vnd(cur['price_vnd'])}) đã là loại giá thấp nhất của nhóm này ạ.",
+                product_codes=[cur["product_code"]],
+            )
+        cheaper = sorted(same_unit, key=lambda p: p["price_vnd"])
+    return _list_answer("followup_cheaper", f"Dạ, rẻ hơn {fmt_vnd(cur['price_vnd'])} có:", cheaper[:4])
+
+
+def _order_unit_missing(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
+    """"tôi lấy 1 lốc đi" khi sản phẩm đang xem không có lốc: báo quy cách đang có, không tự chọn dòng khác."""
+    m = _ORDER_RE.match(n.strip(" .!?"))
+    if not m:
+        return None
+    verb, unit, tail = m.group(1), m.group(3), m.group(4) or ""
+    if unit not in ("loc", "khay", "hop qua"):
+        return None
+    if not verb and not re.search(r"\b(di|nhe|nha|luon)\b", tail):
+        return None
+    codes = context_codes(ctx)
+    if not codes:
+        return None
+    fam = _stocked(catalog, family_variants(codes[0], catalog))
+    if not fam or any(_unit_matches(p, unit) for p in fam):
+        return None
+    base = catalog.get_by_code(family_base(codes[0], catalog)) or fam[0]
+    opts = ", ".join(f"{p['unit']} {fmt_vnd(p['price_vnd'])}" for p in fam)
+    return CuratedAnswer(
+        "followup_order_unit",
+        f"Dạ, {short_name(base)} chưa có loại {_UNIT_LABEL[unit]}, hiện có: {opts}. Anh/chị lấy loại nào và mấy phần ạ?",
+        product_codes=[p["product_code"] for p in fam],
+    )
+
+
 def match_followup(
     message: str,
     catalog: CatalogStore,
@@ -336,6 +458,14 @@ def match_followup(
         return None
     if " ".join(words) in ("ca 2", "ca hai", "ca 2 loai", "ca hai loai", "ca 2 a", "ca hai a"):
         return _both(ctx, catalog)
+    joined = " ".join(words)
+    if joined in ("gia bao nhieu", "bao nhieu tien", "gia sao", "gia the nao", "gia nhu the nao", "bao nhieu", "gia bao nhieu vay", "gia bao nhieu a", "bao nhieu 1 hu", "gia sao a"):
+        return _family_prices(ctx, catalog)
+    if _has(n, "re hon", "gia thap hon", "mem hon", "loai re", "re nhat") and len(words) <= 9 and not _has(n, "duong phen", "rong nho", "thach", "che", "be"):
+        return _cheaper(ctx, catalog)
+    missing = _order_unit_missing(n, ctx, catalog)
+    if missing is not None:
+        return missing
     if _has(n, *_MORE_PHRASES):
         return _more(ctx, catalog, show_all=False)
     if _has(n, *_ALL_PHRASES) and len(words) <= 8:
@@ -395,3 +525,24 @@ def remember_budget(ctx: dict[str, Any], message: str) -> None:
     low, high = parse_budget(message)
     if low is not None or high is not None:
         ctx["budget_range"] = [low, high]
+
+
+def codes_mentioned_in_reply(reply: str, catalog: CatalogStore) -> list[str]:
+    """Mã các sản phẩm được nêu đầy đủ tên trong câu trả lời, theo thứ tự xuất hiện."""
+    if not reply:
+        return []
+    text = f" {normalize_vn(reply.replace(' - ', ' '))} "
+    hits: list[tuple[int, int, str]] = []
+    for p in catalog.products:
+        name = normalize_vn(str(p.get("product_name") or "").replace(" - ", " "))
+        if len(name) < 8:
+            continue
+        pos = text.find(f" {name} ")
+        if pos >= 0:
+            hits.append((pos, -len(name), p["product_code"]))
+    hits.sort()
+    out: list[str] = []
+    for _, _, c in hits:
+        if c not in out:
+            out.append(c)
+    return out
