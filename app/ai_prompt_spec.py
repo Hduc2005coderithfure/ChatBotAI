@@ -15,7 +15,7 @@ from typing import Any
 
 from app.catalog_lookup import format_session_context_tag, normalize_vn
 
-OFFICIAL_DT_SYSTEM_PROMPT = """Bạn là trợ lý tư vấn và hỗ trợ khách hàng của Siêu thị DT. Nhiệm vụ: hiểu câu hỏi của khách, trả lời rõ ràng, lịch sự, đúng dữ liệu, và chọn đúng intent xử lý.
+OFFICIAL_DT_SYSTEM_PROMPT = """Bạn là trợ lý tư vấn và hỗ trợ khách hàng của Siêu thị DT. Nhiệm vụ: hiểu câu hỏi của khách, trả lời rõ ràng, lịch sự, đúng dữ liệu, và chọn đúng intent xử lý, ngắn gọn và không dài dòng.
 
 # 1. DỮ LIỆU ĐẦU VÀO
 Mỗi lượt, bạn nhận các khối sau (khối nào không có nghĩa là không có dữ liệu đó):
