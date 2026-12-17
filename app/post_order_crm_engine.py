@@ -101,7 +101,18 @@ _MODIFY_ORDER_ITEMS_RE = re.compile(
 )
 
 _ORDER_STATUS_CHECK_RE = re.compile(
-    r"\b(?:don(?: hang)? (?:minh|anh|chi|em) vua (?:dat|chot)|kiem tra don|trang thai don|don vua chot|bao gio giao don)\b"
+    r"\b(?:don(?: hang)? (?:minh|anh|chi|em) vua (?:dat|chot)|kiem tra don|trang thai don|don vua chot|bao gio giao don"
+    # "bạn có nhớ tôi chốt đơn nào không", "xác nhận đơn hàng trước", "đơn cũ của tôi"
+    r"|(?:co )?nho\b.{0,30}\b(?:chot|dat) don|(?:da|tung) (?:chot|dat) don (?:hang )?nao"
+    r"|xac nhan (?:lai )?don(?: hang)? (?:truoc|cu|hom truoc|lan truoc)"
+    r"|don(?: hang)? (?:truoc|cu|hom truoc|lan truoc) cua (?:toi|minh|tui|em|anh|chi))\b"
+)
+
+
+_ORDER_RECALL_RE = re.compile(
+    r"\b(?:(?:co )?nho\b.{0,30}\b(?:chot|dat) don|(?:da|tung) (?:chot|dat) don (?:hang )?nao"
+    r"|xac nhan (?:lai )?don(?: hang)? (?:truoc|cu|hom truoc|lan truoc)"
+    r"|don(?: hang)? (?:truoc|cu|hom truoc|lan truoc) cua (?:toi|minh|tui|em|anh|chi))\b"
 )
 
 
@@ -950,6 +961,22 @@ async def try_handle_post_order_turn(
             }
     else:
         if not session_orders:
+            if wants_status_check and _ORDER_RECALL_RE.search(combined_norm):
+                # Khách hỏi lại đơn cũ nhưng phiên/hồ sơ này chưa có đơn đã chốt -> nói rõ, xin mã đơn (không đoán, không lộ đơn người khác)
+                return {
+                    "status": "ok",
+                    "reply": (
+                        "Dạ em chưa thấy đơn hàng nào đã chốt trong cuộc trò chuyện này ạ. "
+                        "Anh/chị nhắn giúp em mã đơn (dạng DT-2026xxxx-xxxx) để em tra cứu ngay nhé ạ."
+                    ),
+                    "business_state": "CONSULT_CLARIFY",
+                    "reference_id": None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": None,
+                    "images": [],
+                    "integration_mode": "local_mvp_engine",
+                }
             # Chưa có đơn nào đã chốt trong phiên/hồ sơ -> nhường cho luồng thường xử lý
             return None
 
