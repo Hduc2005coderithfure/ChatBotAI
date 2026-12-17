@@ -69,11 +69,11 @@ async def _chat(client: httpx.AsyncClient, message: str, *, reset: bool = False)
     return res.json()
 
 
-def test_unit_all_four_promo_types_controlled_stacking_and_oos_gift_guard(promo_app) -> None:
+def test_unit_all_four_promo_types_controlled_stacking_and_oos_gift_guard(promo_app, tmp_path: Path) -> None:
     sheets = promo_app.state.sheets_store if hasattr(promo_app.state, "sheets_store") else None
     from app.sheets_store import LocalCsvSheetsStore
 
-    store = sheets or LocalCsvSheetsStore(seed_dir="seed", runtime_dir="data/sheets")
+    store = sheets or LocalCsvSheetsStore(seed_dir="seed", runtime_dir=tmp_path / "sheets")
     catalog = store.load_catalog()
     promos = store.load_promotions()
     assert len(promos) >= 8

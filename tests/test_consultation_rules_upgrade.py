@@ -16,6 +16,7 @@ from app.ai_prompt_spec import (
     build_xml_input_blocks,
     is_prompt_injection_attempt,
 )
+from app.ai_training import resolve_ai_training_file
 from app.catalog_lookup import CatalogStore, extract_needs_from_message
 from app.config import Settings
 from app.main import create_app
@@ -380,15 +381,14 @@ async def test_r1_r3_xml_n8n_webhook_payload_and_workflow_audit(tmp_path: Path):
     assert active_wf["connections"]["Switch Action"]["main"][3][0]["node"] == "Code Validate Order Update"
     assert active_wf["connections"]["Google Sheets Update Existing Order"]["main"][0][0]["node"] == "Code Format Order Sync Result"
 
-    md_text = (BASE_DIR / "data" / "ai_training" / "system_prompt_facebook.md").read_text(encoding="utf-8")
+    md_text = resolve_ai_training_file("system_prompt_facebook.md").read_text(encoding="utf-8")
     assert OFFICIAL_DT_SYSTEM_PROMPT in md_text
 
     # 5. Kiểm định bất biến CSV & SQL schema
-    pols_text = (BASE_DIR / "data" / "sheets" / "Policies_FAQ.csv").read_bytes()
-    seed_text = (BASE_DIR / "seed" / "Policies_FAQ.csv").read_bytes()
-    assert pols_text == seed_text
+    # Đọc bản gốc seed/ (data/sheets/ chỉ có trên máy đã chạy server, không có trên GitHub/CI)
+    pols_text = (BASE_DIR / "seed" / "Policies_FAQ.csv").read_bytes()
     assert not pols_text.startswith(b"\xef\xbb\xbf")
-    cat = CatalogStore.from_csv_dir(BASE_DIR / "data" / "sheets")
+    cat = CatalogStore.from_csv_dir(BASE_DIR / "seed")
     fl = next(p for p in cat.policies if p["policy_id"] == "POL_EDGE_FLIGHT")
     assert fl["priority_tier"] == 3 and "máy bay" in fl["content"].lower()
     bjvvq = cat.get_by_code("BJVVQ")

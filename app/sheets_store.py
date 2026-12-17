@@ -768,11 +768,7 @@ class LocalCsvSheetsStore:
                 writer = csv.DictWriter(wf, fieldnames=CUSTOMERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
                 writer.writeheader()
                 writer.writerows(rows)
-            if self._is_primary_runtime():
-                try:
-                    shutil.copyfile(self.customers_path, self.seed_dir / "Customers.csv")
-                except Exception:
-                    pass
+            # Không chép Customers.csv sang seed/: tệp chứa SĐT, địa chỉ khách thật, không được lên GitHub.
         self.trigger_gsheet_tab_sync_async("Customers")
         return dict(clean)
 

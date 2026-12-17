@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.ai_prompt_spec import OFFICIAL_DT_SYSTEM_PROMPT, build_xml_input_blocks
+from app.ai_training import resolve_ai_training_file
 from app.catalog_lookup import _CONTEXT_RULES_CACHE, load_context_rules, normalize_vn
 from app.facebook_messenger import send_facebook_messages
 from app.mvp_engine import MvpBusinessEngine
@@ -673,7 +674,10 @@ async def admin_update_context_rules(payload: ContextRulesUpdateRequest):
     }
     target_path = BASE_DIR / "data" / "ai_training" / "context_rules.json"
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
+    rules_text = json.dumps(updated, ensure_ascii=False, indent=2)
+    target_path.write_text(rules_text, encoding="utf-8")
+    # Đồng bộ bản gốc seed/ để chỉnh sửa trên admin được commit lên GitHub (giống Policies_FAQ.csv)
+    (BASE_DIR / "seed" / "context_rules.json").write_text(rules_text + "\n", encoding="utf-8")
     _CONTEXT_RULES_CACHE["mtime"] = -1.0
     return {"status": "ok", "rules": load_context_rules()}
 
@@ -681,7 +685,7 @@ async def admin_update_context_rules(payload: ContextRulesUpdateRequest):
 @admin_router.post("/evaluate-ai")
 async def admin_run_ai_context_evaluation(request: Request):
     sheets: LocalCsvSheetsStore = request.app.state.sheets_store
-    cases_path = BASE_DIR / "data" / "ai_training" / "golden_test_cases.json"
+    cases_path = resolve_ai_training_file("golden_test_cases.json")
     if not cases_path.exists():
         return {"status": "ok", "passed": 0, "total": 0, "score_percent": 0.0, "details": []}
 
