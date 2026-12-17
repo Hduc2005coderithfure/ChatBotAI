@@ -3312,7 +3312,10 @@ def browse_products(message, catalog, ctx, session_id):
         child = 'tre em' in p['_norm_cat']
         if needs.get('recipient') == 'be':
             return child
-        return not (child and needs.get('recipient') in ('ong_ba', 'cha_me'))
+        if needs.get('recipient') in ('ong_ba', 'cha_me'):
+            # Không dùng trang gợi ý ngẫu nhiên để tư vấn bồi bổ ông bà.
+            return not child and 'yen chung' in p['_norm_name'] and 'tre em' not in p['_norm_name']
+        return True
 
     def rank(p):
         tie = blake2s((session_id + '|' + p['product_code']).encode()).digest()
