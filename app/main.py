@@ -66,7 +66,7 @@ from app.promotions_engine import (
     format_promotions_xml_block,
 )
 from app.rate_limit import SlidingWindowRateLimiter
-from app.sanitizer import hash_session_token, short_session_id
+from app.sanitizer import hash_session_token, hide_internal_ai_names, short_session_id
 from app.schemas import (
     BotActionResponse,
     ChatSendRequest,
@@ -625,6 +625,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         session_id=session_id,
                         payload=dispatch_payload,
                     )
+                    if isinstance(result.get("reply"), str):
+                        result["reply"] = hide_internal_ai_names(result["reply"])
                     if (
                         action == "chat"
                         and not is_mock_n8n_transport
@@ -660,7 +662,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         d_obj["shipping_fee_vnd"] = s_fee
                         d_obj["shipping_fee_note"] = s_note
                         d_obj["total_vnd"] = p_eval["subtotal_after_discount_vnd"] + (s_fee or 0)
-                        if p_eval["promotion_summary"] and p_eval["promotion_summary"].lower() not in str(result.get("reply") or "").lower():
+                        is_order_turn = str(result.get("business_state") or "").startswith(("DRAFT_", "ORDER_"))
+                        if (
+                            is_order_turn
+                            and p_eval["promotion_summary"]
+                            and p_eval["promotion_summary"].lower() not in str(result.get("reply") or "").lower()
+                        ):
                             result["reply"] = (
                                 f"{str(result.get('reply') or '').rstrip()}\n"
                                 f"- Ưu đãi áp dụng: {p_eval['promotion_summary']} (tạm tính sau giảm: {format_vnd(p_eval['subtotal_after_discount_vnd'])})"

@@ -715,7 +715,7 @@
       },
       {
         "parameters": {
-          "jsCode": "const ctx = $('Edit Fields Normalize').first().json;\nreturn [{\n  json: {\n    status: 'ok',\n    reply: 'Dạ trợ lý AI Gemini hoặc kết nối dữ liệu vừa bận trong giây lát, anh/chị vui lòng thử gửi lại tin nhắn giúp em nhé ạ!',\n    business_state: 'CONSULTING',\n    reference_id: null,\n    session_id: ctx.session_id,\n    handoff: { requested: false, support_id: null, saved_to_queue: false, staff_notified: false },\n    draft_order: null,\n    images: [],\n    integration_mode: 'n8n_postgres_gemini_live'\n  }\n}];"
+          "jsCode": "const ctx = $('Edit Fields Normalize').first().json;\nreturn [{\n  json: {\n    status: 'ok',\n    reply: 'Dạ hệ thống bên em vừa bận trong giây lát, anh/chị vui lòng thử gửi lại tin nhắn giúp em nhé ạ!',\n    business_state: 'CONSULTING',\n    reference_id: null,\n    session_id: ctx.session_id,\n    handoff: { requested: false, support_id: null, saved_to_queue: false, staff_notified: false },\n    draft_order: null,\n    images: [],\n    integration_mode: 'n8n_postgres_gemini_live'\n  }\n}];"
         },
         "id": "7d62622b-efd5-4a2c-8c7b-b186c0d77a1c",
         "name": "Code Error Fallback",
