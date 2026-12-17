@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -24,7 +25,9 @@ from app.catalog_lookup import normalize_vn  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.storage import build_storage  # noqa: E402
 
-OUT_DIR = BASE_DIR / "data" / "ai_training" / "review"
+# Thư mục dự án chứa .env và data/ (mặc định là thư mục chứa script; đổi bằng biến môi trường DT_PROJECT_DIR)
+PROJECT_DIR = Path(os.environ.get("DT_PROJECT_DIR") or BASE_DIR).resolve()
+OUT_DIR = PROJECT_DIR / "data" / "ai_training" / "review"
 MISSING_INFO_SENTENCE = "kiểm tra lại với bộ phận kho"
 
 # ---------------------------------------------------------------------------
@@ -43,19 +46,36 @@ NAME_AFTER_RE = re.compile(
     r"((?i:(?<!\[)\b(?:tên|tên là|tên mình là|tên em là|tên anh là|tên chị là|mình tên|em tên|anh tên|chị tên|người nhận là|người nhận))\s*[:,]?\s*)"
     r"((?:[A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ][\wÀ-ỹ]*\s*){1,4})"
 )
-ADDRESS_LABEL_RE = re.compile(r"((?<!\[)\b(?i:địa chỉ|đ/c|đc|số nhà)\b(?!\])(?:[^:：\n\[]{0,30}[:：]\s*|\s*,\s*|\s+(?i:là|ở|tại)\s+|\s+(?=[\dA-ZĐÀ-Ỹ])))([^\n]+)")
+ADDRESS_LABEL_RE = re.compile(r"((?<!\[)\b(?i:địa chỉ|đ/c|đc|số nhà)\b(?!\])(?:[^:：\n\[]{0,30}[:：]\s*|\s*,\s*|\s+(?i:là|ở|tại)\s+|\s+(?=[\dA-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ])))([^\n]+)")
 # Đơn vị hành chính đi kèm tên riêng/số: "phường Tân Lập", "Q.1", "123/4 ..." (không bắt "đường phèn", "ngoại tỉnh")
 ADMIN_UNIT_RE = re.compile(
     r"(?:\b\d+[A-Za-z]?\s*/\s*\d+[^\n,]*"
     r"|\b(?i:số)\s+\d+\s+[^\n,]+"
     r"|\b(?i:phường|quận|huyện|xã|thị trấn|thị xã|tỉnh|thành phố|tp\.?|p\.|q\.|ngõ|ngách|hẻm|kiệt|thôn|xóm|ấp|khu phố|chung cư|tòa)\s+[A-ZĐ0-9][^\n,]*"
-    r"|\b(?i:đường)\s+(?!(?i:isomalt|phèn|ăn kiêng))[A-ZĐ0-9][^\n,]*)"
+    r"|\b(?i:đường)\s+(?!(?i:isomalt|phèn|ăn kiêng)|\d+\s*(?i:ml|g|gr|hũ|%))[A-ZĐ0-9][^\n,]*)"
 )
 # Bot gọi khách bằng tên: "Dạ anh Đức Nguyễn ơi" (bỏ qua từ không phải tên như "Họ tên", "Siêu thị")
-NOT_A_NAME = {"Họ", "Siêu", "DT", "DTNest", "KhaNest", "Khánh", "Nha", "Okinawa", "Baby", "Yến", "Em", "Shop"}
+NOT_A_NAME = {"Họ", "Siêu", "DT", "DTNest", "KhaNest", "Khánh", "Nha", "Okinawa", "Baby", "Yến", "Em", "Shop",
+              "Taurine", "Lysine", "Canxi", "Quý"}
+# "anh/chị/cô/chú/bác + Chữ Hoa" gần như luôn là tên khách ("cảm ơn anh Đức nhiều ạ").
+# "em/bạn + Chữ Hoa" thì chỉ che khi giống tên thật (2 chữ hoa, hoặc đứng trước dấu câu / "ơi, nhé, ạ"),
+# để không che nhầm "em Đã lưu", "em Áp dụng", "bên em Đóng gói".
 HONORIFIC_NAME_RE = re.compile(
-    r"\b((?i:anh|chị|cô|chú|bạn|em|bác))\s+((?:[A-ZĐÀ-Ỹ][\wÀ-ỹ]*)(?:\s+[A-ZĐÀ-Ỹ][\wÀ-ỹ]*){0,2})"
+    r"\b((?i:anh|chị|cô|chú|bạn|em|bác))\s+((?:[A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ]\w*)(?:\s+[A-ZÀÁẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÈÉẺẼẸÊẾỀỂỄỆÌÍỈĨỊÒÓỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÙÚỦŨỤƯỨỪỬỮỰỲÝỶỸỴ]\w*){0,2})"
 )
+_NAME_TAIL_RE = re.compile(r"\s*(?:[,.!?;:)\n]|$|(?i:ơi|nhé|nha|ạ|à|nhỉ|nè)\b)")
+
+
+def _mask_honorific_name(m: re.Match[str]) -> str:
+    tokens = m.group(2).split()
+    if tokens[0] in NOT_A_NAME:
+        return m.group(0)
+    strict = m.group(1).lower() in ("em", "bạn")
+    if strict and len(tokens) < 2 and not _NAME_TAIL_RE.match(m.string, m.end()):
+        return m.group(0)
+    return f"{m.group(1)} [TÊN]"
+
+
 # Kiểu nhắn gộp "Tên, SĐT, địa chỉ" khi chốt đơn
 NAME_BEFORE_PHONE_RE = re.compile(r"(^|\n)\s*([^\n,\d\[\]]{2,40}?)\s*[,\-–]\s*\[SĐT\]")
 AFTER_PHONE_RE = re.compile(r"\[SĐT\]\s*[,\-–]\s*([^\n]+)")
@@ -72,9 +92,7 @@ def mask_pii(text: str) -> str:
     out = NAME_AFTER_RE.sub(lambda m: f"{m.group(1)}[TÊN] ", out)
     out = ADDRESS_LABEL_RE.sub(lambda m: f"{m.group(1)}[ĐỊA CHỈ]", out)
     out = ADMIN_UNIT_RE.sub("[ĐỊA CHỈ]", out)
-    out = HONORIFIC_NAME_RE.sub(
-        lambda m: m.group(0) if m.group(2).split()[0] in NOT_A_NAME else f"{m.group(1)} [TÊN]", out
-    )
+    out = HONORIFIC_NAME_RE.sub(_mask_honorific_name, out)
     out = re.sub(r"(\[ĐỊA CHỈ\][\s,]*){2,}", "[ĐỊA CHỈ] ", out)
     return out.strip()
 
@@ -285,11 +303,12 @@ FIELDS = [
 
 
 def main() -> None:
+    os.chdir(PROJECT_DIR)  # để Settings đọc đúng .env và đường dẫn tương đối của dự án
     settings = get_settings()
     messages = asyncio.run(load_messages())
-    sheets_dir = Path(settings.LOCAL_SHEETS_RUNTIME_DIR or BASE_DIR / "data" / "sheets")
+    sheets_dir = Path(settings.LOCAL_SHEETS_RUNTIME_DIR or PROJECT_DIR / "data" / "sheets")
     if not sheets_dir.is_absolute():
-        sheets_dir = BASE_DIR / sheets_dir
+        sheets_dir = PROJECT_DIR / sheets_dir
     rows = build_rows(messages, known_amounts(sheets_dir))
 
     key_count = Counter(r["_key"] for r in rows)
