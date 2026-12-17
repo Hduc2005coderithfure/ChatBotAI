@@ -67,6 +67,7 @@ from app.post_order_crm_engine import has_post_order_signal
 from app.promo_answers import match_promo_answer
 from app.diabetes_answers import match_diabetes_product_answer
 from app.line_context import match_line_context, strip_leading_greeting
+from app.admin_auth import check_admin_access
 from app.promotions_engine import (
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
@@ -1899,6 +1900,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     app.include_router(admin_router)
     app.include_router(system_router)
+
+    @app.middleware("http")
+    async def protect_admin_pages(request: Request, call_next):
+        # Máy khác vào /admin, /api/v1/admin/* qua tunnel phải nhập tài khoản + mật khẩu quản trị
+        cfg_admin: Settings = request.app.state.settings
+        denied = check_admin_access(request, cfg_admin.ADMIN_USERNAME, cfg_admin.ADMIN_PASSWORD)
+        if denied is not None:
+            return denied
+        return await call_next(request)
 
     @app.middleware("http")
     async def disable_browser_cache_for_ui_assets(request: Request, call_next):
