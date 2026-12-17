@@ -193,6 +193,112 @@ def _list_answer(rule: str, head: str, prods: list[dict[str, Any]], tail: str = 
     return CuratedAnswer(rule, reply, product_codes=[p["product_code"] for p in prods])
 
 
+def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str, Any]) -> CuratedAnswer | None:
+    """Tư vấn ông bà và câu nối tiếp: giữ nhu cầu do khách nêu, không đánh giá công dụng y tế."""
+    from app.catalog_lookup import extract_needs_from_message, is_medical_treatment_query
+
+    if is_medical_treatment_query(message):
+        return None
+    n = normalize_vn(message)
+    before = ctx.get("known_needs") or {}
+    needs = extract_needs_from_message(message, before)
+    elder = needs.get("recipient") in ("ong_ba", "cha_me")
+    explicit_elder = bool(re.search(r"\b(?:ong ba|cha me|bo me|ba me|nguoi gia|nguoi lon tuoi|cao tuoi)\b", n))
+    superlative = bool(re.search(r"\b(?:bo nhat|bo duong nhat|tot nhat|nhieu duong chat nhat|boi bo nhat|dinh duong nhat)\b", n))
+    if not elder:
+        return None
+    if re.search(r"\b(?:lay|dat|mua|chot|them)\s+\d+\b", n):
+        return None
+    # Yêu cầu cụ thể chuyển sang món khác được luồng tra cứu xử lý, không giữ cứng dòng yến.
+    if re.search(r"\b(?:rong nho|thach|baby joy|sua yen|tre em|cho be)\b", n):
+        return None
+    if needs.get("dietary") in ("an_chay", "eat_clean") or needs.get("purpose") == "tham_benh":
+        return None
+
+    more = bool(re.fullmatch(
+        r"(?:(?:cho minh|cho toi|cho em|tui muon) )?(?:(?:con|co|xem|goi y|tham khao) )?"
+        r"(?:(?:loai|san pham|mon|dong|mau) )?(?:(?:nao|gi) )?(?:khac|nua|them|re hon)"
+        r"(?: (?:nua|khong|khon|ko|k|hong|a|di|nhe|vay))*", n
+    )) or bool(re.search(r"\b(?:con (?:loai|mon|san pham|dong) nao khac|con gi khac|xem them|tham khao them)\b", n))
+    correction = explicit_elder and bool(re.search(r"\b(?:dang hoi|dang can|dang tim|hoi cho|noi cho)\b", n))
+    current = ctx.get("active_product_codes") or []
+    if more and not explicit_elder and current and all(group_of(c) in ("rong_nho", "thach", "baby_joy", "kids_single", "kids_multi") for c in current):
+        return None
+    intro = explicit_elder and bool(re.search(r"\b(?:co (?:san pham|loai|mon|dong|gi)|goi y|tu van)\b", n))
+    # Các câu đa điều kiện / tên SKU cụ thể vẫn do luồng hiện có xử lý; câu hỏi nối sau bám nhu cầu.
+    if not (more or correction or superlative or (
+        intro and not catalog.extract_explicit_codes(message)
+        and not re.search(r"\b(?:dong trung|duong phen|tu vi|isomalt|khong duong|kieng|bieu|tang|hop qua|gia bao nhieu)\b", n)
+        and parse_budget(message) == (None, None)
+    )):
+        return None
+
+    # Chỉ chọn yến chưng cho người lớn, không tự đưa rong nho/thạch/yến trẻ em vào nhóm bồi bổ.
+    priority = [
+        "DT-YDT70", "DT-YKD70", "DT-YTV70", "DT-YDP70", "KN-YDP70",
+        "DT-YDT70HQ", "DT-YKD70HQ", "DT-YTV70HQ", "DT-YDP70HQ", "KN-YDP70HQ",
+        "DT-YDT70L6", "DT-YTV70L6", "DT-YDP70L6", "KN-YDP70L6", "DT-YDP70C",
+    ]
+    low, high = needs.get("budget_min"), needs.get("budget_max")
+    gift = needs.get("purpose") == "bieu_tang"
+    sugar = needs.get("dietary") == "khong_duong"
+    pool = [p for p in _stocked(catalog, priority)
+            if (low is None or p["price_vnd"] >= low)
+            and (high is None or p["price_vnd"] <= high)
+            and (not gift or normalize_vn(p["unit"]).startswith("hop qua"))
+            and (not sugar or p["product_code"] in ("DT-YKD70", "DT-YKD70HQ"))]
+
+    scope = [needs.get("recipient"), needs.get("purpose"), needs.get("dietary"), low, high]
+    if scope != ctx.get("elder_browse_scope"):
+        ctx["elder_browse_seen"] = []
+    ctx["elder_browse_scope"] = scope
+    # Chỉ giữ những SKU đã gợi ở chính mạch tư vấn, kể cả lượt n8n/Gemini trước.
+    seen = set(ctx.get("elder_browse_seen") or [])
+    if more or correction:
+        seen.update(context_codes(ctx))
+        seen.update(ctx.get("browse_seen") or [])
+    ctx["known_needs"] = needs
+
+    if superlative:
+        # Không đồng nhất tỷ lệ tổ yến với hiệu quả sức khỏe. Số % đọc trực tiếp thành phần.
+        code = "DT-YKD70HQ" if gift else "DT-YKD70"
+        if not sugar:
+            code = "DT-YDT70HQ" if gift else "DT-YDT70"
+        chosen = next((p for p in pool if p["product_code"] == code), None)
+        if chosen is None:
+            chosen = next(iter(pool), None)
+        if not chosen:
+            return CuratedAnswer("elder_best", "Dạ em không thể khẳng định loại nào bổ nhất. Hiện chưa có lựa chọn khớp điều kiện anh/chị nêu. Anh/chị muốn điều chỉnh ngân sách không ạ?", image_mode="none")
+        ingredient = chosen.get("ingredients") or ""
+        pct = re.search(r"(?:tổ yến|sợi yến)[^,;()]*\(\s*(\d+(?:[.,]\d+)?)\s*%\s*\)", ingredient, re.IGNORECASE)
+        fact = f"Tỷ lệ tổ yến công bố: {pct.group(1)}%. " if pct else ""
+        if chosen["product_code"].startswith("DT-YDT"):
+            fact += "Có đông trùng hạ thảo và đường phèn. "
+        if sugar:
+            fact += "Dòng không đường kính dùng Isomalt. "
+        price = f"{fmt_vnd(chosen['price_vnd'])}/{chosen['unit']}"
+        tail = "Ông bà có cần kiêng ngọt không ạ?" if not sugar and needs.get("dietary") is None else "Anh/chị muốn xem thêm thành phần hoặc quy cách nào ạ?"
+        reply = (f"Dạ chưa có căn cứ khẳng định loại nào bổ nhất cho mọi người lớn tuổi. "
+                 f"Em gợi ý {chosen['product_name']}: {price}. {fact}{tail}")
+        ctx["elder_browse_seen"] = sorted(seen | {chosen["product_code"]})
+        return CuratedAnswer("elder_best", reply, product_codes=[chosen["product_code"]])
+
+    # Câu “rẻ hơn” vẫn giữ đối tượng, quy cách và ngưỡng giá cũ.
+    if "re hon" in n:
+        prior = [catalog.get_by_code(c) for c in ctx.get("active_product_codes") or []]
+        prices = [p["price_vnd"] for p in prior if p]
+        if prices:
+            pool = [p for p in pool if p["price_vnd"] < min(prices)]
+    picks = [p for p in pool if p["product_code"] not in seen][:3]
+    if not picks:
+        ctx["elder_browse_seen"] = sorted(seen)
+        return CuratedAnswer("elder_more", "Dạ em đã giới thiệu hết lựa chọn yến chưng phù hợp với nhu cầu hiện tại của ông bà. Anh/chị muốn xem lại loại nào hoặc đổi ngân sách ạ?", image_mode="none")
+    ctx["elder_browse_seen"] = sorted(seen | {p["product_code"] for p in picks})
+    head = "Dạ, em gợi ý thêm các dòng yến chưng cho ông bà:" if more or correction else "Dạ, anh/chị có thể tham khảo các dòng yến chưng cho ông bà:"
+    tail = "Ông bà có cần kiêng ngọt không ạ?" if not (more or correction) and needs.get("dietary") is None else "Anh/chị muốn xem chi tiết loại nào ạ?"
+    return _list_answer("elder_more" if more or correction else "elder_intro", head, picks, tail)
+
+
 def _more(ctx: dict[str, Any], catalog: CatalogStore, show_all: bool) -> CuratedAnswer | None:
     g = context_group(ctx)
     if g is None:

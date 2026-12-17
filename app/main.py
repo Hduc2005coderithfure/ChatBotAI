@@ -28,7 +28,7 @@ from app.brain_tiers import (
     try_tier1_instant_brain,
 )
 from app.config import Settings, get_settings
-from app.followup_answers import codes_mentioned_in_reply, context_codes, match_followup, remember_budget, resolve_order_unit
+from app.followup_answers import codes_mentioned_in_reply, context_codes, match_elder_consultation, match_followup, remember_budget, resolve_order_unit
 from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
@@ -385,15 +385,24 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return None
         promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
         ans = None
-        promo_ok = not post_order_route or (ctx.get("promo_followup") and not ctx.get("pending_post_order_confirm"))
+        promo_ok = not post_order_route or (
+            ctx.get("promo_followup")
+            and not ctx.get("pending_post_order_confirm")
+        )
+
         if not post_order_route:
-            # Hỏi mua sản phẩm cho người tiểu đường/kiêng đường: gợi ý dòng không đường (không phải tư vấn điều trị)
             ans = match_diabetes_product_answer(user_msg, catalog)
+
         if ans is None and promo_ok:
-            # Câu hỏi giảm giá / quà tặng: trả lời ngắn, đúng sản phẩm/mức đơn, không lộ mã giảm giá
             ans = match_promo_answer(user_msg, catalog, ctx, promos)
+
+        if ans is None and not post_order_route:
+            ans = match_elder_consultation(user_msg, catalog, ctx)
+
         was_promo_followup = bool(ctx.get("promo_followup"))
-        ctx["promo_followup"] = bool(ans is not None and ans.rule.startswith("promo_"))
+        ctx["promo_followup"] = bool(
+            ans is not None and ans.rule.startswith("promo_")
+        )
         if ans is None and not post_order_route and context_codes(ctx):
             last_bot_reply = ""
             try:
@@ -435,6 +444,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
             "draft_order": None,
             "images": build_curated_images(ans, catalog),
+            **({"quick_replies": [
+                {"label": "Xem thêm yến cho ông bà", "message": "Còn loại khác không"},
+                *([{"label": "Ông bà có kiêng ngọt", "message": "Ông bà kiêng ngọt"},
+                   {"label": "Ông bà không cần kiêng ngọt", "message": "Ông bà không cần kiêng ngọt"}]
+                  if ctx["known_needs"].get("dietary") is None else []),
+                {"label": "Xem hộp quà", "message": "Tôi muốn mua quà biếu ông bà"},
+            ]} if ans.rule in ("elder_more", "elder_intro", "elder_best") else {}),
             "integration_mode": f"curated_answer:{ans.rule}",
             "brain_tier": "TIER_1_INSTANT",
         }
@@ -889,7 +905,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                                         loaded_ctx[k] = returned_ctx[k]
                                 if isinstance(returned_ctx.get("known_needs"), dict):
                                     loaded_ctx["known_needs"].update(
-                                        {k: v for k, v in returned_ctx["known_needs"].items() if v is not None}
+                                        {k: v for k, v in returned_ctx["known_needs"].items()
+                                         if v is not None and k not in ("recipient", "purpose", "dietary", "budget_min", "budget_max")}
                                     )
                             elif isinstance(result.get("draft_order"), dict) and result["draft_order"].get("items"):
                                 draft_codes = [it["product_code"] for it in result["draft_order"]["items"] if it.get("product_code")]

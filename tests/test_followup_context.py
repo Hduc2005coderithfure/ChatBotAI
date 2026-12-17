@@ -145,6 +145,91 @@ async def test_followups_keep_context_for_every_line(appf, opener, follow, must,
     assert r[1]["handoff"]["requested"] is False
 
 
+def _shown_names(body):
+    return {im["title"] for im in body["images"] if im.get("category") == "product"}
+
+
+@pytest.mark.asyncio
+async def test_elder_conversation_stays_with_audience_and_no_health_ranking(appf):
+    r = await _talk(appf, [
+        "có sản phẩm cho ông bà khồn",
+        "còn loại khác không",
+        "đang hỏi cho ông bà mà",
+        "còn khác không",
+        "loại cho ông bà mà bổ nhất á",
+        "tui tưởng cái gì đông trùng hạ thảo gì bổ nhất chớ",
+        "tui hỏi là nó có phải bổ nhất không",
+        "dị chốt lại trong tất cả sản phẩm thì cái nào phù hợp với ông bà và là bổ nhất",
+    ])
+    seen = set()
+    for turn in r[:4]:
+        text = turn["reply"].lower()
+        assert "ông bà" in text
+        assert not any(s in text for s in ("rong nho", "thạch", "baby joy", "trẻ em"))
+        current = _shown_names(turn)
+        assert current and not (seen & current), turn
+        seen |= current
+        assert not turn["draft_order"]
+    for turn in r[4:]:
+        text = turn["reply"].lower()
+        assert "chưa có căn cứ" in text and "35%" in text and "đông trùng hạ thảo" in text, turn
+        assert "60.000đ" in text and "đường phèn" in text
+        assert "bồi bổ thể lực tốt nhất" not in text
+        assert not any("bé" in q["label"].lower() for q in turn.get("quick_replies", []))
+        assert not turn["draft_order"]
+
+
+@pytest.mark.asyncio
+async def test_more_respects_elder_sugar_and_gift_budget(appf):
+    r = await _talk(appf, [
+        "Tư vấn quà biếu ông bà kiêng ngọt dưới 300k",
+        "còn loại khác không",
+        "cái nào bổ nhất",
+    ])
+    for turn in r:
+        assert "đông trùng" not in turn["reply"].lower(), turn
+        for im in turn["images"]:
+            assert "không đường" in im["title"].lower(), turn
+    assert "chưa có căn cứ" in r[-1]["reply"].lower()
+    assert "290.000đ" in r[-1]["reply"]
+
+
+@pytest.mark.asyncio
+async def test_explicit_recipient_change_is_not_locked_to_elder(appf):
+    r = await _talk(appf, ["có sản phẩm cho ông bà không", "Mình mua cho bé", "còn loại khác không"])
+    assert "trẻ em" in r[1]["reply"].lower()
+    assert "ông bà" not in r[2]["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_elder_seen_survives_context_reload(appf):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=appf), base_url="http://t") as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        async def talk(m):
+            return (await c.post("/api/v1/chat/messages", json={"message": m})).json()
+        a = await talk("có sản phẩm cho ông bà không")
+        b = await talk("còn loại khác không")
+        appf.state.mvp_engine._session_ctx.clear()
+        d = await talk("còn khác không")
+        assert _shown_names(d) and not (_shown_names(d) & (_shown_names(a) | _shown_names(b)))
+
+
+@pytest.mark.asyncio
+async def test_elders_in_n8n_mode_do_not_call_model_for_more_or_best(tmp_path, monkeypatch):
+    settings = Settings(
+        ORCHESTRATOR_MODE="n8n", SESSION_SECRET_KEY="elder-n8n-test-secret-32chars",
+        DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "c.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"), GEMINI_API_KEY="",
+        QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        async def unexpected(*args, **kwargs):
+            pytest.fail("Không cần n8n cho câu hỏi nối tiếp đơn giản này")
+        monkeypatch.setattr(app.state.n8n_client, "dispatch", unexpected)
+        r = await _talk(app, ["có sản phẩm cho ông bà khồn", "còn loại khác không", "tui hỏi nó có phải bổ nhất không"])
+        assert all(t["integration_mode"].startswith("curated_answer:elder_") for t in r)
+        assert "35%" in r[2]["reply"] and "chưa có căn cứ" in r[2]["reply"]
 def test_closing_question_matches_shown_products():
     import csv
     from app.catalog_lookup import _KNOWN_CODES_WITH_LOC, build_friendly_recipient_and_need_question as q

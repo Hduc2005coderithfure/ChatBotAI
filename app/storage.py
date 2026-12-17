@@ -139,9 +139,12 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
         last_codes = list(active_codes)
     ctx["active_product_codes"] = list(dict.fromkeys(active_codes))[:6]
     ctx["last_product_codes"] = list(dict.fromkeys(last_codes))[:6]
-    for key, count in (("browse_page", 6), ("browse_seen", 256)):
+    for key, count in (("browse_page", 6), ("browse_seen", 256), ("shown_codes", 256), ("elder_browse_seen", 256)):
         if isinstance(raw.get(key), list):
             ctx[key] = [c for c in raw[key][:count] if isinstance(c, str)]
+    elder_scope = raw.get("elder_browse_scope")
+    if isinstance(elder_scope, list) and len(elder_scope) == 5:
+        ctx["elder_browse_scope"] = elder_scope
     line_val = raw.get("active_product_line")
     ctx["active_product_line"] = str(line_val).strip() if line_val else None
     fmt_val = raw.get("active_format")
