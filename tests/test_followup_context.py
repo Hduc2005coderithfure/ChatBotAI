@@ -143,3 +143,17 @@ async def test_followups_keep_context_for_every_line(appf, opener, follow, must,
     assert must.lower() in reply.lower(), reply
     assert must_not not in reply, reply
     assert r[1]["handoff"]["requested"] is False
+
+
+def test_closing_question_matches_shown_products():
+    import csv
+    from app.catalog_lookup import _KNOWN_CODES_WITH_LOC, build_friendly_recipient_and_need_question as q
+
+    rows = {r["product_code"]: r for r in csv.DictReader(open(Path(__file__).resolve().parents[1] / "seed" / "Products.csv", encoding="utf-8"))}
+    assert _KNOWN_CODES_WITH_LOC == {c for c in rows if c.endswith("L6")}
+    gifts = [rows["DT-YDP70HQ"], rows["KN-YDP70HQ"], rows["CYH2"]]
+    out = q(gifts, "hộp quà cao cấp tối đa 300.000đ", {"recipient": "be"})
+    assert "bé" not in out and "Lốc" not in out
+    sugar_free = [rows["DT-YKD70"], rows["DT-YKD70HQ"]]
+    out = q(sugar_free, "có", {"recipient": "be", "dietary": "khong_duong"})
+    assert "bé" not in out and "Lốc" not in out
