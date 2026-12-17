@@ -284,7 +284,12 @@ def _check_ai_training() -> list[dict[str, str]]:
 # ---------------------------------------------------------------------------
 
 
-async def _check_qwen(settings: Settings, client: httpx.AsyncClient, live: bool) -> dict[str, str]:
+async def _check_qwen(
+    settings: Settings,
+    client: httpx.AsyncClient,
+    live: bool,
+    qwen_client: Any | None = None,
+) -> dict[str, Any]:
     name = "Bộ não 2: Qwen"
     if not settings.QWEN_ENABLED:
         return _item("qwen", name, "off", "Đang tắt (QWEN_ENABLED=false). Câu hỏi sẽ chuyển thẳng sang Gemini.", "Đặt QWEN_ENABLED=true trong .env.")
@@ -299,6 +304,19 @@ async def _check_qwen(settings: Settings, client: httpx.AsyncClient, live: bool)
         )
     host = urlparse(endpoint).netloc
     key_note = "có khóa API" if (settings.QWEN_API_KEY or "").strip() else "không dùng khóa API"
+    if qwen_client is not None and qwen_client.is_circuit_open():
+        remaining = int(qwen_client.circuit_seconds_remaining())
+        item: dict[str, Any] = _item(
+            "qwen",
+            name,
+            "warn",
+            f"Máy chủ {host} vừa quá thời gian chờ hoặc lỗi mạng nên đang tạm ngắt, còn {remaining} giây. "
+            "Trong lúc này câu hỏi chuyển thẳng sang Gemini.",
+            f"Máy chủ Qwen trả lời chậm hơn {settings.QWEN_TIMEOUT_SECONDS:g} giây (QWEN_TIMEOUT_SECONDS). "
+            "Tăng thời gian chờ hoặc kiểm tra máy chủ Qwen.",
+        )
+        item["circuit_seconds"] = remaining
+        return item
     if not live:
         return _item("qwen", name, "ok", f"Đã cấu hình máy chủ {host}, model {settings.QWEN_MODEL}, {key_note}. Chưa thử kết nối.")
     try:
@@ -509,6 +527,7 @@ async def collect_system_status(
     sheets_store: Any,
     live: bool = True,
     http_client: httpx.AsyncClient | None = None,
+    qwen_client: Any | None = None,
 ) -> dict[str, Any]:
     """Chạy toàn bộ kiểm tra. `live=False` chỉ đọc cấu hình, không gọi mạng."""
     own_client = http_client is None
@@ -524,7 +543,7 @@ async def collect_system_status(
             public_item,
         ) = await asyncio.gather(
             _check_database(storage),
-            _check_qwen(settings, client, live),
+            _check_qwen(settings, client, live, qwen_client),
             _check_gemini_model(
                 settings,
                 client,
