@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kiểm tra hệ thống – Chatbot Siêu thị DT</title>
+  <link rel="icon" href="/static/media/brand/dt-group-logo.png" />
+  <link rel="stylesheet" href="/static/css/status.css?v=20261217_1" />
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <div class="brand">
+        <img src="/static/media/brand/dt-group-logo.png" alt="Logo D&amp;T Group" />
+        <div>
+          <h1>Kiểm tra hệ thống</h1>
+          <p>Chatbot Siêu thị DT · chỉ mở được trên máy chạy server</p>
+        </div>
+      </div>
+      <nav class="links" aria-label="Liên kết nhanh">
+        <a href="/" target="_blank" rel="noopener">Web chat</a>
+        <a href="/admin" target="_blank" rel="noopener">Trang quản trị</a>
+        <a href="/docs" target="_blank" rel="noopener">Thử API thủ công</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="summary-bar" aria-live="polite">
+      <div class="summary" id="summary">
+        <span class="chip chip-ok"><b id="sum-ok">–</b> Hoạt động</span>
+        <span class="chip chip-warn"><b id="sum-warn">–</b> Cần chú ý</span>
+        <span class="chip chip-error"><b id="sum-error">–</b> Lỗi</span>
+        <span class="chip chip-off"><b id="sum-off">–</b> Chưa bật</span>
+      </div>
+      <div class="actions">
+        <label class="toggle">
+          <input type="checkbox" id="live-toggle" checked />
+          <span>Thử kết nối thật (Gemini, Facebook, Qwen…)</span>
+        </label>
+        <button type="button" class="btn btn-primary" id="btn-refresh">Kiểm tra lại</button>
+      </div>
+    </section>
+    <p class="updated" id="updated">Đang kiểm tra…</p>
+    <div class="error-box hidden" id="load-error" role="alert"></div>
+
+    <div class="layout">
+      <section id="groups" class="groups" aria-label="Tình trạng từng phần"></section>
+
+      <aside class="tests" aria-labelledby="tests-title">
+        <h2 id="tests-title">Chạy thử chức năng</h2>
+        <p class="muted">Gửi một câu hỏi thử qua từng phần của bot. Chạy thử Messenger không gửi gì ra Facebook.</p>
+        <label class="field" for="test-message">Câu hỏi thử</label>
+        <textarea id="test-message" rows="2" maxlength="500">Yến chưng đường phèn hũ lẻ giá bao nhiêu vậy shop?</textarea>
+        <div id="test-list" class="test-list"></div>
+        <button type="button" class="btn btn-ghost" id="btn-run-all">Chạy tất cả</button>
+      </aside>
+    </div>
+
+    <section class="legend" aria-label="Chú thích">
+      <span><i class="dot dot-ok"></i>Hoạt động: chạy bình thường</span>
+      <span><i class="dot dot-warn"></i>Cần chú ý: vẫn chạy nhưng nên sửa</span>
+      <span><i class="dot dot-error"></i>Lỗi: đã cấu hình nhưng không chạy được</span>
+      <span><i class="dot dot-off"></i>Chưa bật: chưa điền cấu hình trong file .env</span>
+    </section>
+  </main>
+
+  <script src="/static/js/status.js?v=20261217_1"></script>
+</body>
+</html>
