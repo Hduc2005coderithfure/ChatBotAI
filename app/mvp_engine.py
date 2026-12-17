@@ -1565,12 +1565,51 @@ class MvpBusinessEngine:
             "integration_mode": "gemini_vision",
         }
 
+    async def medical_consultation(self, session_id: str, message: str) -> dict[str, Any]:
+        """Only identify an explicit SKU. No recommendation or draft mutation."""
+        text = normalize_vn(message)
+        subject = "Sản phẩm bên em"
+        if re.search(r"\b[A-Za-z]{2,}[-A-Za-z]*[0-9]", message):
+            catalog = self.sheets_store.load_catalog()
+            codes = catalog.extract_explicit_codes(message)
+            if len(codes) == 1:
+                product = catalog.get_by_code(codes[0])
+                if product:
+                    subject = product["product_name"]
+        reply = (
+            f"Dạ, {subject} là thực phẩm, không phải là thuốc và không thay thế thuốc chữa bệnh. "
+            "Em không tư vấn điều trị. Anh/chị nên hỏi bác sĩ điều trị trước khi sử dụng ạ."
+        )
+        if "rong nho" in text and any(term in text for term in ("tuyen giap", "cuong giap", "buou co", "i ot", "iot")):
+            reply = (
+                "Dạ, thông tin sản phẩm rong nho hiện chưa ghi hàm lượng i-ốt cụ thể. "
+                "Anh/chị nên hỏi bác sĩ điều trị trước khi dùng ạ."
+            )
+        if re.fullmatch(r"(?:(?:cho|xin|gui) )?(?:(?:1|mot) )?vai (?:ung thu|ungthu)", normalize_vn(message)):
+            reply = (
+                "Dạ, em chưa rõ ý anh/chị. Anh/chị muốn hỏi thông tin trên nhãn "
+                "hay hỏi về việc sử dụng sản phẩm khi đang điều trị ạ? "
+                "Về việc sử dụng, anh/chị nên trao đổi với bác sĩ điều trị nhé."
+            )
+        return {
+            "status": "ok", "session_id": session_id, "reply": reply,
+            "business_state": "CONSULT_MEDICAL_DISCLAIMER",
+            "reference_id": None, "images": [], "quick_replies": [],
+            "handoff": {"requested": False, "support_id": None,
+                        "saved_to_queue": False, "staff_notified": False},
+            "draft_order": await self.storage.get_active_draft(session_id),
+            "integration_mode": "local_mvp_engine",
+        }
+
     async def _handle_chat(
         self,
         session_id: str,
         message: str,
         uploaded_image: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if is_medical_treatment_query(message):
+            return await self.medical_consultation(session_id, message)
+
         if "[TEST_GEMINI_ERROR]" in message or self.simulate_gemini_error:
             raise UpstreamServiceError(
                 status_code=502,
@@ -1872,74 +1911,6 @@ class MvpBusinessEngine:
                 contact_phone=None,
                 trigger_type="COMPLAINT",
             )
-
-        # 3. Kiểm tra quy tắc câu hỏi chữa bệnh / điều trị y khoa (An toàn y tế)
-        if is_medical_treatment_query(message):
-            search_res = catalog.search_products(message, last_session_codes=last_codes, limit=1)
-            med_images: list[dict[str, str]] = []
-            slang_m = normalize_messenger_slang(message)
-            lines = [
-                "Dạ với câu hỏi liên quan đến bệnh lý hoặc điều trị, em xin phép không tư vấn điều trị ạ. "
-                "Các sản phẩm tại Siêu thị DT là thực phẩm bổ sung dinh dưỡng, không phải là thuốc và không thay thế thuốc chữa bệnh; "
-                "anh/chị vui lòng tham khảo ý kiến bác sĩ chuyên khoa nhé ạ."
-            ]
-            if any(k in slang_m for k in ("sot cao", "tieu chay")):
-                lines.append(
-                    "Bảng thông tin sản phẩm không có hướng dẫn sử dụng khi bé đang sốt cao hoặc tiêu chảy; anh/chị vui lòng hỏi trực tiếp bác sĩ nhi khoa trước khi cho bé dùng thêm thực phẩm bổ sung ạ."
-                )
-            elif any(k in slang_m for k in ("tuyen giap", "cuong giap", "buou co")):
-                lines.append(
-                    "Trong bảng thông tin sản phẩm chưa ghi hàm lượng i-ốt cụ thể của rong nho tách nước; với người có bệnh tuyến giáp (cường giáp / bướu cổ), anh/chị nên hỏi trực tiếp bác sĩ chuyên khoa trước khi dùng ạ."
-                )
-            elif "tieu duong thai ky" in slang_m:
-                ykd = catalog.get_by_code("DT-YKD70")
-                if ykd:
-                    ctx["active_product_codes"] = [ykd["product_code"]]
-                    ctx["last_product_codes"] = [ykd["product_code"]]
-                    ctx["active_product_line"] = infer_product_line_for_code(ykd["product_code"])
-                    lines.append(
-                        f"Theo thông tin công bố, dòng {ykd['product_name']} ({format_vnd(ykd['price_vnd'])}/{ykd['unit']}) không dùng đường kính tinh luyện mà dùng đường ăn kiêng Isomalt; "
-                        "mẹ bầu cần kiểm soát đường huyết thai kỳ nên hỏi thêm ý kiến bác sĩ sản khoa trước khi sử dụng ạ."
-                    )
-                    med_images = build_product_gallery_items(ykd, max_images=2)
-            elif any(k in slang_m for k in ("tieu duong", "dai thao duong", "ha duong huyet", "tiem insulin")):
-                ykd = catalog.get_by_code("DT-YKD70")
-                if ykd:
-                    ctx["active_product_codes"] = [ykd["product_code"]]
-                    ctx["last_product_codes"] = [ykd["product_code"]]
-                    ctx["active_product_line"] = infer_product_line_for_code(ykd["product_code"])
-                    lines.append(
-                        f"Dòng yến chưng đường phèn chứa đường kính không phù hợp cho người kiêng đường; "
-                        f"theo thông tin công bố, {ykd['product_name']} ({format_vnd(ykd['price_vnd'])}/{ykd['unit']}) "
-                        f"{ykd['published_benefits']} (dùng chất tạo ngọt ăn kiêng Isomalt)."
-                    )
-                    med_images = build_product_gallery_items(ykd, max_images=2)
-            elif any(k in slang_m for k in ("benh gut", "benh gout", "cao huyet ap", "huyet ap cao")) and "rong nho" in slang_m:
-                lines.append(
-                    "Theo thông tin công bố, Yến chưng không đường DTNest và Rong nho tách nước Okinawa là thực phẩm bổ sung dinh dưỡng; tài liệu sản phẩm không có chỉ định riêng cho người bị cao huyết áp hay bệnh gút nên anh/chị vui lòng hỏi bác sĩ trước khi sử dụng ạ."
-                )
-            elif search_res["matched"]:
-                top = search_res["matched"][0]
-                ctx["active_product_codes"] = [top["product_code"]]
-                ctx["last_product_codes"] = [top["product_code"]]
-                ctx["active_product_line"] = infer_product_line_for_code(top["product_code"])
-                lines.append(
-                    f"Theo thông tin công bố của {top['product_name']} "
-                    f"({format_vnd(top['price_vnd'])}/{top['unit']}): {top['published_benefits'] or 'Chưa có thông tin công bố'}."
-                )
-                med_images = build_product_gallery_items(top, max_images=2)
-            await self._save_ctx(session_id, ctx)
-            return {
-                "status": "ok",
-                "reply": "\n".join(lines),
-                "business_state": "CONSULT_MEDICAL_DISCLAIMER",
-                "reference_id": None,
-                "session_id": session_id,
-                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-                "draft_order": active_draft,
-                "images": med_images,
-                "integration_mode": "local_mvp_engine",
-            }
 
         # 3A. Rào chắn an toàn trẻ dưới 1 tuổi (1–11 tháng tuổi chưa nên dùng yến chưng)
         is_pregnancy_q = any(k in norm_msg for k in ("mang thai", "ba bau", "me bau", "thai ky", "thang thu"))

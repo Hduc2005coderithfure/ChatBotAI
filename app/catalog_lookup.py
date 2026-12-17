@@ -88,6 +88,14 @@ MEDICAL_PATTERNS = [
     "viem da day",
     "xuong khop",
     "ung thu",
+    "ungthu",
+    "hoa tri",
+    "xa tri",
+    "tieu duong",
+    "chua duoc benh",
+    "chua khoi benh",
+    "tri ung thu",
+    "chua ung thu",
     "gan nhiem mo",
     "mau nhiem mo",
     "uong bao lau thi khoi",
@@ -383,8 +391,8 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
 
 
 def is_medical_treatment_query(query: str) -> bool:
-    padded = f" {normalize_messenger_slang(query)} "
-    return any(f" {pat} " in padded for pat in MEDICAL_PATTERNS)
+    words = f" {normalize_messenger_slang(query)} "
+    return any(f" {pat} " in words for pat in MEDICAL_PATTERNS)
 
 
 def is_out_of_scope_policy_query(
@@ -635,6 +643,9 @@ class CatalogStore:
         active_product_line: str | None = None,
         active_format: str | None = None,
     ) -> dict[str, Any]:
+        # Keep flavor and quantity terms distinct before normalizing the search text.
+        query = re.sub(r"(?iu)\bvài\b", " ", unicodedata.normalize("NFC", query))
+        query = re.sub(r"(?i)\b(?:(?:mot|1)\s+vai\b|vai(?=\s+(?:sp|san\s*pham\w*|loai|mon|mau|hop|hu|goi|loc)\b))", " ", query)
         raw_norm_q = normalize_vn(query)
         raw_slang_q = normalize_messenger_slang(query)
         padded_raw = f" {raw_norm_q} {raw_slang_q} "
@@ -2331,7 +2342,11 @@ def reconstruct_session_context_from_history(
     for msg in recent:
         role = msg.get("role")
         content = str(msg.get("content") or "")
+        if msg.get("business_state") == "CONSULT_MEDICAL_DISCLAIMER":
+            continue
         if role == "user":
+            if is_medical_treatment_query(content):
+                continue
             last_user_msg = content
             ctx["known_needs"] = extract_needs_from_message(content, ctx["known_needs"])
             exp_codes = catalog.extract_explicit_codes(content)
@@ -2912,6 +2927,13 @@ def build_contextual_quick_replies(
     Sinh danh sách nút bấm trả lời nhanh (Quick Replies) dạng văn bản chuyên nghiệp, không lạm dụng icon/emoji,
     khớp trực tiếp với câu hỏi cuối cùng của trợ lý.
     """
+    if business_state in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED", "BROWSE_CLARIFY"):
+        return []
+    if business_state == "BROWSE_LIST":
+        count = len(re.findall(r"(?m)^\s*[1-6]\. ", reply_text))
+        return _browse_buttons(range(count)) if count else []
+    if business_state == "BROWSE_DETAIL":
+        return _browse_detail_buttons()
     if business_state == "AWAITING_EXPIRY_PHOTO":
         return [
             {"label": "📷 Tải ảnh nắp / hạn sử dụng", "message": "", "action": "open_image_picker"},
@@ -3111,3 +3133,209 @@ def build_contextual_quick_replies(
         {"label": "Rong nho tách nước Okinawa", "message": "Tôi muốn tìm hiểu sản phẩm rong nho tách nước"},
         {"label": "Tư vấn Hộp quà biếu sức khỏe", "message": "Mình muốn mua làm hộp quà đi biếu tặng lịch sự"},
     ]
+
+
+# Product browsing: complete requests only, never starts a draft.
+_BROWSE_ITEM = '(?:san pham|mon|loai|mat hang|mau|dong|lua chon)'
+_BROWSE_MORE = f'(?:con |co |con co |xem |doi |them )?(?:(?:{_BROWSE_ITEM} )?(?:nao |gi )?khac(?: nua)?|{_BROWSE_ITEM} nao nua|gi nua|nua|them|xem them(?: {_BROWSE_ITEM})?|them {_BROWSE_ITEM}|tiep|re hon|(?:{_BROWSE_ITEM} )?(?:nao )?re hon)'
+_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
+_BROWSE_ORDER = {'dau': 1, 'dau tien': 1, 'nhat': 1, 'mot': 1, 'hai': 2, 'ba': 3, 'bon': 4, 'tu': 4}
+_BROWSE_REF = f'(?:{_BROWSE_ITEM} |cai |hang )?(?:(?:thu |so )?(?:[1-9]|dau tien|dau|nhat|mot|hai|ba|bon|tu)|cuoi cung|cuoi|nay|do|ay)'
+_BROWSE_ASK = '(?:gia|bao nhieu|bao nhieu tien|gia bao nhieu(?: tien)?|gia sao|thanh phan|cach dung|dung the nao|bao quan|quy cach|hinh|anh|chi tiet|thong tin|con hang|co gi|nhu the nao|thi sao)'
+
+def _browse_clean(message):
+    s = re.sub('\\b(?:sp|san pham[tmsrfx]|sanpham|san pham t)\\b', 'san pham', normalize_vn(message))
+    s = re.sub('^(?:cho |gui )(?:minh |em |anh |chi |toi )?(?:xem )?them ', 'them ', s)
+    s = re.sub('^(?:cho |gui )(?:minh |em |anh |chi |toi )?xem them$', 'xem them', s)
+    s = re.sub('\\b(?:j)\\b', 'gi', s)
+    s = re.sub(' (?:cho (?:minh|toi|em|anh|chi)|giup minh)(?: nhe| voi)?$', '', s)
+    s = re.sub('^(?:cho |gui |xem |goi y |gioi thieu )+(?:(?:mot |1 )?vai )?(?=(?:san pham|loai|mon|mau) khac\\b)', '', s)
+    s = re.sub('\\b(?:ko|k|khong|hong|khum|kh)\\b', 'khong', s)
+    s = re.sub('\\b(?:bn|bnhiu|nhieu tien)\\b', 'bao nhieu tien', s) if 'bao nhieu' not in s else s
+    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
+
+def _browse_price(p):
+    return f"{p['price_vnd']:,}".replace(',', '.') + 'đ/' + p['unit']
+
+def _browse_description(p):
+    name = p['_norm_name']
+    guide = normalize_vn(p.get('usage_guide') or '')
+    if 'hop qua' in p['_norm_cat']:
+        return 'Tiện làm quà biếu'
+    if 'ngam' in guide and 'rong nho' in name:
+        return 'Ngâm trước khi ăn'
+    if 'thach' in name and 'ngan mat' in guide:
+        return 'Ngon hơn khi ăn lạnh'
+    if 'lac nhe' in guide:
+        return 'Lắc nhẹ trước khi uống'
+    if 'an truc tiep' in guide:
+        return 'Có thể ăn ngay'
+    return ''
+
+def _browse_choice(i, p):
+    hint = _browse_description(p)
+    return f"- Số {i} · {p['product_name']} — {_browse_price(p)}" + (f'\n   {hint}.' if hint else '')
+
+def _browse_buttons(rows):
+    return [{'label': f'Xem số {i}', 'message': f'Xem sản phẩm số {i}'} for i in range(1, len(rows) + 1)] + [{'label': 'Xem thêm', 'message': 'Còn sản phẩm khác không?'}]
+
+def _browse_detail_buttons():
+    return [{'label': label, 'message': label + ' sản phẩm này'} for label in ('Thành phần', 'Cách dùng')] + [_browse_buttons([])[0]]
+
+def browse_products(message, catalog, ctx, session_id):
+    """Return a grounded answer, cards, buttons and references, or delegate."""
+    from hashlib import blake2s
+    s = _browse_clean(re.sub(r"(?<=\d)[.,](?=\d{3}(?!\d))", "", message))
+    if is_medical_treatment_query(message):
+        return None
+    if len(s) > 180:
+        return None
+    if message.strip().lower().strip('!?. ') != 'vải' and re.fullmatch('(?:cho |gui |xem |gioi thieu )?(?:(?:1|mot) )?vai', s):
+        return ('Ý anh/chị là muốn xem vài sản phẩm hay đang tìm sản phẩm vị vải ạ?', [], [], [])
+    if re.fullmatch('(?:vi vai|baby joy vi vai|nuoc trai cay vi vai|baby joy vai)', s) or message.strip().lower().strip('!?. ') == 'vải':
+        exact = [p for p in catalog.products if 'baby joy' in p['_norm_name'] and 'vi vai' in p['_norm_name']]
+        if len(exact) == 1:
+            ctx.update(active_product_codes=[exact[0]['product_code']], browse_page=[])
+            s = 'san pham nay'
+    current = ctx.get('active_product_codes') or ctx.get('last_product_codes') or []
+    old = ctx.get('browse_page') or []
+    linked = bool(current and all((c in old for c in current)))
+    rows = [p for c in (old if linked else current) if (p := catalog.get_by_code(c))]
+    compare = re.fullmatch('(?:so sanh |phan biet )?(?:hai |2 )?(?:loai|mon|san pham|cai)? ?(?:so )?([1-6]) (?:va|voi) (?:loai |mon |san pham |cai )?(?:so )?([1-6])(?: khac nhau (?:the nao|cho nao|gi))?', s)
+    if compare and ('so sanh' in s or 'khac nhau' in s or 'phan biet' in s):
+        a, b = map(int, compare.groups())
+        if a == b or max(a, b) > len(rows):
+            return ('Anh/chị chọn giúp em hai số khác nhau trong danh sách nhé.', [], _browse_buttons(rows), [])
+        pair = [rows[a - 1], rows[b - 1]]
+        lines = [f"{i}. {p['product_name']} • {_browse_price(p)}" for i, p in zip([a, b], pair)]
+        delta = abs(pair[0]['price_vnd'] - pair[1]['price_vnd'])
+        if delta:
+            cheaper = a if pair[0]['price_vnd'] < pair[1]['price_vnd'] else b
+            lines.append(f'Món số {cheaper} thấp hơn ' + f'{delta:,}'.replace(',', '.') + 'đ theo quy cách trên.')
+        else:
+            lines.append('Hai món có cùng giá bán theo quy cách trên.')
+        ctx['active_product_codes'] = [p['product_code'] for p in rows]
+        ctx.update(active_product_line=None, active_format=None, last_product_codes=ctx['active_product_codes'])
+        return ('\n'.join(lines), build_product_images(pair), _browse_buttons(rows), [p['product_code'] for p in pair])
+    if s in ('gia bao nhieu tien', 'gia bao nhieu', 'bao nhieu tien', 'cach dung', 'thanh phan', 'bao quan', 'quy cach', 'xem anh', 'gia sao') and rows:
+        s += ' san pham nay'
+    ref = re.fullmatch(f'(?:(?:cho |xin |gui |xem |tu van |gioi thieu |hoi |ve |cua |{_BROWSE_ASK} ){{1,5}})?(?P<ref>{_BROWSE_REF})(?: {_BROWSE_ASK})?', s)
+    if ref and (not s.isdigit()) and re.search('\\b(?:loai|san pham|mon|cai|mau|thu|so|mat hang|dong)\\b', s):
+        token = ref['ref'].split()[-1]
+        index = int(token) if token.isdigit() else _BROWSE_ORDER.get(token)
+        if 'cuoi' in s:
+            index = len(rows)
+        if not rows:
+            return ('Anh/chị gửi em tên hoặc ảnh sản phẩm muốn hỏi nhé.', [], [], [])
+        if not index and len(current) == 1:
+            index = next((i for i, p in enumerate(rows, 1) if p['product_code'] == current[0]), None)
+        if not index or index > len(rows):
+            return ('Anh/chị muốn xem sản phẩm số mấy ạ?\n' + '\n'.join((f"{i}. {p['product_name']}" for i, p in enumerate(rows, 1))), [], _browse_buttons(rows), [])
+        p = rows[index - 1]
+        code = p['product_code']
+        if not linked:
+            ctx['browse_seen'] = [x['product_code'] for x in rows]
+        ctx.update(active_product_codes=[code], last_product_codes=[code], active_product_line=infer_product_line_for_code(code), active_format=infer_active_format_for_products([p]), browse_page=[x['product_code'] for x in rows])
+        text = f"{p['product_name']} hiện có giá {_browse_price(p)}." if p['price_vnd'] else p['product_name']
+        if not p['in_stock']:
+            text += ' Hiện sản phẩm này đã hết hàng.'
+        attrs = {'thanh phan': 'ingredients', 'cach dung': 'usage_guide', 'dung the nao': 'usage_guide', 'bao quan': 'storage_guide', 'quy cach': 'unit'}
+        field = next((v for k, v in attrs.items() if k in s), None)
+        if not field and (not re.search('\\b(gia|bao nhieu|con hang|anh|hinh)\\b', s)):
+            field = 'ingredients'
+        if field:
+            text += '\n' + (p.get(field) or 'Em chưa có thông tin này trong danh mục.')
+        images = build_product_gallery_items(p, max_images=2)
+        if not images and re.search('\\b(anh|hinh)\\b', s):
+            text += '\nEm chưa có ảnh cho sản phẩm này.'
+        return (text, images, _browse_detail_buttons(), [code])
+    needs = ctx.setdefault('known_needs', {})
+    cap = re.search(' (duoi|toi da|khong qua) (\\d+)\\s*(k|nghin|ngan|d|dong)?$', s)
+    if cap:
+        limit = int(cap[2]) * (1000 if cap[3] in ('k', 'nghin', 'ngan') else 1)
+        s = s[:cap.start()]
+    if re.fullmatch('(?:1 |mot )?vai (?:la |ma )(?:1|mot)(?: ha| thoi| vay| a)?', s):
+        s = 'cho vai san pham'
+    if s in ('nua', 'them', 'tiep') and (not rows):
+        return None
+    flavor = bool(re.fullmatch('(?:(?:con|co|cho xem) )?vi (?:nao )?khac(?: nua)?', s))
+    if flavor and not (current and all(
+        (item := catalog.get_by_code(code)) and "baby joy" in item["_norm_name"]
+        for code in current
+    )):
+        return ('Anh/chị muốn xem các vị của sản phẩm nào ạ?', [], [], [])
+    discard = re.fullmatch('(?:khong thich|bo qua|khong lay|doi) (?:mon|loai|san pham|cai) (?:nay|do|nay di|khac di)', s)
+    more = bool(discard or flavor or re.fullmatch(_BROWSE_MORE, s))
+    if not more and not re.fullmatch(_BROWSE_INTRO, s):
+        if re.search('\\b(?:(?:1|mot) vai|vai (?:san pham|loai|mon))\\b', s) and (not re.search('\\b(?:yen|rong nho|thach|baby joy|gia|dat|mua|hop|hu|goi|loc|qua|be|giao|ship|doi tra|khuyen mai)\\b', s)):
+            return ('Anh/chị muốn em gợi ý nhóm sản phẩm nào, hoặc trong khoảng giá bao nhiêu ạ?', [], [], [])
+        return None
+    if more and (not rows) and (s in ('re hon', 'loai re hon')):
+        return ('Anh/chị muốn tìm sản phẩm dưới mức giá nào ạ?', [], [], [])
+    if needs.get('recipient') not in (None, 'gia_dinh', 'ong_ba', 'cha_me', 'be') or needs.get('dietary') not in (None, 'khong_duong') or needs.get('purpose') == 'tham_benh':
+        return None
+    if cap:
+        needs['budget_max'] = limit - (cap[1] == 'duoi')
+        needs['budget_min'] = None
+    top = needs.get('budget_max')
+    if 're hon' in s and any((p['product_code'] in current for p in rows)):
+        target = min((p['price_vnd'] for p in rows if p['product_code'] in current))
+        top = min(top, target - 1) if top is not None else target - 1
+        needs['budget_max'] = top
+    skip = set(ctx.get('browse_seen', []) if linked else [])
+    if more:
+        skip.update(current)
+    elif linked and skip:
+        more = True
+    else:
+        skip.clear()
+
+    def eligible(p):
+        if flavor and 'baby joy' not in p['_norm_name']:
+            return False
+        if not p['in_stock'] or (p.get('price_vnd') or 0) <= 0 or p['product_code'] in skip:
+            return False
+        if top is not None and p['price_vnd'] > top or p['price_vnd'] < (needs.get('budget_min') or 0):
+            return False
+        if needs.get('dietary') and 'khong duong' not in p['_norm_name']:
+            return False
+        if needs.get('purpose') == 'bieu_tang' and 'hop qua' not in p['_norm_cat']:
+            return False
+        child = 'tre em' in p['_norm_cat']
+        if needs.get('recipient') == 'be':
+            return child
+        return not (child and needs.get('recipient') in ('ong_ba', 'cha_me'))
+
+    def rank(p):
+        tie = blake2s((session_id + '|' + p['product_code']).encode()).digest()
+        specific_audience = not needs.get('recipient') and 'tre em' in p['_norm_cat']
+        return (p['price_vnd'] if 're hon' in s else 0, specific_audience,
+                not bool(p.get('image_url')), tie)
+    pool = sorted((p for p in catalog.products if eligible(p)), key=rank)
+    if 're hon' not in s and more and (len(current) == 1) and rows and (current[0] in [p['product_code'] for p in rows]):
+        family = next((p['_norm_cat'] for p in rows if p['product_code'] == current[0]), None)
+        pool.sort(key=lambda p: p['_norm_cat'] != family)
+    illustrated = [p for p in pool if p.get("image_url")]
+    if len(illustrated) >= 3:
+        pool = illustrated
+    choices = []
+    for p in pool:
+        group = p['_norm_cat'] if 'thach' not in p['_norm_cat'] else 'thach' if 'thach' in p['_norm_name'] else 'rong'
+        if 'yen chung' in group:
+            group = 'yen chung'
+        if not any((g == group for g, _ in choices)):
+            choices.append((group, p))
+        if len(choices) == 3:
+            break
+    picks = [p for _, p in choices]
+    picks.extend([p for p in pool if p not in picks][:3 - len(picks)])
+    if not picks:
+        if skip and top is None:
+            return ('Em đã giới thiệu hết các lựa chọn phù hợp. Anh/chị muốn xem lại nhóm nào ạ?', [], [], [])
+        return ('Em chưa tìm thấy thêm sản phẩm phù hợp. Anh/chị muốn đổi nhóm sản phẩm hay điều chỉnh mức giá ạ?', [], [], [])
+    codes = [p['product_code'] for p in picks]
+    ctx.update(browse_page=codes, browse_seen=sorted(skip.union(codes)), active_product_codes=codes, last_product_codes=codes, last_product_line_codes=[], active_product_line=None, active_format=None)
+    lines = ['Dạ, em gợi ý thêm cho anh/chị ạ.' if more and rows else 'Dạ, anh/chị tham khảo các món này nhé.']
+    lines.extend((_browse_choice(i, p) for i, p in enumerate(picks, 1)))
+    lines.append('Anh/chị muốn xem kỹ món nào ạ?' if len(picks) > 1 else 'Anh/chị muốn xem thành phần hay cách dùng ạ?')
+    return ('\n'.join(lines), build_product_images(picks), _browse_buttons(picks), codes)
