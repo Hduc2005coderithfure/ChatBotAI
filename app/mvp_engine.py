@@ -134,6 +134,7 @@ COMPLAINT_PATTERNS = [
     "hu yen bi vo", "hang moc", "lua dao", "thai do nhan vien", "giao qua tre",
     "chua thay shipper", "chua thay giao", "lam an kieu gi", "nga vang",
     "khong xanh tuoi", "tre hen", "giao cham", "chua nhan duoc hang",
+    "bi thieu", "giao thieu", "giao sai", "bi giao nham", "bi loi", "hang loi",
 ]
 
 ORDER_ID_RE = re.compile(r"\b(DT-\d{8}-[A-Z0-9]{4,8})\b", re.IGNORECASE)
@@ -1210,6 +1211,11 @@ class MvpBusinessEngine:
                 f"- Mã yêu cầu hỗ trợ: {support_id}\n"
                 "- Hướng xử lý theo chính sách: Chuyên viên CSKH sẽ liên hệ trong vòng 15–30 phút (khung giờ 07:30–21:00), hỗ trợ đổi mới 1-1 miễn phí hoặc hoàn tiền 100% trong 48h đối với sản phẩm lỗi từ nhà sản xuất hoặc vận chuyển ạ."
             )
+        elif trigger_type == "USER_REQUEST" and is_customer_complaint(reason):
+            reply_msg = (
+                "Dạ em xin lỗi anh/chị vì sự cố này. Em đã chuyển nhân viên kiểm tra ngay cho anh/chị ạ.\n"
+                f"- Mã yêu cầu hỗ trợ: {support_id}"
+            )
         else:
             reply_msg = (
                 f"Dạ em đã chuyển yêu cầu của anh/chị sang nhân viên hỗ trợ{notify_note} ạ.\n"
@@ -1804,8 +1810,9 @@ class MvpBusinessEngine:
                 product = catalog.get_by_code(codes[0])
                 if product:
                     subject = product["product_name"]
+        subject_txt = "sản phẩm bên em" if subject == "Sản phẩm bên em" else subject
         reply = (
-            f"Dạ, {subject} là thực phẩm, không phải là thuốc và không thay thế thuốc chữa bệnh. "
+            f"Dạ, {subject_txt} là thực phẩm, không phải là thuốc và không thay thế thuốc chữa bệnh. "
             "Em không tư vấn điều trị. Anh/chị nên hỏi bác sĩ điều trị trước khi sử dụng ạ."
         )
         if "rong nho" in text and any(term in text for term in ("tuyen giap", "cuong giap", "buou co", "i ot", "iot")):
@@ -2801,6 +2808,15 @@ class MvpBusinessEngine:
             extra_notes = f"{promo_line}{upsell_line}{freeship_note}"
             decline_prefix = "Dạ vâng, em đã xóa thông tin gợi ý trước đó ạ. " if profile_declined_notice else ""
             base_head = items_brief and f"Dạ em đã ghi nhận: {items_brief}" if profile_declined_notice else summary_txt
+            if merged_items:
+                # Gọn: tên món + tổng tiền (+ ưu đãi) trên 1 dòng; gợi ý mua thêm đã hiện trên thẻ đơn nháp
+                price_txt = (
+                    f"{format_vnd(subtotal_vnd)}, ưu đãi giảm {format_vnd(discount_vnd)}, còn {format_vnd(subtotal_after_discount)}"
+                    if discount_vnd > 0
+                    else format_vnd(subtotal_vnd)
+                )
+                extra_notes = freeship_note
+                base_head = f"{base_head}: {price_txt} (chưa gồm phí giao)"
             reply_parts.append(
                 f"{decline_prefix}{ship_loc_prefix}{base_head}.{extra_notes}\nAnh/chị cho em xin {next_missing} ạ."
                 if extra_notes

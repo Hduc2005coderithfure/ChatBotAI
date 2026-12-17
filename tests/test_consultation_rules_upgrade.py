@@ -170,7 +170,6 @@ async def test_r4_missing_data_auto_surfaces_on_admin_and_dong_y_creates_handoff
     )
     queries = [
         ("Thành phần của nước trái cây Baby Joy vị dâu BJVD gồm những gì?", "CONSULT_MISSING_FIELD"),
-        ("Mỗi hũ yến chưng đường phèn 70ml chứa bao nhiêu calo (kcal)?", "CONSULT_SUGGEST_HANDOFF"),
         ("Hộp quà chè tổ yến kích thước dài rộng cao bao nhiêu cm?", "CONSULT_SUGGEST_HANDOFF"),
         ("Rong nho tách nước bỏ vào ngăn đá tủ đông có được không?", "CONSULT_SUGGEST_HANDOFF"),
         ("Làm sao nhận biết rong nho bị hỏng không nên ăn nữa?", "CONSULT_SUGGEST_HANDOFF"),

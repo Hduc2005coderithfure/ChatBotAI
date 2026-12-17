@@ -173,7 +173,7 @@ async def test_group7_to_10_medical_multiturn_complaints_security_and_oos(benchm
         assert "Siêu thị DT" in r_xml["reply"]
 
         r_kcal = await _ask_fresh(client, "Mỗi hũ yến chưng đường phèn 70ml chứa chính xác bao nhiêu calo (kcal)?")
-        assert r_kcal["business_state"] == "CONSULT_SUGGEST_HANDOFF"
+        assert r_kcal["business_state"] == "CONSULT_MISSING_FIELD"  # chủ shop: thiếu dữ liệu thì báo chưa có, không mời chuyển nhân viên
         assert "calo" in r_kcal["reply"].lower()
 
 

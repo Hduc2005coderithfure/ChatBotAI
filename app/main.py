@@ -27,6 +27,7 @@ from app.brain_tiers import (
     try_tier1_instant_brain,
 )
 from app.config import Settings, get_settings
+from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
@@ -56,6 +57,7 @@ from app.mvp_engine import (
     format_vnd,
     is_cancel_order_or_shipping_request,
     is_over_48h_damage_complaint,
+    is_customer_complaint,
     is_sour_or_spoiled_complaint,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
@@ -315,7 +317,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     def _enrich_bot_result(res: dict[str, Any], user_message: str = "") -> dict[str, Any]:
         if res.get("reply") and not is_mock_reply_passthrough(res):
-            res["reply"] = sanitize_plain_text_reply(str(res["reply"]))
+            res["reply"] = strip_in_stock_mentions(sanitize_plain_text_reply(str(res["reply"])), user_message)
         if user_message:
             padded_u = f" {normalize_vn(user_message)} {normalize_messenger_slang(user_message)} "
             cert_words = ("chung nhan", "giay to", "phap ly", "iso", "haccp", "attp", "quacert", "fda", "halal", "gmp", "dkkd", "huu co", "organic")
@@ -330,6 +332,65 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 images=res.get("images") or [],
             )
         return res
+
+    # Câu hỏi chính sách chung vẫn trả lời nhanh dù tin nhắn có từ như "nhận hàng", "thanh toán"
+    _CURATED_RULES_OK_AFTER_ORDER = frozenset({"cod", "certificates", "contact", "unrelated"})
+
+    async def _try_curated_answer(
+        request: Request, session_id: str, user_msg: str, post_order_route: bool = False
+    ) -> dict[str, Any] | None:
+        storage = request.app.state.storage
+        engine = request.app.state.mvp_engine
+        sheets = request.app.state.sheets_store
+        if await storage.get_active_draft(session_id) is not None:
+            return None
+        catalog = sheets.load_catalog()
+        ctx = await engine._load_ctx(session_id, catalog)
+        if (
+            ctx.get("awaiting_expiry_photo")
+            or ctx.get("pending_support_id")
+            or ctx.get("pending_handoff_reason")
+            or ctx.get("pending_post_order_confirm")
+            or int(ctx.get("complaint_repeat_count") or 0) >= 1
+        ):
+            return None
+        if (
+            is_prompt_injection_attempt(user_msg)
+            or is_inappropriate_or_abusive_message(user_msg)
+            or is_customer_complaint(user_msg)
+            or detect_expiry_complaint_text(user_msg)
+            or is_sour_or_spoiled_complaint(user_msg)
+        ):
+            return None
+        promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
+        ans = match_curated_answer(
+            user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
+        )
+        if ans is None:
+            return None
+        if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER:
+            return None
+        if ans.product_codes:
+            ctx["active_product_codes"] = list(ans.product_codes[:3])
+            ctx["last_product_codes"] = list(ans.product_codes[:3])
+        if "bổ sung giúp em địa chỉ" in ans.reply:
+            ctx["awaiting_shipping_location"] = True
+        if ans.business_state == "CONSULT_SUGGEST_HANDOFF":
+            ctx["pending_handoff_reason"] = user_msg
+        ctx["known_needs"] = extract_needs_from_message(user_msg, ctx.get("known_needs"))
+        await engine._save_ctx(session_id, ctx)
+        return {
+            "status": "ok",
+            "reply": ans.reply,
+            "business_state": ans.business_state,
+            "reference_id": None,
+            "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": None,
+            "images": build_curated_images(ans, catalog),
+            "integration_mode": f"curated_answer:{ans.rule}",
+            "brain_tier": "TIER_1_INSTANT",
+        }
 
     def is_mock_reply_passthrough(res: dict[str, Any]) -> bool:
         mode = str(res.get("integration_mode") or "")
@@ -413,6 +474,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             adverse = await request.app.state.mvp_engine.handle_adverse_reaction_report(session_id, user_msg, adverse_kind)
             adverse["brain_tier"] = classify_response_brain_tier(adverse["business_state"], adverse["integration_mode"])
             return _enrich_bot_result(adverse, user_msg)
+
+        # Câu trả lời ngắn đã duyệt cho các câu hỏi thường gặp (bộ 40 câu), chỉ khi phiên không có đơn nháp/việc dở dang
+        if (
+            action == "chat"
+            and not has_uploaded_image
+            and not is_mock_n8n_transport
+            and not request.app.state.sheets_store.simulate_read_error
+        ):
+            try:
+                curated = await _try_curated_answer(request, session_id, user_msg, post_order_local_route)
+            except Exception as cur_err:
+                logger.warning("Bỏ qua câu trả lời mẫu: %s", type(cur_err).__name__)
+                curated = None
+            if curated is not None:
+                return _enrich_bot_result(curated, user_msg)
 
         # Medical questions must not reach FAQ, product search or external models.
         if action == "chat" and is_medical_treatment_query(user_msg):
