@@ -16,6 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from app.ai_training import resolve_ai_training_file
 from app.mvp_engine import MvpBusinessEngine
 from app.sanitizer import hash_session_token
 from app.sheets_store import LocalCsvSheetsStore
@@ -23,7 +24,7 @@ from app.storage import build_storage
 
 
 async def run_evaluation() -> int:
-    cases_path = BASE_DIR / "data" / "ai_training" / "golden_test_cases.json"
+    cases_path = resolve_ai_training_file("golden_test_cases.json")
     if not cases_path.exists():
         print(f"[LỖI] Không tìm thấy tệp bài kiểm thử mẫu: {cases_path}")
         return 1

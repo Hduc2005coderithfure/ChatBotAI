@@ -100,6 +100,14 @@ Khi nhóm đã chuẩn bị xong tài khoản dịch vụ ngoài, thực hiện 
 .\.venv\Scripts\pytest.exe tests -v
 ```
 
+- Test chạy trong thư mục tạm, không ghi vào `data/sheets/` hay `seed/`. GitHub Actions tự chạy lại toàn bộ test mỗi lần push lên `main` và mỗi Pull Request.
+- Bộ dữ liệu dạy AI gốc nằm trong `seed/ai_training/` (`golden_test_cases.json`, `system_prompt_facebook.md`) và `seed/context_rules.json`. Nếu máy có bản riêng trong `data/ai_training/` thì ứng dụng ưu tiên dùng bản đó.
+- **Sau khi sửa prompt** `OFFICIAL_DT_SYSTEM_PROMPT` trong `app/ai_prompt_spec.py`, chạy lệnh dưới để chép prompt mới sang `system_prompt_facebook.md` và workflow n8n, rồi import lại workflow vào n8n:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\sync_system_prompt.py
+```
+
 ---
 
 ## 5. Tài liệu Đính kèm trong Thư mục `docs/`
