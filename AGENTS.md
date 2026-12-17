@@ -20,7 +20,7 @@
 - **Giữ bất biến kiểm thử**: Duy trì `POL_EDGE_FLIGHT` ở `priority_tier=3` (nội dung có `"máy bay"`), giữ `BJVVQ` `in_stock=FALSE`, và luôn giữ nguyên định dạng JSON 10 mục trong prompt n8n/Gemini.
 
 ## 4. Quy tắc làm việc của duc (áp dụng cho mọi agent: Claude, Codex, Gemini)
-- **Phạm vi**: chỉ làm tích hợp Facebook Messenger. Không thêm Telegram/Zalo/nền tảng khác, không thêm đăng nhập admin, **không sửa giao diện** (frontend/) nếu chưa được duc yêu cầu.
+- **Phạm vi**: chỉ làm tích hợp Facebook Messenger. Không thêm Telegram/Zalo/nền tảng khác, admin chỉ có đăng nhập tài khoản + mật khẩu khi mở qua tunnel (`app/admin_auth.py`, duc chốt 17/12), **không sửa giao diện** (frontend/) nếu chưa được duc yêu cầu.
 - **Câu trả lời cho khách phải ngắn**: khách không đọc tin dài. Không viết "còn hàng"; chỉ nói khi hết hàng.
 - **Chuyển nhân viên**: chỉ khi khách nhất quyết đòi, hoặc đơn hàng thật sự phức tạp. Còn lại cứ trả lời.
 - **Không bịa dữ liệu sản phẩm** (xem mục 1). Thiếu dữ liệu thì dùng câu chuẩn, không đoán.
