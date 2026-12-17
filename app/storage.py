@@ -207,7 +207,7 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
 
     raw_needs = raw.get("known_needs")
     if isinstance(raw_needs, dict):
-        for key in ("recipient", "purpose", "dietary", "shipping_zone", "shipping_location"):
+        for key in ("recipient", "child_age", "purpose", "dietary", "shipping_zone", "shipping_location"):
             val = raw_needs.get(key)
             ctx["known_needs"][key] = str(val).strip() if val else None
         for key in ("budget_min", "budget_max", "qty"):

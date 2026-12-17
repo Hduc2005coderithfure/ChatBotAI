@@ -53,6 +53,7 @@ from app.catalog_lookup import (
     match_product_line_showcase,
     normalize_messenger_slang,
     normalize_vn,
+    parse_budget_range,
     reconstruct_session_context_from_history,
     sanitize_known_needs_for_products,
 )
@@ -1874,6 +1875,9 @@ class MvpBusinessEngine:
         ctx = await self._load_ctx(session_id, catalog)
         ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
         last_codes: list[str] = list(ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
+        has_contextual_budget = bool(
+            last_codes and any(value is not None for value in parse_budget_range(message))
+        )
         norm_msg = normalize_vn(message)
         active_draft = await self.storage.get_active_draft(session_id)
 
@@ -1949,7 +1953,9 @@ class MvpBusinessEngine:
 
         is_awaiting_profile_ans = bool(active_draft is not None and ctx.get("awaiting_profile_confirmation"))
         domain_kind = classify_message_domain(message, catalog=catalog, ctx=ctx)
-        if not is_awaiting_profile_ans and (domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message)):
+        if not is_awaiting_profile_ans and not has_contextual_budget and (
+            domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message)
+        ):
             return {
                 "status": "ok",
                 "reply": build_off_topic_safe_reply(message, domain_kind=domain_kind),
@@ -2233,7 +2239,7 @@ class MvpBusinessEngine:
             }
 
         # 3C. Kiểm tra yêu cầu ngoài phạm vi / B2B / dịch vụ chưa có trước khi nhận diện đặt đơn lẻ
-        if is_out_of_scope_policy_query(message, catalog.policies):
+        if is_out_of_scope_policy_query(message, catalog.policies) and not has_contextual_budget:
             ctx["pending_handoff_reason"] = message
             await self._save_ctx(session_id, ctx)
             return {
@@ -2713,7 +2719,10 @@ class MvpBusinessEngine:
             if re.search(r"\b(?:dai dai|thach)\b", norm):
                 prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"])
                 return await offer(prods, "Dạ anh/chị tham khảo thạch rong nho Okinawa ạ:", "Anh/chị thích dạng hộp hay túi ạ?")
-            prods = stocked(["TTRN500", "TTRN", "CYNV", "CYRN"])
+            no_yen = bool(re.search(r"\b(?:ngoai yen|khong lay yen|khong phai yen|khong co yen|khong an yen|khong dung yen)\b", norm))
+            prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"] if no_yen else ["TTRN500", "TTRN", "CYNV", "CYRN"])
+            if no_yen:
+                return await offer(prods, "Dạ ngoài yến, bên em có các món thạch rong nho:", "Anh/chị thích dạng túi hay hộp ạ?")
             return await offer(prods, "Dạ bên em có một số món ăn vặt:", "Anh/chị thích thạch dai dai hay chè yến ạ?")
         return None
 
@@ -3497,6 +3506,9 @@ class MvpBusinessEngine:
         ctx = self._get_ctx(session_id)
         active_codes = list(ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
         last_codes = list(ctx.get("last_product_codes") or active_codes)
+        has_contextual_budget = bool(
+            active_codes and any(value is not None for value in parse_budget_range(message))
+        )
         norm_msg = normalize_vn(message)
         slang_norm_msg = normalize_messenger_slang(message)
         known_needs = extract_needs_from_message(message, ctx.get("known_needs"))
@@ -3633,14 +3645,35 @@ class MvpBusinessEngine:
             is_pure_policy_or_factory_question = False
 
         for_elderly = bool(re.search(r"\b(?:ong ba|cha me|bo me|lon tuoi|nguoi gia|cao tuoi)\b", norm_msg))
-        for_kids = bool(re.search(r"\b(?:cho be|tre em|tre nho|be nha minh|con minh)\b", norm_msg))
+        for_kids = bool(re.search(r"\b(?:cho be|tre em|tre nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang)|chau \d+\s*(?:tuoi|thang))\b", norm_msg))
+        # Keep a previously established recipient when the customer gives a
+        # short follow-up such as "age 5" or asks for a budget without repeating it.
+        for_kids = for_kids or known_needs.get("recipient") == "be"
+        if for_kids:
+            for_elderly = False
         for_recovery = bool(re.search(r"\b(?:tham benh|tham nguoi om|nguoi om|moi om day|phau thuat)\b", norm_msg))
         wants_gift = bool(re.search(r"\b(?:hop qua|qua bieu|bieu tang|di bieu|bieu sep|doi tac|dong nghiep|nhan vien|yen hop)\b", norm_msg))
         wants_daily = bool(re.search(r"\b(?:hang ngay|gia dinh|ca nha|tai nha|tiet kiem|dung thu|ban than)\b", norm_msg))
 
         prev_line_codes: list[str] = list(ctx.get("last_product_line_codes") or [])
+        if not prev_line_codes and active_codes:
+            inferred_active_line = ctx.get("active_product_line") or infer_product_line_for_code(active_codes[0])
+            if inferred_active_line:
+                prev_line_codes = [
+                    p["product_code"] for p in get_line_products(catalog, inferred_active_line)
+                    if p.get("in_stock")
+                ]
+        budget_only_followup = bool(
+            has_contextual_budget
+            and not re.search(
+                r"\b(?:yen|rong nho|thach|baby joy|che yen|sua yen|tre em|cho be|hop qua|qua bieu|qua tang|hu le|loc|khay|tui|goi zip)\b",
+                norm_msg,
+            )
+        )
+        nearest_price_query = bool(re.search(r"\b(?:gan|sat)\s*\d{2,3}\s*(?:k|nghin|ngan)?\b", norm_msg))
         elderly_note = ""
         dietary_switch_note = ""
+        budget_context_products: list[dict[str, Any]] = []
 
         # Xử lý khóa mạch active_product & đối tượng đặc thù (R2)
         is_dietary_switch = bool(
@@ -3651,11 +3684,31 @@ class MvpBusinessEngine:
         if active_codes and (not explicit_switch or is_dietary_switch) and not prod_search.get("resolved_from_memory"):
             active_prods = [p for c in active_codes if (p := catalog.get_by_code(c))]
             line_prods = [p for c in prev_line_codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+            budget_context_products = line_prods
+
+            # A bare budget follow-up should keep the active product line. Without
+            # this, a non-yến or child-focused conversation can jump to unrelated
+            # adult products merely because their prices fit the new budget.
+            if has_contextual_budget and not nearest_price_query and not re.search(
+                r"\b(?:yen|rong nho|thach|baby joy|che yen|sua yen|tre em|cho be|hu le|loc|khay|tui|goi zip)\b",
+                norm_msg,
+            ) and line_prods:
+                budget_line = [
+                    p for p in line_prods
+                    if (min_budget is None or int(p["price_vnd"]) >= min_budget)
+                    and (max_budget is None or int(p["price_vnd"]) <= max_budget)
+                ]
+                matched_products = budget_line[:3]
+                is_pure_policy_or_factory_question = False
 
             if for_kids and not explicit_switch:
                 kids_in_line = [p for p in line_prods if p.get("category") == "Sản phẩm Trẻ em"]
                 if kids_in_line:
-                    matched_products = kids_in_line[:3]
+                    matched_products = [
+                        p for p in kids_in_line
+                        if (min_budget is None or int(p["price_vnd"]) >= min_budget)
+                        and (max_budget is None or int(p["price_vnd"]) <= max_budget)
+                    ][:3]
                 else:
                     kids_dedicated = [
                         p
@@ -3681,11 +3734,9 @@ class MvpBusinessEngine:
                     is_pure_policy_or_factory_question = False
             elif for_elderly:
                 kept: list[dict[str, Any]] = []
-                if line_prods:
-                    for p in line_prods:
-                        if ("hop qua" in normalize_vn(p["unit"]) or "loc" in normalize_vn(p["unit"])) and len(kept) < 1:
-                            kept.append(p)
-                if not kept and active_prods:
+                if active_prods:
+                    # Keep the concrete SKU the customer was viewing. Broadly
+                    # selecting any pack in the same family loses that lock.
                     kept = [p for p in active_prods if p.get("in_stock")][:1] or active_prods[:1]
                 sugar_free = catalog.get_by_code("DT-YKD70HQ" if wants_gift else "DT-YKD70")
                 if sugar_free and sugar_free.get("in_stock") and all(x["product_code"] != sugar_free["product_code"] for x in kept):
@@ -3719,11 +3770,57 @@ class MvpBusinessEngine:
                     if narrowed:
                         matched_products = narrowed[:3]
                         is_pure_policy_or_factory_question = False
+                    elif active_prods and not has_rejection and not is_pure_policy_or_factory_question:
+                        # A specific SKU may have no gift/pack variant in the
+                        # active context; keep answering about that SKU instead
+                        # of jumping to an unrelated product line.
+                        matched_products = active_prods[:1] if len(active_prods) == 1 else active_prods[:3]
                 elif active_prods and not has_rejection and (
                     req_attrs or wants_gift or wants_daily or not matched_products
                 ) and not is_pure_policy_or_factory_question:
                     # Khóa chặt vào active_product khi khách hỏi nối tiếp (dùng hằng ngày, biếu tặng, giá, cách dùng, còn hàng...)
                     matched_products = active_prods[:1] if len(active_prods) == 1 else active_prods[:3]
+                    is_pure_policy_or_factory_question = False
+
+        if for_kids and explicit_switch and prod_search.get("asking_for_gift_box"):
+            # An explicit format change ("hộp quà") must still honor a known
+            # child recipient. If there is no child gift in budget, report no
+            # match instead of showing an adult gift box.
+            child_gifts = [
+                p for p in catalog.products
+                if p.get("in_stock")
+                and p.get("category") == "Sản phẩm Trẻ em"
+                and ("hop qua" in p["_norm_cat"] or "hop qua" in normalize_vn(p["unit"]))
+                and (min_budget is None or int(p["price_vnd"]) >= min_budget)
+                and (max_budget is None or int(p["price_vnd"]) <= max_budget)
+            ]
+            matched_products = child_gifts[:3]
+
+        if for_kids and not is_excluded_yen and not explicit_codes and exact_named_prod is None:
+            matched_child_products = [
+                p for p in matched_products if p.get("category") == "Sản phẩm Trẻ em"
+            ]
+            if matched_child_products:
+                matched_products = matched_child_products
+            else:
+                child_pool = [
+                    p for p in catalog.products
+                    if p.get("in_stock") and p.get("category") == "Sản phẩm Trẻ em"
+                ]
+                if prod_search.get("asking_for_gift_box") or re.search(r"\bqua\b", norm_msg):
+                    child_gifts = [
+                        p for p in child_pool
+                        if "hop qua" in p["_norm_cat"] or "hop qua" in normalize_vn(p["unit"])
+                    ]
+                    if child_gifts:
+                        child_pool = child_gifts
+                child_pool = [
+                    p for p in child_pool
+                    if (min_budget is None or int(p["price_vnd"]) >= min_budget)
+                    and (max_budget is None or int(p["price_vnd"]) <= max_budget)
+                ]
+                matched_products = child_pool[:3]
+                if matched_products:
                     is_pure_policy_or_factory_question = False
 
         if has_rejection and not explicit_switch:
@@ -3856,7 +3953,7 @@ class MvpBusinessEngine:
 
         response_images: list[dict[str, str]] = []
         b_state = "CONSULTING"
-        if is_out_of_scope_policy_query(message, catalog.policies):
+        if is_out_of_scope_policy_query(message, catalog.policies) and not has_contextual_budget:
             ctx["pending_handoff_reason"] = message
             reply = _build_out_of_scope_polite_reply(message, catalog)
             b_state = "CONSULT_SUGGEST_HANDOFF"
@@ -3879,6 +3976,15 @@ class MvpBusinessEngine:
             b_state = "CONSULT_SUGGEST_HANDOFF"
         elif promo_consult_reply is not None:
             reply = promo_consult_reply
+        elif (
+            re.search(r"\bhop\s+2\s+chen\b", norm_msg)
+            and re.search(r"\b(?:gom|vi gi|co nhung vi|thanh phan)\b", norm_msg)
+            and (two_bowl := catalog.get_by_code("CYH2"))
+        ):
+            reply = (
+                f"Dạ {two_bowl['product_name']} gồm 1 chén Rong nho và 1 chén Ngũ vị, "
+                f"giá {format_vnd(two_bowl['price_vnd'])}/{two_bowl['unit']} ạ."
+            )
         elif showcase is not None:
             sc_prods = [p for c in showcase["codes"] if (p := catalog.get_by_code(c))]
             switched = bool(showcase["line_id"] != ctx.get("active_product_line"))
@@ -3932,6 +4038,10 @@ class MvpBusinessEngine:
             ctx["known_needs"] = known_needs
             ctx["active_product_codes"] = [p["product_code"] for p in matched_products[:3]]
             ctx["last_product_codes"] = [p["product_code"] for p in matched_products[:3]]
+            ctx["last_product_line_codes"] = [
+                p["product_code"] for p in matched_products[:3]
+                if infer_product_line_for_code(p["product_code"]) == new_line
+            ]
             same_matched_line = bool(
                 new_line
                 and all(infer_product_line_for_code(p["product_code"]) == new_line for p in matched_products[:3])
@@ -4112,7 +4222,10 @@ class MvpBusinessEngine:
                 if wants_sugar_free_detail and top3:
                     sf_prod = next((p for p in top3 if p.get("ingredients")), top3[0])
                     if sf_prod.get("ingredients"):
-                        lines.append(f"- Thành phần: {_short_clause(sf_prod['ingredients'], max_words=18) or sf_prod['ingredients'].split('.')[0].strip()}.")
+                        # Keep the full catalog ingredient string: trimming it at
+                        # 18 words previously hid Isomalt, the key answer for a
+                        # customer asking about sugar-free products.
+                        lines.append(f"- Thành phần: {sf_prod['ingredients']}.")
                     if sf_prod.get("usage_guide"):
                         lines.append(f"- Hướng dẫn sử dụng: {_short_clause(sf_prod['usage_guide'], max_words=18) or sf_prod['usage_guide'].split('.')[0].strip()}.")
                 if elderly_note:
@@ -4130,15 +4243,58 @@ class MvpBusinessEngine:
                     p for p in catalog.products
                     if p.get("in_stock") and ("hop qua" in p["_norm_cat"] or "hop qua" in normalize_vn(p["unit"]))
                 ]
+                if for_kids:
+                    gift_pool = [p for p in gift_pool if p.get("category") == "Sản phẩm Trẻ em"]
+                affordable_gifts = [p for p in gift_pool if int(p["price_vnd"]) <= max_budget]
+                if affordable_gifts:
+                    lines = [f"Dạ các hộp quà phù hợp ngân sách dưới {format_vnd(max_budget)}:"]
+                    lines.extend(
+                        f"- {p['product_name']}: {format_vnd(p['price_vnd'])}/{p['unit']}"
+                        for p in sorted(affordable_gifts, key=lambda p: int(p["price_vnd"]))[:3]
+                    )
+                    reply = "\n".join(lines)
+                    b_state = "CONSULTING"
+                    return {
+                        "status": "ok", "reply": reply, "business_state": b_state,
+                        "reference_id": None, "session_id": session_id,
+                        "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                        "draft_order": active_draft, "images": [], "integration_mode": "local_mvp_engine",
+                    }
                 cheapest_gift = min(gift_pool, key=lambda x: int(x["price_vnd"]), default=None)
                 if cheapest_gift:
                     reply = (
                         f"Dạ hiện Siêu thị DT chưa có mẫu hộp quà yến nào dưới {format_vnd(max_budget)} ạ. "
                         f"Mẫu hộp quà gần ngân sách nhất là {cheapest_gift['product_name']} ({format_vnd(cheapest_gift['price_vnd'])}/{cheapest_gift['unit']}), "
-                        "hoặc anh/chị có thể chọn các hũ lẻ từ 37.000đ – 60.000đ để dùng thử. Anh/chị có muốn xem mẫu này không ạ?"
+                        "Anh/chị có muốn xem mẫu này không ạ?"
                     )
                 else:
-                    reply = f"Dạ tất cả mẫu hộp quà tại Siêu thị DT hiện đều vượt mức {format_vnd(max_budget)} ạ."
+                    recipient_label = "dành cho bé " if for_kids else ""
+                    reply = f"Dạ hiện chưa có mẫu hộp quà {recipient_label}trong danh mục phù hợp với ngân sách dưới {format_vnd(max_budget)} ạ."
+            elif budget_only_followup and budget_context_products:
+                nearest = min(
+                    budget_context_products,
+                    key=lambda p: abs(int(p["price_vnd"]) - max_budget),
+                )
+                reply = (
+                    f"Dạ trong dòng sản phẩm mình đang xem chưa có mẫu nào trong mức dưới {format_vnd(max_budget)} ạ. "
+                    f"Mẫu gần nhất là {nearest['product_name']} ({format_vnd(nearest['price_vnd'])}/{nearest['unit']})."
+                )
+            elif for_kids:
+                child_pool = [
+                    p for p in catalog.products
+                    if p.get("in_stock") and p.get("category") == "Sản phẩm Trẻ em"
+                    and (not prod_search.get("asking_for_gift_box")
+                         or "hop qua" in p["_norm_cat"]
+                         or "hop qua" in normalize_vn(p["unit"]))
+                ]
+                nearest = min(child_pool, key=lambda p: abs(int(p["price_vnd"]) - max_budget), default=None)
+                if nearest:
+                    reply = (
+                        f"Dạ chưa có sản phẩm dành cho bé trong ngân sách dưới {format_vnd(max_budget)} ạ. "
+                        f"Mẫu gần nhất là {nearest['product_name']} ({format_vnd(nearest['price_vnd'])}/{nearest['unit']})."
+                    )
+                else:
+                    reply = f"Dạ hiện chưa có hộp quà dành cho bé trong ngân sách dưới {format_vnd(max_budget)} ạ."
             else:
                 cheapest = min((p for p in catalog.products if p.get("in_stock")), key=lambda x: int(x["price_vnd"]), default=None)
                 near_hint = (

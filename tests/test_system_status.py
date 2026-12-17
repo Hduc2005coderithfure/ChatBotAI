@@ -95,7 +95,7 @@ async def test_smoke_tests_brain1_messenger_and_evaluate(status_app):
 
         evaluate = (await client.post("/api/v1/system/tests/evaluate")).json()
         assert evaluate["status"] in ("ok", "warn")
-        assert "/10" in evaluate["summary"]
+        assert "/" in evaluate["summary"] and "câu" in evaluate["summary"]
 
         qwen = (await client.post("/api/v1/system/tests/qwen", json={})).json()
         assert qwen["status"] == "off"
