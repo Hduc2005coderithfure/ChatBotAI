@@ -682,7 +682,8 @@ class LocalCsvSheetsStore:
                     writer = csv.DictWriter(f, fieldnames=fieldnames)
                     writer.writeheader()
                     writer.writerows(rows)
-                self._mirror_policies_to_seed_if_primary()
+                # Không chép sang seed/: hit_count chỉ là thống kê lúc chạy. Chép mỗi lần khách hỏi
+                # làm seed/Policies_FAQ.csv luôn bị sửa, dễ commit nhầm và gây xung đột khi cả nhóm pull.
 
     def delete_policy(self, policy_id: str) -> bool:
         target = policy_id.strip().upper()
