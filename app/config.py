@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_VISION_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_VISION_TIMEOUT_SECONDS: float = 20.0
-    GEMINI_CHAT_MODEL: str = "gemini-2.5-flash"
+    GEMINI_CHAT_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_CHAT_TIMEOUT_SECONDS: float = 15.0
     GEMINI_DIRECT_FALLBACK_ENABLED: bool = True
 

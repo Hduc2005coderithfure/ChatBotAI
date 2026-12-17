@@ -159,6 +159,7 @@ def _qwen_settings(tmp_path: Path, **extra) -> Settings:
         LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets_qwen"),
         GEMINI_API_KEY=FAKE_GEMINI_KEY,
         FB_APP_SECRET="",
+        QWEN_ENABLED=True,
         QWEN_API_BASE_URL=QWEN_TEST_BASE,
         QWEN_MODEL="qwen-test",
         QWEN_CIRCUIT_BREAKER_SECONDS=45.0,
@@ -194,6 +195,7 @@ async def test_status_llm_tests_use_catalog_like_real_customer(tmp_path: Path):
     for brain, res in (("gemini", gemini), ("qwen", qwen)):
         # Prompt gửi đi phải có dữ liệu sản phẩm thật từ catalog
         assert "DT-STK70" in prompts[brain], brain
+        assert "DT-STK70C4" in prompts[brain], brain
         assert res["passed"] is True, res
         assert res["details"]["business_state"]
         assert "Sữa yến dành cho trẻ em 70ml" in res["reply"]

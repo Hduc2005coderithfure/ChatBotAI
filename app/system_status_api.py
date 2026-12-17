@@ -153,7 +153,12 @@ async def _test_qwen(request: Request, message: str) -> dict[str, Any]:
     started = time.perf_counter()
     client = request.app.state.qwen_chat
     if not client.is_available:
-        return _result(False, "Qwen chưa bật: điền QWEN_API_BASE_URL trong .env.", started, status="off")
+        hint = (
+            "Qwen đang tắt (QWEN_ENABLED=false trong .env), câu hỏi chuyển thẳng sang Gemini."
+            if not request.app.state.settings.QWEN_ENABLED
+            else "Qwen chưa bật: điền QWEN_API_BASE_URL trong .env."
+        )
+        return _result(False, hint, started, status="off")
     client.reset_circuit()
     with _capture_warnings("chatbot_dt.qwen_chat") as warnings:
         res = await _run_llm_brain_like_customer(request, client, message)
