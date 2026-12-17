@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -63,6 +64,8 @@ from app.mvp_engine import (
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
 from app.post_order_crm_engine import has_post_order_signal
+from app.promo_answers import match_promo_answer
+from app.diabetes_answers import match_diabetes_product_answer
 from app.promotions_engine import (
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
@@ -343,7 +346,24 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         storage = request.app.state.storage
         engine = request.app.state.mvp_engine
         sheets = request.app.state.sheets_store
-        if await storage.get_active_draft(session_id) is not None:
+        active_draft = await storage.get_active_draft(session_id)
+        if active_draft is not None:
+            # Đang có đơn nháp mà khách hỏi "giảm được bao nhiêu": báo đúng số tiền giảm của đơn
+            if re.search(r"\b(?:giam (?:duoc )?(?:bao nhieu|nhieu|nhiu|may)|duoc giam bao nhieu|con bao nhieu sau giam)\b", normalize_vn(user_msg)):
+                disc = int(active_draft.get("discount_vnd") or 0)
+                after = int(active_draft.get("subtotal_after_discount_vnd") or 0)
+                text = (
+                    "Dạ đơn của mình được giảm " + f"{disc:,}".replace(",", ".") + "đ, còn " + f"{after:,}".replace(",", ".") + "đ (chưa gồm phí giao) ạ."
+                    if disc > 0
+                    else "Dạ đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ."
+                )
+                return {
+                    "status": "ok", "reply": text, "business_state": "CONSULTING", "reference_id": None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft, "images": [], "integration_mode": "curated_answer:promo_draft_discount",
+                    "brain_tier": "TIER_1_INSTANT",
+                }
             return None
         catalog = sheets.load_catalog()
         ctx = await engine._load_ctx(session_id, catalog)
@@ -364,7 +384,25 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ):
             return None
         promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
-        ans = None if post_order_route else match_elder_consultation(user_msg, catalog, ctx)
+        ans = None
+        promo_ok = not post_order_route or (
+            ctx.get("promo_followup")
+            and not ctx.get("pending_post_order_confirm")
+        )
+
+        if not post_order_route:
+            ans = match_diabetes_product_answer(user_msg, catalog)
+
+        if ans is None and promo_ok:
+            ans = match_promo_answer(user_msg, catalog, ctx, promos)
+
+        if ans is None and not post_order_route:
+            ans = match_elder_consultation(user_msg, catalog, ctx)
+
+        was_promo_followup = bool(ctx.get("promo_followup"))
+        ctx["promo_followup"] = bool(
+            ans is not None and ans.rule.startswith("promo_")
+        )
         if ans is None and not post_order_route and context_codes(ctx):
             last_bot_reply = ""
             try:
@@ -382,10 +420,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
         remember_budget(ctx, user_msg)
         if ans is None:
-            if ctx.get("budget_range"):
+            if ctx.get("budget_range") or was_promo_followup:
                 await engine._save_ctx(session_id, ctx)
             return None
-        if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER:
+        if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER and not (promo_ok and ans.rule.startswith("promo_")):
             return None
         if ans.product_codes:
             ctx["active_product_codes"] = list(ans.product_codes[:3])

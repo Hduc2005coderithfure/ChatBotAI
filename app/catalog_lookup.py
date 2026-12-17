@@ -2655,10 +2655,71 @@ def build_fractional_pack_reply(
     }
 
 
+def _is_kids_shown_product(p: dict[str, Any]) -> bool:
+    name = normalize_vn(str(p.get("product_name") or ""))
+    return str(p.get("category") or "") == "Sản phẩm Trẻ em" or "tre em" in name or "baby joy" in name
+
+
+def _is_gift_box_unit(p: dict[str, Any]) -> bool:
+    return normalize_vn(str(p.get("unit") or "")).startswith(("hop qua", "hop premium"))
+
+
 def build_friendly_recipient_and_need_question(
     products: list[dict[str, Any]],
     user_message: str = "",
     known_needs: dict[str, Any] | None = None,
+) -> str:
+    """Câu hỏi dẫn dắt cuối câu trả lời, luôn khớp với các sản phẩm vừa gợi ý.
+
+    - Không nhắc "cho bé" khi danh sách vừa gợi ý không có sản phẩm trẻ em.
+    - Danh sách toàn hộp quà thì hỏi chọn mẫu và số hộp, không hỏi "hũ lẻ hay lốc".
+    - Không nhắc "Lốc 6 hũ" khi các sản phẩm vừa gợi ý không có quy cách lốc.
+    """
+    question = _build_friendly_recipient_and_need_question_raw(products, user_message, known_needs)
+    shown = [p for p in products if p]
+    if not shown:
+        return question
+    norm_q = normalize_vn(question)
+    kids_shown = any(_is_kids_shown_product(p) for p in shown)
+    if not kids_shown and re.search(r"\b(be|cho be|cac be)\b", norm_q) and "cac be" not in norm_q:
+        question = _build_friendly_recipient_and_need_question_raw(
+            products, user_message, {**(known_needs or {}), "recipient": None}, drop_kids=True
+        )
+        norm_q = normalize_vn(question)
+    # Khách đã nói rõ người dùng ("ba mình", "mẹ mình"...) hoặc đang xem dòng không đường: không hỏi lại "chọn cho ai"
+    if re.search(r"cho ong ba,? cha me", norm_q):
+        msg_n = f" {normalize_vn(user_message or '')} "
+        named_person = any(f" {k} " in msg_n for k in ("ba minh", "bo minh", "me minh", "cha minh", "ong minh", "ba noi", "ba ngoai", "ong noi", "ong ngoai", "bo me", "ong ba"))
+        sugar_free_shown = all("khong duong" in normalize_vn(str(p.get("product_name") or "")) for p in shown)
+        if sugar_free_shown or (named_person and (known_needs or {}).get("dietary") == "khong_duong"):
+            return "Anh/chị muốn chọn Hũ lẻ dùng hằng ngày hay Hộp quà 6 hũ để biếu ạ?"
+        if named_person:
+            return "Anh/chị muốn mua dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
+    yen_like = all(normalize_vn(str(p.get("unit") or "")).startswith(("hu", "loc", "khay", "hop qua")) for p in shown)
+    if yen_like and all(_is_gift_box_unit(p) for p in shown):
+        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?"
+    if yen_like and "loc" in norm_q.split():
+        has_loc = False
+        for p in shown:
+            code = str(p.get("product_code") or "")
+            base = re.sub(r"(L6|HQ|C4|C)$", "", code)
+            if code.endswith("L6") or (base + "L6") in _KNOWN_CODES_WITH_LOC:
+                has_loc = True
+                break
+        if not has_loc:
+            return "Anh/chị muốn lấy hũ lẻ hay hộp quà, và mấy phần ạ?" if any(_is_gift_box_unit(p) for p in shown) else "Anh/chị dự định lấy mấy hũ ạ?"
+    return question
+
+
+# Mã có quy cách lốc 6 hũ (dựa theo danh mục hiện tại); cập nhật khi thêm mã lốc mới
+_KNOWN_CODES_WITH_LOC = frozenset({"KN-YDP70L6", "KN-YKT70L6", "KN-YKC70L6", "DT-YDP70L6", "DT-YK70L6", "DT-YTV70L6", "DT-YDT70L6"})
+
+
+def _build_friendly_recipient_and_need_question_raw(
+    products: list[dict[str, Any]],
+    user_message: str = "",
+    known_needs: dict[str, Any] | None = None,
+    drop_kids: bool = False,
 ) -> str:
     """
     Tạo tối đa MỘT câu hỏi tiếp theo ngắn gọn, đúng bước kế tiếp và ĐÚNG ĐƠN VỊ THẬT của sản phẩm đang xem,
@@ -2673,6 +2734,11 @@ def build_friendly_recipient_and_need_question(
     )
     norm_msg = normalize_vn(user_message or "")
     recipient = merged_needs.get("recipient")
+    if drop_kids and recipient == "be":
+        recipient = None
+        if dietary_hint := merged_needs.get("dietary"):
+            if dietary_hint == "khong_duong":
+                return "Anh/chị muốn chọn Hũ lẻ dùng hằng ngày hay Hộp quà 6 hũ để biếu ạ?"
     purpose = merged_needs.get("purpose")
     dietary = merged_needs.get("dietary")
     qty = merged_needs.get("qty")

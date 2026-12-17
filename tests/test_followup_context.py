@@ -230,3 +230,15 @@ async def test_elders_in_n8n_mode_do_not_call_model_for_more_or_best(tmp_path, m
         r = await _talk(app, ["có sản phẩm cho ông bà khồn", "còn loại khác không", "tui hỏi nó có phải bổ nhất không"])
         assert all(t["integration_mode"].startswith("curated_answer:elder_") for t in r)
         assert "35%" in r[2]["reply"] and "chưa có căn cứ" in r[2]["reply"]
+def test_closing_question_matches_shown_products():
+    import csv
+    from app.catalog_lookup import _KNOWN_CODES_WITH_LOC, build_friendly_recipient_and_need_question as q
+
+    rows = {r["product_code"]: r for r in csv.DictReader(open(Path(__file__).resolve().parents[1] / "seed" / "Products.csv", encoding="utf-8"))}
+    assert _KNOWN_CODES_WITH_LOC == {c for c in rows if c.endswith("L6")}
+    gifts = [rows["DT-YDP70HQ"], rows["KN-YDP70HQ"], rows["CYH2"]]
+    out = q(gifts, "hộp quà cao cấp tối đa 300.000đ", {"recipient": "be"})
+    assert "bé" not in out and "Lốc" not in out
+    sugar_free = [rows["DT-YKD70"], rows["DT-YKD70HQ"]]
+    out = q(sugar_free, "có", {"recipient": "be", "dietary": "khong_duong"})
+    assert "bé" not in out and "Lốc" not in out
