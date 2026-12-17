@@ -1103,11 +1103,17 @@ def format_policy_reply(policies: list[dict[str, Any]]) -> str:
         return _prefix_da(policies[0].get("content", ""))
 
     parts: list[str] = []
+    seen: list[str] = []
     for idx, pol in enumerate(policies):
         content = (pol.get("content") or "").strip()
         if not content:
             continue
-        if idx == 0:
+        # Hai mục FAQ gần như cùng nội dung (ví dụ 2 câu chào) -> chỉ giữ mục đầu, tránh lặp trong 1 tin nhắn
+        norm_content = normalize_vn(content).strip(" -.")
+        if any(SequenceMatcher(None, norm_content, s).ratio() >= 0.8 for s in seen):
+            continue
+        seen.append(norm_content)
+        if not parts:
             parts.append(_prefix_da(content))
         else:
             parts.append(f"- {content}")

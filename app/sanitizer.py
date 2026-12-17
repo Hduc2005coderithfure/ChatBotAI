@@ -17,6 +17,20 @@ def short_session_id(session_id: str) -> str:
     return f"{session_id[:8]}..."
 
 
+# Khách không cần biết bot dùng mô hình nào: thay tên mô hình nội bộ trong câu báo lỗi bằng "hệ thống"
+_INTERNAL_AI_NAME_RE = re.compile(
+    r"(?:trợ lý\s+)?(?:AI\s+)?\b(?:Gemini|Qwen)\b(?:\s+hoặc\s+kết nối dữ liệu)?",
+    re.IGNORECASE,
+)
+
+
+def hide_internal_ai_names(reply: str) -> str:
+    """Bỏ tên mô hình AI nội bộ (Gemini/Qwen) khỏi câu trả lời gửi khách."""
+    if not reply or not _INTERNAL_AI_NAME_RE.search(reply):
+        return reply
+    return _INTERNAL_AI_NAME_RE.sub("hệ thống", reply)
+
+
 def mask_pii_for_log(text: str) -> str:
     """Che số điện thoại và giới hạn độ dài chuỗi nếu cần ghi log chẩn đoán."""
     if not text:

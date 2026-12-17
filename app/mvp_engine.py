@@ -96,11 +96,14 @@ ORDER_TRIGGER_PATTERNS = [
 ]
 
 _INTERROGATIVE_ORDER_GUARD_RE = re.compile(
-    r"\b(?:co duoc|co sao khong|co bi|co can|co phai|xach tay|ky gui|may bay|tang them|bot tien|bao nhieu|the nao|ra sao|hay phai|moi ngay)\b"
+    r"\b(?:co duoc|co sao khong|co bi|co can|co phai|xach tay|ky gui|may bay|tang them|bot tien|bao nhieu|the nao|ra sao|hay phai|moi ngay"
+    r"|uu dai|khuyen mai|(?:san pham|loai|mau|dong) nao|mua \d+ tang \d+)\b"
 )
 _STRONG_ORDER_CMD_RE = re.compile(
     r"\b(?:doi sang|thay bang|chuyen sang)\b.*\b(?:lay|dat|mua|chot)\b"
 )
+# Nhu cầu kiêng đường / ít ngọt -> chỉ dòng yến không đường (Isomalt), không gợi ý đường phèn
+_SUGAR_FREE_NEED_RE = re.compile(r"\b(?:kieng duong|tieu duong|kieng ngot|it ngot|khong an ngot|an kieng|duong huyet)\b")
 _NON_ORDER_THEM_RE = re.compile(r"\b(?:uong|an|dung|tang|xin|hoi)\s+them\s+\d+\b")
 
 
@@ -410,6 +413,10 @@ def detect_ambiguous_order_clarification(
         r"\b(?:15 cay|3 vi|thach thanh|12 goi|4 vi|thach mem|70k|216k)\b", norm
     ):
         cands = [p for c in ("TTRN", "TM4V") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        boxed_in_context = [p for p in cands if p["product_code"] in last_codes]
+        if len(boxed_in_context) == 1:
+            # Câu trước bot đã khoanh đúng 1 mẫu hộp -> khách "đặt 1 hộp" là lấy mẫu đó, không hỏi lại
+            return None
         if len(cands) >= 2:
             return {
                 "reply": (
@@ -443,7 +450,31 @@ def detect_ambiguous_order_clarification(
             norm,
         )
     )
-    if re.search(r"\b(?:yen|to yen|yen sao|yen chung)\b", norm) and not has_specific_yen:
+    mentions_yen = bool(re.search(r"\b(?:yen|to yen|yen sao|yen chung)\b", norm))
+    if mentions_yen and not has_specific_yen and _SUGAR_FREE_NEED_RE.search(norm):
+        sugar_free = [p for c in ("DT-YKD70", "DT-YKD70HQ") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if sugar_free:
+            fmt_pick = None
+            if re.search(r"\b(?:hu|hu le)\b", norm) and not re.search(r"\bhop\b", norm):
+                fmt_pick = next((p for p in sugar_free if p["product_code"] == "DT-YKD70"), None)
+            elif re.search(r"\b(?:hop|hop qua)\b", norm):
+                fmt_pick = next((p for p in sugar_free if p["product_code"] == "DT-YKD70HQ"), None)
+            if fmt_pick is not None:
+                reply = (
+                    "Dạ người kiêng đường thì mình dùng dòng Yến chưng không đường (Isomalt) ạ:\n"
+                    f"- {fmt_pick['product_name']}: {format_vnd(fmt_pick['price_vnd'])}/{fmt_pick['unit']}\n"
+                    "Anh/chị xác nhận lấy mẫu này để em lên đơn nhé ạ?"
+                )
+                picked = [fmt_pick]
+            else:
+                reply = (
+                    "Dạ người kiêng đường thì mình dùng dòng Yến chưng không đường (Isomalt) ạ:\n"
+                    + "\n".join(f"- {p['product_name']}: {format_vnd(p['price_vnd'])}/{p['unit']}" for p in sugar_free)
+                    + "\nAnh/chị lấy hũ lẻ hay hộp quà 6 hũ ạ?"
+                )
+                picked = sugar_free
+            return {"reply": reply, "products": picked, "line_id": "yen_khong_duong"}
+    if mentions_yen and not has_specific_yen:
         if len(last_codes) != 1:
             kn_hu = catalog.get_by_code("KN-YDP70")
             dt_hu = catalog.get_by_code("DT-YDP70")
@@ -674,6 +705,50 @@ def _format_out_of_stock_alternatives(
     return f" Em gợi ý 1 sản phẩm tương tự cùng dòng {prod['category']} đang còn hàng: {alt_str} ạ."
 
 
+_FORMAT_ONLY_ORDER_TOKENS = frozenset({
+    "dat", "mua", "lay", "them", "chon", "chot", "len", "don", "tao", "di", "cho",
+    "minh", "em", "anh", "chi", "giup", "nhe", "nha", "a", "ok", "oke", "vay",
+    "hop", "qua", "hu", "le", "loc", "khay", "chen", "goi", "tui", "chai", "tho",
+})
+
+
+def _pick_context_product_by_format(
+    catalog: CatalogStore, last_codes: list[str], message: str
+) -> dict[str, Any] | None:
+    """
+    Khách chỉ nói số lượng + quy cách ('lấy 2 hộp quà nhé', 'đặt 1 hũ') ngay sau khi bot đưa >= 2 mẫu:
+    chọn đúng mẫu trong các mẫu vừa đưa có quy cách khớp. Không khớp được đúng 1 mẫu -> None (để luồng cũ xử lý).
+    """
+    if len(last_codes) < 2:
+        return None
+    norm = normalize_vn(message)
+    tokens = re.findall(r"[a-z]+", norm)
+    if not tokens or any(t not in _FORMAT_ONLY_ORDER_TOKENS for t in tokens):
+        return None
+    padded = f" {norm} "
+    if " hop qua " in padded:
+        fmt = "hop_qua"
+    elif " hop " in padded:
+        fmt = "hop"
+    elif " loc " in padded:
+        fmt = "loc"
+    elif " khay " in padded:
+        fmt = "khay"
+    elif " tui " in padded:
+        fmt = "tui"
+    elif " goi " in padded:
+        fmt = "goi"
+    elif " chen " in padded:
+        fmt = "chen"
+    elif " hu " in padded:
+        fmt = "hu"
+    else:
+        return None
+    pool = [p for c in last_codes if (p := catalog.get_by_code(c)) is not None]
+    picked = filter_products_by_format(pool, fmt)
+    return picked[0] if len(picked) == 1 else None
+
+
 def _extract_item_requests(
     message: str,
     catalog: CatalogStore,
@@ -770,8 +845,12 @@ def _extract_item_requests(
             return ([], "Số lượng đặt mua phải là số nguyên dương (tối thiểu từ 1 sản phẩm trở lên) ạ.")
 
         exact_prod = catalog.match_single_product_by_name(message)
+        context_pick = _pick_context_product_by_format(catalog, last_codes, message) if exact_prod is None else None
         if exact_prod is not None:
             matched_one = exact_prod
+        elif context_pick is not None:
+            # "lấy 2 hộp quà nhé" ngay sau khi bot vừa đưa các mẫu -> chọn trong các mẫu đó, không tìm lại toàn catalog
+            matched_one = context_pick
         else:
             search_res = catalog.search_products(
                 message,
