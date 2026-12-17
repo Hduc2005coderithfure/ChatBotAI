@@ -65,6 +65,7 @@ from app.mvp_engine import (
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
 from app.post_order_crm_engine import has_post_order_signal
 from app.promo_answers import match_promo_answer
+from app.diabetes_answers import match_diabetes_product_answer
 from app.promotions_engine import (
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
@@ -385,7 +386,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         promos = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
         ans = None
         promo_ok = not post_order_route or (ctx.get("promo_followup") and not ctx.get("pending_post_order_confirm"))
-        if promo_ok:
+        if not post_order_route:
+            # Hỏi mua sản phẩm cho người tiểu đường/kiêng đường: gợi ý dòng không đường (không phải tư vấn điều trị)
+            ans = match_diabetes_product_answer(user_msg, catalog)
+        if ans is None and promo_ok:
             # Câu hỏi giảm giá / quà tặng: trả lời ngắn, đúng sản phẩm/mức đơn, không lộ mã giảm giá
             ans = match_promo_answer(user_msg, catalog, ctx, promos)
         was_promo_followup = bool(ctx.get("promo_followup"))
