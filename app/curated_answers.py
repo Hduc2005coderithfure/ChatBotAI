@@ -663,6 +663,10 @@ def _r_price_list(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | No
         ("Yến hũ 70ml", _is_yen_70ml),
         ("Hộp quà yến 6 hũ", _is_yen_giftbox6),
         ("Rong nho tách nước", _is_rong_nho_tach_nuoc),
+        ("Yến lốc/khay", lambda p: p["product_code"].startswith(("KN-", "DT-")) and normalize_vn(p["unit"]).startswith(("loc ", "khay "))),
+        ("Chè tổ yến", lambda p: p["product_code"] in ("CYRN", "CYNV", "CYH2", "CYH4", "HCYTT")),
+        ("Yến tươi", lambda p: p["product_code"] == "DT-YT800"),
+        ("Thạch rong nho", lambda p: p["product_code"].startswith("TTRN") or p["product_code"] == "TM4V"),
     ]
     lines = []
     for label, pred in groups:
@@ -672,7 +676,7 @@ def _r_price_list(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | No
             lines.append(f"- {label}: {fmt_vnd(lo)}" + (f" đến {fmt_vnd(hi)}" if hi != lo else ""))
     if not lines:
         return None
-    reply = "Dạ, em gửi khoảng giá các dòng chính ạ:\n" + "\n".join(lines) + "\nAnh/chị muốn xem chi tiết nhóm nào ạ?"
+    reply = "Dạ, giá niêm yết ạ:\n" + "\n".join(lines) + "\nAnh/chị muốn xem nhóm nào ạ?"
     return CuratedAnswer("price_list", reply, product_codes=_in_stock(catalog, ["DT-YDP70", "DT-YDP70HQ", "DT-RT100"]))
 
 

@@ -2476,6 +2476,247 @@ class MvpBusinessEngine:
         await self._save_ctx(session_id, self._get_ctx(session_id))
         return consult_res
 
+    async def try_handle_catalog_cart_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
+        """Các lựa chọn quy cách và sửa đơn cần được kiểm chứng bằng SKU, không dựa vào lời LLM."""
+        norm = normalize_vn(message)
+        norm = re.sub(r"\b(?:k|ko|hong|hok)\b", "khong", norm)
+        norm = re.sub(r"\bik\b", "di", norm)
+        catalog = self.sheets_store.load_catalog()
+        ctx = await self._load_ctx(session_id, catalog)
+        if ctx.get("pending_support_id") or ctx.get("awaiting_expiry_photo") or ctx.get("pending_post_order_confirm"):
+            return None
+        draft = await self.storage.get_active_draft(session_id)
+        if draft and draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
+            return None
+        items = {i["product_code"]: i for i in (draft or {}).get("items", [])}
+
+        def stocked(codes):
+            return [p for c in codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+
+        def unit(p):
+            return normalize_vn(p["unit"]).split()[0]
+
+        def view(reply, prods=()):
+            images = []
+            for p in prods:
+                images.extend(build_product_gallery_items(p, max_images=1))
+            return {
+                "status": "ok", "reply": reply, "business_state": "CONSULTING",
+                "reference_id": (draft or {}).get("order_id"), "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": draft, "images": images, "integration_mode": "local_mvp_engine",
+            }
+
+        async def offer(prods, intro, question, pending=None):
+            codes = [p["product_code"] for p in prods]
+            if codes:
+                ctx["active_product_codes"] = codes[:4]
+                ctx["last_product_codes"] = codes[:4]
+                ctx["active_product_line"] = infer_product_line_for_code(codes[0])
+                ctx["active_format"] = infer_active_format_for_products(prods)
+            ctx["pending_cart_choice"] = pending
+            await self._save_ctx(session_id, ctx)
+            lines = [f"- {p['product_name']}: {format_vnd(p['price_vnd'])}/{p['unit']}" for p in prods]
+            return view("\n".join([intro, *lines, question]), prods)
+
+        async def save(add=(), remove=()):
+            ctx["pending_cart_choice"] = None
+            ctx["pending_cart_remove"] = None
+            await self._save_ctx(session_id, ctx)
+            result = await self._update_order_draft_from_chat(
+                session_id=session_id, catalog=catalog, existing_draft=draft,
+                extracted_items=list(add), item_error=None, extracted_name=None,
+                valid_phone=None, invalid_phone=None, extracted_addr=None,
+                remove_codes=set(remove), raw_message=message,
+            )
+            if remove:
+                actual = await self.storage.get_active_draft(session_id)
+                actual_codes = {it["product_code"] for it in (actual or {}).get("items", [])}
+                if set(remove) & actual_codes:
+                    # Không phát thông báo thành công nếu thao tác không được lưu.
+                    result["reply"] = "Dạ em chưa lưu được thay đổi đơn nháp. Anh/chị vui lòng thử lại ạ."
+                    result["draft_order"] = actual
+                    result["images"] = []
+                else:
+                    names = ", ".join(items[c]["product_name"] for c in remove)
+                    result["reply"] = f"Dạ em đã bỏ {names} khỏi đơn. " + result["reply"]
+            return result
+
+        # Hỏi lại đơn đang hiển thị: đọc dữ liệu thật, không nhờ model đoán.
+        if draft and not re.search(r"\b(?:bo|xoa|go)\b", norm) and re.search(r"\b(?:tren don con|don van con|van con tren don|gio hang van con|kiem tra lai don|xem lai don)\b", norm):
+            prods = [p for c in items if (p := catalog.get_by_code(c))]
+            total = int(draft.get("total_vnd") or 0)
+            brief = ", ".join(f"{i['product_name']} x{i['qty']}" for i in items.values()) or "chưa có sản phẩm"
+            return view(f"Dạ em kiểm tra lại đơn nháp hiện tại: {brief}. Tổng tạm tính: {format_vnd(total)}. Anh/chị muốn chỉnh món nào ạ?", prods)
+
+        # Xác định lệnh xóa theo tên có dấu/không dấu, SKU hoặc quy cách trong chính đơn nháp.
+        # Không dùng kết quả tìm kiếm toàn danh mục: có thể chứa món chưa hề được thêm vào đơn.
+        remove_cmd = re.match(
+            r"^(?:(?:ua|oi|troi oi) )?(?:(?:toi|minh|em|anh|chi) )?"
+            r"(?:(?:dang|da|vua) )?(?:(?:keu|bao|noi|muon) )?"
+            r"(?:(?:cho|giup) (?:toi|minh|em) )?"
+            r"(?:bo|xoa|go|khong lay)\s+(.+)$", norm
+        )
+        if not remove_cmd and re.search(r"\b(?:ra khoi|khoi) (?:don|gio hang)\b", norm):
+            remove_cmd = re.search(r"\b(?:bo|xoa|go)\s+(.+)$", norm) if not re.search(r"\b(?:dung|khong|chua) (?:bo|xoa|go)\b", norm) else None
+        excluded = bool(re.search(r"\b(?:ma giam gia|voucher|ma khuyen mai|phi ship|dia chi|so dien thoai|thong tin nguoi nhan)\b", norm))
+        inquiry = "?" in message or bool(re.search(r"\b(?:co duoc khong|duoc khong|duoc ko|thi sao|co the khong)\b", norm))
+        pending_remove = ctx.get("pending_cart_remove")
+        if pending_remove and (
+            not draft or pending_remove.get("draft_id") != draft.get("draft_id")
+            or pending_remove.get("version") != draft.get("version")
+        ):
+            ctx["pending_cart_remove"] = None
+            await self._save_ctx(session_id, ctx)
+            pending_remove = None
+
+        def match_remove_target(target, scope):
+            explicit = catalog.extract_explicit_codes(message)
+            if explicit:
+                return [c for c in scope if c in explicit]
+            # Cắt từ xưng hô và đuôi câu, nhưng giữ từ phân biệt dòng, thương hiệu, vị, quy cách.
+            target = re.sub(r"\b(?:ra khoi|khoi|trong) (?:don(?: hang| nhap)?|gio hang)\b.*$", "", target)
+            target = re.sub(r"\b(?:giup (?:toi|minh|em)|het tien(?: roi)?|di|nhe|nha|voi|a|ay|do|kia|roi|nua|thoi)\b", " ", target)
+            target = re.sub(r"\b(?:san pham|mon|cai|loai|phan)\b", " ", target)
+            target = re.sub(r"\byen sua\b", "sua yen", target)
+            tokens = set(target.split())
+            if not tokens:
+                return []
+            formats = tokens & {"loc", "khay", "hop", "hu", "tui", "goi", "chen", "tho"}
+            # Số lượng để xóa một phần được xử lý sau; không là từ khóa tra cứu SKU.
+            tokens = {t for t in tokens - formats if not t.isdigit()}
+            found = []
+            for c in scope:
+                p = catalog.get_by_code(c)
+                if not p:
+                    continue
+                name = normalize_vn(items[c]["product_name"])
+                name = re.sub(r"\byen sua\b", "sua yen", name)
+                if formats and unit(p) not in formats:
+                    continue
+                if tokens <= set(name.split()) and (tokens or formats):
+                    found.append(c)
+            return found
+
+        async def clarify_remove(candidates):
+            options = candidates or list(items)
+            ctx["pending_cart_choice"] = None
+            ctx["pending_cart_remove"] = {
+                "draft_id": draft["draft_id"], "version": draft["version"], "codes": options
+            }
+            await self._save_ctx(session_id, ctx)
+            prods = [p for c in options if (p := catalog.get_by_code(c))]
+            lines = [f"- {items[c]['product_name']} x{items[c]['qty']}" for c in options]
+            return view("Dạ em chưa xác định chắc món cần bỏ. Đơn có:\n" + "\n".join(lines) + "\nAnh/chị muốn bỏ món nào ạ?", prods)
+
+        async def execute_remove(candidates, target):
+            if len(candidates) != 1:
+                return await clarify_remove(candidates)
+            code = candidates[0]
+            qty = re.match(r"^(?:cai |mon )?(\d+)\s+(?:hu|hop|loc|khay|tui|goi|chen|tho|phan)\b", target)
+            if qty:
+                count = int(qty.group(1))
+                current = int(items[code]["qty"])
+                if not 0 < count <= current:
+                    return view(f"Dạ đơn đang có {current} {catalog.get_by_code(code)['unit']} của món này. Anh/chị muốn bỏ bao nhiêu ạ?")
+                if count < current:
+                    # Giảm đúng số lượng, không xóa cả dòng.
+                    return await save(add=[(catalog.get_by_code(code), current - count)])
+            return await save(remove=[code])
+
+        if draft and re.match(r"^(?:dung|khong|chua) (?:bo|xoa|go)\b", norm):
+            ctx["pending_cart_remove"] = None
+            await self._save_ctx(session_id, ctx)
+            return view("Dạ em giữ nguyên đơn nháp cho anh/chị ạ.")
+        if draft and remove_cmd and not excluded and inquiry:
+            return view("Dạ anh/chị có thể bỏ món khỏi đơn nháp. Khi muốn bỏ, anh/chị nhắn lại tên món cần bỏ giúp em ạ.")
+        if draft and remove_cmd and not excluded and not inquiry:
+            target = remove_cmd.group(1)
+            if not re.search(r"\b(?:vao|tron|ngam|nau|che bien)\b", target):
+                candidates = match_remove_target(target, list(items))
+                return await execute_remove(candidates, target)
+
+        if draft and pending_remove:
+            # Lượt trả lời "sữa yến ấy", "cái lốc", mã SKU: tiếp tục ý định xóa, không bán thêm.
+            # Chỉ hiểu câu ngắn không có dấu hiệu đổi ý hay hỏi tư vấn.
+            if not inquiry and not excluded and len(norm.split()) <= 12 and not re.search(
+                r"\b(?:lay|dat|mua|them|hoi|gia|bao nhieu|co|khong|dung|thoi khong|xem|tu van|dia chi|giao)\b", norm
+            ):
+                candidates = match_remove_target(norm, [c for c in pending_remove["codes"] if c in items])
+                if candidates:
+                    return await execute_remove(candidates, norm)
+                if re.search(r"\b(?:yen|sua|thach|rong nho|che|hu|loc|hop|khay|tui|goi|mon|cai|loai)\b", norm):
+                    return await clarify_remove([c for c in pending_remove["codes"] if c in items])
+            # Nội dung khác hủy lựa chọn chờ; tránh xóa một món ở lượt tư vấn mới.
+            ctx["pending_cart_remove"] = None
+            await self._save_ctx(session_id, ctx)
+
+        # Tên đầy đủ + số lượng rõ ràng: cập nhật bằng engine để có tổng tiền, không cần n8n suy đoán.
+        named_order = re.match(
+            r"^(?:\d+ )?(?:cho (?:toi|minh|em|anh|chi) )?(?:lay|dat|mua|them) (?:them )?([1-9]\d*) (.+)$", norm
+        )
+        if named_order and not inquiry and not re.search(r"[-−]\s*\d|\d+[.,]\d+", message):
+            named = catalog.match_single_product_by_name(named_order.group(2))
+            if named and named.get("in_stock") and normalize_vn(named["product_name"]) == named_order.group(2):
+                return await save(add=[(named, int(named_order.group(1)))])
+
+        # Sữa yến là một dòng riêng: không thay bằng Taurine/Lysine và không tự đổi hộp thành lốc.
+        milk = bool(re.search(r"\b(?:sua yen|yen sua)\b", norm))
+        order = bool(re.search(r"\b(?:lay|dat|mua|them)\s+(?:(?:cho|giup) (?:toi|minh|em)\s+|them\s+)*([1-9]\d*)\b", norm))
+        qty_match = re.search(r"\b([1-9]\d*)\s*(hu|hop|loc|khay|phan|tui|goi)\b", norm)
+        pending = ctx.get("pending_cart_choice")
+        if pending and isinstance(pending, dict):
+            prods = stocked(pending.get("codes", []))
+            price = re.search(r"\b(\d+)\s*k\b", norm)
+            selection = []
+            if re.match(r"^(?:lay|chon)\b", norm) and price and "?" not in message:
+                selection = [p for p in prods if p["price_vnd"] == int(price.group(1)) * 1000]
+            elif qty_match and "?" not in message and re.fullmatch(r"(?:(?:lay|chon) )?\d+\s+(?:hu|hop|loc|khay|tui|goi)(?: thoi)?(?: khong lay (?:\d+ )?(?:loc|khay|hop|hu|tui|goi))?(?: (?:a|nhe|di|nha))?", norm):
+                selection = [p for p in prods if unit(p) == qty_match.group(2)]
+            if len(selection) == 1:
+                return await save(add=[(selection[0], int(qty_match.group(1)) if qty_match else int(pending["qty"]))])
+            # Không tái sử dụng lựa chọn cũ cho yêu cầu không liên quan.
+            ctx["pending_cart_choice"] = None
+            await self._save_ctx(session_id, ctx)
+
+        if milk and order and qty_match and "?" not in message and not re.match(r"^(?:co|shop co|ben minh co|ben em co)\b", norm) and not catalog.extract_explicit_codes(message):
+            prods = stocked(["DT-STK70", "DT-STK70C4"])
+            matched = [p for p in prods if unit(p) == qty_match.group(2)]
+            if len(matched) == 1:
+                return await save(add=[(matched[0], int(qty_match.group(1)))])
+            return await offer(prods, "Dạ dòng sữa yến DTNest dành cho trẻ em có các quy cách sau:", "Anh/chị chọn hũ hay khay ạ?", {"codes": [p["product_code"] for p in prods], "qty": int(qty_match.group(1))})
+
+        # Đổi quy cách của món trong đơn, giữ nguyên các món khác.
+        if draft and qty_match and "?" not in message and re.match(r"^(?:lay )?\d+\s+(?:hu|hop|loc|khay|tui|goi)\s+thoi\b", norm):
+            old_fmt = re.search(r"\bkhong lay (?:\d+ )?(loc|khay|hop|hu|tui|goi)\b", norm)
+            if old_fmt:
+                from app.followup_answers import family_variants
+                old_codes = [c for c in items if (p := catalog.get_by_code(c)) and unit(p) == old_fmt.group(1)]
+                if len(old_codes) == 1:
+                    target = old_codes[0]
+                    matches = [p for p in stocked(family_variants(target, catalog)) if unit(p) == qty_match.group(2)]
+                    if len(matches) == 1:
+                        return await save(add=[(matches[0], int(qty_match.group(1)))], remove=[target])
+                return view("Dạ em chưa xác định chắc món cần đổi. Anh/chị cho em biết tên sản phẩm muốn đổi quy cách ạ?")
+
+        # Chỉ hỏi có hũ lẻ không: tuyệt đối không thêm vào đơn.
+        if re.search(r"\b(?:tre em|cho be)\b", norm) and re.search(r"\bhu\b", norm) and re.match(r"^(?:co|shop co|ben minh co|ben em co)\b", norm):
+            prods = stocked(["DT-STK70"] if milk else ["KN-YKT70", "KN-YKC70", "DT-YK70", "DT-STK70"])
+            return await offer(prods, "Dạ bên em có các dòng dành cho trẻ em bán theo hũ lẻ ạ:", "Anh/chị muốn xem dòng nào ạ?")
+
+        # Câu đặt chung chung theo 'phần': giữ số lượng khi khách chọn giá ở lượt sau.
+        if order and qty_match and "?" not in message and qty_match.group(2) == "phan" and "thach rong nho" in norm:
+            prods = stocked(["TTRN", "TTRN500", "TTRN1000", "TM4V"])
+            return await offer(prods, "Dạ thạch rong nho có các quy cách:", "Anh/chị muốn lấy loại nào ạ?", {"codes": [p["product_code"] for p in prods], "qty": int(qty_match.group(1))})
+
+        if not order and re.search(r"\b(?:an vui vui|an vat|vui mieng|an choi|buon mieng|dai dai)\b", norm):
+            if re.search(r"\b(?:dai dai|thach)\b", norm):
+                prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"])
+                return await offer(prods, "Dạ anh/chị tham khảo thạch rong nho Okinawa ạ:", "Anh/chị thích dạng hộp hay túi ạ?")
+            prods = stocked(["TTRN500", "TTRN", "CYNV", "CYRN"])
+            return await offer(prods, "Dạ bên em có một số món ăn vặt:", "Anh/chị thích thạch dai dai hay chè yến ạ?")
+        return None
+
     async def _update_order_draft_from_chat(
         self,
         *,
@@ -2489,6 +2730,7 @@ class MvpBusinessEngine:
         invalid_phone: str | None,
         extracted_addr: str | None,
         replace_items: bool = False,
+        remove_codes: set[str] | None = None,
         ask_freeship: bool = False,
         was_awaiting_ship_loc: bool = False,
         voucher_action: tuple[str | None, bool] = (None, False),
@@ -2544,6 +2786,8 @@ class MvpBusinessEngine:
         items_by_code: dict[str, dict[str, Any]] = {}
         if existing_draft and not (replace_items and extracted_items):
             for old_it in existing_draft.get("items", []):
+                if old_it["product_code"] in (remove_codes or set()):
+                    continue
                 prod = catalog.get_by_code(old_it["product_code"])
                 unit_price = prod["price_vnd"] if prod else int(old_it["unit_price_vnd"])
                 qty = int(old_it["qty"])
