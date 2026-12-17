@@ -72,11 +72,11 @@ def test_more_phrasings(data):
 
 
 def test_question_bank_no_off_topic_or_leaked_codes(data):
-    """Bộ 25 hội thoại giảm giá (tests/data/cau_hoi_giam_gia.json): câu hỏi giảm giá không bị coi là ngoài lề, không lộ mã."""
+    """Bộ 25 hội thoại giảm giá (tests/fixtures/cau_hoi_giam_gia.json): câu hỏi giảm giá không bị coi là ngoài lề, không lộ mã."""
     import json
     from pathlib import Path
 
-    bank = json.loads(Path(__file__).parent.joinpath("data", "cau_hoi_giam_gia.json").read_text(encoding="utf-8"))
+    bank = json.loads(Path(__file__).parent.joinpath("fixtures", "cau_hoi_giam_gia.json").read_text(encoding="utf-8"))
     assert len(bank) == 25
     for turns in bank.values():
         for q in turns:
