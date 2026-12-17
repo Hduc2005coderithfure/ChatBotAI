@@ -66,6 +66,7 @@ from app.n8n_client import N8nWebhookClient, UpstreamServiceError
 from app.post_order_crm_engine import has_post_order_signal
 from app.promo_answers import match_promo_answer
 from app.diabetes_answers import match_diabetes_product_answer
+from app.line_context import match_line_context, strip_leading_greeting
 from app.promotions_engine import (
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
@@ -390,7 +391,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and not ctx.get("pending_post_order_confirm")
         )
 
+        topic_before = ctx.get("topic_line")
         if not post_order_route:
+            # Giữ đúng dòng sản phẩm đang hỏi khi khách gõ cụt (chè yến, sữa yến, thạch, Khasea, không đường...)
+            # Khi Bộ não 2 (Qwen) đang bật thì câu gõ cụt không nêu dòng ("hộp đi") vẫn để Qwen khóa ngữ cảnh như thiết kế
+            qwen_ref = getattr(request.app.state, "qwen_chat", None)
+            cfg_q = request.app.state.settings
+            qwen_on = bool(
+                getattr(cfg_q, "QWEN_ENABLED", False)
+                and (getattr(cfg_q, "QWEN_API_BASE_URL", "") or getattr(qwen_ref, "_injected_client", None) is not None)
+            )
+            ans = match_line_context(user_msg, catalog, ctx, allow_bare_format=not qwen_on)
+
+        if ans is None and not post_order_route:
             ans = match_diabetes_product_answer(user_msg, catalog)
 
         if ans is None and promo_ok:
@@ -420,7 +433,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
         remember_budget(ctx, user_msg)
         if ans is None:
-            if ctx.get("budget_range") or was_promo_followup:
+            if ctx.get("budget_range") or was_promo_followup or ctx.get("topic_line") != topic_before:
                 await engine._save_ctx(session_id, ctx)
             return None
         if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER and not (promo_ok and ans.rule.startswith("promo_")):
@@ -554,6 +567,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     )
             except Exception as route_err:
                 logger.warning("Không thể kiểm tra định tuyến CRM hậu chốt đơn | sess=%s err=%s", short_session_id(session_id), type(route_err).__name__)
+
+        # "Chào shop, sữa yến cho bé có loại nào?": bỏ câu chào để trả lời đúng câu hỏi
+        if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
+            stripped = strip_leading_greeting(user_msg)
+            if stripped != user_msg:
+                user_msg = stripped
+                payload = {**payload, "message": stripped}
 
         # "tôi một lốc đi": gắn đúng mã sản phẩm đang xem để luồng đặt hàng không chọn nhầm dòng khác
         if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
