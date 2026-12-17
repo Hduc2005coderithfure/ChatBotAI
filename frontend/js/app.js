@@ -489,7 +489,9 @@
     els.draftVersion.textContent = "v" + (draft.version || 1);
 
     const statusLabels = {
-      COLLECTING: "Đang bổ sung thông tin",
+      COLLECTING: draft.awaiting_profile_confirmation
+        ? "Chờ xác nhận thông tin nhận hàng"
+        : "Đang bổ sung thông tin",
       READY_TO_CONFIRM:
         businessState === "PRICE_CHANGED" ? "Giá vừa cập nhật – Cần xác nhận lại" : "Đủ thông tin – Chờ xác nhận",
       CONFIRMING: "Đang xử lý xác nhận",
@@ -576,7 +578,10 @@
 
     els.draftBody.innerHTML = custGridHtml + itemsHtml + giftsHtml + promoHtml + upsellHtml + summaryHtml;
 
-    if (draft.status === "READY_TO_CONFIRM" || draft.status === "PENDING_VERIFY") {
+    if (
+      !draft.awaiting_profile_confirmation &&
+      (draft.status === "READY_TO_CONFIRM" || draft.status === "PENDING_VERIFY")
+    ) {
       els.btnConfirmOrder.classList.remove("hidden");
       els.btnConfirmOrder.textContent =
         draft.status === "PENDING_VERIFY" ? "Kiểm tra lại trạng thái đơn" : "Xác nhận đặt hàng";

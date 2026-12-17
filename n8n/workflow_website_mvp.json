@@ -143,6 +143,12 @@
               "name": "khuyen_mai_xml",
               "value": "={{ $json.body.khuyen_mai_xml || '' }}",
               "type": "string"
+            },
+            {
+              "id": "a13",
+              "name": "order_row",
+              "value": "={{ $json.body.order_row || null }}",
+              "type": "object"
             }
           ]
         },
@@ -226,6 +232,28 @@
               },
               "renameOutput": true,
               "outputKey": "handoff"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "sync_order_update",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sync_order_update"
             }
           ]
         },
@@ -1042,6 +1070,206 @@
         820,
         560
       ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Edit Fields Normalize').first().json;\nconst row = req.order_row;\nif (!row || !String(row.order_id || '').trim()) throw new Error('Missing order_id for order update');\nif (String(row.session_id || '') !== String(req.session_id || '')) throw new Error('Order session mismatch');\nreturn [{ json: {\n  order_id: String(row.order_id),\n  created_at: String(row.created_at || ''),\n  session_id: String(row.session_id || ''),\n  draft_id: String(row.draft_id || ''),\n  customer_name: String(row.customer_name || ''),\n  customer_phone: String(row.customer_phone || ''),\n  shipping_address: String(row.shipping_address || ''),\n  items_summary: String(row.items_summary || ''),\n  items_json: typeof row.items_json === 'string' ? row.items_json : JSON.stringify(row.items || []),\n  subtotal_vnd: Number(row.subtotal_vnd || 0),\n  shipping_fee_vnd: String(row.shipping_fee_vnd || 'CAN_XAC_NHAN'),\n  total_vnd: Number(row.total_vnd || 0),\n  order_status: String(row.order_status || 'NEW')\n} }];"
+      },
+      "id": "b9eba59a-ec5b-4c6c-8b43-24ae8fbe0ceb",
+      "name": "Code Validate Order Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        980
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $('Edit Fields Normalize').first().json.google_sheets_doc_id }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Orders",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "order_id": "={{ $json.order_id }}",
+            "created_at": "={{ $json.created_at }}",
+            "session_id": "={{ $json.session_id }}",
+            "draft_id": "={{ $json.draft_id }}",
+            "customer_name": "={{ $json.customer_name }}",
+            "customer_phone": "={{ \"'\" + String($json.customer_phone || '').replace(/^'/, '') }}",
+            "shipping_address": "={{ $json.shipping_address }}",
+            "items_summary": "={{ $json.items_summary }}",
+            "items_json": "={{ $json.items_json }}",
+            "subtotal_vnd": "={{ $json.subtotal_vnd }}",
+            "shipping_fee_vnd": "={{ $json.shipping_fee_vnd }}",
+            "total_vnd": "={{ $json.total_vnd }}",
+            "order_status": "={{ $json.order_status }}"
+          },
+          "matchingColumns": [
+            "order_id"
+          ],
+          "schema": [
+            {
+              "id": "order_id",
+              "displayName": "order_id",
+              "required": true,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "session_id",
+              "displayName": "session_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "draft_id",
+              "displayName": "draft_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "customer_name",
+              "displayName": "customer_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "customer_phone",
+              "displayName": "customer_phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "shipping_address",
+              "displayName": "shipping_address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "items_summary",
+              "displayName": "items_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "items_json",
+              "displayName": "items_json",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "subtotal_vnd",
+              "displayName": "subtotal_vnd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "shipping_fee_vnd",
+              "displayName": "shipping_fee_vnd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "total_vnd",
+              "displayName": "total_vnd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "order_status",
+              "displayName": "order_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "id": "8dcb153d-b64c-4f04-8acb-d4efa780c78c",
+      "name": "Google Sheets Update Existing Order",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        980,
+        980
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CRED_GOOGLE_SHEETS_OAUTH2",
+          "name": "Google Sheets Siêu thị DT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $('Code Validate Order Update').first().json;\nreturn [{ json: { status: 'ok', reply: 'D?, ??n h?ng ?? ???c ??ng b?.', business_state: 'ORDER_SYNCED', reference_id: row.order_id, session_id: row.session_id, handoff: { requested: false, support_id: null, saved_to_queue: false, staff_notified: false }, draft_order: null, images: [], integration_mode: 'n8n_order_sync' } }];"
+      },
+      "id": "81542684-88ba-44df-82f6-6806777440f0",
+      "name": "Code Format Order Sync Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        980
+      ]
     }
   ],
   "connections": {
@@ -1104,6 +1332,13 @@
         [
           {
             "node": "Code Prepare Support Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code Validate Order Update",
             "type": "main",
             "index": 0
           }
@@ -1568,6 +1803,39 @@
         [
           {
             "node": "Respond 422",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Validate Order Update": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets Update Existing Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets Update Existing Order": {
+      "main": [
+        [
+          {
+            "node": "Code Format Order Sync Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Format Order Sync Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook 200",
             "type": "main",
             "index": 0
           }

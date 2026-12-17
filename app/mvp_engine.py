@@ -65,6 +65,13 @@ from app.promotions_engine import (
     get_product_promo_badge_line,
     is_promotion_or_bargain_query,
 )
+from app.post_order_crm_engine import (
+    classify_profile_confirmation_reply,
+    format_profile_confirmation_block,
+    resolve_customer_profile,
+    sync_customer_profile_on_order,
+    try_handle_post_order_turn,
+)
 from app.sheets_store import (
     LocalCsvSheetsStore,
     SheetsServiceUnavailableError,
@@ -85,6 +92,7 @@ VALID_PHONE_RE = re.compile(r"^0\d{9}$")
 ORDER_TRIGGER_PATTERNS = [
     "dat hang", "muon dat", "cho minh dat", "cho anh dat", "cho chi dat",
     "len don", "tao don", "mua ngay", "lay cho minh", "dat mua", "chot giup",
+    "mua them", "lay them", "dat them", "order them",
 ]
 
 _INTERROGATIVE_ORDER_GUARD_RE = re.compile(
@@ -105,6 +113,8 @@ def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: boo
         r"\b(?:lay|dat|mua|chot)\s+(?:(?:cho\s+(?:minh|em|anh|chi)|giup\s+(?:minh|em|anh|chi)|them)\s+)*\d+\b",
         norm_msg,
     ):
+        return True
+    if re.search(r"\bcho\s+(?:minh|em|anh|chi)\s+them\s+\d+\b", norm_msg):
         return True
     if has_active_draft and re.search(r"\bthem\s+\d+\b", norm_msg) and not _NON_ORDER_THEM_RE.search(norm_msg):
         return True
@@ -593,7 +603,7 @@ def _extract_shipping_address(message: str) -> str | None:
         return None
 
     m = re.search(
-        r"(?:địa chỉ nhận hàng của mình ở|địa chỉ nhận hàng|địa chỉ giao hàng|địa chỉ|giao đến|giao tới|giao về|nhận tại)\s*(?:của mình\s*)?(?:ở|tại|là|:|-)*\s*([^\n;]{3,180})",
+        r"(?:đổi địa chỉ nhận hàng|đổi địa chỉ|sửa địa chỉ|địa chỉ nhận hàng của mình ở|địa chỉ nhận hàng|địa chỉ giao hàng|địa chỉ|giao đến|giao tới|giao về|giao sang|giao qua|nhận tại)\s*(?:của mình\s*)?(?:ở|tại|là|sang|thành|qua|về|:|-)*\s*([^\n;]{3,180})",
         message,
         re.IGNORECASE,
     )
@@ -1076,23 +1086,63 @@ class MvpBusinessEngine:
         session_id: str,
         message: str = "",
     ) -> dict[str, Any]:
-        """Hủy/xóa sạch đơn nháp đang thu thập khi khách báo 'tôi hủy ship' hoặc 'không muốn lấy đơn nữa'."""
+        """Hủy/xóa sạch đơn nháp đang thu thập, hoặc chuyển sang luồng hủy đơn đã chốt (1 bước xác nhận) nếu không có đơn nháp."""
         cancelled = None
         if hasattr(self.storage, "cancel_active_draft"):
             cancelled = await self.storage.cancel_active_draft(session_id)
         ctx = await self._load_ctx(session_id)
-        ctx["awaiting_shipping_location"] = False
-        await self._save_ctx(session_id, ctx)
         if cancelled is not None:
+            ctx["awaiting_shipping_location"] = False
+            ctx["awaiting_profile_confirmation"] = False
+            ctx["profile_declined_in_draft"] = False
+            ctx["candidate_profile"] = None
+            await self._save_ctx(session_id, ctx)
             reply_msg = (
                 "Dạ vâng, em đã hủy đơn hàng nháp hiện tại cho anh/chị rồi ạ. "
                 "Khi nào cần tư vấn hoặc đặt lại, anh/chị cứ nhắn em nhé."
             )
-        else:
-            reply_msg = (
-                "Dạ hiện phiên của anh/chị chưa có đơn nháp nào đang chờ ạ. "
-                "Khi nào cần xem sản phẩm hay đặt hàng, anh/chị cứ nhắn em nhé."
+            return {
+                "status": "ok",
+                "reply": reply_msg,
+                "business_state": "CONSULTING",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {
+                    "requested": False,
+                    "support_id": None,
+                    "saved_to_queue": False,
+                    "staff_notified": False,
+                },
+                "draft_order": None,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
+
+        # Không có đơn nháp đang mở -> kiểm tra xem khách đang muốn hủy đơn ĐÃ CHỐT trong phiên/hồ sơ hay không
+        try:
+            catalog = self.sheets_store.load_catalog()
+            promotions = self.sheets_store.load_promotions() if hasattr(self.sheets_store, "load_promotions") else []
+            po_cancel = await try_handle_post_order_turn(
+                session_id=session_id,
+                message=message or "Hủy đơn hàng vừa chốt",
+                ctx=ctx,
+                catalog=catalog,
+                promotions=promotions,
+                storage=self.storage,
+                sheets_store=self.sheets_store,
+                mvp_engine=self,
             )
+            if po_cancel is not None:
+                return po_cancel
+        except Exception:
+            pass
+
+        ctx["awaiting_shipping_location"] = False
+        await self._save_ctx(session_id, ctx)
+        reply_msg = (
+            "Dạ hiện phiên của anh/chị chưa có đơn nháp nào đang chờ ạ. "
+            "Khi nào cần xem sản phẩm hay đặt hàng, anh/chị cứ nhắn em nhé."
+        )
         return {
             "status": "ok",
             "reply": reply_msg,
@@ -1596,12 +1646,32 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
-        # 0B-2. Xử lý yêu cầu hủy đơn nháp / hủy ship ngay lập tức (không giữ đơn kẹt, không bung sản phẩm)
+        # 0B-1. Nếu không có đơn nháp đang mở và đang chờ khách xác nhận/hoàn tác thao tác trên đơn ĐÃ CHỐT
+        if active_draft is None and (
+            ctx.get("pending_post_order_confirm")
+            or ("hoan tac" in norm_msg and ctx.get("last_order_revision_id"))
+        ):
+            promotions_early = self.sheets_store.load_promotions() if hasattr(self.sheets_store, "load_promotions") else []
+            po_early = await try_handle_post_order_turn(
+                session_id=session_id,
+                message=message,
+                ctx=ctx,
+                catalog=catalog,
+                promotions=promotions_early,
+                storage=self.storage,
+                sheets_store=self.sheets_store,
+                mvp_engine=self,
+            )
+            if po_early is not None:
+                return po_early
+
+        # 0B-2. Xử lý yêu cầu hủy đơn nháp / hủy ship ngay lập tức (hoặc hủy đơn vừa chốt qua 1 bước xác nhận)
         if is_cancel_order_or_shipping_request(message):
             return await self.handle_cancel_draft(session_id, message)
 
+        is_awaiting_profile_ans = bool(active_draft is not None and ctx.get("awaiting_profile_confirmation"))
         domain_kind = classify_message_domain(message, catalog=catalog, ctx=ctx)
-        if domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message):
+        if not is_awaiting_profile_ans and (domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message)):
             return {
                 "status": "ok",
                 "reply": build_off_topic_safe_reply(message, domain_kind=domain_kind),
@@ -1902,6 +1972,22 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
+        # 3A-2. Nếu phiên chưa có đơn nháp mới, kiểm tra 8 tình huống hậu chốt đơn (ghi chú, hẹn giao, đổi CK/COD, đổi SĐT/địa chỉ, đổi vị, áp mã, hủy đơn)
+        if active_draft is None:
+            promotions_po = self.sheets_store.load_promotions() if hasattr(self.sheets_store, "load_promotions") else []
+            po_res = await try_handle_post_order_turn(
+                session_id=session_id,
+                message=message,
+                ctx=ctx,
+                catalog=catalog,
+                promotions=promotions_po,
+                storage=self.storage,
+                sheets_store=self.sheets_store,
+                mvp_engine=self,
+            )
+            if po_res is not None:
+                return po_res
+
         # 3B. Kiểm tra tra cứu hành trình / trạng thái đơn hàng đã đặt (ví dụ DT-20261208-AB12CD)
         order_id_match = ORDER_ID_RE.search(message)
         if order_id_match or any(k in norm_msg for k in ("dang toi dau", "kiem tra don hang", "tra cuu don hang")):
@@ -2082,10 +2168,22 @@ class MvpBusinessEngine:
             and active_draft["status"] in ("COLLECTING", "READY_TO_CONFIRM")
             and (turn_voucher_code or turn_clear_voucher)
         )
+        awaiting_prof_reply = False
+        if active_draft is not None and ctx.get("awaiting_profile_confirmation"):
+            prof_cls = classify_profile_confirmation_reply(
+                message,
+                extracted_name=extracted_name,
+                valid_phone=valid_phone,
+                extracted_addr=extracted_addr,
+                has_new_items=bool(extracted_items),
+            )
+            awaiting_prof_reply = prof_cls != "UNRELATED"
+
         has_order_signal = bool(
             item_err
             or extracted_items
             or has_voucher_update_on_draft
+            or awaiting_prof_reply
             or _has_order_verb_signal(message, norm_msg, has_active_draft=active_draft is not None)
             or (
                 active_draft is not None
@@ -2115,6 +2213,7 @@ class MvpBusinessEngine:
                 ask_freeship=ask_freeship,
                 was_awaiting_ship_loc=bool(ctx.get("awaiting_shipping_location")),
                 voucher_action=(turn_voucher_code, turn_clear_voucher),
+                raw_message=message,
             )
 
         if (turn_voucher_code or turn_clear_voucher) and active_draft is None and not is_promotion_or_bargain_query(message):
@@ -2176,11 +2275,53 @@ class MvpBusinessEngine:
         ask_freeship: bool = False,
         was_awaiting_ship_loc: bool = False,
         voucher_action: tuple[str | None, bool] = (None, False),
+        raw_message: str = "",
     ) -> dict[str, Any]:
-        # Gộp thông tin khách đã cung cấp ở các lượt trước với lượt mới
-        customer_name = extracted_name or (existing_draft.get("customer_name") if existing_draft else None)
-        customer_phone = valid_phone or (existing_draft.get("customer_phone") if existing_draft else None)
-        shipping_address = extracted_addr or (existing_draft.get("shipping_address") if existing_draft else None)
+        ctx = await self._load_ctx(session_id, catalog)
+        if existing_draft is None:
+            # Bắt đầu một đơn nháp mới -> xóa cờ từ chối hồ sơ của đơn cũ (nếu có)
+            ctx["profile_declined_in_draft"] = False
+            ctx["awaiting_profile_confirmation"] = False
+            ctx["candidate_profile"] = None
+
+        profile_declined_notice = False
+        if existing_draft is not None and ctx.get("awaiting_profile_confirmation"):
+            prof_decision = classify_profile_confirmation_reply(
+                raw_message,
+                extracted_name=extracted_name,
+                valid_phone=valid_phone,
+                extracted_addr=extracted_addr,
+                has_new_items=bool(extracted_items),
+            )
+            if prof_decision == "CONFIRM_YES":
+                ctx["awaiting_profile_confirmation"] = False
+                customer_name = existing_draft.get("customer_name")
+                customer_phone = existing_draft.get("customer_phone")
+                shipping_address = existing_draft.get("shipping_address")
+            elif prof_decision in ("DECLINE_ALL", "DECLINE_WITH_NEW_FIELDS"):
+                ctx["awaiting_profile_confirmation"] = False
+                ctx["profile_declined_in_draft"] = True
+                ctx["candidate_profile"] = None
+                if ctx.get("web_visitor_hash") and hasattr(self.storage, "unlink_visitor_from_customer"):
+                    await self.storage.unlink_visitor_from_customer(str(ctx["web_visitor_hash"]))
+                customer_name = extracted_name
+                customer_phone = valid_phone
+                shipping_address = extracted_addr
+                profile_declined_notice = True
+            elif prof_decision == "PARTIAL_UPDATE":
+                ctx["awaiting_profile_confirmation"] = False
+                customer_name = extracted_name or existing_draft.get("customer_name")
+                customer_phone = valid_phone or existing_draft.get("customer_phone")
+                shipping_address = extracted_addr or existing_draft.get("shipping_address")
+            else:
+                customer_name = extracted_name or existing_draft.get("customer_name")
+                customer_phone = valid_phone or existing_draft.get("customer_phone")
+                shipping_address = extracted_addr or existing_draft.get("shipping_address")
+        else:
+            # Gộp thông tin khách đã cung cấp ở các lượt trước với lượt mới
+            customer_name = extracted_name or (existing_draft.get("customer_name") if existing_draft else None)
+            customer_phone = valid_phone or (existing_draft.get("customer_phone") if existing_draft else None)
+            shipping_address = extracted_addr or (existing_draft.get("shipping_address") if existing_draft else None)
 
         # Gộp danh sách sản phẩm và tính đơn giá / thành tiền bằng số nguyên từ bảng Products
         items_by_code: dict[str, dict[str, Any]] = {}
@@ -2211,12 +2352,45 @@ class MvpBusinessEngine:
             }
 
         merged_items = list(items_by_code.values())
+
+        # Nhận diện khách quen từ CSDL Khách hàng (PSID Facebook / Cookie Web / SĐT 10 số) khi khách chưa nhập đủ 3 trường mới
+        all_three_typed_this_turn = bool(extracted_name and valid_phone and extracted_addr)
+        needs_profile_lookup = bool(
+            merged_items
+            and not ctx.get("profile_declined_in_draft")
+            and not ctx.get("awaiting_profile_confirmation")
+            and not all_three_typed_this_turn
+            and (
+                existing_draft is None
+                or (valid_phone and (not existing_draft.get("customer_name") or not existing_draft.get("shipping_address")))
+            )
+            and (not customer_name or not customer_phone or not shipping_address)
+        )
+        if needs_profile_lookup:
+            matched_prof = await resolve_customer_profile(
+                storage=self.storage,
+                sheets_store=self.sheets_store,
+                customer_phone=valid_phone or customer_phone,
+                fb_psid=str(ctx.get("fb_psid") or "") or None,
+                web_visitor_hash=str(ctx.get("web_visitor_hash") or "") or None,
+            )
+            if matched_prof is not None:
+                customer_name = customer_name or str(matched_prof["customer_name"])
+                customer_phone = customer_phone or str(matched_prof["customer_phone"])
+                shipping_address = shipping_address or str(matched_prof["shipping_address"])
+                ctx["awaiting_profile_confirmation"] = True
+                ctx["candidate_profile"] = {
+                    "customer_id": str(matched_prof.get("customer_id") or ""),
+                    "customer_name": customer_name,
+                    "customer_phone": customer_phone,
+                    "shipping_address": shipping_address,
+                }
+
         promotions = (
             self.sheets_store.load_promotions()
             if hasattr(self.sheets_store, "load_promotions")
             else []
         )
-        ctx = await self._load_ctx(session_id, catalog)
         v_turn, v_clear = voucher_action
         if v_clear:
             effective_voucher = None
@@ -2244,12 +2418,14 @@ class MvpBusinessEngine:
         discount_vnd = promo_eval["discount_vnd"]
         subtotal_after_discount = promo_eval["subtotal_after_discount_vnd"]
         applied_voucher = promo_eval["voucher_code"]
+        awaiting_prof_flag = bool(ctx.get("awaiting_profile_confirmation"))
         promotion_meta = {
             "subtotal_after_discount_vnd": subtotal_after_discount,
             "promotion_summary": promo_eval["promotion_summary"],
             "upsell_hint": promo_eval["upsell_hint"],
             "applied_promotions": promo_eval["applied_promotions"],
             "free_gifts": promo_eval["free_gifts"],
+            "awaiting_profile_confirmation": awaiting_prof_flag,
         }
 
         shipping_fee_vnd, shipping_fee_note = compute_shipping_policy(subtotal_after_discount, shipping_address)
@@ -2276,7 +2452,7 @@ class MvpBusinessEngine:
         if not shipping_address:
             missing_fields.append("địa chỉ nhận hàng chi tiết")
 
-        is_ready = len(missing_fields) == 0 and len(warnings) == 0
+        is_ready = len(missing_fields) == 0 and len(warnings) == 0 and not awaiting_prof_flag
 
         if not existing_draft and not merged_items and item_error:
             return {
@@ -2373,7 +2549,31 @@ class MvpBusinessEngine:
                     f"\nVề phí giao hàng: đơn tạm tính hiện là {format_vnd(subtotal_after_discount)}, chưa đạt mốc 300.000đ để miễn phí giao nội thành Nha Trang bán kính 5km "
                     f"(chọn thêm từ {format_vnd(remain)} sẽ được freeship nội thành 5km; nếu giao đi tỉnh nhân viên sẽ báo cước cụ thể khi có địa chỉ ạ)."
                 )
-        if is_ready:
+        custom_quick_replies: list[dict[str, Any]] | None = None
+        if awaiting_prof_flag and customer_name and customer_phone and shipping_address:
+            price_label = (
+                f"tạm tính gốc: {format_vnd(subtotal_vnd)}, sau ưu đãi còn: {format_vnd(subtotal_after_discount)}"
+                if discount_vnd > 0
+                else f"tạm tính: {format_vnd(subtotal_vnd)}"
+            )
+            items_only_summary = f"Dạ em đã ghi nhận: {items_brief}" if items_brief else "Dạ em đã ghi nhận đơn nháp"
+            prof_block = format_profile_confirmation_block(
+                {
+                    "customer_name": customer_name,
+                    "customer_phone": customer_phone,
+                    "shipping_address": shipping_address,
+                }
+            )
+            reply_parts.append(
+                f"{ship_loc_prefix}{items_only_summary} ({price_label}).{promo_line}{upsell_line}{freeship_note}\n{prof_block}"
+            )
+            b_state = "DRAFT_COLLECTING"
+            custom_quick_replies = [
+                {"label": "✅ Đúng thông tin của mình", "message": "Đúng thông tin của mình"},
+                {"label": "✏️ Đổi địa chỉ nhận hàng", "message": "", "prefill": "Đổi địa chỉ nhận hàng sang: "},
+                {"label": "🔄 Không phải thông tin của mình", "message": "Không phải thông tin của mình"},
+            ]
+        elif is_ready:
             price_label = (
                 f"tạm tính gốc: {format_vnd(subtotal_vnd)}, sau ưu đãi còn: {format_vnd(subtotal_after_discount)}"
                 if discount_vnd > 0
@@ -2389,10 +2589,12 @@ class MvpBusinessEngine:
         else:
             next_missing = missing_fields[0]
             extra_notes = f"{promo_line}{upsell_line}{freeship_note}"
+            decline_prefix = "Dạ vâng, em đã xóa thông tin gợi ý trước đó ạ. " if profile_declined_notice else ""
+            base_head = items_brief and f"Dạ em đã ghi nhận: {items_brief}" if profile_declined_notice else summary_txt
             reply_parts.append(
-                f"{ship_loc_prefix}{summary_txt}.{extra_notes}\nAnh/chị cho em xin {next_missing} ạ."
+                f"{decline_prefix}{ship_loc_prefix}{base_head}.{extra_notes}\nAnh/chị cho em xin {next_missing} ạ."
                 if extra_notes
-                else f"{ship_loc_prefix}{summary_txt}. Anh/chị cho em xin {next_missing} ạ."
+                else f"{decline_prefix}{ship_loc_prefix}{base_head}. Anh/chị cho em xin {next_missing} ạ."
             )
             b_state = "DRAFT_COLLECTING"
 
@@ -2402,7 +2604,7 @@ class MvpBusinessEngine:
             if p_obj:
                 draft_images.extend(build_product_gallery_items(p_obj, max_images=1))
 
-        return {
+        out_payload: dict[str, Any] = {
             "status": "ok",
             "reply": "\n".join(reply_parts),
             "business_state": b_state,
@@ -2413,6 +2615,9 @@ class MvpBusinessEngine:
             "images": draft_images,
             "integration_mode": "local_mvp_engine",
         }
+        if custom_quick_replies:
+            out_payload["quick_replies"] = custom_quick_replies
+        return out_payload
 
     async def _handle_confirm_order(
         self,
@@ -2653,15 +2858,28 @@ class MvpBusinessEngine:
                     message="Dạ tạm thời chưa đối chiếu được bảng Orders trên Google Sheets. Anh/chị có thể bấm kiểm tra lại mà không lo tạo đơn trùng ạ.",
                 ) from exc
 
+            ctx_pre_conf = await self._load_ctx(session_id, catalog)
             if existing_order is not None:
                 confirmed_draft = await self.storage.finalize_confirm_draft(draft_id, "CONFIRMED")
+                if hasattr(self.storage, "upsert_confirmed_order_record"):
+                    await self.storage.upsert_confirmed_order_record(existing_order)
+                await sync_customer_profile_on_order(
+                    storage=self.storage,
+                    sheets_store=self.sheets_store,
+                    customer_name=confirmed_draft["customer_name"],
+                    customer_phone=str(confirmed_draft["customer_phone"]),
+                    shipping_address=confirmed_draft["shipping_address"],
+                    fb_psid=str(ctx_pre_conf.get("fb_psid") or ""),
+                    web_visitor_hash=str(ctx_pre_conf.get("web_visitor_hash") or ""),
+                    last_order_id=order_id,
+                )
                 return {
                     "status": "ok",
                     "reply": (
                         f"Dạ đơn hàng của anh/chị đã được đối chiếu và xác nhận thành công ạ:\n"
                         f"- Mã đơn hàng: {order_id}\n"
                         f"- Tổng tiền hàng: {format_vnd(confirmed_draft['total_vnd'])}\n"
-                        "Nhân viên Siêu thị DT sẽ liên hệ xác nhận giao hàng cho anh/chị ạ."
+                        "Nhân viên Siêu thị DT sẽ liên hệ xác nhận giao hàng cho anh/chị. Anh/chị cần ghi chú giờ giao hay hỗ trợ gì thêm cứ nhắn tiếp tại đây nhé ạ!"
                     ),
                     "business_state": "ORDER_CONFIRMED",
                     "reference_id": order_id,
@@ -2685,24 +2903,33 @@ class MvpBusinessEngine:
             if extra_order_tags:
                 items_summary = f"{items_summary} | [ƯU ĐÃI: {'; '.join(extra_order_tags)}]"
 
+            now_ts = now_iso_vn()
             order_row = {
                 "order_id": order_id,
-                "created_at": now_iso_vn(),
+                "created_at": now_ts,
                 "session_id": session_id,
                 "draft_id": draft_id,
+                "channel": "FACEBOOK" if ctx_pre_conf.get("fb_psid") else "WEB",
+                "customer_psid": str(ctx_pre_conf.get("fb_psid") or ""),
                 "customer_name": draft["customer_name"],
                 "customer_phone": str(draft["customer_phone"]),
                 "shipping_address": draft["shipping_address"],
                 "items_summary": items_summary,
                 "items_json": json.dumps(recalculated_items, ensure_ascii=False),
                 "subtotal_vnd": draft["subtotal_vnd"],
+                "discount_vnd": int(draft.get("discount_vnd") or 0),
+                "voucher_code": str(draft.get("voucher_code") or ""),
                 "shipping_fee_vnd": (
                     draft["shipping_fee_vnd"]
                     if draft["shipping_fee_vnd"] is not None
                     else "CAN_XAC_NHAN"
                 ),
                 "total_vnd": draft["total_vnd"],
+                "payment_method": "COD",
+                "delivery_note": "",
                 "order_status": "NEW",
+                "sheet_sync_status": "SYNCED",
+                "updated_at": now_ts,
             }
 
             try:
@@ -2732,10 +2959,33 @@ class MvpBusinessEngine:
                 ) from exc
 
             confirmed_draft = await self.storage.finalize_confirm_draft(draft_id, "CONFIRMED")
+            if hasattr(self.storage, "upsert_confirmed_order_record"):
+                await self.storage.upsert_confirmed_order_record(order_row)
+            await sync_customer_profile_on_order(
+                storage=self.storage,
+                sheets_store=self.sheets_store,
+                customer_name=confirmed_draft["customer_name"],
+                customer_phone=str(confirmed_draft["customer_phone"]),
+                shipping_address=confirmed_draft["shipping_address"],
+                fb_psid=str(ctx_pre_conf.get("fb_psid") or ""),
+                web_visitor_hash=str(ctx_pre_conf.get("web_visitor_hash") or ""),
+                last_order_id=order_id,
+                order_total_delta_vnd=int(confirmed_draft["total_vnd"] or 0),
+                order_count_delta=1,
+            )
+
             ctx_after = await self._load_ctx(session_id, catalog)
-            if ctx_after.get("pending_voucher_code"):
-                ctx_after["pending_voucher_code"] = None
-                await self._save_ctx(session_id, ctx_after)
+            ctx_after["pending_voucher_code"] = None
+            ctx_after["awaiting_profile_confirmation"] = False
+            ctx_after["profile_declined_in_draft"] = False
+            ctx_after["candidate_profile"] = None
+            ctx_after["pending_post_order_confirm"] = None
+            rec_oids = list(ctx_after.get("recent_confirmed_order_ids") or [])
+            if order_id not in rec_oids:
+                rec_oids.append(order_id)
+            ctx_after["recent_confirmed_order_ids"] = rec_oids[-15:]
+            await self._save_ctx(session_id, ctx_after)
+
             promo_conf_line = (
                 f"- Ưu đãi & Quà tặng: {confirmed_draft['promotion_summary']}\n"
                 if confirmed_draft.get("promotion_summary")
@@ -2749,7 +2999,8 @@ class MvpBusinessEngine:
                     f"- Người nhận: {confirmed_draft['customer_name']} ({confirmed_draft['customer_phone']}) – {confirmed_draft['shipping_address']}\n"
                     f"{promo_conf_line}"
                     f"- Tổng tiền thanh toán: {format_vnd(confirmed_draft['total_vnd'])} ({confirmed_draft['shipping_fee_note']})\n"
-                    "- Giao nhận: Dự kiến giao 2–4 giờ (nội thành Nha Trang) hoặc 2–4 ngày làm việc (toàn quốc), hỗ trợ mở hộp đồng kiểm trước khi thanh toán ạ."
+                    "- Giao nhận: Dự kiến giao 2–4 giờ (nội thành Nha Trang) hoặc 2–4 ngày làm việc (toàn quốc), hỗ trợ mở hộp đồng kiểm trước khi thanh toán ạ.\n"
+                    "Anh/chị cần ghi chú thêm giờ giao, đổi sang chuyển khoản, hỏi cách dùng hay đặt thêm món khác cứ nhắn tiếp cho em ngay tại đây nhé ạ!"
                 ),
                 "business_state": "ORDER_CONFIRMED",
                 "reference_id": order_id,

@@ -387,3 +387,124 @@ async def test_facebook_text_first_attachment_id_cache_and_admin_two_way_takeove
         r_tk = await client.post("/api/v1/webhooks/facebook", content=raw_tk, headers=hdr_tk)
         assert r_tk.status_code == 200
         assert len(sent) == 0
+
+
+@pytest.mark.asyncio
+async def test_facebook_reset_session_does_not_collide_and_allows_continued_chat(fb_app):
+    sent = fb_app.state.sent_to_graph_api
+    transport = httpx.ASGITransport(app=fb_app)
+    psid = "PSID_RESET_FLOW_USER"
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Khách nhắn lần đầu và yêu cầu gặp nhân viên (tạo trạng thái HANDOFF_SAVED có nút Tạo phiên tư vấn mới)
+        ev1 = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": psid},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {"mid": "m_rst_1", "text": "Cho mình gặp nhân viên hỗ trợ"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw1, hdr1 = _sign_fb_body(ev1)
+        r1 = await client.post("/api/v1/webhooks/facebook", content=raw1, headers=hdr1)
+        assert r1.status_code == 200
+        assert len(sent) >= 1
+        first_sid = next(s for s, p in fb_app.state.fb_session_psids.items() if p == psid)
+
+        # 2. Khách bấm nút Quick Reply "🔄 Tạo phiên tư vấn mới" (payload RESET_SESSION)
+        sent.clear()
+        ev_reset = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": psid},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {
+                                "mid": "m_rst_2",
+                                "text": "🔄 Tạo phiên tư vấn mới",
+                                "quick_reply": {"payload": "RESET_SESSION"},
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_rst, hdr_rst = _sign_fb_body(ev_reset)
+        r_rst = await client.post("/api/v1/webhooks/facebook", content=raw_rst, headers=hdr_rst)
+        assert r_rst.status_code == 200
+        assert len(sent) == 1
+        assert "tạo phiên tư vấn mới" in sent[0]["payload"]["message"]["text"].lower()
+
+        # 3. Khách nhắn tiếp "Alo" ngay sau khi tạo phiên mới -> Bot phải trả lời bình thường trên session mới
+        sent.clear()
+        ev_alo = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": psid},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "message": {"mid": "m_rst_3", "text": "Alo"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_alo, hdr_alo = _sign_fb_body(ev_alo)
+        r_alo = await client.post("/api/v1/webhooks/facebook", content=raw_alo, headers=hdr_alo)
+        assert r_alo.status_code == 200
+        assert len(sent) == 1
+        assert "siêu thị dt" in sent[0]["payload"]["message"]["text"].lower()
+
+        # 4. Bấm RESET_SESSION lần 2 liên tiếp vẫn không trùng khóa
+        sent.clear()
+        ev_reset2 = {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": psid},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "postback": {"title": "Tạo phiên mới", "payload": "RESET_SESSION"},
+                        }
+                    ],
+                }
+            ],
+        }
+        raw_rst2, hdr_rst2 = _sign_fb_body(ev_reset2)
+        r_rst2 = await client.post("/api/v1/webhooks/facebook", content=raw_rst2, headers=hdr_rst2)
+        assert r_rst2.status_code == 200
+        assert len(sent) == 1
+
+        # Xác nhận lịch sử phiên cũ vẫn được giữ nguyên trạng thái ENDED trên /admin
+        sessions_resp = await client.get("/api/v1/admin/sessions")
+        assert sessions_resp.status_code == 200
+        all_sessions = sessions_resp.json().get("sessions", [])
+        ended_old = [s for s in all_sessions if s["session_id"] == first_sid]
+        assert len(ended_old) == 1
+        assert ended_old[0]["status"] == "ENDED"
+
+        # Phiên cũ vẫn giữ nguyên transcript sau khi token_hash được lưu trữ.
+        detail_resp = await client.get(f"/api/v1/admin/sessions/{first_sid}")
+        assert detail_resp.status_code == 200
+        old_messages = detail_resp.json().get("messages", [])
+        assert len(old_messages) >= 2
+        assert any(
+            item.get("role") == "user"
+            and item.get("content") == "Cho mình gặp nhân viên hỗ trợ"
+            for item in old_messages
+        )

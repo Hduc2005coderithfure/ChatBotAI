@@ -1,17 +1,25 @@
 import asyncio
+import hashlib
 import json
 import sqlite3
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+UNSHIPPED_EDITABLE_ORDER_STATUSES = frozenset({"NEW", "CONFIRMED", "NEW_FACEBOOK"})
 
 VN_TZ = timezone(timedelta(hours=7))
 
 
 def now_iso_vn() -> str:
     return datetime.now(VN_TZ).isoformat(timespec="seconds")
+
+
+def _archive_ended_token_hash(session_id: str, token_hash: str) -> str:
+    """Sinh mã lưu trữ 64 ký tự hex cho phiên đã kết thúc để không trùng UNIQUE constraint khi tạo phiên mới."""
+    return hashlib.sha256(f"ended:{session_id}:{token_hash}".encode("utf-8")).hexdigest()
 
 
 def generate_stable_order_id() -> str:
@@ -65,6 +73,7 @@ def _row_to_draft_dict(row: Any) -> dict[str, Any]:
         "shipping_fee_vnd": int(row["shipping_fee_vnd"]) if row["shipping_fee_vnd"] is not None else None,
         "shipping_fee_note": row["shipping_fee_note"],
         "total_vnd": int(row["total_vnd"] or 0),
+        "awaiting_profile_confirmation": bool(promo_meta.get("awaiting_profile_confirmation", False)),
     }
 
 
@@ -88,6 +97,14 @@ def default_session_context() -> dict[str, Any]:
         "pending_support_id": None,
         "pending_voucher_code": None,
         "complaint_repeat_count": 0,
+        "fb_psid": None,
+        "web_visitor_hash": None,
+        "awaiting_profile_confirmation": False,
+        "profile_declined_in_draft": False,
+        "candidate_profile": None,
+        "recent_confirmed_order_ids": [],
+        "last_order_revision_id": None,
+        "pending_post_order_confirm": None,
         "known_needs": {
             "recipient": None,
             "purpose": None,
@@ -139,6 +156,29 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
         ctx["complaint_repeat_count"] = max(0, int(raw.get("complaint_repeat_count") or 0))
     except (TypeError, ValueError):
         ctx["complaint_repeat_count"] = 0
+
+    psid_val = raw.get("fb_psid")
+    ctx["fb_psid"] = str(psid_val).strip() if psid_val else None
+    vis_val = raw.get("web_visitor_hash")
+    ctx["web_visitor_hash"] = str(vis_val).strip() if vis_val else None
+    ctx["awaiting_profile_confirmation"] = bool(raw.get("awaiting_profile_confirmation", False))
+    ctx["profile_declined_in_draft"] = bool(raw.get("profile_declined_in_draft", False))
+    cand_prof = raw.get("candidate_profile")
+    if isinstance(cand_prof, dict) and cand_prof.get("customer_phone"):
+        ctx["candidate_profile"] = {
+            "customer_id": str(cand_prof.get("customer_id") or "").strip(),
+            "customer_name": str(cand_prof.get("customer_name") or "").strip(),
+            "customer_phone": str(cand_prof.get("customer_phone") or "").strip(),
+            "shipping_address": str(cand_prof.get("shipping_address") or "").strip(),
+        }
+    rec_orders = raw.get("recent_confirmed_order_ids")
+    if isinstance(rec_orders, list):
+        ctx["recent_confirmed_order_ids"] = [str(o).strip() for o in rec_orders if str(o).strip()][-15:]
+    rev_id = raw.get("last_order_revision_id")
+    ctx["last_order_revision_id"] = str(rev_id).strip() if rev_id else None
+    pend_po = raw.get("pending_post_order_confirm")
+    if isinstance(pend_po, dict) and pend_po.get("action"):
+        ctx["pending_post_order_confirm"] = dict(pend_po)
 
     raw_needs = raw.get("known_needs")
     if isinstance(raw_needs, dict):
@@ -233,6 +273,57 @@ class SQLiteFallbackStorage:
                 confirmed_at TEXT,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS dt_orders (
+                order_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                draft_id TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'WEB',
+                customer_psid TEXT NOT NULL DEFAULT '',
+                customer_name TEXT NOT NULL,
+                customer_phone TEXT NOT NULL,
+                shipping_address TEXT NOT NULL,
+                items_summary TEXT NOT NULL,
+                items_json TEXT NOT NULL DEFAULT '[]',
+                subtotal_vnd INTEGER NOT NULL DEFAULT 0,
+                discount_vnd INTEGER NOT NULL DEFAULT 0,
+                voucher_code TEXT NOT NULL DEFAULT '',
+                shipping_fee_vnd TEXT NOT NULL DEFAULT 'CAN_XAC_NHAN',
+                total_vnd INTEGER NOT NULL DEFAULT 0,
+                payment_method TEXT NOT NULL DEFAULT 'COD',
+                delivery_note TEXT NOT NULL DEFAULT '',
+                order_status TEXT NOT NULL DEFAULT 'NEW',
+                sheet_sync_status TEXT NOT NULL DEFAULT 'SYNCED',
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS dt_customers (
+                customer_id TEXT PRIMARY KEY,
+                customer_phone TEXT NOT NULL UNIQUE,
+                customer_name TEXT NOT NULL,
+                shipping_address TEXT NOT NULL DEFAULT '',
+                shipping_zone TEXT NOT NULL DEFAULT '',
+                fb_psid TEXT NOT NULL DEFAULT '',
+                web_visitor_hash TEXT NOT NULL DEFAULT '',
+                order_count INTEGER NOT NULL DEFAULT 0,
+                total_spent_vnd INTEGER NOT NULL DEFAULT 0,
+                last_order_id TEXT NOT NULL DEFAULT '',
+                last_order_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS dt_order_revisions (
+                revision_id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                session_id TEXT NOT NULL DEFAULT '',
+                changed_at TEXT NOT NULL,
+                action_type TEXT NOT NULL,
+                change_summary TEXT NOT NULL,
+                before_json TEXT NOT NULL DEFAULT '{}',
+                after_json TEXT NOT NULL DEFAULT '{}',
+                undone INTEGER NOT NULL DEFAULT 0
+            );
             """
         )
         # Tương thích ngược nếu tệp SQLite cũ chưa có cột images_json, human_takeover hoặc cột khuyến mãi
@@ -266,6 +357,18 @@ class SQLiteFallbackStorage:
         session_id = str(uuid.uuid4())
         ts = now_iso_vn()
         with self._lock:
+            existing = self._conn.execute(
+                "SELECT session_id, status FROM sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+            if existing is not None:
+                if existing["status"] == "ACTIVE":
+                    return str(existing["session_id"])
+                old_sid = str(existing["session_id"])
+                self._conn.execute(
+                    "UPDATE sessions SET token_hash = ?, is_processing = 0, last_active_at = ? WHERE session_id = ?",
+                    (_archive_ended_token_hash(old_sid, token_hash), ts, old_sid),
+                )
             self._conn.execute(
                 """
                 INSERT INTO sessions (session_id, token_hash, status, is_processing, created_at, last_active_at)
@@ -278,11 +381,19 @@ class SQLiteFallbackStorage:
 
     async def end_session_by_token_hash(self, token_hash: str) -> None:
         assert self._conn is not None
+        ts = now_iso_vn()
         with self._lock:
-            self._conn.execute(
-                "UPDATE sessions SET status = 'ENDED', is_processing = 0, last_active_at = ? WHERE token_hash = ?",
-                (now_iso_vn(), token_hash),
-            )
+            rows = self._conn.execute(
+                "SELECT session_id FROM sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchall()
+            for r in rows:
+                sid = str(r["session_id"])
+                archived_hash = _archive_ended_token_hash(sid, token_hash)
+                self._conn.execute(
+                    "UPDATE sessions SET status = 'ENDED', is_processing = 0, token_hash = ?, last_active_at = ? WHERE session_id = ?",
+                    (archived_hash, ts, sid),
+                )
             self._conn.commit()
 
     async def get_session_by_token_hash(self, token_hash: str) -> dict[str, Any] | None:
@@ -983,6 +1094,7 @@ class SQLiteFallbackStorage:
                 "upsell_hint": draft.get("upsell_hint"),
                 "applied_promotions": draft.get("applied_promotions") or [],
                 "free_gifts": draft.get("free_gifts") or [],
+                "awaiting_profile_confirmation": bool(draft.get("awaiting_profile_confirmation", False)),
             }
             promo_str = json.dumps(promo_meta, ensure_ascii=False)
             with self._lock:
@@ -1035,6 +1147,512 @@ class SQLiteFallbackStorage:
 
         _op()
 
+    def _row_to_order_record(self, row: Any) -> dict[str, Any]:
+        items_raw = row["items_json"]
+        items = json.loads(items_raw) if isinstance(items_raw, str) and items_raw.strip() else (items_raw if isinstance(items_raw, list) else [])
+        return {
+            "order_id": str(row["order_id"]),
+            "created_at": str(row["created_at"]),
+            "session_id": str(row["session_id"]),
+            "draft_id": str(row["draft_id"]),
+            "channel": str(row["channel"] or "WEB"),
+            "customer_psid": str(row["customer_psid"] or ""),
+            "customer_name": str(row["customer_name"] or ""),
+            "customer_phone": str(row["customer_phone"] or ""),
+            "shipping_address": str(row["shipping_address"] or ""),
+            "items_summary": str(row["items_summary"] or ""),
+            "items_json": json.dumps(items, ensure_ascii=False),
+            "items": items,
+            "subtotal_vnd": int(row["subtotal_vnd"] or 0),
+            "discount_vnd": int(row["discount_vnd"] or 0),
+            "voucher_code": str(row["voucher_code"] or ""),
+            "shipping_fee_vnd": str(row["shipping_fee_vnd"] or "CAN_XAC_NHAN"),
+            "total_vnd": int(row["total_vnd"] or 0),
+            "payment_method": str(row["payment_method"] or "COD"),
+            "delivery_note": str(row["delivery_note"] or ""),
+            "order_status": str(row["order_status"] or "NEW").upper(),
+            "sheet_sync_status": str(row["sheet_sync_status"] or "SYNCED"),
+            "updated_at": str(row["updated_at"] or row["created_at"]),
+        }
+
+    async def upsert_confirmed_order_record(self, order_row: dict[str, Any]) -> dict[str, Any]:
+        assert self._conn is not None
+        ts = now_iso_vn()
+        items_val = order_row.get("items_json", "[]")
+        if not isinstance(items_val, str):
+            items_val = json.dumps(items_val or [], ensure_ascii=False)
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO dt_orders (
+                    order_id, created_at, session_id, draft_id, channel, customer_psid,
+                    customer_name, customer_phone, shipping_address, items_summary, items_json,
+                    subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                    payment_method, delivery_note, order_status, sheet_sync_status, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(order_id) DO UPDATE SET
+                    customer_name = excluded.customer_name,
+                    customer_phone = excluded.customer_phone,
+                    shipping_address = excluded.shipping_address,
+                    items_summary = excluded.items_summary,
+                    items_json = excluded.items_json,
+                    subtotal_vnd = excluded.subtotal_vnd,
+                    discount_vnd = excluded.discount_vnd,
+                    voucher_code = excluded.voucher_code,
+                    shipping_fee_vnd = excluded.shipping_fee_vnd,
+                    total_vnd = excluded.total_vnd,
+                    payment_method = excluded.payment_method,
+                    delivery_note = excluded.delivery_note,
+                    order_status = excluded.order_status,
+                    sheet_sync_status = excluded.sheet_sync_status,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    str(order_row["order_id"]).strip(),
+                    str(order_row.get("created_at") or ts),
+                    str(order_row.get("session_id") or ""),
+                    str(order_row.get("draft_id") or ""),
+                    str(order_row.get("channel") or "WEB"),
+                    str(order_row.get("customer_psid") or ""),
+                    str(order_row.get("customer_name") or ""),
+                    str(order_row.get("customer_phone") or ""),
+                    str(order_row.get("shipping_address") or ""),
+                    str(order_row.get("items_summary") or ""),
+                    items_val,
+                    int(order_row.get("subtotal_vnd") or 0),
+                    int(order_row.get("discount_vnd") or 0),
+                    str(order_row.get("voucher_code") or ""),
+                    str(order_row.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+                    int(order_row.get("total_vnd") or 0),
+                    str(order_row.get("payment_method") or "COD").upper(),
+                    str(order_row.get("delivery_note") or ""),
+                    str(order_row.get("order_status") or "NEW").upper(),
+                    str(order_row.get("sheet_sync_status") or "SYNCED"),
+                    str(order_row.get("updated_at") or ts),
+                ),
+            )
+            self._conn.commit()
+            saved = self._conn.execute(
+                "SELECT * FROM dt_orders WHERE order_id = ?",
+                (str(order_row["order_id"]).strip(),),
+            ).fetchone()
+            return self._row_to_order_record(saved)
+
+    async def get_confirmed_order_by_id(self, order_id: str) -> dict[str, Any] | None:
+        assert self._conn is not None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM dt_orders WHERE order_id = ?",
+                (str(order_id or "").strip(),),
+            ).fetchone()
+            return self._row_to_order_record(row) if row else None
+
+    async def list_session_confirmed_orders(
+        self,
+        session_id: str,
+        *,
+        customer_phone: str | None = None,
+        fb_psid: str | None = None,
+    ) -> list[dict[str, Any]]:
+        assert self._conn is not None
+        clauses = ["session_id = ?"]
+        params: list[Any] = [session_id]
+        if customer_phone and customer_phone.strip():
+            clauses.append("customer_phone = ?")
+            params.append(customer_phone.strip())
+        if fb_psid and fb_psid.strip():
+            clauses.append("(customer_psid <> '' AND customer_psid = ?)")
+            params.append(fb_psid.strip())
+        sql = f"SELECT * FROM dt_orders WHERE ({' OR '.join(clauses)}) ORDER BY created_at DESC LIMIT 20"
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
+            return [self._row_to_order_record(r) for r in rows]
+
+    async def list_pg_orders(self) -> list[dict[str, Any]]:
+        assert self._conn is not None
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM dt_orders ORDER BY created_at DESC").fetchall()
+            out = []
+            for r in rows:
+                d = self._row_to_order_record(r)
+                d.pop("items", None)
+                d["subtotal_vnd"] = str(d["subtotal_vnd"])
+                d["discount_vnd"] = str(d["discount_vnd"])
+                d["total_vnd"] = str(d["total_vnd"])
+                out.append(d)
+            return out
+
+    async def update_pg_order_status(self, order_id: str, new_status: str) -> bool:
+        assert self._conn is not None
+        ts = now_iso_vn()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE dt_orders SET order_status = ?, updated_at = ? WHERE order_id = ?",
+                (new_status.strip().upper(), ts, order_id.strip()),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    async def atomic_mutate_confirmed_order(
+        self,
+        *,
+        order_id: str,
+        session_id: str,
+        action_type: str,
+        change_summary: str,
+        mutator_fn: Callable[[dict[str, Any]], dict[str, Any]],
+    ) -> tuple[str, dict[str, Any] | None, str | None]:
+        """
+        Atomic State Guard: Kiểm tra trạng thái đơn ngay trong khóa giao dịch DB trước khi sửa.
+        Nếu đơn đã sang PACKING/SHIPPING/COMPLETED/CANCELLED thì chặn sửa tự động.
+        Lưu snapshot trước & sau vào dt_order_revisions để hỗ trợ Hoàn tác 1 chạm & Audit Log.
+        """
+        assert self._conn is not None
+        ts = now_iso_vn()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM dt_orders WHERE order_id = ?",
+                (order_id.strip(),),
+            ).fetchone()
+            if row is None:
+                return ("NOT_FOUND", None, None)
+            before_rec = self._row_to_order_record(row)
+            if before_rec["order_status"] not in UNSHIPPED_EDITABLE_ORDER_STATUSES:
+                return ("LOCKED_WAREHOUSE", before_rec, None)
+
+            after_rec = mutator_fn(dict(before_rec))
+            after_items_val = after_rec.get("items_json", "[]")
+            if not isinstance(after_items_val, str):
+                after_items_val = json.dumps(after_items_val or [], ensure_ascii=False)
+            elif isinstance(after_rec.get("items"), list):
+                after_items_val = json.dumps(after_rec["items"], ensure_ascii=False)
+            after_rec["items_json"] = after_items_val
+            after_rec["updated_at"] = ts
+
+            self._conn.execute(
+                """
+                UPDATE dt_orders SET
+                    customer_name = ?,
+                    customer_phone = ?,
+                    shipping_address = ?,
+                    items_summary = ?,
+                    items_json = ?,
+                    subtotal_vnd = ?,
+                    discount_vnd = ?,
+                    voucher_code = ?,
+                    shipping_fee_vnd = ?,
+                    total_vnd = ?,
+                    payment_method = ?,
+                    delivery_note = ?,
+                    order_status = ?,
+                    updated_at = ?
+                WHERE order_id = ?
+                """,
+                (
+                    str(after_rec.get("customer_name") or ""),
+                    str(after_rec.get("customer_phone") or ""),
+                    str(after_rec.get("shipping_address") or ""),
+                    str(after_rec.get("items_summary") or ""),
+                    after_items_val,
+                    int(after_rec.get("subtotal_vnd") or 0),
+                    int(after_rec.get("discount_vnd") or 0),
+                    str(after_rec.get("voucher_code") or ""),
+                    str(after_rec.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+                    int(after_rec.get("total_vnd") or 0),
+                    str(after_rec.get("payment_method") or "COD").upper(),
+                    str(after_rec.get("delivery_note") or ""),
+                    str(after_rec.get("order_status") or "NEW").upper(),
+                    ts,
+                    order_id.strip(),
+                ),
+            )
+            rev_id = f"REV-{uuid.uuid4().hex[:10].upper()}"
+            self._conn.execute(
+                """
+                INSERT INTO dt_order_revisions (
+                    revision_id, order_id, session_id, changed_at, action_type,
+                    change_summary, before_json, after_json, undone
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (
+                    rev_id,
+                    order_id.strip(),
+                    session_id,
+                    ts,
+                    action_type,
+                    change_summary,
+                    json.dumps(before_rec, ensure_ascii=False),
+                    json.dumps(after_rec, ensure_ascii=False),
+                ),
+            )
+            self._conn.commit()
+            refreshed = self._conn.execute(
+                "SELECT * FROM dt_orders WHERE order_id = ?",
+                (order_id.strip(),),
+            ).fetchone()
+            return ("UPDATED", self._row_to_order_record(refreshed), rev_id)
+
+    async def atomic_undo_order_revision(
+        self, revision_id: str
+    ) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+        assert self._conn is not None
+        ts = now_iso_vn()
+        with self._lock:
+            rev = self._conn.execute(
+                "SELECT * FROM dt_order_revisions WHERE revision_id = ?",
+                (revision_id.strip(),),
+            ).fetchone()
+            if rev is None:
+                return ("NOT_FOUND", None, None)
+            if bool(rev["undone"]):
+                return ("ALREADY_UNDONE", None, None)
+            oid = str(rev["order_id"])
+            ord_row = self._conn.execute(
+                "SELECT * FROM dt_orders WHERE order_id = ?",
+                (oid,),
+            ).fetchone()
+            if ord_row is None:
+                return ("NOT_FOUND", None, None)
+            curr_ord = self._row_to_order_record(ord_row)
+            if curr_ord["order_status"] not in UNSHIPPED_EDITABLE_ORDER_STATUSES:
+                return ("LOCKED_WAREHOUSE", curr_ord, None)
+
+            before_rec = json.loads(rev["before_json"]) if isinstance(rev["before_json"], str) else dict(rev["before_json"])
+            b_items = before_rec.get("items_json", "[]")
+            if not isinstance(b_items, str):
+                b_items = json.dumps(b_items or [], ensure_ascii=False)
+            self._conn.execute(
+                """
+                UPDATE dt_orders SET
+                    customer_name = ?,
+                    customer_phone = ?,
+                    shipping_address = ?,
+                    items_summary = ?,
+                    items_json = ?,
+                    subtotal_vnd = ?,
+                    discount_vnd = ?,
+                    voucher_code = ?,
+                    shipping_fee_vnd = ?,
+                    total_vnd = ?,
+                    payment_method = ?,
+                    delivery_note = ?,
+                    order_status = ?,
+                    updated_at = ?
+                WHERE order_id = ?
+                """,
+                (
+                    str(before_rec.get("customer_name") or ""),
+                    str(before_rec.get("customer_phone") or ""),
+                    str(before_rec.get("shipping_address") or ""),
+                    str(before_rec.get("items_summary") or ""),
+                    b_items,
+                    int(before_rec.get("subtotal_vnd") or 0),
+                    int(before_rec.get("discount_vnd") or 0),
+                    str(before_rec.get("voucher_code") or ""),
+                    str(before_rec.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+                    int(before_rec.get("total_vnd") or 0),
+                    str(before_rec.get("payment_method") or "COD").upper(),
+                    str(before_rec.get("delivery_note") or ""),
+                    str(before_rec.get("order_status") or "NEW").upper(),
+                    ts,
+                    oid,
+                ),
+            )
+            self._conn.execute(
+                "UPDATE dt_order_revisions SET undone = 1 WHERE revision_id = ?",
+                (revision_id.strip(),),
+            )
+            self._conn.commit()
+            restored = self._conn.execute("SELECT * FROM dt_orders WHERE order_id = ?", (oid,)).fetchone()
+            rev_info = {
+                "revision_id": str(rev["revision_id"]),
+                "order_id": oid,
+                "action_type": str(rev["action_type"]),
+                "change_summary": str(rev["change_summary"]),
+            }
+            return ("UNDONE", self._row_to_order_record(restored), rev_info)
+
+    async def list_order_revisions(self, order_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        assert self._conn is not None
+        with self._lock:
+            if order_id and order_id.strip():
+                rows = self._conn.execute(
+                    "SELECT * FROM dt_order_revisions WHERE order_id = ? ORDER BY changed_at DESC LIMIT ?",
+                    (order_id.strip(), limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM dt_order_revisions ORDER BY changed_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [
+                {
+                    "revision_id": str(r["revision_id"]),
+                    "order_id": str(r["order_id"]),
+                    "session_id": str(r["session_id"]),
+                    "changed_at": str(r["changed_at"]),
+                    "action_type": str(r["action_type"]),
+                    "change_summary": str(r["change_summary"]),
+                    "undone": bool(r["undone"]),
+                }
+                for r in rows
+            ]
+
+    async def upsert_customer_profile(
+        self,
+        *,
+        customer_phone: str,
+        customer_name: str,
+        shipping_address: str,
+        shipping_zone: str = "",
+        fb_psid: str = "",
+        web_visitor_hash: str = "",
+        last_order_id: str = "",
+        order_total_delta_vnd: int = 0,
+        order_count_delta: int = 0,
+    ) -> dict[str, Any]:
+        assert self._conn is not None
+        phone = str(customer_phone or "").strip()
+        ts = now_iso_vn()
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT * FROM dt_customers WHERE customer_phone = ?",
+                (phone,),
+            ).fetchone()
+            if existing is None:
+                cid = f"CUS-{phone[-4:]}-{uuid.uuid4().hex[:4].upper()}"
+                cnt = max(0, int(order_count_delta))
+                spent = max(0, int(order_total_delta_vnd))
+                last_oid = last_order_id or ""
+                last_at = ts if last_order_id else ""
+                self._conn.execute(
+                    """
+                    INSERT INTO dt_customers (
+                        customer_id, customer_phone, customer_name, shipping_address,
+                        shipping_zone, fb_psid, web_visitor_hash, order_count,
+                        total_spent_vnd, last_order_id, last_order_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cid,
+                        phone,
+                        customer_name.strip(),
+                        shipping_address.strip(),
+                        shipping_zone.strip(),
+                        fb_psid.strip(),
+                        web_visitor_hash.strip(),
+                        cnt,
+                        spent,
+                        last_oid,
+                        last_at,
+                        ts,
+                    ),
+                )
+            else:
+                cid = str(existing["customer_id"])
+                new_name = customer_name.strip() or str(existing["customer_name"])
+                new_addr = shipping_address.strip() or str(existing["shipping_address"])
+                new_zone = shipping_zone.strip() or str(existing["shipping_zone"])
+                new_psid = fb_psid.strip() or str(existing["fb_psid"])
+                new_vis = web_visitor_hash.strip() or str(existing["web_visitor_hash"])
+                cnt = max(0, int(existing["order_count"] or 0) + int(order_count_delta))
+                spent = max(0, int(existing["total_spent_vnd"] or 0) + int(order_total_delta_vnd))
+                last_oid = last_order_id.strip() or str(existing["last_order_id"] or "")
+                last_at = ts if last_order_id else str(existing["last_order_at"] or "")
+                self._conn.execute(
+                    """
+                    UPDATE dt_customers SET
+                        customer_name = ?,
+                        shipping_address = ?,
+                        shipping_zone = ?,
+                        fb_psid = ?,
+                        web_visitor_hash = ?,
+                        order_count = ?,
+                        total_spent_vnd = ?,
+                        last_order_id = ?,
+                        last_order_at = ?,
+                        updated_at = ?
+                    WHERE customer_phone = ?
+                    """,
+                    (
+                        new_name,
+                        new_addr,
+                        new_zone,
+                        new_psid,
+                        new_vis,
+                        cnt,
+                        spent,
+                        last_oid,
+                        last_at,
+                        ts,
+                        phone,
+                    ),
+                )
+            if web_visitor_hash.strip():
+                self._conn.execute(
+                    "UPDATE dt_customers SET web_visitor_hash = '' WHERE web_visitor_hash = ? AND customer_phone <> ?",
+                    (web_visitor_hash.strip(), phone),
+                )
+            if fb_psid.strip():
+                self._conn.execute(
+                    "UPDATE dt_customers SET fb_psid = '' WHERE fb_psid = ? AND customer_phone <> ?",
+                    (fb_psid.strip(), phone),
+                )
+            self._conn.commit()
+            saved = self._conn.execute("SELECT * FROM dt_customers WHERE customer_phone = ?", (phone,)).fetchone()
+            return dict(saved)
+
+    async def find_customer_profile(
+        self,
+        *,
+        customer_phone: str | None = None,
+        fb_psid: str | None = None,
+        web_visitor_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        assert self._conn is not None
+        with self._lock:
+            if customer_phone and customer_phone.strip():
+                r = self._conn.execute(
+                    "SELECT * FROM dt_customers WHERE customer_phone = ?",
+                    (customer_phone.strip(),),
+                ).fetchone()
+                if r:
+                    return dict(r)
+            if fb_psid and fb_psid.strip():
+                r = self._conn.execute(
+                    "SELECT * FROM dt_customers WHERE fb_psid = ? ORDER BY updated_at DESC LIMIT 1",
+                    (fb_psid.strip(),),
+                ).fetchone()
+                if r:
+                    return dict(r)
+            if web_visitor_hash and web_visitor_hash.strip():
+                r = self._conn.execute(
+                    "SELECT * FROM dt_customers WHERE web_visitor_hash = ? ORDER BY updated_at DESC LIMIT 1",
+                    (web_visitor_hash.strip(),),
+                ).fetchone()
+                if r:
+                    return dict(r)
+        return None
+
+    async def unlink_visitor_from_customer(self, web_visitor_hash: str) -> None:
+        if not web_visitor_hash or not web_visitor_hash.strip():
+            return
+        assert self._conn is not None
+        with self._lock:
+            self._conn.execute(
+                "UPDATE dt_customers SET web_visitor_hash = '' WHERE web_visitor_hash = ?",
+                (web_visitor_hash.strip(),),
+            )
+            self._conn.commit()
+
+    async def list_customers_db(self) -> list[dict[str, Any]]:
+        assert self._conn is not None
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM dt_customers ORDER BY updated_at DESC, order_count DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
 
 class PostgresStorage:
     """
@@ -1075,6 +1693,12 @@ class PostgresStorage:
                 conn.execute("ALTER TABLE draft_orders ADD COLUMN IF NOT EXISTS promotion_json JSONB NOT NULL DEFAULT '{}'::jsonb;")
                 conn.execute("ALTER TABLE dt_policies_faq ADD COLUMN IF NOT EXISTS priority_tier INTEGER NOT NULL DEFAULT 2;")
                 conn.execute("ALTER TABLE dt_policies_faq ADD COLUMN IF NOT EXISTS hit_count INTEGER NOT NULL DEFAULT 0;")
+                conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS discount_vnd BIGINT NOT NULL DEFAULT 0;")
+                conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS voucher_code VARCHAR(48) NOT NULL DEFAULT '';")
+                conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(32) NOT NULL DEFAULT 'COD';")
+                conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS delivery_note TEXT NOT NULL DEFAULT '';")
+                conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS sheet_sync_status VARCHAR(24) NOT NULL DEFAULT 'SYNCED';")
+                conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();")
                 chk = conn.execute(
                     "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'chat_messages_role_check'"
                 ).fetchone()
@@ -1098,6 +1722,19 @@ class PostgresStorage:
         def _op() -> str:
             session_id = str(uuid.uuid4())
             with self._pool.connection() as conn:
+                existing = conn.execute(
+                    "SELECT session_id::text AS session_id, status FROM sessions WHERE token_hash = %s FOR UPDATE",
+                    (token_hash,),
+                ).fetchone()
+                if existing is not None:
+                    if existing["status"] == "ACTIVE":
+                        conn.commit()
+                        return str(existing["session_id"])
+                    old_sid = str(existing["session_id"])
+                    conn.execute(
+                        "UPDATE sessions SET token_hash = %s, is_processing = FALSE, last_active_at = NOW() WHERE session_id = %s::uuid",
+                        (_archive_ended_token_hash(old_sid, token_hash), old_sid),
+                    )
                 conn.execute(
                     "INSERT INTO sessions (session_id, token_hash, status, is_processing) VALUES (%s, %s, 'ACTIVE', FALSE)",
                     (session_id, token_hash),
@@ -1110,10 +1747,17 @@ class PostgresStorage:
     async def end_session_by_token_hash(self, token_hash: str) -> None:
         def _op() -> None:
             with self._pool.connection() as conn:
-                conn.execute(
-                    "UPDATE sessions SET status = 'ENDED', is_processing = FALSE, last_active_at = NOW() WHERE token_hash = %s",
+                rows = conn.execute(
+                    "SELECT session_id::text AS session_id FROM sessions WHERE token_hash = %s",
                     (token_hash,),
-                )
+                ).fetchall()
+                for r in rows:
+                    sid = str(r["session_id"])
+                    archived_hash = _archive_ended_token_hash(sid, token_hash)
+                    conn.execute(
+                        "UPDATE sessions SET status = 'ENDED', is_processing = FALSE, token_hash = %s, last_active_at = NOW() WHERE session_id = %s::uuid",
+                        (archived_hash, sid),
+                    )
                 conn.commit()
 
         await asyncio.to_thread(_op)
@@ -1837,6 +2481,168 @@ class PostgresStorage:
 
         await asyncio.to_thread(_op)
 
+    def _pg_row_to_order_record(self, row: Any) -> dict[str, Any]:
+        items_raw = row.get("items_json")
+        if isinstance(items_raw, str):
+            items = json.loads(items_raw) if items_raw.strip() else []
+        elif isinstance(items_raw, list):
+            items = items_raw
+        else:
+            items = []
+        created_str = str(row.get("created_at") or "")
+        updated_str = str(row.get("updated_at") or created_str)
+        return {
+            "order_id": str(row["order_id"]),
+            "created_at": created_str,
+            "session_id": str(row["session_id"]),
+            "draft_id": str(row["draft_id"]),
+            "channel": str(row.get("channel") or "WEB"),
+            "customer_psid": str(row.get("customer_psid") or ""),
+            "customer_name": str(row.get("customer_name") or ""),
+            "customer_phone": str(row.get("customer_phone") or ""),
+            "shipping_address": str(row.get("shipping_address") or ""),
+            "items_summary": str(row.get("items_summary") or ""),
+            "items_json": json.dumps(items, ensure_ascii=False),
+            "items": items,
+            "subtotal_vnd": int(row.get("subtotal_vnd") or 0),
+            "discount_vnd": int(row.get("discount_vnd") or 0),
+            "voucher_code": str(row.get("voucher_code") or ""),
+            "shipping_fee_vnd": str(row.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+            "total_vnd": int(row.get("total_vnd") or 0),
+            "payment_method": str(row.get("payment_method") or "COD"),
+            "delivery_note": str(row.get("delivery_note") or ""),
+            "order_status": str(row.get("order_status") or "NEW").upper(),
+            "sheet_sync_status": str(row.get("sheet_sync_status") or "SYNCED"),
+            "updated_at": updated_str,
+        }
+
+    async def upsert_confirmed_order_record(self, order_row: dict[str, Any]) -> dict[str, Any]:
+        def _op() -> dict[str, Any]:
+            items_val = order_row.get("items_json", "[]")
+            if not isinstance(items_val, str):
+                items_val = json.dumps(items_val or [], ensure_ascii=False)
+            oid = str(order_row["order_id"]).strip()
+            with self._pool.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO dt_orders (
+                        order_id, session_id, draft_id, channel, customer_psid,
+                        customer_name, customer_phone, shipping_address, items_summary, items_json,
+                        subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                        payment_method, delivery_note, order_status, sheet_sync_status, updated_at
+                    ) VALUES (%s, %s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (order_id) DO UPDATE SET
+                        customer_name = EXCLUDED.customer_name,
+                        customer_phone = EXCLUDED.customer_phone,
+                        shipping_address = EXCLUDED.shipping_address,
+                        items_summary = EXCLUDED.items_summary,
+                        items_json = EXCLUDED.items_json,
+                        subtotal_vnd = EXCLUDED.subtotal_vnd,
+                        discount_vnd = EXCLUDED.discount_vnd,
+                        voucher_code = EXCLUDED.voucher_code,
+                        shipping_fee_vnd = EXCLUDED.shipping_fee_vnd,
+                        total_vnd = EXCLUDED.total_vnd,
+                        payment_method = EXCLUDED.payment_method,
+                        delivery_note = EXCLUDED.delivery_note,
+                        order_status = EXCLUDED.order_status,
+                        sheet_sync_status = EXCLUDED.sheet_sync_status,
+                        updated_at = NOW()
+                    """,
+                    (
+                        oid,
+                        str(order_row.get("session_id") or str(uuid.uuid4())),
+                        str(order_row.get("draft_id") or str(uuid.uuid4())),
+                        str(order_row.get("channel") or "WEB"),
+                        str(order_row.get("customer_psid") or ""),
+                        str(order_row.get("customer_name") or ""),
+                        str(order_row.get("customer_phone") or ""),
+                        str(order_row.get("shipping_address") or ""),
+                        str(order_row.get("items_summary") or ""),
+                        items_val,
+                        int(order_row.get("subtotal_vnd") or 0),
+                        int(order_row.get("discount_vnd") or 0),
+                        str(order_row.get("voucher_code") or ""),
+                        str(order_row.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+                        int(order_row.get("total_vnd") or 0),
+                        str(order_row.get("payment_method") or "COD").upper(),
+                        str(order_row.get("delivery_note") or ""),
+                        str(order_row.get("order_status") or "NEW").upper(),
+                        str(order_row.get("sheet_sync_status") or "SYNCED"),
+                    ),
+                )
+                conn.commit()
+                saved = conn.execute(
+                    """
+                    SELECT order_id,
+                           to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                           session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                           customer_name, customer_phone, shipping_address, items_summary, items_json,
+                           subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                           payment_method, delivery_note, order_status, sheet_sync_status
+                    FROM dt_orders WHERE order_id = %s
+                    """,
+                    (oid,),
+                ).fetchone()
+                return self._pg_row_to_order_record(saved)
+
+        return await asyncio.to_thread(_op)
+
+    async def get_confirmed_order_by_id(self, order_id: str) -> dict[str, Any] | None:
+        def _op() -> dict[str, Any] | None:
+            with self._pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT order_id,
+                           to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                           session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                           customer_name, customer_phone, shipping_address, items_summary, items_json,
+                           subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                           payment_method, delivery_note, order_status, sheet_sync_status
+                    FROM dt_orders WHERE order_id = %s
+                    """,
+                    (str(order_id or "").strip(),),
+                ).fetchone()
+                return self._pg_row_to_order_record(row) if row else None
+
+        return await asyncio.to_thread(_op)
+
+    async def list_session_confirmed_orders(
+        self,
+        session_id: str,
+        *,
+        customer_phone: str | None = None,
+        fb_psid: str | None = None,
+    ) -> list[dict[str, Any]]:
+        def _op() -> list[dict[str, Any]]:
+            clauses = ["session_id::text = %s"]
+            params: list[Any] = [session_id]
+            if customer_phone and customer_phone.strip():
+                clauses.append("customer_phone = %s")
+                params.append(customer_phone.strip())
+            if fb_psid and fb_psid.strip():
+                clauses.append("(customer_psid IS NOT NULL AND customer_psid <> '' AND customer_psid = %s)")
+                params.append(fb_psid.strip())
+            sql = f"""
+                SELECT order_id,
+                       to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                       to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                       session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                       customer_name, customer_phone, shipping_address, items_summary, items_json,
+                       subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                       payment_method, delivery_note, order_status, sheet_sync_status
+                FROM dt_orders
+                WHERE ({' OR '.join(clauses)})
+                ORDER BY created_at DESC
+                LIMIT 20
+            """
+            with self._pool.connection() as conn:
+                rows = conn.execute(sql, tuple(params)).fetchall()
+                return [self._pg_row_to_order_record(r) for r in rows]
+
+        return await asyncio.to_thread(_op)
+
     async def list_pg_orders(self) -> list[dict[str, Any]]:
         def _op() -> list[dict[str, Any]]:
             with self._pool.connection() as conn:
@@ -1844,9 +2650,13 @@ class PostgresStorage:
                     """
                     SELECT order_id,
                            to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
                            session_id::text AS session_id, draft_id::text AS draft_id,
-                           customer_name, customer_phone, shipping_address, items_summary,
-                           subtotal_vnd::text AS subtotal_vnd, shipping_fee_vnd, total_vnd::text AS total_vnd, order_status
+                           customer_name, customer_phone, shipping_address, items_summary, items_json::text AS items_json,
+                           subtotal_vnd::text AS subtotal_vnd, COALESCE(discount_vnd, 0)::text AS discount_vnd,
+                           COALESCE(voucher_code, '') AS voucher_code, shipping_fee_vnd, total_vnd::text AS total_vnd,
+                           COALESCE(payment_method, 'COD') AS payment_method, COALESCE(delivery_note, '') AS delivery_note,
+                           order_status, COALESCE(sheet_sync_status, 'SYNCED') AS sheet_sync_status
                     FROM dt_orders
                     ORDER BY created_at DESC
                     """
@@ -1859,11 +2669,412 @@ class PostgresStorage:
         def _op() -> bool:
             with self._pool.connection() as conn:
                 cur = conn.execute(
-                    "UPDATE dt_orders SET order_status = %s WHERE order_id = %s",
+                    "UPDATE dt_orders SET order_status = %s, updated_at = NOW() WHERE order_id = %s",
                     (new_status.strip().upper(), order_id.strip()),
                 )
                 conn.commit()
                 return cur.rowcount > 0
+
+        return await asyncio.to_thread(_op)
+
+    async def atomic_mutate_confirmed_order(
+        self,
+        *,
+        order_id: str,
+        session_id: str,
+        action_type: str,
+        change_summary: str,
+        mutator_fn: Callable[[dict[str, Any]], dict[str, Any]],
+    ) -> tuple[str, dict[str, Any] | None, str | None]:
+        def _op() -> tuple[str, dict[str, Any] | None, str | None]:
+            ts = now_iso_vn()
+            oid = order_id.strip()
+            with self._pool.connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT order_id,
+                           to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                           session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                           customer_name, customer_phone, shipping_address, items_summary, items_json,
+                           subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                           payment_method, delivery_note, order_status, sheet_sync_status
+                    FROM dt_orders WHERE order_id = %s FOR UPDATE
+                    """,
+                    (oid,),
+                ).fetchone()
+                if row is None:
+                    conn.rollback()
+                    return ("NOT_FOUND", None, None)
+                before_rec = self._pg_row_to_order_record(row)
+                if before_rec["order_status"] not in UNSHIPPED_EDITABLE_ORDER_STATUSES:
+                    conn.rollback()
+                    return ("LOCKED_WAREHOUSE", before_rec, None)
+
+                after_rec = mutator_fn(dict(before_rec))
+                after_items_val = after_rec.get("items_json", "[]")
+                if not isinstance(after_items_val, str):
+                    after_items_val = json.dumps(after_items_val or [], ensure_ascii=False)
+                elif isinstance(after_rec.get("items"), list):
+                    after_items_val = json.dumps(after_rec["items"], ensure_ascii=False)
+                after_rec["items_json"] = after_items_val
+                after_rec["updated_at"] = ts
+
+                conn.execute(
+                    """
+                    UPDATE dt_orders SET
+                        customer_name = %s,
+                        customer_phone = %s,
+                        shipping_address = %s,
+                        items_summary = %s,
+                        items_json = %s::jsonb,
+                        subtotal_vnd = %s,
+                        discount_vnd = %s,
+                        voucher_code = %s,
+                        shipping_fee_vnd = %s,
+                        total_vnd = %s,
+                        payment_method = %s,
+                        delivery_note = %s,
+                        order_status = %s,
+                        updated_at = NOW()
+                    WHERE order_id = %s
+                    """,
+                    (
+                        str(after_rec.get("customer_name") or ""),
+                        str(after_rec.get("customer_phone") or ""),
+                        str(after_rec.get("shipping_address") or ""),
+                        str(after_rec.get("items_summary") or ""),
+                        after_items_val,
+                        int(after_rec.get("subtotal_vnd") or 0),
+                        int(after_rec.get("discount_vnd") or 0),
+                        str(after_rec.get("voucher_code") or ""),
+                        str(after_rec.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+                        int(after_rec.get("total_vnd") or 0),
+                        str(after_rec.get("payment_method") or "COD").upper(),
+                        str(after_rec.get("delivery_note") or ""),
+                        str(after_rec.get("order_status") or "NEW").upper(),
+                        oid,
+                    ),
+                )
+                rev_id = f"REV-{uuid.uuid4().hex[:10].upper()}"
+                conn.execute(
+                    """
+                    INSERT INTO dt_order_revisions (
+                        revision_id, order_id, session_id, changed_at, action_type,
+                        change_summary, before_json, after_json, undone
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, FALSE)
+                    """,
+                    (
+                        rev_id,
+                        oid,
+                        session_id,
+                        ts,
+                        action_type,
+                        change_summary,
+                        json.dumps(before_rec, ensure_ascii=False),
+                        json.dumps(after_rec, ensure_ascii=False),
+                    ),
+                )
+                conn.commit()
+                refreshed = conn.execute(
+                    """
+                    SELECT order_id,
+                           to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                           session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                           customer_name, customer_phone, shipping_address, items_summary, items_json,
+                           subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                           payment_method, delivery_note, order_status, sheet_sync_status
+                    FROM dt_orders WHERE order_id = %s
+                    """,
+                    (oid,),
+                ).fetchone()
+                return ("UPDATED", self._pg_row_to_order_record(refreshed), rev_id)
+
+        return await asyncio.to_thread(_op)
+
+    async def atomic_undo_order_revision(
+        self, revision_id: str
+    ) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+        def _op() -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+            with self._pool.connection() as conn:
+                rev = conn.execute(
+                    "SELECT * FROM dt_order_revisions WHERE revision_id = %s FOR UPDATE",
+                    (revision_id.strip(),),
+                ).fetchone()
+                if rev is None:
+                    conn.rollback()
+                    return ("NOT_FOUND", None, None)
+                if bool(rev["undone"]):
+                    conn.rollback()
+                    return ("ALREADY_UNDONE", None, None)
+                oid = str(rev["order_id"])
+                ord_row = conn.execute(
+                    """
+                    SELECT order_id,
+                           to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                           session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                           customer_name, customer_phone, shipping_address, items_summary, items_json,
+                           subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                           payment_method, delivery_note, order_status, sheet_sync_status
+                    FROM dt_orders WHERE order_id = %s FOR UPDATE
+                    """,
+                    (oid,),
+                ).fetchone()
+                if ord_row is None:
+                    conn.rollback()
+                    return ("NOT_FOUND", None, None)
+                curr_ord = self._pg_row_to_order_record(ord_row)
+                if curr_ord["order_status"] not in UNSHIPPED_EDITABLE_ORDER_STATUSES:
+                    conn.rollback()
+                    return ("LOCKED_WAREHOUSE", curr_ord, None)
+
+                before_rec = json.loads(rev["before_json"]) if isinstance(rev["before_json"], str) else dict(rev["before_json"])
+                b_items = before_rec.get("items_json", "[]")
+                if not isinstance(b_items, str):
+                    b_items = json.dumps(b_items or [], ensure_ascii=False)
+                conn.execute(
+                    """
+                    UPDATE dt_orders SET
+                        customer_name = %s,
+                        customer_phone = %s,
+                        shipping_address = %s,
+                        items_summary = %s,
+                        items_json = %s::jsonb,
+                        subtotal_vnd = %s,
+                        discount_vnd = %s,
+                        voucher_code = %s,
+                        shipping_fee_vnd = %s,
+                        total_vnd = %s,
+                        payment_method = %s,
+                        delivery_note = %s,
+                        order_status = %s,
+                        updated_at = NOW()
+                    WHERE order_id = %s
+                    """,
+                    (
+                        str(before_rec.get("customer_name") or ""),
+                        str(before_rec.get("customer_phone") or ""),
+                        str(before_rec.get("shipping_address") or ""),
+                        str(before_rec.get("items_summary") or ""),
+                        b_items,
+                        int(before_rec.get("subtotal_vnd") or 0),
+                        int(before_rec.get("discount_vnd") or 0),
+                        str(before_rec.get("voucher_code") or ""),
+                        str(before_rec.get("shipping_fee_vnd") or "CAN_XAC_NHAN"),
+                        int(before_rec.get("total_vnd") or 0),
+                        str(before_rec.get("payment_method") or "COD").upper(),
+                        str(before_rec.get("delivery_note") or ""),
+                        str(before_rec.get("order_status") or "NEW").upper(),
+                        oid,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE dt_order_revisions SET undone = TRUE WHERE revision_id = %s",
+                    (revision_id.strip(),),
+                )
+                conn.commit()
+                restored = conn.execute(
+                    """
+                    SELECT order_id,
+                           to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS created_at,
+                           to_char(updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"') AS updated_at,
+                           session_id::text AS session_id, draft_id::text AS draft_id, channel, customer_psid,
+                           customer_name, customer_phone, shipping_address, items_summary, items_json,
+                           subtotal_vnd, discount_vnd, voucher_code, shipping_fee_vnd, total_vnd,
+                           payment_method, delivery_note, order_status, sheet_sync_status
+                    FROM dt_orders WHERE order_id = %s
+                    """,
+                    (oid,),
+                ).fetchone()
+                rev_info = {
+                    "revision_id": str(rev["revision_id"]),
+                    "order_id": oid,
+                    "action_type": str(rev["action_type"]),
+                    "change_summary": str(rev["change_summary"]),
+                }
+                return ("UNDONE", self._pg_row_to_order_record(restored), rev_info)
+
+        return await asyncio.to_thread(_op)
+
+    async def list_order_revisions(self, order_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        def _op() -> list[dict[str, Any]]:
+            with self._pool.connection() as conn:
+                if order_id and order_id.strip():
+                    rows = conn.execute(
+                        "SELECT revision_id, order_id, session_id, changed_at, action_type, change_summary, undone FROM dt_order_revisions WHERE order_id = %s ORDER BY changed_at DESC LIMIT %s",
+                        (order_id.strip(), limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT revision_id, order_id, session_id, changed_at, action_type, change_summary, undone FROM dt_order_revisions ORDER BY changed_at DESC LIMIT %s",
+                        (limit,),
+                    ).fetchall()
+                return [dict(r) for r in rows]
+
+        return await asyncio.to_thread(_op)
+
+    async def upsert_customer_profile(
+        self,
+        *,
+        customer_phone: str,
+        customer_name: str,
+        shipping_address: str,
+        shipping_zone: str = "",
+        fb_psid: str = "",
+        web_visitor_hash: str = "",
+        last_order_id: str = "",
+        order_total_delta_vnd: int = 0,
+        order_count_delta: int = 0,
+    ) -> dict[str, Any]:
+        def _op() -> dict[str, Any]:
+            phone = str(customer_phone or "").strip()
+            ts = now_iso_vn()
+            with self._pool.connection() as conn:
+                existing = conn.execute(
+                    "SELECT * FROM dt_customers WHERE customer_phone = %s FOR UPDATE",
+                    (phone,),
+                ).fetchone()
+                if existing is None:
+                    cid = f"CUS-{phone[-4:]}-{uuid.uuid4().hex[:4].upper()}"
+                    cnt = max(0, int(order_count_delta))
+                    spent = max(0, int(order_total_delta_vnd))
+                    last_oid = last_order_id or ""
+                    last_at = ts if last_order_id else ""
+                    conn.execute(
+                        """
+                        INSERT INTO dt_customers (
+                            customer_id, customer_phone, customer_name, shipping_address,
+                            shipping_zone, fb_psid, web_visitor_hash, order_count,
+                            total_spent_vnd, last_order_id, last_order_at, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            cid,
+                            phone,
+                            customer_name.strip(),
+                            shipping_address.strip(),
+                            shipping_zone.strip(),
+                            fb_psid.strip(),
+                            web_visitor_hash.strip(),
+                            cnt,
+                            spent,
+                            last_oid,
+                            last_at,
+                            ts,
+                        ),
+                    )
+                else:
+                    new_name = customer_name.strip() or str(existing["customer_name"])
+                    new_addr = shipping_address.strip() or str(existing["shipping_address"])
+                    new_zone = shipping_zone.strip() or str(existing["shipping_zone"])
+                    new_psid = fb_psid.strip() or str(existing["fb_psid"])
+                    new_vis = web_visitor_hash.strip() or str(existing["web_visitor_hash"])
+                    cnt = max(0, int(existing["order_count"] or 0) + int(order_count_delta))
+                    spent = max(0, int(existing["total_spent_vnd"] or 0) + int(order_total_delta_vnd))
+                    last_oid = last_order_id.strip() or str(existing["last_order_id"] or "")
+                    last_at = ts if last_order_id else str(existing["last_order_at"] or "")
+                    conn.execute(
+                        """
+                        UPDATE dt_customers SET
+                            customer_name = %s,
+                            shipping_address = %s,
+                            shipping_zone = %s,
+                            fb_psid = %s,
+                            web_visitor_hash = %s,
+                            order_count = %s,
+                            total_spent_vnd = %s,
+                            last_order_id = %s,
+                            last_order_at = %s,
+                            updated_at = %s
+                        WHERE customer_phone = %s
+                        """,
+                        (
+                            new_name,
+                            new_addr,
+                            new_zone,
+                            new_psid,
+                            new_vis,
+                            cnt,
+                            spent,
+                            last_oid,
+                            last_at,
+                            ts,
+                            phone,
+                        ),
+                    )
+                if web_visitor_hash.strip():
+                    conn.execute(
+                        "UPDATE dt_customers SET web_visitor_hash = '' WHERE web_visitor_hash = %s AND customer_phone <> %s",
+                        (web_visitor_hash.strip(), phone),
+                    )
+                if fb_psid.strip():
+                    conn.execute(
+                        "UPDATE dt_customers SET fb_psid = '' WHERE fb_psid = %s AND customer_phone <> %s",
+                        (fb_psid.strip(), phone),
+                    )
+                conn.commit()
+                saved = conn.execute("SELECT * FROM dt_customers WHERE customer_phone = %s", (phone,)).fetchone()
+                return dict(saved)
+
+        return await asyncio.to_thread(_op)
+
+    async def find_customer_profile(
+        self,
+        *,
+        customer_phone: str | None = None,
+        fb_psid: str | None = None,
+        web_visitor_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        def _op() -> dict[str, Any] | None:
+            with self._pool.connection() as conn:
+                if customer_phone and customer_phone.strip():
+                    r = conn.execute(
+                        "SELECT * FROM dt_customers WHERE customer_phone = %s",
+                        (customer_phone.strip(),),
+                    ).fetchone()
+                    if r:
+                        return dict(r)
+                if fb_psid and fb_psid.strip():
+                    r = conn.execute(
+                        "SELECT * FROM dt_customers WHERE fb_psid = %s ORDER BY updated_at DESC LIMIT 1",
+                        (fb_psid.strip(),),
+                    ).fetchone()
+                    if r:
+                        return dict(r)
+                if web_visitor_hash and web_visitor_hash.strip():
+                    r = conn.execute(
+                        "SELECT * FROM dt_customers WHERE web_visitor_hash = %s ORDER BY updated_at DESC LIMIT 1",
+                        (web_visitor_hash.strip(),),
+                    ).fetchone()
+                    if r:
+                        return dict(r)
+            return None
+
+        return await asyncio.to_thread(_op)
+
+    async def unlink_visitor_from_customer(self, web_visitor_hash: str) -> None:
+        if not web_visitor_hash or not web_visitor_hash.strip():
+            return
+
+        def _op() -> None:
+            with self._pool.connection() as conn:
+                conn.execute(
+                    "UPDATE dt_customers SET web_visitor_hash = '' WHERE web_visitor_hash = %s",
+                    (web_visitor_hash.strip(),),
+                )
+                conn.commit()
+
+        await asyncio.to_thread(_op)
+
+    async def list_customers_db(self) -> list[dict[str, Any]]:
+        def _op() -> list[dict[str, Any]]:
+            with self._pool.connection() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM dt_customers ORDER BY updated_at DESC, order_count DESC"
+                ).fetchall()
+                return [dict(r) for r in rows]
 
         return await asyncio.to_thread(_op)
 
@@ -2309,6 +3520,7 @@ class PostgresStorage:
                 "upsell_hint": draft.get("upsell_hint"),
                 "applied_promotions": draft.get("applied_promotions") or [],
                 "free_gifts": draft.get("free_gifts") or [],
+                "awaiting_profile_confirmation": bool(draft.get("awaiting_profile_confirmation", False)),
             }
             promo_str = json.dumps(promo_meta, ensure_ascii=False)
             with self._pool.connection() as conn:

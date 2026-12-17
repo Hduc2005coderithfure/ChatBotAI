@@ -54,10 +54,23 @@ CREATE TABLE IF NOT EXISTS dt_orders (
     items_summary TEXT NOT NULL,
     items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
     subtotal_vnd BIGINT NOT NULL DEFAULT 0,
+    discount_vnd BIGINT NOT NULL DEFAULT 0,
+    voucher_code VARCHAR(48) NOT NULL DEFAULT '',
     shipping_fee_vnd VARCHAR(32) NOT NULL DEFAULT 'CAN_XAC_NHAN',
     total_vnd BIGINT NOT NULL DEFAULT 0,
-    order_status VARCHAR(32) NOT NULL DEFAULT 'NEW'
+    payment_method VARCHAR(32) NOT NULL DEFAULT 'COD',
+    delivery_note TEXT NOT NULL DEFAULT '',
+    order_status VARCHAR(32) NOT NULL DEFAULT 'NEW',
+    sheet_sync_status VARCHAR(24) NOT NULL DEFAULT 'SYNCED',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS discount_vnd BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS voucher_code VARCHAR(48) NOT NULL DEFAULT '';
+ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(32) NOT NULL DEFAULT 'COD';
+ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS delivery_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS sheet_sync_status VARCHAR(24) NOT NULL DEFAULT 'SYNCED';
+ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS dt_support (
     support_id VARCHAR(40) PRIMARY KEY,
@@ -91,3 +104,39 @@ CREATE TABLE IF NOT EXISTS dt_promotions (
     public_summary TEXT NOT NULL DEFAULT '',
     updated_at VARCHAR(32) NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS dt_customers (
+    customer_id VARCHAR(40) PRIMARY KEY,
+    customer_phone VARCHAR(20) NOT NULL UNIQUE,
+    customer_name VARCHAR(120) NOT NULL,
+    shipping_address TEXT NOT NULL DEFAULT '',
+    shipping_zone VARCHAR(32) NOT NULL DEFAULT '',
+    fb_psid VARCHAR(64) NOT NULL DEFAULT '',
+    web_visitor_hash VARCHAR(64) NOT NULL DEFAULT '',
+    order_count INTEGER NOT NULL DEFAULT 0,
+    total_spent_vnd BIGINT NOT NULL DEFAULT 0,
+    last_order_id VARCHAR(40) NOT NULL DEFAULT '',
+    last_order_at VARCHAR(40) NOT NULL DEFAULT '',
+    updated_at VARCHAR(40) NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_dt_customers_psid
+    ON dt_customers (fb_psid) WHERE fb_psid <> '';
+
+CREATE INDEX IF NOT EXISTS idx_dt_customers_visitor
+    ON dt_customers (web_visitor_hash) WHERE web_visitor_hash <> '';
+
+CREATE TABLE IF NOT EXISTS dt_order_revisions (
+    revision_id VARCHAR(48) PRIMARY KEY,
+    order_id VARCHAR(40) NOT NULL,
+    session_id VARCHAR(64) NOT NULL DEFAULT '',
+    changed_at VARCHAR(40) NOT NULL,
+    action_type VARCHAR(48) NOT NULL,
+    change_summary TEXT NOT NULL,
+    before_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    after_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    undone BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE INDEX IF NOT EXISTS idx_dt_order_revisions_order
+    ON dt_order_revisions (order_id, changed_at DESC);

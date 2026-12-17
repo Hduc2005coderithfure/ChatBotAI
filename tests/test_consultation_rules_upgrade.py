@@ -352,7 +352,7 @@ async def test_r1_r3_xml_n8n_webhook_payload_and_workflow_audit(tmp_path: Path):
     # 4. Kiểm định n8n/workflow_website_mvp.json & đồng bộ System Prompt
     wf_path = BASE_DIR / "n8n" / "workflow_website_mvp.json"
     wf = json.loads(wf_path.read_text(encoding="utf-8"))
-    assert len(wf["nodes"]) == 40
+    assert len(wf["nodes"]) == 43
     nodes = {n["name"]: n for n in wf["nodes"]}
     assert nodes["Postgres Chat Memory"]["parameters"]["contextWindowLength"] == 12
     assert nodes["AI Agent Consult & Draft"]["parameters"]["options"]["systemMessage"] == OFFICIAL_DT_SYSTEM_PROMPT
@@ -360,6 +360,25 @@ async def test_r1_r3_xml_n8n_webhook_payload_and_workflow_audit(tmp_path: Path):
     assert "CONSULT_MISSING_FIELD" in nodes["Code Post-Process Chat & Draft"]["parameters"]["jsCode"]
     assert "CONSULT_SUGGEST_HANDOFF" in nodes["Code Post-Process Chat & Draft"]["parameters"]["jsCode"]
     assert "session_context" in nodes["Code Structured Lookup"]["parameters"]["jsCode"]
+    assert nodes["Google Sheets Update Existing Order"]["parameters"]["operation"] == "update"
+    assert nodes["Google Sheets Update Existing Order"]["parameters"]["columns"]["matchingColumns"] == ["order_id"]
+    assert wf["connections"]["Switch Action"]["main"][3][0]["node"] == "Code Validate Order Update"
+    assert wf["connections"]["Code Validate Order Update"]["main"][0][0]["node"] == "Google Sheets Update Existing Order"
+
+    # 4b. Bản workflow Unified đang chạy: chỉ cập nhật theo order_id và giữ credential Google Sheets hiện có.
+    active_wfs = json.loads((BASE_DIR / "n8n" / "workflow_unified_active.json").read_text(encoding="utf-8"))
+    assert len(active_wfs) == 1
+    active_wf = active_wfs[0]
+    assert active_wf["active"] is True
+    assert len(active_wf["nodes"]) == 33
+    active_nodes = {n["name"]: n for n in active_wf["nodes"]}
+    sync_node = active_nodes["Google Sheets Update Existing Order"]
+    assert sync_node["parameters"]["operation"] == "update"
+    assert sync_node["parameters"]["columns"]["matchingColumns"] == ["order_id"]
+    assert sync_node["credentials"]["googleSheetsOAuth2Api"]["name"] == "Google Sheets account"
+    assert all(value.startswith("={{ ") for value in sync_node["parameters"]["columns"]["value"].values())
+    assert active_wf["connections"]["Switch Action"]["main"][3][0]["node"] == "Code Validate Order Update"
+    assert active_wf["connections"]["Google Sheets Update Existing Order"]["main"][0][0]["node"] == "Code Format Order Sync Result"
 
     md_text = (BASE_DIR / "data" / "ai_training" / "system_prompt_facebook.md").read_text(encoding="utf-8")
     assert OFFICIAL_DT_SYSTEM_PROMPT in md_text

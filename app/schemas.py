@@ -56,6 +56,7 @@ class DraftOrderView(BaseModel):
     shipping_fee_vnd: int | None = None
     shipping_fee_note: str | None = None
     total_vnd: int = 0
+    awaiting_profile_confirmation: bool = False
 
 
 class ChatMessageHistoryItem(BaseModel):

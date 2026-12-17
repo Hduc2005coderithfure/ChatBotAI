@@ -10,6 +10,7 @@ Cổng tích hợp Fanpage Facebook Messenger (Meta Graph API) cho Siêu thị D
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -216,6 +217,31 @@ def parse_facebook_webhook_events(payload: dict[str, Any]) -> list[dict[str, Any
     return events
 
 
+_PSID_SESSION_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _get_psid_lock(psid: str) -> asyncio.Lock:
+    lock = _PSID_SESSION_LOCKS.get(psid)
+    if lock is None:
+        lock = asyncio.Lock()
+        if len(_PSID_SESSION_LOCKS) > 2048:
+            _PSID_SESSION_LOCKS.clear()
+        _PSID_SESSION_LOCKS[psid] = lock
+    return lock
+
+
+async def _bind_psid_to_session_context(storage: Any, session_id: str, psid: str) -> None:
+    if not psid or not hasattr(storage, "load_session_context") or not hasattr(storage, "save_session_context"):
+        return
+    try:
+        cur_sctx = await storage.load_session_context(session_id)
+        if isinstance(cur_sctx, dict) and cur_sctx.get("fb_psid") != psid:
+            cur_sctx["fb_psid"] = psid
+            await storage.save_session_context(session_id, cur_sctx)
+    except Exception:
+        pass
+
+
 async def ensure_facebook_session(
     storage: Any,
     psid: str,
@@ -225,13 +251,19 @@ async def ensure_facebook_session(
 ) -> str:
     """Ánh xạ ổn định 1 khách hàng Facebook (PSID) sang 1 session_id UUID trong kho lưu trữ."""
     token_hash = hash_session_token(f"fb_psid:{psid}", secret_key)
-    if reset:
-        await storage.end_session_by_token_hash(token_hash)
-    else:
-        existing = await storage.get_session_by_token_hash(token_hash)
-        if existing:
-            return str(existing["session_id"])
-    session_id = await storage.create_session(token_hash)
+    async with _get_psid_lock(psid):
+        if reset:
+            await storage.end_session_by_token_hash(token_hash)
+        else:
+            existing = await storage.get_session_by_token_hash(token_hash)
+            if existing:
+                sid_existing = str(existing["session_id"])
+                await _bind_psid_to_session_context(storage, sid_existing, psid)
+                return sid_existing
+            # Dọn/lưu trữ phiên ENDED còn tồn đọng cùng token_hash để tránh trùng UNIQUE constraint
+            await storage.end_session_by_token_hash(token_hash)
+        session_id = await storage.create_session(token_hash)
+        await _bind_psid_to_session_context(storage, session_id, psid)
     logger.info("Khởi tạo phiên Facebook Messenger | psid=%s sess=%s", psid[:8], short_session_id(session_id))
     return session_id
 
@@ -312,13 +344,42 @@ def _build_quick_replies(result: dict[str, Any]) -> list[dict[str, str]]:
             },
             {
                 "content_type": "text",
-                "title": "👩‍💼 Gặp nhân viên",
-                "payload": "HANDOFF_STAFF|Cần hỗ trợ kiểm tra đơn hàng nháp trên Facebook",
+                "title": "✏️ Đổi địa chỉ/SĐT",
+                "payload": "ASK|Cho mình sửa lại địa chỉ nhận hàng",
             },
             {
                 "content_type": "text",
-                "title": "🔄 Tạo đơn mới",
-                "payload": "RESET_SESSION",
+                "title": "❌ Hủy đơn nháp",
+                "payload": "ASK|Hủy đơn nháp giúp mình",
+            },
+            {
+                "content_type": "text",
+                "title": "👩‍💼 Gặp nhân viên",
+                "payload": "HANDOFF_STAFF|Cần hỗ trợ kiểm tra đơn hàng nháp trên Facebook",
+            },
+        ]
+
+    if state == "ORDER_CONFIRMED":
+        return [
+            {
+                "content_type": "text",
+                "title": "📝 Ghi chú giờ giao",
+                "payload": "ASK|Ghi chú giao giờ hành chính, gọi trước khi giao giúp mình nhé",
+            },
+            {
+                "content_type": "text",
+                "title": "💳 Đổi chuyển khoản",
+                "payload": "ASK|Cho mình đổi đơn vừa đặt sang chuyển khoản ngân hàng nhé",
+            },
+            {
+                "content_type": "text",
+                "title": "🛍️ Đặt thêm món",
+                "payload": "ASK|Mình muốn xem và đặt thêm sản phẩm khác",
+            },
+            {
+                "content_type": "text",
+                "title": "👩‍💼 Gặp nhân viên",
+                "payload": "HANDOFF_STAFF|Khách vừa đặt đơn trên Fanpage cần hỗ trợ thêm",
             },
         ]
 
@@ -349,7 +410,12 @@ def _build_quick_replies(result: dict[str, Any]) -> list[dict[str, str]]:
         return [
             {
                 "content_type": "text",
-                "title": "🔄 Tạo phiên tư vấn mới",
+                "title": "🛍️ Xem tiếp sản phẩm",
+                "payload": "ASK|Cho mình xem thêm các sản phẩm của shop",
+            },
+            {
+                "content_type": "text",
+                "title": "🔄 Tạo phiên mới",
                 "payload": "RESET_SESSION",
             },
         ]
@@ -457,7 +523,11 @@ def build_messenger_outbound_messages(
 
     state = str(result.get("business_state") or "")
     draft = result.get("draft_order")
-    if isinstance(draft, dict) and state in ("DRAFT_COLLECTING", "DRAFT_READY", "PRICE_CHANGED"):
+    if (
+        isinstance(draft, dict)
+        and state in ("DRAFT_COLLECTING", "DRAFT_READY", "PRICE_CHANGED")
+        and not draft.get("awaiting_profile_confirmation")
+    ):
         reply_text = f"{reply_text}\n\n{_format_draft_summary_for_messenger(draft)}"
 
     outbound: list[dict[str, Any]] = []

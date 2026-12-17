@@ -82,6 +82,7 @@ from app.promotions_engine import (
     get_product_promo_badge_line,
     is_promotion_or_bargain_query,
 )
+from app.post_order_crm_engine import has_post_order_signal
 from app.vision_inspector import detect_expiry_complaint_text
 
 PURE_GREETING_PHRASES = {
@@ -367,6 +368,10 @@ async def try_tier1_instant_brain(
         ctx["pending_handoff_reason"] = None
     active_draft = await storage.get_active_draft(session_id)
     if active_draft is not None:
+        return None
+    if ctx.get("pending_post_order_confirm") or (ctx.get("last_order_revision_id") and "hoan tac" in norm_msg):
+        return None
+    if has_post_order_signal(message):
         return None
 
     promotions = (
