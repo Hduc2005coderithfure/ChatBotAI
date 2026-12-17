@@ -29,6 +29,19 @@
 - **Git**: làm trên nhánh riêng, không push vào `main`, không viết lại lịch sử. Cả team cùng pull repo nên sửa ít, đúng chỗ, tránh xung đột. duc tự merge PR.
 - **Báo cáo**: tóm tắt ngắn bằng tiếng Việt: đã đổi file nào, vì sao, test ra sao.
 
+## 4b. Quy tắc cho cả nhóm khi vibe-code (bắt buộc, duc chốt 18/12)
+1. **Chỉ sửa đúng luồng của mình.** Tài: luồng 3. Lưu: luồng 6. duc: luồng 1, 2, 4, 5. Xem file cần sửa ở `docs/BANG_TRA_LUONG_FILE.md`. Việc ngoài luồng: hỏi duc trước.
+2. **Không tạo file mới, không đổi tên, không dời, không xóa file.** Sửa vào file có sẵn. Thật sự cần file mới thì hỏi duc trước. Tên file CSV, `.py`, `.json`, ảnh sản phẩm đều được code gọi bằng tên cố định, đổi là hỏng.
+3. **Sửa nhỏ, đúng chỗ.** Mỗi PR một việc, không "tiện tay" sửa chỗ khác, không format lại cả file, không đổi tên hàm hoặc biến đang dùng ở nơi khác.
+4. **`app/main.py` và `app/mvp_engine.py` là file chung của mọi luồng.** Muốn sửa phải báo cả nhóm trước, và chỉ sửa đoạn nhỏ cần thiết. Không sắp xếp lại, không tách file.
+5. **Sửa nội dung thì ưu tiên sửa CSV** (`seed/*.csv`) trước khi sửa code. Không bịa dữ liệu sản phẩm, giá hoặc chính sách ngoài những gì có trong CSV.
+6. **Mỗi lỗi sửa xong phải có test đi kèm**, thêm vào file test có sẵn của luồng đó. Không xóa, không tắt, không sửa test cũ cho vừa với code mới. Test cũ hỏng nghĩa là code mới sai.
+7. **Chạy `python -m pytest -q` trước khi mở PR** và ghi kết quả vào PR. Không mở PR khi còn test hỏng.
+8. **Không dán key, mật khẩu, token vào code, vào tin nhắn hay vào PR.** Không commit `.env`, `data/*.db`, `data/ai_training/review/`.
+9. **Không tự sửa prompt AI** (`app/ai_prompt_spec.py`) và không sửa workflow n8n. Đề xuất cho duc, duc quyết định.
+10. **Không merge PR của mình.** duc merge. Không push vào `main`, không viết lại lịch sử.
+11. **Khi nhờ AI (Claude, Codex, Gemini) sửa code:** dán nguyên quy tắc 1 đến 10 vào lời nhờ, và kiểm tra lại danh sách file đã đổi (`git status`) trước khi commit. Thấy file lạ nằm ngoài luồng của mình thì hoàn tác file đó.
+
 ## 5. Phân vai khi nhiều agent cùng làm
 - **Claude** (quản lý): lập kế hoạch, chia việc, review, viết báo cáo Word cho duc duyệt trước khi đổi code.
 - **Codex**: sửa code theo việc nhỏ, rõ ràng, có tiêu chí hoàn thành.
