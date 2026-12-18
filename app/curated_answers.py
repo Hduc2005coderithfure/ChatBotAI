@@ -135,6 +135,12 @@ def parse_budget(message: str) -> tuple[int | None, int | None]:
         b = _parse_amount(m.group(1), m.group(2))
         if b:
             return None, b
+    # "tầm 300 nghìn biếu sếp", "quà biếu 300k", "300k quà biếu": tiền có đơn vị đi cùng ý định mua quà
+    m = re.search(r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu)\b", low)
+    if m and re.search(r"\b(?:quà|biếu)\b", low) and not re.search(r"\b(?:giá|mã|giảm|phí|ship|hộp|hũ|lốc)\b", low):
+        b = _parse_amount(m.group(1), m.group(2))
+        if b:
+            return None, b
     # "có 300k mua quà biếu", "ngân sách 500k": một mức tiền đơn lẻ = trần ngân sách
     m = re.search(r"(?:^|\s)(?:chỉ có|chỉ|có|ngân sách|budget)\s*" + _AMOUNT + r"(?!\s*(?:/|một|mỗi))", low)
     if m and re.search(r"\b(?:mua|quà|biếu|tặng|lấy|chọn)\b", low):
@@ -568,7 +574,11 @@ def _r_cod(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
 
 
 def _r_damage_policy(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
-    if not (_has(n, "neu", "lo nhu", "truong hop") and _has(n, "be vo", "bi vo", "nut", "bup", "ho nap", "bi hong", "moc")):
+    # "bể" bỏ dấu trùng với "bé" nên xét trên câu gốc còn dấu
+    asks_damage = bool(re.search(r"\b(?:bị|bi)\s+(?:bể|vỡ|vo|nứt|nut|móp|mop|rách|rach)\b", raw, re.IGNORECASE)) and _has(
+        n, "thi sao", "doi", "doi khong", "den", "hoan tien", "tra lai", "lo", "nho", "co sao khong", "lam sao"
+    )
+    if not asks_damage and not (_has(n, "neu", "lo nhu", "truong hop") and _has(n, "be vo", "bi vo", "nut", "bup", "ho nap", "bi hong", "moc")):
         return None
     return CuratedAnswer(
         "damage_policy",
@@ -625,7 +635,7 @@ def _r_contact(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
         "dia chi cua hang", "dia chi shop", "dia chi sieu thi", "hotline",
         "gio mo cua", "may gio mo", "may gio dong", "co mo cua",
         "mo cua khong", "mo cua ko", "mo cua hok", "mo cua k",
-        "showroom", "so dien thoai shop", "cua hang o dau", "shop o dau",
+        "showroom", "so dien thoai shop", "cua hang o dau", "shop o dau", "sieu thi o dau", "sieu thi dt o dau", "dt o dau",
     ):
         return None
     if _has(n, "co mo cua", "mo cua khong", "mo cua ko", "mo cua hok", "mo cua k"):

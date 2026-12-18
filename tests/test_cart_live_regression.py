@@ -421,3 +421,160 @@ async def test_missing_pack_is_told_and_rong_nho_context_box(shop):
     await shop.post("/api/v1/sessions", json={"reset": True})
     await say(shop, "rong nho giá sao")
     assert items(await say(shop, "đặt 2 hộp 12 gói")) == {"DT-RH240": 2}
+
+
+# --- Luồng 4: câu viết tắt, sai chính tả và câu ngắn quanh đơn đang có ---
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,expected", [
+    (["đặc 2 hủ dtnest đường phèng"], {"DT-YDP70": 2}),
+    (["cho mik hai chụt hủ khanest đường phèng"], {"KN-YDP70": 20}),
+    (["muốn bé cao lớn thì yến nào", "lấy 1 lốc canxi"], {"KN-YKC70L6": 1}),
+    (["3 hộp tứ vị"], {"DT-YTV70HQ": 3}),
+    (["lấy 2 hộp khanest"], {"KN-YDP70HQ": 2}),
+    (["1 gói rong nho 100g", "thêm 1 gói"], {"DT-RT100": 2}),
+    (["2 lốc tứ vị + 1 hộp rong nho 100g"], {"DT-YTV70L6": 2, "DT-RH100": 1}),
+    (["lấy 2 hũ canxi 1 hũ taurine"], {"KN-YKC70": 2, "KN-YKT70": 1}),
+    (["cho 2 hũ khanest với 1 hũ dtnest đường phèn"], {"KN-YDP70": 2, "DT-YDP70": 1}),
+    (["1 lốc KhaNest đường phèn, 1 hộp thạch 3 vị", "thôi bỏ hộp thạch ra"], {"KN-YDP70L6": 1}),
+    (["lấy 2 hq đông trùng, 1 thố yến tươi, 3 hũ yến bé DTNest nha"], {"DT-YDT70HQ": 2, "DT-YT800": 1, "DT-YK70": 3}),
+    (["2 hũ DTNest", "đổi tứ vị"], {"DT-YTV70": 2}),
+    (["đặt hai hộp quà ko đường", "thêm 1 hộp"], {"DT-YKD70HQ": 3}),
+    (["mình lấy 4 hũ không đường", "bớt 1 hũ"], {"DT-YKD70": 3}),
+    (["đặt 2 lốc đường phèn khanest", "đổi qua dtnest"], {"DT-YDP70L6": 2}),
+    (["lấy 1 hộp quà đường phèn DTNest", "đổi sang tứ vị"], {"DT-YTV70HQ": 1}),
+    (["lấy 2 hũ đường phèn", "dtnest"], {"DT-YDP70": 2}),
+    (["3 đông trùng", "hộp quà"], {"DT-YDT70HQ": 3}),
+    (["đặt 2 hũ yến tứ vị", "sửa sl thành 3 nha"], {"DT-YTV70": 3}),
+    (["đặt 0 hũ yến tứ vị", "vậy -2 hũ"], {}),
+    (["mua 2 lốc không đường"], {}),
+    (["3 hộp tứ vị bao nhiêu"], {}),
+])
+async def test_luong4_short_orders(shop, turns, expected):
+    for text in turns:
+        result = await say(shop, text)
+    assert items(result) == expected, result
+
+
+@pytest.mark.asyncio
+async def test_luong4_unclear_item_is_asked_not_dropped(shop):
+    result = await say(shop, "2 hộp đông trùng, 1 thố, 3 hũ trẻ em")
+    assert items(result) == {"DT-YDT70HQ": 2, "DT-YT800": 1}
+    assert "3 hũ trẻ em" in result["reply"] and "Canxi" in result["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,needles", [
+    ("đơn còn gì", ["x2", "90.000đ"]),
+    ("tổng nhiêu vậy", ["90.000đ"]),
+    ("có tặn gì ko shop", ["chưa có quà tặng"]),
+    ("chốc đơn", ["họ tên", "số điện thoại", "địa chỉ"]),
+    ("giao liền?", ["2–4 giờ"]),
+    ("khi nào giao", ["2–4 giờ"]),
+    ("yến đông trùng uống lúc nào tốt", ["1-2 hũ/ngày"]),
+    ("thời tiết hôm nay thế nào", ["ngoài chuyên môn"]),
+    ("viết giúp mình đoạn code python", ["ngoài chuyên môn"]),
+])
+async def test_luong4_questions_with_open_draft(shop, question, needles):
+    await say(shop, "đặt 2 hũ yến không đường DTNest")
+    result = await say(shop, question)
+    assert items(result) == {"DT-YKD70": 2}
+    assert all(n in result["reply"] for n in needles), result["reply"]
+
+
+@pytest.mark.asyncio
+async def test_luong4_phone_with_letters_is_rejected(shop):
+    await say(shop, "đặt 1 hộp chè yến 2 chén")
+    result = await say(shop, "Nguyen Van An, 090abc1234, 1 Le Loi, Nha Trang")
+    assert "chưa hợp lệ" in result["reply"]
+    assert not result["draft_order"].get("customer_phone")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["quà biếu 300k", "300k quà biếu", "tầm 300 nghìn biếu sếp chọn gì"])
+async def test_luong4_gift_budget_is_respected(shop, text):
+    reply = (await say(shop, text))["reply"]
+    assert "290.000đ" in reply and "320.000đ" not in reply and "380.000đ" not in reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message,expected,name,phone,address",
+    [
+        ("đặt 2 hũ yến không đường DTNest giao 12 Lê Lợi, phường Bến Nghé, quận 1, TP HCM", {"DT-YKD70": 2}, None, None, "12 Lê Lợi, phường Bến Nghé, quận 1, TP HCM"),
+        ("đặt 2 hũ yến không đường và 1 hộp yến tứ vị giao 12/3 Lê Lợi Nha Trang, tên Lan, sđt 0900000004", {"DT-YKD70": 2, "DT-YTV70HQ": 1}, "Lan", "0900000004", "12/3 Lê Lợi Nha Trang"),
+        ("tên Lan, 0900000004, 12 Lê Lợi Nha Trang, đặt 2 hũ yến không đường và 1 hộp yến tứ vị", {"DT-YKD70": 2, "DT-YTV70HQ": 1}, "Lan", "0900000004", "12 Lê Lợi Nha Trang"),
+        ("đặt 1 hộp 12 gói rong nho, giao 5 Trần Phú Nha Trang nhé", {"DT-RH240": 1}, None, None, "5 Trần Phú Nha Trang"),
+        ("đặt 2 hũ yến không đường giao 2 giờ chiều nay", {"DT-YKD70": 2}, None, None, None),
+    ],
+)
+async def test_contact_written_inside_order_message(shop, message, expected, name, phone, address):
+    r = await say(shop, message)
+    draft = r["draft_order"]
+    assert items(r) == expected, r["reply"]
+    assert (draft.get("customer_name"), draft.get("customer_phone"), draft.get("shipping_address")) == (name, phone, address)
+
+
+@pytest.mark.asyncio
+async def test_remove_the_only_item_without_asking_again(shop):
+    for text in ("bỏ đi", "bỏ món đó đi"):
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        await say(shop, "đặt 2 hũ yến không đường DTNest")
+        r = await say(shop, text)
+        assert items(r) == {} and "đã bỏ" in r["reply"], r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_price_of_several_products_in_one_question(shop):
+    r = await say(shop, "hộp quà tứ vị và rong nho 240g giá bao nhiêu")
+    assert "320.000đ" in r["reply"] and "190.000đ" in r["reply"] and "70.000đ" not in r["reply"]
+    r = await say(shop, "yến đường phèn khanest với đông trùng giá sao")
+    assert "37.000đ" in r["reply"] and "60.000đ" in r["reply"] and "45.000đ" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_damaged_goods_report_is_not_an_order_or_baby_question(shop):
+    for text in ("hôm qua mua 2 hũ bị bể", "hom qua mua 2 hu bi be", "hàng giao tới bị bể 1 hũ", "yến bị vỡ rồi shop ơi"):
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        r = await say(shop, text)
+        assert r["handoff"]["support_id"] and items(r) == {}, (text, r["reply"])
+    for text in ("hũ yến bị bể có được đổi không", "hàng bị vỡ thì sao", "yến cho bé bị biếng ăn"):
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        r = await say(shop, text)
+        assert not r["handoff"]["support_id"], (text, r["reply"])
+
+
+@pytest.mark.asyncio
+async def test_dtnest_for_kid_is_remembered(shop):
+    for turns in (["yến dtnest cho bé 4 tuổi", "tôi một lốc đi"], ["bé 4 tuổi", "dtnest đi", "tôi một lốc đi"]):
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        for text in turns:
+            r = await say(shop, text)
+        assert items(r) == {"DT-YK70L6": 1}, (turns, r["reply"])
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    assert "chưa nên" in (await say(shop, "yến dtnest cho bé 8 tháng"))["reply"]
+
+
+@pytest.mark.asyncio
+async def test_typed_voucher_is_remembered_when_asking_discount(shop):
+    for amount, must in (("300k", "30.000đ"), ("1 triệu", "130.000đ"), ("100k", "200.000đ")):
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        await say(shop, "mình có mã DTFOOD10")
+        r = (await say(shop, f"đơn {amount} giảm bao nhiêu"))["reply"]
+        assert must in r and "DTFOOD10" not in r and "500.000đ" not in r, (amount, r)
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    assert "mã" not in (await say(shop, "đơn 300k giảm bao nhiêu"))["reply"]
+
+
+@pytest.mark.asyncio
+async def test_store_location_question(shop):
+    r = (await say(shop, "Siêu thị DT ở đâu"))["reply"]
+    assert "Vĩnh Lương" in r and "Baby Joy" not in r
+
+
+@pytest.mark.asyncio
+async def test_change_quantity_right_after_confirm(shop):
+    d = (await say(shop, "đặt 1 hũ yến không đường DTNest, tên Lan, 0900000004, 12 Lê Lợi Nha Trang"))["draft_order"]
+    c = await shop.post("/api/v1/orders/confirm", json={"draft_id": d["draft_id"], "version": d["version"]})
+    assert c.status_code == 200, c.text
+    r = (await say(shop, "ơ mình muốn đổi thành 2 hũ được không"))["reply"]
+    assert "tên sản phẩm hoặc hương vị" not in r and "90.000đ" in r, r

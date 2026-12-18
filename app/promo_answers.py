@@ -222,6 +222,26 @@ def match_promo_answer(
 
     # 3. Khách nói mức tiền đơn hàng
     if amount and amount >= 100_000 and order_promos and not re.search(r"\bbot\b", raw):
+        # Khách đã nhập mã ở câu trước: tính luôn mã đó, cách cộng giống lúc lên đơn (không nhắc lại tên mã)
+        kept = str(ctx.get("pending_voucher_code") or "").upper()
+        voucher = next((p for p in live_all if kept and str(p.get("voucher_code") or "").upper() == kept), None)
+        if voucher and amount >= int(voucher.get("min_subtotal_vnd") or 0):
+            by_code = _discount_amount(voucher, amount)
+            auto = max((_discount_amount(p, amount) for p in order_promos if amount >= p["min_subtotal_vnd"]), default=0)
+            if voucher.get("stackable") and auto:
+                return reply(
+                    f"Dạ đơn {_vnd(amount)} được giảm {_vnd(by_code + auto)} ạ: {_vnd(by_code)} theo mã mình đã nhập và {_vnd(auto)} ưu đãi đơn hàng. Em sẽ áp khi lên đơn cho mình ạ.",
+                    "promo_order_amount",
+                )
+            best_cut = max(by_code, auto)
+            return reply(
+                f"Dạ đơn {_vnd(amount)} được giảm {_vnd(best_cut)} ạ, còn {_vnd(amount - best_cut)}. "
+                + ("Em sẽ áp mã mình đã nhập khi lên đơn ạ." if by_code >= auto else "Em áp ưu đãi lợi hơn mã mình đã nhập ạ."),
+                "promo_order_amount",
+            )
+        if voucher:
+            need = int(voucher["min_subtotal_vnd"]) - amount
+            return reply(f"Dạ mã mình đã nhập dùng cho đơn từ {_vnd(voucher['min_subtotal_vnd'])} ạ, đơn {_vnd(amount)} cần thêm {_vnd(need)} nữa.", "promo_order_amount")
         ok = [p for p in order_promos if amount >= p["min_subtotal_vnd"]]
         if ok:
             best = max(ok, key=lambda p: _discount_amount(p, amount))

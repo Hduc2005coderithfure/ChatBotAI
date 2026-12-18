@@ -27,7 +27,7 @@ C=[
 ("b",["dtnest đường phèn bn","khanest đường phèn thì sao","2 hũ"],{"KN-YDP70":2},None,None),
 ("b",["mình muốn đặt yến tứ vị"],KHONG,r"50\.000[\s\S]*300\.000[\s\S]*320\.000",None),
 ("b",["baby joy việt quất còn không","vậy lấy vị dâu 2 hộp"],{"BJVD":2},None,None),
-("c",[HQ,"mua thêm 1 hộp nữa thì sao"],{"DT-YDP70HQ":2},r"826\.500",NL),
+("c",[HQ,"mua thêm 1 hộp nữa thì sao"],{"DT-YDP70HQ":2},r"826\.500[\s\S]*tặng",NL),
 ("c",["yến đông trùng hạ thảo dùng sao","biếu được không"],KHONG,r"380\.000",NL),
 ("c",["yến đông trùng hạ thảo dùng sao","biếu được không","lấy 2 cái"],KHONG,"hộp|lốc|hũ",NL),
 ("c",["đặt 1 hộp chè yến 4 chén","mình có mã DTFOOD10"],{"CYH4":1},r"72\.000[\s\S]*408\.000",NL+"|DTFOOD10"),
