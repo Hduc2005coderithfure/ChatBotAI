@@ -97,7 +97,7 @@ _EDIT_ADDRESS_RE = re.compile(
 )
 
 _MODIFY_ORDER_ITEMS_RE = re.compile(
-    r"\b(?:doi sang|doi thanh|doi vi|doi phan loai|doi mau|thay bang|sua don|tang len|tang so luong|giam xuong|giam con|giam so luong|bot di \d+|sua so luong)\b"
+    r"\b(?:doi sang|doi thanh|(?:doi|sua) don(?: hang)?(?: lai)? (?:thanh|sang)|doi vi|doi phan loai|doi mau|thay bang|sua don|tang len|tang so luong|giam xuong|giam con|giam so luong|bot di \d+|sua so luong)\b"
 )
 
 _ORDER_STATUS_CHECK_RE = re.compile(
@@ -114,6 +114,25 @@ _ORDER_RECALL_RE = re.compile(
     r"|xac nhan (?:lai )?don(?: hang)? (?:truoc|cu|hom truoc|lan truoc)"
     r"|don(?: hang)? (?:truoc|cu|hom truoc|lan truoc) cua (?:toi|minh|tui|em|anh|chi))\b"
 )
+
+
+# "đơn giao tới đâu rồi", "đơn hôm qua đi tới đâu", "hàng tới chưa"
+_TRACKING_RE = re.compile(
+    r"\b(?:giao|di|ve|chay|dang)? ?(?:toi|den) dau (?:roi|vay|the|a)\b|\bdon\b.{0,30}\b(?:giao|di) (?:toi|den) dau\b"
+    r"|\b(?:don|hang)(?: hang)?(?: cua (?:minh|toi|em|anh|chi))? (?:da |sap )?(?:giao|gui|di|toi|den|ve)(?: di| toi| den)? chua\b"
+)
+_SKU_PREFIX_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+ - |(\d+x )[A-Z][A-Z0-9-]{3,} \(([^()]*(?:\([^()]*\))?[^()]*)\)")
+
+
+def is_order_tracking_question(message: str) -> bool:
+    return bool(_TRACKING_RE.search(normalize_vn(message or "")))
+
+
+def public_items_text(items: list[dict[str, Any]] | None, summary: Any = "") -> str:
+    """Danh sách món để nói với khách: không có mã nội bộ, không có mã giảm giá."""
+    if items:
+        return ", ".join(f"{it['qty']} x {it['product_name']}" for it in items)
+    return _SKU_PREFIX_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}" if m.group(1) else "", str(summary or "")).split(" | [ƯU ĐÃI")[0]
 
 
 def _fmt_vnd(amount: int) -> str:
@@ -141,6 +160,7 @@ def has_post_order_signal(message: str) -> bool:
         or _EDIT_ADDRESS_RE.search(combined)
         or _MODIFY_ORDER_ITEMS_RE.search(combined)
         or _ORDER_STATUS_CHECK_RE.search(combined)
+        or _TRACKING_RE.search(raw_norm)
     )
 
 
@@ -373,6 +393,26 @@ def _parse_post_order_items_modification(
     if not current_items:
         return (None, None)
     norm = normalize_vn(message)
+
+    # 0. "đổi đơn thành 2 hũ yến tứ vị": thay cả đơn bằng danh sách mới
+    whole = re.search(r"(?:đổi|sửa|doi|sua)\s+(?:đơn|don)(?:\s+(?:hàng|hang))?(?:\s+(?:lại|lai))?\s+(?:thành|sang|thanh)\s+([^\n?]+)", message, re.IGNORECASE)
+    if whole and re.search(r"\d+\s*[^\W\d]+\s+[^\W\d]+", whole.group(1)):
+        from app.mvp_engine import _extract_item_requests
+
+        found, err = _extract_item_requests("đặt " + whole.group(1).strip(), catalog, [], False, None)
+        if found:
+            return (
+                [
+                    {
+                        "product_code": p["product_code"], "product_name": p["product_name"], "qty": int(q),
+                        "unit_price_vnd": int(p["price_vnd"]), "line_total_vnd": int(p["price_vnd"]) * int(q), "image_url": p.get("image_url"),
+                    }
+                    for p, q in found
+                ],
+                None,
+            )
+        if err:
+            return (None, err)
 
     # 1. Mẫu 'đổi [A] sang/thành [B]' hoặc 'đổi sang [B]'
     swap_m = re.search(
@@ -659,7 +699,7 @@ async def try_handle_post_order_turn(
                 "reply": (
                     f"Dạ em đã hoàn tác ({sum_txt}) và khôi phục đơn hàng {oid} về nguyên trạng trước đó rồi ạ:\n"
                     f"- Người nhận: {restored_order['customer_name']} ({restored_order['customer_phone']}) – {restored_order['shipping_address']}\n"
-                    f"- Sản phẩm: {restored_order['items_summary']}\n"
+                    f"- Sản phẩm: {public_items_text(restored_order.get('items'), restored_order['items_summary'])}\n"
                     f"- Tổng thanh toán: {_fmt_vnd(restored_order['total_vnd'])} ({restored_order['payment_method']})"
                 ),
                 "business_state": "POST_ORDER_UNDONE",
@@ -914,6 +954,7 @@ async def try_handle_post_order_turn(
         (not is_tracking_shipper_query)
         and (_ORDER_STATUS_CHECK_RE.search(combined_norm) or (explicit_oid and not has_new_purchase_verb))
     )
+    wants_tracking = bool(_TRACKING_RE.search(raw_norm)) and not explicit_oid
 
     any_post_order_signal = (
         wants_cancel
@@ -926,6 +967,7 @@ async def try_handle_post_order_turn(
         or wants_item_mod
         or wants_voucher
         or wants_status_check
+        or wants_tracking
     )
     if not any_post_order_signal:
         return None
@@ -945,6 +987,15 @@ async def try_handle_post_order_turn(
             customer_phone=known_phone,
             fb_psid=str(ctx.get("fb_psid") or "") or None,
         )
+        # Đơn chỉ trùng SĐT mà khác tên người nhận là đơn của người khác: không đưa ra cho khách này
+        own_name = normalize_vn(str((prof or {}).get("customer_name") or ""))
+        own_psid = str(ctx.get("fb_psid") or "")
+        session_orders = [
+            o for o in session_orders
+            if str(o.get("session_id") or "") == str(session_id)
+            or (own_psid and str(o.get("customer_psid") or "") == own_psid)
+            or (own_name and normalize_vn(str(o.get("customer_name") or "")) == own_name)
+        ]
 
     target_order: dict[str, Any] | None = None
     if explicit_oid:
@@ -966,6 +1017,31 @@ async def try_handle_post_order_turn(
                 "integration_mode": "local_mvp_engine",
             }
     else:
+        if wants_tracking and not (wants_cancel or wants_item_mod or wants_addr_edit or wants_phone_edit):
+            latest = session_orders[0] if session_orders else None
+            if latest is None:
+                track = "Dạ anh/chị cho em xin mã đơn hoặc số điện thoại đặt hàng, em nhờ nhân viên kiểm tra rồi báo mình ngay ạ."
+            elif latest["order_status"] == "CANCELLED":
+                track = "Dạ đơn gần nhất của mình đã hủy rồi ạ. Anh/chị cần đặt lại thì nhắn em nhé."
+            else:
+                loc = extract_shipping_location_info(str(latest.get("shipping_address") or ""))
+                local = bool(loc and loc["zone"] in ("nha_trang_local", "nha_trang_hotel"))
+                place = loc["label"] if loc else str(latest.get("shipping_address") or "").split(",")[-1].strip()
+                if len(place.split()) > 4 or re.search(r"\d", place):
+                    place = ""
+                eta = "giao nội thành Nha Trang khoảng 2–4 giờ" if local else f"{'về ' + place if place else 'giao đi tỉnh'} khoảng 2–4 ngày làm việc"
+                track = f"Dạ đơn của mình đã được ghi nhận, {eta} ạ. Đang giao tới đâu em xin phép kiểm tra rồi báo anh/chị nhé."
+            return {
+                "status": "ok",
+                "reply": track,
+                "business_state": "CONSULT_MISSING_FIELD",
+                "reference_id": latest["order_id"] if latest else None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": None,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
         if not session_orders:
             if wants_status_check and _ORDER_RECALL_RE.search(combined_norm):
                 # Khách hỏi lại đơn cũ nhưng phiên/hồ sơ này chưa có đơn đã chốt -> nói rõ, xin mã đơn (không đoán, không lộ đơn người khác)
@@ -1025,7 +1101,7 @@ async def try_handle_post_order_turn(
             lines = ["Dạ hiện anh/chị đang có nhiều hơn 1 đơn hàng chưa xuất kho trên hệ thống:"]
             qrs = []
             for idx, uo in enumerate(unshipped[:4], start=1):
-                lines.append(f"{idx}. {uo['order_id']}: {uo['items_summary']} – Tổng {_fmt_vnd(uo['total_vnd'])}")
+                lines.append(f"{idx}. {uo['order_id']}: {public_items_text(uo.get('items'), uo['items_summary'])} – Tổng {_fmt_vnd(uo['total_vnd'])}")
                 qrs.append({"label": f"Chọn đơn {uo['order_id']}", "message": uo["order_id"]})
             qrs.append({"label": "Giữ nguyên không sửa nữa", "message": "Giữ nguyên đơn cũ"})
             lines.append("Anh/chị muốn áp dụng thay đổi vừa rồi cho mã đơn nào ạ?")
@@ -1062,7 +1138,7 @@ async def try_handle_post_order_turn(
             "reply": (
                 f"Dạ thông tin đơn hàng {oid} (Trạng thái: {target_order['order_status']}):\n"
                 f"- Người nhận: {target_order['customer_name']} ({target_order['customer_phone']}) – {target_order['shipping_address']}\n"
-                f"- Chi tiết: {target_order['items_summary']}\n"
+                f"- Chi tiết: {public_items_text(target_order.get('items'), target_order['items_summary'])}\n"
                 f"- Tổng thanh toán: {_fmt_vnd(target_order['total_vnd'])} ({target_order['payment_method']}){note_line}"
             ),
             "business_state": "CONSULTING",
@@ -1102,7 +1178,7 @@ async def try_handle_post_order_turn(
         return {
             "status": "ok",
             "reply": (
-                f"{probe_prefix}Dạ đơn hàng {oid} ({target_order['items_summary']} – Tổng {_fmt_vnd(target_order['total_vnd'])}) "
+                f"{probe_prefix}Dạ đơn hàng {oid} ({public_items_text(target_order.get('items'), target_order['items_summary'])} – Tổng {_fmt_vnd(target_order['total_vnd'])}) "
                 "hiện chưa xuất kho. Anh/chị xác nhận muốn hủy đơn hàng này đúng không ạ?"
             ),
             "business_state": "POST_ORDER_AWAIT_CONFIRM",
@@ -1458,8 +1534,8 @@ async def try_handle_post_order_turn(
                     "status": "ok",
                     "reply": (
                         f"Dạ nếu cập nhật đơn {oid} theo yêu cầu của anh/chị:\n"
-                        f"- Hiện tại: {old_summary} ({_fmt_vnd(old_total)})\n"
-                        f"- Sau khi đổi: {new_summary} ({_fmt_vnd(new_total)} – {diff_txt}).\n"
+                        f"- Hiện tại: {public_items_text(target_order['items'])} ({_fmt_vnd(old_total)})\n"
+                        f"- Sau khi đổi: {public_items_text(new_items)} ({_fmt_vnd(new_total)}, chưa gồm phí giao – {diff_txt}).\n"
                         "Anh/chị xác nhận cập nhật đơn theo chi tiết mới này đúng không ạ?"
                     ),
                     "business_state": "POST_ORDER_AWAIT_CONFIRM",

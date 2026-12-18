@@ -578,3 +578,149 @@ async def test_change_quantity_right_after_confirm(shop):
     assert c.status_code == 200, c.text
     r = (await say(shop, "ơ mình muốn đổi thành 2 hũ được không"))["reply"]
     assert "tên sản phẩm hoặc hương vị" not in r and "90.000đ" in r, r
+
+
+# ---------- Luồng 5: chốt đơn (duc duyệt 100 câu ngày 18/12) ----------
+def who(r):
+    d = r.get("draft_order") or {}
+    return d.get("customer_name"), d.get("customer_phone"), d.get("shipping_address")
+
+
+async def confirm(c, r):
+    d = r["draft_order"]
+    res = await c.post("/api/v1/orders/confirm", json={"draft_id": d["draft_id"], "version": d["version"]})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+@pytest.mark.parametrize("message,code,expected", [
+    ("Lấy 2 hũ yến không đường DTNest cho An Mẫu", {"DT-YKD70": 2}, ("An Mẫu", None, None)),
+    ("Cho mình 1 hũ yến không đường DTNest, giao Số 11 đường Kiểm Thử, Nha Trang, số 0900000001.", {"DT-YKD70": 1}, (None, "0900000001", "Số 11 đường Kiểm Thử, Nha Trang")),
+    ("Giao Số 12 đường Kiểm Thử, Hà Nội, 1 hũ DTNest đường phèn", {"DT-YDP70": 1}, (None, None, "Số 12 đường Kiểm Thử, Hà Nội")),
+    ("0900000002, giao So 12 duong Kiem Thu, Ha Noi, Cho minh 1 hu yen duong phen DTNest.", {"DT-YDP70": 1}, (None, "0900000002", "So 12 duong Kiem Thu, Ha Noi")),
+    ("cho mik 1 hủ yến đường phèn DTNest, Bình Mẫu, Số 12 đường Kiểm Thử, Hà Nội ak", {"DT-YDP70": 1}, ("Bình Mẫu", None, "Số 12 đường Kiểm Thử, Hà Nội")),
+    ("Cho minh 1 hu yen duong phen KhaNest, Chi Mau, 0900000003, So 13 duong Kiem Thu, Da Nang.", {"KN-YDP70": 1}, ("Chi Mau", "0900000003", "So 13 duong Kiem Thu, Da Nang")),
+    ("Số 16 đường Kiểm Thử, Hải Phòng, 0900000006, Lan Mẫu, Cho mình 1 gói zip rong nho Okinawa 100g.", {"DT-RT100": 1}, ("Lan Mẫu", "0900000006", "Số 16 đường Kiểm Thử, Hải Phòng")),
+    ("Lấy 2 hũ yến tứ vị DTNest, à 1 hũ thôi, Dũng Mẫu", {"DT-YTV70": 1}, ("Dũng Mẫu", None, None)),
+    ("Lấy hũ đông trùng DTNest, Hà Mẫu 0900000005 ak", {"DT-YDT70": 1}, ("Hà Mẫu", "0900000005", None)),
+    ("Lay 1 hop rong nho Okinawa 5 goi va 1 hu yen khong duong DTNest, Minh Mau 0900000007", {"DT-RH100": 1, "DT-YKD70": 1}, ("Minh Mau", "0900000007", None)),
+    ("Lấy hộp rong nho Okinawa 5 gói và hũ đông trùng DTNest, bỏ hũ đông trùng nhé", {"DT-RH100": 1}, (None, None, None)),
+    ("nguyễn văn nam, 0912345678, 25 trần phú, nha trang, đặt 2 hũ dtnest không đường", {"DT-YKD70": 2}, ("nguyễn văn nam", "0912345678", "25 trần phú, nha trang")),
+    ("1 hũ đường phèn DTNest, 2 hũ tứ vị DTNest, Lê Minh Anh 0977000111, thôn 3 xã Vĩnh Phương, Nha Trang", {"DT-YDP70": 1, "DT-YTV70": 2}, ("Lê Minh Anh", "0977000111", "thôn 3 xã Vĩnh Phương, Nha Trang")),
+])
+@pytest.mark.asyncio
+async def test_order_sentence_keeps_item_name_phone_address_apart(shop, message, code, expected):
+    r = await say(shop, message)
+    assert items(r) == code, r["reply"]
+    assert who(r) == expected
+
+
+@pytest.mark.asyncio
+async def test_wrong_phone_in_order_sentence_is_reported_and_other_fields_kept(shop):
+    r = await say(shop, "Cho mình 1 hũ yến không đường DTNest, An Mẫu, 09001, Số 11 đường Kiểm Thử, Nha Trang.")
+    assert "chưa hợp lệ" in r["reply"] and who(r) == ("An Mẫu", None, "Số 11 đường Kiểm Thử, Nha Trang")
+
+
+@pytest.mark.parametrize("edit,expected", [
+    ("Đổi tên người nhận thành Bình Mẫu", ("Bình Mẫu", "0900000001", "Số 11 đường Kiểm Thử, Nha Trang")),
+    ("Doi ten nguoi nhan thanh Binh Mau", ("Binh Mau", "0900000001", "Số 11 đường Kiểm Thử, Nha Trang")),
+    ("Sđt nhận hàng đổi sang 0900000002", ("Chi Mẫu", "0900000002", "Số 11 đường Kiểm Thử, Nha Trang")),
+    ("Giao qua Số 36 đường Mẫu, Đà Lạt thay địa chỉ cũ nhé", ("Chi Mẫu", "0900000001", "Số 36 đường Mẫu, Đà Lạt")),
+    ("ship 1 tiếng ko", ("Chi Mẫu", "0900000001", "Số 11 đường Kiểm Thử, Nha Trang")),
+])
+@pytest.mark.asyncio
+async def test_edit_one_contact_field_keeps_the_others(shop, edit, expected):
+    await say(shop, "Cho mình 1 hũ yến không đường DTNest")
+    await say(shop, "Chi Mẫu, 0900000001, Số 11 đường Kiểm Thử, Nha Trang")
+    await say(shop, edit)
+    assert who(await say(shop, "xem đơn")) == expected
+
+
+@pytest.mark.asyncio
+async def test_address_in_any_province_completes_the_order(shop):
+    for msg in ("Cho mình 1 hũ yến đông trùng DTNest", "Số 15 đường Kiểm Thử, Cần Thơ", "Hà Mẫu"):
+        await say(shop, msg)
+    r = await say(shop, "0900000005")
+    assert r["business_state"] == "DRAFT_READY" and "Số 15 đường Kiểm Thử, Cần Thơ" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_only_take_one_changes_quantity(shop):
+    await say(shop, "Lấy 2 hộp rong nho Okinawa 5 gói")
+    await say(shop, "Minh Mẫu, 0900000007, Số 17 đường Kiểm Thử, Đà Lạt")
+    assert items(await say(shop, "Chỉ lấy 1 thôi")) == {"DT-RH100": 1}
+
+
+@pytest.mark.parametrize("message,total", [
+    ("Lấy 1 lốc yến tứ vị DTNest 6 hũ, áp DTFOOD10 ak", 270000),
+    ("Đặt lốc yến đường phèn KhaNest 6 hũ với KHACHMOI20", 196000),
+    ("1 gói zip rong nho Okinawa 100g, áp KHACHMOI20", 70000),
+])
+@pytest.mark.asyncio
+async def test_voucher_in_order_sentence_is_applied_and_never_named(shop, message, total):
+    r = await say(shop, message)
+    assert r["draft_order"]["total_vnd"] == total, r["reply"]
+    assert "DTFOOD10" not in r["reply"] and "KHACHMOI20" not in r["reply"]
+    r = await say(shop, "Phúc Mẫu, 0900000009, Số 19 đường Kiểm Thử, Quy Nhơn")
+    assert r["draft_order"]["total_vnd"] == total and "DTFOOD10" not in r["reply"] and "KHACHMOI20" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_typing_a_phone_never_reveals_another_customer(shop):
+    await say(shop, "Cho mình 1 hũ yến không đường DTNest")
+    r = await say(shop, "An Mẫu, 0900000001, Số 11 đường Kiểm Thử, Nha Trang")
+    await confirm(shop, r)
+    # Người khác, trình duyệt khác, chỉ biết số điện thoại
+    async with httpx.AsyncClient(transport=shop._transport, base_url="http://test") as other:
+        await other.post("/api/v1/sessions", json={"reset": True})
+        await say(other, "Cho mình 1 hũ yến tứ vị DTNest")
+        r = await say(other, "0900000001")
+        assert who(r) == (None, "0900000001", None)
+        assert "An Mẫu" not in r["reply"] and "Kiểm Thử" not in r["reply"]
+        # Kể cả khi đặt xong bằng số đó cũng không xem được đơn của người trước
+        r = await say(other, "Kẻ Lạ, Số 99 đường Khác, Huế")
+        await confirm(other, r)
+        r = await say(other, "kiểm tra đơn vừa chốt")
+        assert "An Mẫu" not in r["reply"] and "không đường" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_same_messenger_account_still_gets_saved_contact(shop):
+    engine = shop._transport.app.state.mvp_engine
+
+    async def start():
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        sid = (await say(shop, "chào shop"))["session_id"]
+        (await engine._load_ctx(sid))["fb_psid"] = "psid-test-1"
+
+    await start()
+    await say(shop, "Cho mình 1 hũ yến không đường DTNest")
+    await confirm(shop, await say(shop, "An Mẫu, 0900000001, Số 11 đường Kiểm Thử, Nha Trang"))
+    await start()
+    r = await say(shop, "Cho mình 1 hũ yến tứ vị DTNest")
+    assert "An Mẫu" in r["reply"] and "Đây có phải là thông tin của anh/chị" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_after_confirm_tracking_change_and_cancel_hide_internal_codes(shop):
+    await say(shop, "Cho mình 1 hũ yến tứ vị DTNest")
+    await confirm(shop, await say(shop, "Dũng Mẫu, 0900000004, Số 14 đường Kiểm Thử, Huế"))
+    r = await say(shop, "Đơn giao tới đâu rồi?")
+    assert "Huế" in r["reply"] and "2–4 ngày" in r["reply"]
+    r = await say(shop, "Đổi đơn thành 2 hũ yến tứ vị DTNest")
+    assert r["business_state"] == "POST_ORDER_AWAIT_CONFIRM" and "100.000đ" in r["reply"] and "DT-YTV70" not in r["reply"]
+    await say(shop, "Giữ nguyên đơn cũ")
+    r = await say(shop, "Hủy đơn vừa xác nhận")
+    assert r["business_state"] == "POST_ORDER_AWAIT_CONFIRM" and "50.000đ" in r["reply"] and "DT-YTV70" not in r["reply"]
+
+
+@pytest.mark.parametrize("message,needle", [
+    ("Toi co don dat hom qua, giao toi dau roi ak", "mã đơn"),
+    ("hàng của mình giao chưa", "mã đơn"),
+    ("Một lốc yến đường phèn KhaNest 6 hũ hết bao nhiêu tiền hàng?", "216.000đ"),
+    ("Tôi muốn 1 hộp quà yến không đường DTNest, đã chốt chưa?", "chưa chốt"),
+])
+@pytest.mark.asyncio
+async def test_short_order_questions(shop, message, needle):
+    r = await say(shop, message)
+    assert needle in r["reply"] and len(r["reply"].split()) < 60

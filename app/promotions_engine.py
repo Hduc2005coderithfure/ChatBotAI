@@ -189,6 +189,11 @@ _EXPLICIT_VOUCHER_CUE_RE = re.compile(
 )
 
 
+def public_promo_summary(summary: Any) -> str:
+    """Tóm tắt ưu đãi để nói với khách: giữ số tiền giảm và quà tặng, bỏ tên mã giảm giá."""
+    return " + ".join(b for b in str(summary or "").split(" + ") if b and not b.startswith("Mã "))
+
+
 def extract_voucher_action_from_message(
     message: str,
     promotions: list[dict[str, Any]] | None,

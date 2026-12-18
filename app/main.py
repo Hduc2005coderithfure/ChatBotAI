@@ -73,6 +73,7 @@ from app.diabetes_answers import match_diabetes_product_answer
 from app.line_context import match_line_context, strip_leading_greeting
 from app.admin_auth import check_admin_access
 from app.promotions_engine import (
+    public_promo_summary,
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
     filter_live_promotions,
@@ -941,11 +942,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         if (
                             is_order_turn
                             and p_eval["promotion_summary"]
-                            and p_eval["promotion_summary"].lower() not in str(result.get("reply") or "").lower()
+                            and public_promo_summary(p_eval["promotion_summary"]).lower() not in str(result.get("reply") or "").lower()
                         ):
                             result["reply"] = (
                                 f"{str(result.get('reply') or '').rstrip()}\n"
-                                f"- Ưu đãi áp dụng: {p_eval['promotion_summary']} (tạm tính sau giảm: {format_vnd(p_eval['subtotal_after_discount_vnd'])})"
+                                f"- Ưu đãi áp dụng: {public_promo_summary(p_eval['promotion_summary'])} (tạm tính sau giảm: {format_vnd(p_eval['subtotal_after_discount_vnd'])})"
                             )
                     await request.app.state.storage.sync_draft_view(session_id, result.get("draft_order"))
                     if action == "chat" and loaded_ctx is not None:
