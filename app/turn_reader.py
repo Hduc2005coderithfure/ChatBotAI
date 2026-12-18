@@ -203,7 +203,8 @@ act:
 
 codes: mã món khách đang nói tới, tối đa 6, chỉ lấy mã thật trong <san_pham>.
 - Khách nói tiếp về món ở câu trước thì vẫn phải ghi mã món đó.
-- Khách chưa chọn món mà nói nhu cầu (cho ai, kiêng gì, quy cách, ngân sách) thì ghi 2–4 mã hợp nhất.
+- Khách chưa chọn món mà nói nhu cầu (cho ai, kiêng gì, quy cách, ngân sách) thì ghi 2–4 mã hợp nhất; chưa nói quy cách thì chỉ ghi mã hũ lẻ hoặc gói lẻ, không trộn hũ với lốc, hộp.
+- Khách nói "hũ", "lốc", "hộp", "túi", "gói" thì mã phải đúng quy cách đó.
 recipient: người dùng món, be|nguoi_lon|ong_ba|cha_me|ba_bau|nguoi_om hoặc null.
 no_sugar: true nếu cần không đường hoặc người dùng bị tiểu đường.
 customer_type: le|si|xuat_khau, null nếu tin mới và câu trước không nói tới. Chiết khấu, đại lý, nhập hàng: si.
@@ -213,7 +214,7 @@ cart_ops: chỉ khi khách đặt hoặc sửa đơn, mỗi mục {"op":"set|add
 - qty là số nguyên 1–999, null khi khách chưa nói số lượng. Không đoán.
 - set là số lượng cuối cùng, add là lấy thêm. Đổi món: remove món cũ và set món mới với số lượng cũ.
 - Câu hỏi, câu giả định ("lấy 3 thì sao") thì để trống.
-questions: chỉ các câu hỏi THÊM ngoài ý chính, tối đa 3, mỗi câu tự đủ nghĩa. Tin chỉ có một ý thì để trống.
+questions: chỉ các câu hỏi THÊM ngoài ý chính, tối đa 3, mỗi câu tự đủ nghĩa. Tin chỉ có một ý thì để trống. Không chép lại câu hỏi của lượt trước.
 
 Ví dụ:
 Bot vừa đưa 3 món A (hũ), B (hũ), C (hũ); khách "lấy cái cuối 2 hũ": act dat, cart_ops set mã C, qty 2.

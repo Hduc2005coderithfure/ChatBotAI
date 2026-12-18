@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -155,3 +156,203 @@ async def test_flag_off_never_calls(catalog):
         reader = TurnReader(settings, DirectGeminiChatClient(settings, http_client=http))
         assert not reader.is_on
         assert await reader.read(message="túi zip đi", history=[], draft=None, needs="", catalog=catalog) is None
+
+import pytest_asyncio
+from app.main import create_app
+from app.mvp_engine import fit_spoken_unit, short_policy_reply
+from app.turn_reader import CartOp, TurnReading
+
+
+@pytest_asyncio.fixture
+async def engine(tmp_path):
+    settings = Settings(ORCHESTRATOR_MODE="local", DATABASE_URL="",
+                        SESSION_SECRET_KEY="reader-test-secret-key-32chars!!",
+                        LOCAL_SQLITE_PATH=str(tmp_path / "test.db"),
+                        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+                        LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+                        GEMINI_API_KEY="", QWEN_ENABLED=False, _env_file=None)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        yield app.state.mvp_engine
+
+
+@pytest_asyncio.fixture
+async def sid(engine):
+    return await engine.storage.create_session("reader-test")
+
+
+def reading(**kwargs):
+    return TurnReading(**{"act": "dat", "codes": (), "recipient": None,
+                          "no_sugar": False, "customer_type": None, "policy_ids": (),
+                          "not_sold": None, "cart_ops": (), "questions": (),
+                          "rewritten": "test", **kwargs})
+
+
+@pytest_asyncio.fixture
+async def filled(engine, sid):
+    catalog = engine.sheets_store.load_catalog()
+    await engine._update_order_draft_from_chat(
+        session_id=sid, catalog=catalog, existing_draft=None,
+        extracted_items=[(catalog.get_by_code("DT-YTV70"), 1)],
+        item_error=None, extracted_name=None, valid_phone=None,
+        invalid_phone=None, extracted_addr=None)
+    return sid
+
+
+@pytest.mark.asyncio
+async def test_reader_flavor(engine, sid):
+    r = await engine.answer_reading(sid, "có vị khác không", reading(act="hoi_vi", codes=("TM4V",)))
+    assert "Thạch mềm" in r["reply"] and r["integration_mode"] == "ai_reader:hoi_vi"
+
+
+@pytest.mark.asyncio
+async def test_reader_swap(engine, filled):
+    r = await engine.answer_reading(filled, "đổi loại yến canxi", reading(act="sua_don", cart_ops=(
+        CartOp("remove", "DT-YTV70", None), CartOp("set", "KN-YKC70", 1))))
+    assert [(i["product_code"], i["qty"]) for i in r["draft_order"]["items"]] == [("KN-YKC70", 1)]
+
+
+@pytest.mark.asyncio
+async def test_reader_hypothetical(engine, filled):
+    await engine.answer_reading(filled, "lấy 2 hũ thì có giảm không?", reading(cart_ops=(CartOp("set", "DT-YTV70", 2),)))
+    assert (await engine.storage.get_active_draft(filled))["items"][0]["qty"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reader_adult(engine, sid):
+    ctx = await engine._load_ctx(sid)
+    ctx["known_needs"].update(recipient="be", child_age="4 tuoi")
+    await engine._save_ctx(sid, ctx)
+    await engine.answer_reading(sid, "trên 20 tuổi", reading(act="hoi_san_pham", codes=("KN-YDP70",), recipient="nguoi_lon"))
+    ctx = await engine._load_ctx(sid)
+    assert ctx["known_needs"]["recipient"] == "nguoi_lon"
+    assert ctx["known_needs"]["child_age"] is None
+    assert ctx["last_product_codes"] == ["KN-YDP70"]
+
+
+@pytest.mark.asyncio
+async def test_reader_two_intents(engine, sid):
+    r = await engine.answer_reading(sid, "lấy 2 hộp thạch mềm, có ship Đà Nẵng không",
+        reading(cart_ops=(CartOp("add", "TM4V", 2),), questions=("có giao Đà Nẵng không",)))
+    assert r["draft_order"]["items"][0]["qty"] == 2 and "Đà Nẵng" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_wholesale_keeps_cart(engine, filled):
+    before = await engine.storage.get_active_draft(filled)
+    await engine.answer_reading(filled, "bên anh muốn nhập sỉ", reading(act="hoi_gia", customer_type="si"))
+    r = await engine.answer_reading(filled, "chiết khấu sao em", reading(act="hoi_gia", codes=("TM4V",)))
+    assert "Phòng Kinh doanh" in r["reply"] and "216.000" not in r["reply"]
+    assert r["draft_order"]["items"] == before["items"]
+    assert (await engine.storage.get_active_draft(filled))["items"] == before["items"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", ["yến hồng sâm", "rong nho tươi"])
+async def test_reader_not_sold(engine, sid, item):
+    r = await engine.answer_reading(sid, f"{item} bảo quản sao", reading(act="hoi_chinh_sach", not_sold=item))
+    assert f"chưa bán {item}" in r["reply"] and "6 tháng" not in r["reply"] and "12 tháng" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_english_policy(engine, sid):
+    r = await engine.answer_reading(sid, "is it FDA certified?", reading(act="hoi_chinh_sach", policy_ids=("POL_CERT_01",)))
+    assert "FDA" in r["reply"] and len(r["reply"].split()) < 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op,qty,expected", [("add", 2, 3), ("set", 2, 2), ("add", None, 1)])
+async def test_reader_same_item(engine, filled, op, qty, expected):
+    r = await engine.answer_reading(filled, "lấy yến tứ vị", reading(cart_ops=(CartOp(op, "DT-YTV70", qty),)))
+    assert r["draft_order"]["items"][0]["qty"] == expected
+    assert r["draft_order"]["subtotal_vnd"] == expected * 50000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_other", [True, False])
+async def test_reader_remove_only(engine, filled, keep_other):
+    if keep_other:
+        await engine.answer_reading(filled, "thêm thạch mềm", reading(cart_ops=(CartOp("add", "TM4V", 1),)))
+    r = await engine.answer_reading(filled, "bỏ yến tứ vị", reading(act="sua_don", cart_ops=(CartOp("remove", "DT-YTV70", None),)))
+    assert [i["product_code"] for i in r["draft_order"]["items"]] == (["TM4V"] if keep_other else [])
+    assert r["draft_order"]["subtotal_vnd"] == (216000 if keep_other else 0)
+    assert (await engine.storage.get_active_draft(filled))["items"] == r["draft_order"]["items"]
+
+
+@pytest.mark.asyncio
+async def test_reader_out_of_stock(engine, filled):
+    r = await engine.answer_reading(filled, "thêm 1 hộp việt quất", reading(cart_ops=(CartOp("add", "BJVVQ", 1),)))
+    assert "hết hàng" in r["reply"]
+    assert [i["product_code"] for i in (await engine.storage.get_active_draft(filled))["items"]] == ["DT-YTV70"]
+
+
+@pytest.mark.asyncio
+async def test_reader_swap_to_out_of_stock_keeps_old_item(engine, filled):
+    r = await engine.answer_reading(filled, "đổi qua baby joy việt quất", reading(act="sua_don", cart_ops=(
+        CartOp("remove", "DT-YTV70", None), CartOp("set", "BJVVQ", 1))))
+    assert "hết hàng" in r["reply"]
+    assert [i["product_code"] for i in (await engine.storage.get_active_draft(filled))["items"]] == ["DT-YTV70"]
+
+
+@pytest.mark.asyncio
+async def test_reader_swap_without_quantity_keeps_old_quantity(engine, filled):
+    await engine.answer_reading(filled, "lấy 3 hũ", reading(cart_ops=(CartOp("set", "DT-YTV70", 3),)))
+    r = await engine.answer_reading(filled, "đổi qua canxi", reading(act="sua_don", cart_ops=(
+        CartOp("set", "KN-YKC70", None), CartOp("remove", "DT-YTV70", None))))
+    assert [(i["product_code"], i["qty"]) for i in r["draft_order"]["items"]] == [("KN-YKC70", 3)]
+
+
+@pytest.mark.asyncio
+async def test_reader_sugar_words_are_not_a_question(engine, sid):
+    r = await engine.answer_reading(sid, "lấy 1 hũ có đường 1 hũ không đường", reading(cart_ops=(
+        CartOp("add", "DT-YDP70", 1), CartOp("add", "DT-YKD70", 1))))
+    assert len(r["draft_order"]["items"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_reader_bank_account_answer(engine, sid):
+    r = await engine.answer_reading(sid, "cho mình số tài khoản", reading(act="hoi_chinh_sach", policy_ids=("POL_PAY_01",), rewritten="Cho mình xin số tài khoản"))
+    stk = re.search(r"STK: (\d+)", next(p for p in engine.sheets_store.load_catalog().policies if p["policy_id"] == "POL_PAY_01")["content"]).group(1)
+    assert stk in r["reply"] and len(r["reply"].split()) < 60
+
+
+def test_short_policy_reply_is_short_and_verbatim(catalog):
+    for policy in catalog.policies:
+        out = short_policy_reply(policy, policy["title"])
+        assert len(out.split()) <= 60
+        assert set(re.findall(r"\d+", out)) <= set(re.findall(r"\d+", policy["content"]))
+
+
+@pytest.mark.parametrize(("code", "text", "expected"), [
+    ("KN-YKT70L6", "đặt một hủ yến ở giữa đi", "KN-YKT70"),
+    ("DT-YKD70", "lấy hộp 6 hũ không đường", "DT-YKD70HQ"),
+    ("DT-RT100", "túi zip đi", "DT-RT100"),
+    ("TTRN1000", "cho anh hộp lớn nhất", None),
+    ("TM4V", "lấy 2 cái đó", "TM4V"),
+])
+def test_spoken_unit_wins_over_reader_code(catalog, code, text, expected):
+    assert fit_spoken_unit(code, text, catalog) == expected
+
+
+@pytest.mark.asyncio
+async def test_reader_jar_is_not_sold_as_pack(engine, sid):
+    r = await engine.answer_reading(sid, "đặt một hủ yến ở giữa đi", reading(cart_ops=(CartOp("set", "KN-YKC70L6", 1),)))
+    assert r["draft_order"]["items"][0]["product_code"] == "KN-YKC70"
+
+
+@pytest.mark.asyncio
+async def test_reader_most_expensive_is_checked_against_prices(engine, sid):
+    r = await engine.answer_reading(sid, "món nào đắt tiền nhất", reading(act="hoi_gia", codes=("HCYTT",)))
+    assert "1.200.000đ" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_fresh_seagrape_even_if_reader_missed_it(engine, sid):
+    r = await engine.answer_reading(sid, "rong nho tươi bảo quản sao", reading(act="hoi_chinh_sach", policy_ids=("POL_CTX_RONGNHO_STORAGE",)))
+    assert "chưa bán rong nho tươi" in r["reply"] and "6 tháng" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_naming_item_in_cart_does_not_ask_quantity_again(engine, filled):
+    r = await engine.answer_reading(filled, "loại tứ vị đó", reading(codes=("DT-YTV70",)))
+    assert "lấy mấy" not in r["reply"] and r["draft_order"]["items"][0]["qty"] == 1
