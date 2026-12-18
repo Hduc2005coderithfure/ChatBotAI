@@ -108,6 +108,110 @@ _SUGAR_FREE_NEED_RE = re.compile(r"\b(?:kieng duong|tieu duong|kieng ngot|it ngo
 _NON_ORDER_THEM_RE = re.compile(r"\b(?:uong|an|dung|tang|xin|hoi)\s+them\s+\d+\b")
 
 
+_QTY_UNIT_PATTERN = r"(?:hop qua|hop|hu|loc|khay|cai|phan|chen|tho|goi|tui)"
+
+
+def _draft_pack_kind(product_name: str) -> str:
+    low = normalize_vn(product_name)
+    if "loc" in low.split() or "(loc" in low:
+        return "loc"
+    if "khay" in low.split():
+        return "khay"
+    if "hop" in low.split():
+        return "hop"
+    return "hu"
+
+
+def _parse_draft_quantity_change(norm_msg: str, draft: dict[str, Any] | None) -> tuple[str, int] | None:
+    """
+    Khách đang có đơn nháp nói "mua thêm 1 hộp nữa", "thêm 2 hũ", "đổi thành 5 hũ".
+    Trả về (product_code của món cuối trong đơn, số lượng mới) hoặc None nếu không chắc.
+    """
+    if not draft or not draft.get("items"):
+        return None
+    last_item = draft["items"][-1]
+    unit_m = r"(?:\s*(" + _QTY_UNIT_PATTERN + r"))?"
+    add = re.search(rf"\bthem\s+(\d+){unit_m}\b", norm_msg) or re.search(rf"\b(\d+){unit_m}\s+nua\b", norm_msg)
+    setq = re.search(rf"\b(?:doi|sua|chuyen)\s+(?:thanh|sang|lai)?\s*(\d+){unit_m}\b", norm_msg)
+    m = add or setq
+    if not m:
+        return None
+    qty = int(m.group(1))
+    unit = m.group(2)
+    if qty <= 0 or qty > 500:
+        return None
+    if unit and unit not in ("cai", "phan"):
+        kind = _draft_pack_kind(str(last_item.get("product_name") or ""))
+        unit_kind = {"hop qua": "hop", "hop": "hop", "hu": "hu", "loc": "loc", "khay": "khay"}.get(unit)
+        if unit_kind != kind:
+            return None
+    if add:
+        qty += int(last_item.get("qty") or 0)
+    return (str(last_item["product_code"]), qty)
+
+
+_PREF_BRANDS = {"khanest": "khanest", "kha nest": "khanest", "dtnest": "dtnest", "dt nest": "dtnest"}
+_PREF_VARIANTS = (
+    ("canxi", "canxi"), ("taurine", "taurine"), ("tu vi", "tu vi"), ("khong duong", "khong duong"),
+    ("duong phen", "duong phen"), ("dong trung", "dong trung"), ("tre em", "tre em"), ("kids", "tre em"),
+)
+_PREF_ALL_VARIANT_TOKENS = ("canxi", "taurine", "tu vi", "khong duong", "dong trung", "tre em", "rong nho", "ngu vi")
+
+
+def _update_order_pref(ctx: dict[str, Any], message: str) -> None:
+    """Nhớ hãng/loại khách vừa nhắc (khanest, canxi, đường phèn...) để câu sau chỉ nói "lấy 1 lốc" vẫn đúng món."""
+    norm = " " + normalize_messenger_slang(re.sub(r"\b[A-Z]{1,4}-[A-Z0-9]{3,}\b", " ", message)) + " "
+    pref = dict(ctx.get("order_pref") or {})
+    brand = next((v for k, v in _PREF_BRANDS.items() if f" {k} " in norm), None)
+    variant = next((v for k, v in _PREF_VARIANTS if f" {k} " in norm), None)
+    if brand:
+        if brand != pref.get("brand"):
+            pref["variant"] = None
+        pref["brand"] = brand
+    if variant:
+        pref["variant"] = variant
+    if pref != (ctx.get("order_pref") or {}):
+        ctx["order_pref"] = pref
+
+
+def _resolve_pref_item(norm_msg: str, ctx: dict[str, Any], catalog: CatalogStore) -> tuple[dict[str, Any], int] | None:
+    """"lấy 1 lốc" / "2 hũ" khi trước đó khách đã chọn hãng/loại: trả đúng 1 sản phẩm còn hàng khớp, ngược lại None."""
+    pref = ctx.get("order_pref") or {}
+    if not (pref.get("brand") or pref.get("variant")):
+        return None
+    m = re.fullmatch(r"(?:(?:lay|dat|mua|cho minh|cho em)\s+)?(\d{1,3})\s*(hop qua|hop|hu|loc|khay)", norm_msg.strip())
+    if not m:
+        return None
+    qty, unit = int(m.group(1)), m.group(2)
+    kind = {"hop qua": "hop", "hop": "hop", "hu": "hu", "loc": "loc", "khay": "khay"}[unit]
+    wanted = [t for t in (pref.get("brand"), pref.get("variant")) if t]
+    found = []
+    for prod in catalog.products:
+        if not prod.get("in_stock"):
+            continue
+        name = normalize_vn(str(prod.get("product_name") or ""))
+        if _draft_pack_kind(str(prod.get("product_name") or "")) != kind:
+            continue
+        if not all(t in name for t in wanted):
+            continue
+        extras = [t for t in _PREF_ALL_VARIANT_TOKENS if t in name and t not in wanted]
+        found.append((len(extras), len(name), prod))
+    if not found:
+        return None
+    found.sort(key=lambda x: (x[0], x[1]))
+    best = [f for f in found if f[0] == found[0][0]]
+    if len(best) != 1:
+        return None
+    return (best[0][2], qty)
+
+
+_ORDER_FOLLOWUP_RE = re.compile(
+    r"\b(?:ma (?:giam gia|uu dai|khuyen mai)|ma [a-z]+\d+|voucher|giao (?:nhanh|gap|trong|ngay|hom nay)|"
+    r"mua them|them \d+|\d+ (?:hop|hu|loc|khay|cai|phan)? ?nua|doi (?:thanh|sang|qua)|"
+    r"lay \d+|\d+ cai|bieu|tang|re nhat|don (?:minh |nay )?(?:du|thieu|day du|ok|xong) ?(?:chua|gi)?)\b"
+)
+
+
 def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: bool = False) -> bool:
     if any(p in norm_msg for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
         return True
@@ -124,6 +228,11 @@ def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: boo
         return True
     if has_active_draft and re.search(r"\bthem\s+\d+\b", norm_msg) and not _NON_ORDER_THEM_RE.search(norm_msg):
         return True
+    # Đặt gọn không có động từ: "2 hũ khanest đp", "1 hộp quà dtnest tứ vị"
+    if re.fullmatch(r"\d{1,3}\s*(?:hop qua|hop|hu|loc|khay)\s+[a-z0-9 ]{3,50}", norm_msg.strip()) and not re.search(
+        r"\b(?:gia|bao nhieu|may|khong|co|nao|la gi|the nao|sao|nhieu|het|vay|hon|re hon)\b", norm_msg
+    ):
+        return True
     return False
 
 
@@ -133,6 +242,7 @@ def _normalize_order_terms(message: str) -> str:
     tens = {
         "hai chuc": "20", "hai muoi": "20", "ba muoi": "30", "chuc": "10",
     }
+    norm = re.sub(r"\b(\d{1,2})\s*chuc\b", lambda m: str(int(m.group(1)) * 10), norm)
     for phrase, number in tens.items():
         norm = re.sub(rf"\b{phrase}\b", number, norm)
     numbers = {
@@ -642,7 +752,7 @@ def _extract_phone_candidate(message: str) -> tuple[str | None, str | None]:
     # 3. Chuỗi chỉ có chữ số dài 4–13 được xem là lần nhập SĐT, kể cả không bắt đầu bằng 0.
     # Chỉ xét một cụm số độc lập để không lấy số nhà/số lượng dính với chữ.
     for segment in re.split(r"[,\n;]+", message):
-        wrong_number = re.fullmatch(r"\s*(\d{4,13})\s*", segment)
+        wrong_number = re.fullmatch(r"\s*(\d{3,13})\s*", segment)
         if wrong_number:
             return (None, wrong_number.group(1))
 
@@ -705,7 +815,7 @@ def _extract_unlabeled_contact(message: str) -> tuple[str | None, str | None]:
         phone_match = next(
             (
                 m for m in re.finditer(r"[^,\n;]+", text)
-                if re.fullmatch(r"\s*\d{4,13}\s*", m.group(0))
+                if re.fullmatch(r"\s*\d{3,13}\s*", m.group(0))
             ),
             None,
         )
@@ -2057,6 +2167,7 @@ class MvpBusinessEngine:
 
         ctx = await self._load_ctx(session_id, catalog)
         ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
+        _update_order_pref(ctx, message)
         last_codes: list[str] = list(ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
         has_contextual_budget = bool(
             last_codes and any(value is not None for value in parse_budget_range(message))
@@ -2136,7 +2247,14 @@ class MvpBusinessEngine:
 
         is_awaiting_profile_ans = bool(active_draft is not None and ctx.get("awaiting_profile_confirmation"))
         domain_kind = classify_message_domain(message, catalog=catalog, ctx=ctx)
-        if not is_awaiting_profile_ans and not has_contextual_budget and (
+        # Khách đang có đơn/đang xem sản phẩm mà hỏi tiếp về mã, giao hàng, thêm/đổi số lượng, biếu tặng
+        # thì vẫn thuộc nghiệp vụ bán hàng, không được trả "ngoài chuyên môn".
+        in_order_context = bool(active_draft is not None or ctx.get("active_product_codes") or ctx.get("last_product_codes"))
+        is_order_followup_turn = in_order_context and bool(_ORDER_FOLLOWUP_RE.search(norm_msg))
+        if re.search(r"\b(?:da bong|bong da|ai thang|ti so|xo so|thoi tiet)\b", norm_msg):
+            is_order_followup_turn = False
+            domain_kind = "off_topic"
+        if not is_awaiting_profile_ans and not has_contextual_budget and not is_order_followup_turn and (
             domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message)
         ):
             return {
@@ -2487,6 +2605,242 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
+        # 3Z. Đang có đơn nháp: "mua thêm 1 hộp nữa", "đổi thành 5 hũ" -> chỉnh số lượng món cuối trong đơn
+        pending_qc = ctx.get("pending_qty_change")
+        if pending_qc and active_draft is not None and re.fullmatch(
+            r"(?:da |vang |u |uh |ok |oke |duoc |dong y |len don |len di |len luon |lay |dat )*(?:ok|oke|duoc|vang|a|nhe|nha|di|luon|roi|ko sao)?",
+            norm_msg.strip(" .!"),
+        ) and norm_msg.strip(" .!"):
+            qc_prod2 = catalog.get_by_code(str(pending_qc["code"]))
+            ctx["pending_qty_change"] = None
+            await self._save_ctx(session_id, ctx)
+            if qc_prod2 is not None and qc_prod2.get("in_stock"):
+                return await self._update_order_draft_from_chat(
+                    session_id=session_id, catalog=catalog, existing_draft=active_draft,
+                    extracted_items=[(qc_prod2, int(pending_qc["qty"]))], item_error=None, extracted_name=None,
+                    valid_phone=None, invalid_phone=None, extracted_addr=None, raw_message=message,
+                )
+        elif pending_qc:
+            ctx["pending_qty_change"] = None
+        qty_change = _parse_draft_quantity_change(_normalize_order_terms(message), active_draft)
+        if qty_change is not None and not _extract_item_requests(
+            message, catalog, last_codes, True, ctx.get("active_product_line")
+        )[0]:
+            qc_prod = catalog.get_by_code(qty_change[0])
+            if qc_prod is not None and qc_prod.get("in_stock") and re.search(r"\bthem\b|\bnua\b", _normalize_order_terms(message)) and not re.search(r"\bdoi\b", norm_msg):
+                # "mua thêm 1 hộp nữa thì sao": báo giá mới và hỏi lại, chưa tự đổi đơn
+                promos_q = self.sheets_store.load_promotions() if hasattr(self.sheets_store, "load_promotions") else []
+                new_items = [
+                    {**it, "qty": qty_change[1], "line_total_vnd": int(it["unit_price_vnd"]) * qty_change[1]} if it["product_code"] == qty_change[0] else it
+                    for it in active_draft["items"]
+                ]
+                ev = evaluate_cart_promotions(new_items, catalog, promos_q, voucher_code=active_draft.get("voucher_code"))
+                ctx["pending_qty_change"] = {"code": qty_change[0], "qty": qty_change[1]}
+                await self._save_ctx(session_id, ctx)
+                unit_w = {"hop": "hộp", "loc": "lốc", "khay": "khay", "hu": "hũ"}[_draft_pack_kind(str(qc_prod.get("product_name") or ""))]
+                disc = int(ev["discount_vnd"])
+                price = (
+                    f"tiền hàng {format_vnd(ev['subtotal_vnd'])}, giảm {format_vnd(disc)}, còn {format_vnd(ev['subtotal_after_discount_vnd'])}"
+                    if disc > 0 else f"tiền hàng {format_vnd(ev['subtotal_vnd'])}"
+                )
+                return {
+                    "status": "ok",
+                    "reply": f"Dạ thêm vào là {qty_change[1]} {unit_w}, {price} ạ. Em lên {qty_change[1]} {unit_w} cho mình nhé?",
+                    "business_state": "DRAFT_COLLECTING",
+                    "reference_id": active_draft.get("order_id"),
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft,
+                    "images": [],
+                    "integration_mode": "local_mvp_engine",
+                }
+            if qc_prod is not None and qc_prod.get("in_stock"):
+                return await self._update_order_draft_from_chat(
+                    session_id=session_id,
+                    catalog=catalog,
+                    existing_draft=active_draft,
+                    extracted_items=[(qc_prod, qty_change[1])],
+                    item_error=None,
+                    extracted_name=None,
+                    valid_phone=None,
+                    invalid_phone=None,
+                    extracted_addr=None,
+                    raw_message=message,
+                )
+
+        # 3X. Đã chọn hãng/loại ở lượt trước, giờ chỉ nói "lấy 1 lốc", "2 hũ" -> lên đúng món đó
+        pref_item = _resolve_pref_item(_normalize_order_terms(message), ctx, catalog)
+        if pref_item is not None:
+            await self._save_ctx(session_id, ctx)
+            return await self._update_order_draft_from_chat(
+                session_id=session_id,
+                catalog=catalog,
+                existing_draft=active_draft,
+                extracted_items=[pref_item],
+                item_error=None,
+                extracted_name=None,
+                valid_phone=None,
+                invalid_phone=None,
+                extracted_addr=None,
+                raw_message=message,
+            )
+
+        # 3W0. Hỏi hũ rẻ nhất (không kèm lệnh lấy) -> báo giá hũ rẻ nhất; "hũ rẻ nhất 3 hũ" -> lên đơn
+        norm_terms = _normalize_order_terms(message)
+        if re.search(r"\bhu\b.*\bre nhat\b|\bre nhat\b.*\bhu\b", norm_terms) and not re.search(r"\b(?:lay|mua|dat|chot)\b", norm_terms):
+            jars0 = sorted(
+                (p for p in catalog.products if p.get("in_stock") and "yen chung" in normalize_vn(str(p.get("product_name") or ""))
+                 and _draft_pack_kind(str(p.get("product_name") or "")) == "hu"),
+                key=lambda p: (int(p.get("price_vnd") or 0), len(str(p.get("product_name") or ""))),
+            )
+            if jars0:
+                qty_m0 = re.search(r"\b(\d{1,3})\s*hu\b", norm_terms)
+                if qty_m0:
+                    return await self._update_order_draft_from_chat(
+                        session_id=session_id, catalog=catalog, existing_draft=active_draft,
+                        extracted_items=[(jars0[0], int(qty_m0.group(1)))], item_error=None, extracted_name=None,
+                        valid_phone=None, invalid_phone=None, extracted_addr=None, raw_message=message,
+                    )
+                return {
+                    "status": "ok",
+                    "reply": f"Dạ hũ rẻ nhất bên em là {jars0[0]['product_name']}, {format_vnd(int(jars0[0]['price_vnd']))}/hũ ạ. Anh/chị lấy mấy hũ để em lên đơn ạ?",
+                    "business_state": "CONSULTING", "reference_id": None, "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft, "images": [], "integration_mode": "local_mvp_engine",
+                }
+
+        # 3W1. "lấy 2 cái" khi chưa có đơn mà đang xem 1 món -> hỏi quy cách (hũ lẻ, lốc, hộp quà) của món đó
+        cai_m = re.fullmatch(r"(?:lay|mua|dat)\s+(\d{1,3})\s*cai", norm_terms.strip(" .!"))
+        if cai_m and active_draft is None and last_codes:
+            base_prod = catalog.get_by_code(last_codes[0])
+            if base_prod is not None:
+                def _stem(p: dict[str, Any]) -> str:
+                    n = normalize_vn(re.sub(r"\([^)]*\)", " ", str(p.get("product_name") or "")))
+                    return " ".join(w for w in n.split() if w not in {"hop", "qua", "loc", "khay", "hu", "70ml", "6", "chung"} )
+                same = [p for p in catalog.products if p.get("in_stock") and _stem(p) == _stem(base_prod)]
+                opts = {}
+                for p in same:
+                    opts.setdefault(_draft_pack_kind(str(p.get("product_name") or "")), p)
+                names = {"hu": "hũ lẻ", "loc": "lốc 6 hũ", "khay": "khay 6 hũ", "hop": "hộp quà 6 hũ"}
+                parts = [f"{names[k]} {format_vnd(int(v['price_vnd']))}" for k, v in opts.items()]
+                if len(parts) >= 2:
+                    return {
+                        "status": "ok",
+                        "reply": f"Dạ dòng này có {', '.join(parts)} ạ. Anh/chị lấy {cai_m.group(1)} phần loại nào để em lên đơn ạ?",
+                        "business_state": "CONSULTING", "reference_id": None, "session_id": session_id,
+                        "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                        "draft_order": None, "images": [], "integration_mode": "local_mvp_engine",
+                    }
+
+        # 3W2. "mình muốn đặt yến tứ vị" (chưa nói số lượng, quy cách, hãng) -> hỏi quy cách, không tự lên 1 hũ
+        amb_m = re.fullmatch(r"(?:minh |em |toi )?(?:muon |can )?(?:dat|mua|lay) (?:cho minh |cho em )?yen (tu vi|khong duong|dong trung)", norm_terms.strip(" .!"))
+        if amb_m and active_draft is None:
+            tok = amb_m.group(1)
+            opts2: dict[str, dict[str, Any]] = {}
+            for p in catalog.products:
+                nm = normalize_vn(str(p.get("product_name") or ""))
+                if p.get("in_stock") and tok in nm and "dtnest" in nm and "chung" in nm:
+                    opts2.setdefault(_draft_pack_kind(str(p.get("product_name") or "")), p)
+            names2 = {"hu": "hũ lẻ", "loc": "lốc 6 hũ", "khay": "khay 6 hũ", "hop": "hộp quà 6 hũ"}
+            parts2 = [f"{names2[k]} {format_vnd(int(opts2[k]['price_vnd']))}" for k in ("hu", "loc", "khay", "hop") if k in opts2]
+            if len(parts2) >= 2:
+                ctx["active_product_codes"] = [p["product_code"] for p in opts2.values()][:3]
+                ctx["last_product_codes"] = list(ctx["active_product_codes"])
+                await self._save_ctx(session_id, ctx)
+                return {
+                    "status": "ok",
+                    "reply": f"Dạ yến {tok.replace('tu vi', 'tứ vị').replace('khong duong', 'không đường').replace('dong trung', 'đông trùng')} DTNest có {', '.join(parts2)} ạ. Anh/chị lấy loại nào, mấy phần ạ?",
+                    "business_state": "CONSULTING", "reference_id": None, "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": None, "images": [], "integration_mode": "local_mvp_engine",
+                }
+
+        # 3W3. "đơn mình đủ chưa / đơn còn thiếu gì" -> nêu rõ đơn đang có và phần còn thiếu
+        if active_draft is not None and re.search(r"\bdon\b.*\b(?:du chua|thieu|day du chua|ok chua|xong chua)\b", norm_msg):
+            missing_bits = [lab for lab, key in (("họ tên", "customer_name"), ("số điện thoại", "customer_phone"), ("địa chỉ nhận hàng", "shipping_address")) if not active_draft.get(key)]
+            items_txt = ", ".join(f"{it['product_name']} x{it['qty']}" for it in active_draft.get("items", []))
+            tail = f"Em còn thiếu {', '.join(missing_bits)} ạ." if missing_bits else "Đơn đã đủ thông tin, mình bấm 'Xác nhận đặt hàng' giúp em nhé ạ."
+            return {
+                "status": "ok",
+                "reply": f"Dạ đơn mình đang có {items_txt}, tạm tính {format_vnd(int(active_draft.get('total_vnd') or 0))}. {tail}",
+                "business_state": "DRAFT_COLLECTING", "reference_id": active_draft.get("order_id"), "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": active_draft, "images": [], "integration_mode": "local_mvp_engine",
+            }
+
+        # 3W. "hũ nào rẻ nhất lấy 5" -> chọn hũ yến lẻ rẻ nhất còn hàng
+        cheap_m = re.search(r"\bhu\b.*\bre nhat\b.*\b(?:lay|mua|dat|chot)\b\s*(\d{1,3})?|\b(?:lay|mua|dat)\b\s*(\d{1,3})?\s*hu\b.*\bre nhat\b", _normalize_order_terms(message))
+        if cheap_m:
+            cheap_qty = int(next((g for g in cheap_m.groups() if g), 1))
+            jars = [
+                p for p in catalog.products
+                if p.get("in_stock") and "yen chung" in normalize_vn(str(p.get("product_name") or ""))
+                and _draft_pack_kind(str(p.get("product_name") or "")) == "hu"
+            ]
+            if jars and 0 < cheap_qty <= 500:
+                jars.sort(key=lambda p: (int(p.get("price_vnd") or 0), len(str(p.get("product_name") or ""))))
+                return await self._update_order_draft_from_chat(
+                    session_id=session_id, catalog=catalog, existing_draft=active_draft,
+                    extracted_items=[(jars[0], cheap_qty)], item_error=None, extracted_name=None,
+                    valid_phone=None, invalid_phone=None, extracted_addr=None, raw_message=message,
+                )
+
+        # 3V. Đang có đơn, khách nói "đổi tứ vị" / "đổi sang không đường" -> đổi món cuối sang loại đó cùng hãng, cùng quy cách
+        swap_m = re.search(r"\bdoi\s+(?:sang|qua|lai|thanh)?\s*(tu vi|khong duong|dong trung|canxi|taurine)\b", norm_msg)
+        if swap_m and active_draft and active_draft.get("items"):
+            old_item = active_draft["items"][-1]
+            old_prod = catalog.get_by_code(str(old_item["product_code"]))
+            if old_prod is not None:
+                old_name = normalize_vn(str(old_prod.get("product_name") or ""))
+                old_brand = "khanest" if "khanest" in old_name else ("dtnest" if "dtnest" in old_name else None)
+                cands = [
+                    p for p in catalog.products
+                    if p.get("in_stock") and swap_m.group(1) in normalize_vn(str(p.get("product_name") or ""))
+                    and (old_brand is None or old_brand in normalize_vn(str(p.get("product_name") or "")))
+                    and _draft_pack_kind(str(p.get("product_name") or "")) == _draft_pack_kind(str(old_prod.get("product_name") or ""))
+                ]
+                if len(cands) == 1:
+                    return await self._update_order_draft_from_chat(
+                        session_id=session_id, catalog=catalog, existing_draft=active_draft,
+                        extracted_items=[(cands[0], int(old_item.get("qty") or 1))], item_error=None,
+                        extracted_name=None, valid_phone=None, invalid_phone=None, extracted_addr=None,
+                        remove_codes={str(old_item["product_code"])}, raw_message=message,
+                    )
+
+        # 3U. Baby Joy: "vậy lấy vị dâu 2 hộp" sau khi vừa hỏi Baby Joy
+        bj_m = re.search(r"\bvi\s+(dau|dua luoi|xoai|vai|viet quat)\b", norm_msg)
+        if bj_m and any("baby joy" in normalize_vn(str((catalog.get_by_code(c) or {}).get("product_name") or "")) for c in last_codes):
+            bj_qty_m = re.search(r"\b(\d{1,3})\s*(?:hop|chai|phan)?\b", _normalize_order_terms(message))
+            bj_cands = [
+                p for p in catalog.products
+                if p.get("in_stock") and "baby joy" in normalize_vn(str(p.get("product_name") or ""))
+                and f"vi {bj_m.group(1)}" in normalize_vn(str(p.get("product_name") or ""))
+            ]
+            if len(bj_cands) == 1:
+                return await self._update_order_draft_from_chat(
+                    session_id=session_id, catalog=catalog, existing_draft=active_draft,
+                    extracted_items=[(bj_cands[0], int(bj_qty_m.group(1)) if bj_qty_m else 1)], item_error=None,
+                    extracted_name=None, valid_phone=None, invalid_phone=None, extracted_addr=None, raw_message=message,
+                )
+
+        # 3Y. Khách hỏi giao gấp / giao nhanh khi đang xem hoặc đặt hàng -> trả lời thời gian giao theo chính sách
+        if in_order_context and re.search(
+            r"\b(?:giao|ship)\s+(?:nhanh|gap|ngay|hom nay|trong\s+\d+\s*(?:tieng|gio|phut)|\d+\s*(?:tieng|gio))\b", norm_msg
+        ):
+            has_addr = bool(active_draft and active_draft.get("shipping_address"))
+            ask = "" if has_addr else " Anh/chị cho em xin địa chỉ để em báo phí giao ạ."
+            return {
+                "status": "ok",
+                "reply": "Dạ nội thành Nha Trang bên em giao trong 2–4 giờ, đi tỉnh mất 2–4 ngày làm việc ạ." + ask,
+                "business_state": "DRAFT_COLLECTING" if active_draft else "CONSULTING",
+                "reference_id": active_draft.get("order_id") if active_draft else None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": active_draft,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
+
         # 4A. Kiểm tra lệnh đặt ngắn/mơ hồ khớp nhiều mã ('m lay 2 yen', 'đặt 1 hộp thạch rong nho') -> hỏi bổ sung, KHÔNG tự đoán
         ambig_order = detect_ambiguous_order_clarification(
             message=message,
@@ -2675,7 +3029,7 @@ class MvpBusinessEngine:
                         ctx["pending_voucher_code"] = None
                         await self._save_ctx(session_id, ctx)
                         st_vi = "đã hết hạn" if v_st == "EXPIRED" else ("chưa tới ngày mở" if v_st == "SCHEDULED" else "đang tạm dừng")
-                        v_reply = f"Dạ mã giảm giá '{turn_voucher_code}' hiện {st_vi} nên chưa áp dụng được ạ. Anh/chị nhắn 'khuyến mãi' để xem các ưu đãi đang mở nhé ạ."
+                        v_reply = f"Dạ mã giảm giá này hiện {st_vi} nên chưa áp dụng được ạ. Anh/chị nhắn 'khuyến mãi' để xem các ưu đãi đang mở nhé ạ."
                     else:
                         v_reply = (
                             f"Dạ em đã ghi nhận sẵn mã ưu đãi {turn_voucher_code} ({v_pol['public_summary']}) cho phiên mua sắm này ạ. "

@@ -284,3 +284,64 @@ async def test_n8n_mode_cart_edit_bypasses_model_even_after_context_reload(tmp_p
             after = await say(c, "sữa yến ấy")
             assert items(after) == {"DT-YDP70": 2}
             assert after["draft_order"]["subtotal_vnd"] == 90000
+
+
+@pytest.mark.asyncio
+async def test_luong4_followups_quantity_voucher_delivery_and_phone(shop):
+    """Luồng 4 đợt sửa tiếp 18/12: thêm/đổi số lượng, mã khi có đơn, giao gấp, SĐT sai, 2 chục."""
+    a = await say(shop, "lấy 2 hộp quà yến đường phèn DTNest")
+    assert items(a) == {"DT-YDP70HQ": 2}
+    a = await say(shop, "mua thêm 1 hộp nữa thì sao")  # báo giá và hỏi lại, chưa đổi đơn
+    assert items(a) == {"DT-YDP70HQ": 2} and "826.500" in a["reply"] and "ngoài chuyên môn" not in a["reply"]
+    a = await say(shop, "ok")
+    assert items(a) == {"DT-YDP70HQ": 3}
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "đặt 2 hũ yến không đường DTNest")
+    a = await say(shop, "à thôi đổi thành 5 hũ")
+    assert items(a) == {"DT-YKD70": 5} and "225.000" in a["reply"]
+    a = await say(shop, "giao trong 1 tiếng được không")
+    assert "2–4 giờ" in a["reply"] and "ngoài chuyên môn" not in a["reply"]
+    a = await say(shop, "Nguyen Van Test, 555, 1 duong Test, Nha Trang")
+    assert "chưa hợp lệ" in a["reply"]
+    a = await say(shop, "đơn mình đủ chưa")
+    assert "thiếu" in a["reply"] and "ngoài chuyên môn" not in a["reply"]
+    a = await say(shop, "hôm nay đá bóng ai thắng")
+    assert "45.000" not in a["reply"]
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    a = await say(shop, "đặt 1 hộp chè yến 4 chén")
+    a = await say(shop, "mình có mã DTFOOD10")
+    assert "DTFOOD10" not in a["reply"] and "ngoài chuyên môn" not in a["reply"]
+    assert a["draft_order"]["discount_vnd"] == 72000
+
+
+@pytest.mark.asyncio
+async def test_luong4_remember_brand_variant_and_cheapest_jar(shop):
+    a = await say(shop, "2 chục hũ khanest đp")
+    assert items(a) == {"KN-YDP70": 20}
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "dtnest đường phèn bn")
+    a = await say(shop, "2 hũ")
+    assert items(a) == {"DT-YDP70": 2}
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "yến trẻ em KhaNest có mấy loại")
+    await say(shop, "loại canxi giá sao")
+    a = await say(shop, "cho mình 1 lốc")
+    assert items(a) == {"KN-YKC70L6": 1}
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    a = await say(shop, "hũ nào rẻ nhất lấy 5")
+    assert items(a) == {"KN-YDP70": 5}
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "2 hũ dtnest đp")
+    a = await say(shop, "đổi tứ vị")
+    assert items(a) == {"DT-YTV70": 2}
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "baby joy việt quất còn không")
+    a = await say(shop, "vậy lấy vị dâu 2 hộp")
+    assert sum(items(a).values()) == 2
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    a = await say(shop, "có 300k mua quà biếu sếp nên lấy gì")
+    assert "290.000" in a["reply"] and "320.000" not in a["reply"]
+    a = await say(shop, "2 hộp quà yến đường phèn DTNest bao nhiêu tiền")
+    assert items(a) == {}
