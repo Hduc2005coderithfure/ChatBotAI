@@ -106,7 +106,7 @@ async def _test_brain1(request: Request, message: str) -> dict[str, Any]:
     )
 
 
-async def _run_llm_brain_like_customer(request: Request, client: Any, message: str) -> dict[str, Any] | None:
+async def _run_llm_brain_like_customer(request: Request, client: Any, message: str, *, diagnostic: bool = False) -> dict[str, Any] | None:
     """Chạy một bộ não LLM theo đúng đường khách thật: có dữ liệu sản phẩm, chính sách, khuyến mãi và hậu kiểm.
 
     Dùng phiên tạm trong kho lưu trữ tạm để không ghi lịch sử chạy thử vào dữ liệu thật.
@@ -130,6 +130,7 @@ async def _run_llm_brain_like_customer(request: Request, client: Any, message: s
                 ctx=ctx,
                 active_draft=None,
                 domain_kind=domain_kind,
+                **({"diagnostic": True} if diagnostic else {}),
             )
         finally:
             await storage.close()
@@ -159,10 +160,18 @@ async def _test_qwen(request: Request, message: str) -> dict[str, Any]:
             else "Qwen chưa bật: điền QWEN_API_BASE_URL trong .env."
         )
         return _result(False, hint, started, status="off")
-    client.reset_circuit()
+    # Không reset circuit của khách thật chỉ vì quản trị viên chạy thử.
     with _capture_warnings("chatbot_dt.qwen_chat") as warnings:
-        res = await _run_llm_brain_like_customer(request, client, message)
-    return _llm_result(res, "Qwen", warnings, started)
+        res = await _run_llm_brain_like_customer(request, client, message, diagnostic=True)
+    result = _llm_result(res, "Qwen", warnings, started)
+    budget_ms = round(client.interactive_timeout_seconds() * 1000)
+    if result["passed"] and result["duration_ms"] > budget_ms:
+        result["status"] = "warn"
+        result["summary"] += (
+            f" Chậm hơn ngân sách khách thật ({budget_ms} ms); "
+            "chatbot sẽ ưu tiên dự phòng thay vì chờ lâu."
+        )
+    return result
 
 
 async def _test_gemini(request: Request, message: str) -> dict[str, Any]:
