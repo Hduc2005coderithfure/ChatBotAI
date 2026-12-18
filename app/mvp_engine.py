@@ -57,7 +57,9 @@ from app.catalog_lookup import (
     reconstruct_session_context_from_history,
     sanitize_known_needs_for_products,
 )
-from app.curated_answers import build_curated_images, care_norm, match_health_answer, update_care_facts
+from app.curated_answers import (
+    build_curated_images, care_norm, match_health_answer, match_policy_answer, update_care_facts, update_policy_facts,
+)
 from app.n8n_client import UpstreamServiceError
 from app.promotions_engine import (
     build_promotions_consultation_reply,
@@ -2668,6 +2670,7 @@ class MvpBusinessEngine:
         n = care_norm(message)
         awaiting_contact = bool(care.pop("await_contact", False))
         fresh = update_care_facts(care, message)
+        policy_seen = update_policy_facts(care, message)
         used_before = bool(care.get("used"))
         if re.search(r"\b(?:uong|an|dung) (?:mot|1|het|thu|xong|roi)\b|\b(?:toi|minh|con|be|me|bo|ba|ong|vo) (?:\w+ ){0,3}?(?:an|uong|dung)(?: (?:roi|het|xong))?$|\bda (?:uong|an|dung)\b", n) and "?" not in message:
             care["used"] = True
@@ -2723,6 +2726,18 @@ class MvpBusinessEngine:
         if detect_expiry_complaint_text(message) or is_sour_or_spoiled_complaint(message) or is_over_48h_damage_complaint(message):
             return None
         complaint = detect_complaint_kind(message) or ("other" if is_customer_complaint(message) else None)
+        # Luồng 3: giao hàng, thanh toán, đổi trả, bảo quản... trả lời ngắn đúng ý, nhớ chủ đề các câu trước
+        if (
+            not _STAFF_RE.search(n) and not health_case and not is_medical_treatment_query(message)
+            and not (set(fresh) & {"preg", "post", "infant", "allergy", "meds", "chronic", "surgery", "diabetes"})
+            and not is_inappropriate_or_abusive_message(message)
+        ):
+            policy = match_policy_answer(message, catalog, care, policy_seen, draft=draft, complaint=complaint)
+            if policy is not None:
+                ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
+                ctx["awaiting_shipping_location"] = False
+                await self._save_ctx(session_id, ctx)
+                return {**answer(policy.reply, policy.business_state), "integration_mode": f"curated_answer:{policy.rule}"}
         if int(ctx.get("complaint_repeat_count") or 0) >= 1:
             return None
 

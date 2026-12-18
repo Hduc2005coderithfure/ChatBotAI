@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from app.catalog_lookup import (
+    _NHA_TRANG_WARDS_RE,
+    _PROVINCIAL_PLACES_MAP,
     CatalogStore,
     build_policy_images,
     build_product_gallery_items,
@@ -1932,4 +1934,504 @@ def match_health_answer(
         if active and "yen" in active_name.split() and "70ml" in active_name:
             tail = f" {active['product_name'].split(' - ')[-1]} giá {fmt_vnd(active['price_vnd'])}, anh/chị lấy mấy hũ ạ?"
         return ans("dose", f"Dạ 1–2 hũ mỗi ngày, dùng buổi sáng hoặc tối ạ.{tail}", active_codes[:1] if tail else [], "CONSULTING")
+    return None
+
+
+# ==================== CHÍNH SÁCH: TRẢ LỜI NGẮN, NHỚ CHỦ ĐỀ KHÁCH ĐANG HỎI ====================
+
+_CHECK = "em xin phép kiểm tra lại rồi báo anh/chị nhé."
+_MISSING = "CONSULT_MISSING_FIELD"
+_BANK = "STK 56766666678, Vietcombank CN Khánh Hòa"
+_DAYS = "khoảng 2–4 ngày làm việc"
+# Số liệu viết sẵn trong câu trả lời; quản trị đổi chính sách thì bỏ câu viết sẵn, dùng nội dung chính sách mới
+_POLICY_FACTS = {
+    "ship": ("POL_SHIP_01", ("2–4 giờ", "2–4 ngày", "24h", "21:00")),
+    "fee": ("POL_SHIP_02", ("300.000đ", "5km")),
+    "pay": ("POL_PAY_01", ("56766666678", "Vietcombank", "Công ty Cổ phần DT Food")),
+    "inspect": ("POL_TOP_INSPECT", ("0258.222.6999",)),
+    "return": ("POL_RET_01", ("48 giờ", "14 ngày", "07 ngày làm việc")),
+    "storage": ("POL_TOP_SHELFLIFE", ("12–24 tháng", "24–48 giờ", "6 tháng", "12 tháng")),
+    "cert": ("POL_CERT_01", ("TQC.09.3196", "HT 3775", "HA 765", "HP 338", "11023211418", "301/2024/NNPTNT-KH", "11041")),
+    "contact": ("POL_HOUR_01", ("07:30", "21:00", "info@dtvietnam.com", "0833.41.6868")),
+}
+_CERTS = (
+    ("gmp", r"\bgmp\b", "Dạ chứng nhận GMP Codex của bên em là TQC.09.3196 ạ."),
+    ("haccp", r"\bhaccp\b", "Dạ chứng nhận HACCP Codex của bên em là HP 338 ạ."),
+    ("iso22000", r"\b22000\b|\biso (?:\w+ ){0,2}?an toan\b", "Dạ ISO 22000:2018, mã HA 765 ạ."),
+    ("iso9001", r"\b9001\b|\biso (?:\w+ ){0,3}?chat luong\b", "Dạ ISO 9001:2015, mã HT 3775 ạ."),
+    ("iso", r"\biso\b", "Dạ ISO 9001:2015 mã HT 3775 và ISO 22000:2018 mã HA 765 ạ."),
+    ("fda", r"\bfda\b", "Dạ mã đăng ký FDA Hoa Kỳ của bên em là 11023211418 ạ."),
+    ("attp", r"\battp\b|\bve sinh an toan\b|\bgiay (?:\w+ ){0,2}?an toan thuc pham\b", "Dạ giấy ATTP số 301/2024/NNPTNT-KH ạ."),
+    ("huuco", r"\bhuu co\b|\borganic\b|\bquacert\b", "Dạ chuẩn Hữu cơ TCVN 11041 do QUACERT cấp ạ."),
+    ("ocop", r"\bocop\b", ""),
+    ("halal", r"\bhalal\b", f"Dạ bên em có chứng nhận HALAL ạ. Riêng số chứng nhận {_CHECK}"),
+)
+_LONG_RE = re.compile(r"\b(?:bao lau|b lau|bao gio|khi nao|may (?:ngay|gio|tieng|hom|bua|h)|thoi gian)\b")
+_SHIP_WORD_RE = re.compile(
+    r"\b(?:giao(?! (?:sai|nham|lon|thieu|dich|dien|luu))|ship|shipper|van chuyen|chuyen hang"
+    r"|gui (?:hang|ra|ve|toi|den|vao|di|qua|xe|nha xe)|nhan (?:hang|duoc|chac))\b"
+)
+_FEE_RE = re.compile(
+    r"\bphi (?:ship|giao|van chuyen|gui)\b|\bmien (?:phi|ship|cuoc)\b|\bfree ?ship\b|\b(?:tien|cuoc) (?:ship|giao|gui|phi|van chuyen)\b"
+    r"|\bship (?:bao nhieu|mien phi|free)\b|\bcuoc\b|\btinh (?:them )?phi\b"
+)
+_RETURN_RE = re.compile(r"\b(?:doi tra|doi hang|tra hang|hoan tien|tien hoan|bao hanh|hoan lai|yeu cau hoan|doi 1 1)\b")
+
+
+def _policy_place(message: str, n: str) -> tuple[str, str]:
+    for pat, label in _PROVINCIAL_PLACES_MAP:
+        if re.search(pat, n):
+            return "city", label.split(",")[0]
+    if "huế" in message.lower() or n in ("hue", "o hue"):
+        return "city", "Huế"
+    if re.search(r"\b(?:khach san|resort|le tan|homestay)\b", n):
+        return "hotel", "resort" if "resort" in n else "khách sạn"
+    if _NHA_TRANG_WARDS_RE.search(n) or re.search(r"\bnoi thanh\b", n):
+        return "local", "nội thành Nha Trang"
+    return "", ""
+
+
+def _policy_amount(n: str) -> int:
+    m = re.search(r"\b(\d{2,4}) ?(?:k|nghin|ngan)\b|\b(\d{2,3}) 000\b|\b(\d{5,7}) ?(?:d|dong|vnd)?\b|\b(\d{1,2}) ?trieu\b", n)
+    if not m:
+        return 0
+    if m.group(3):
+        return int(m.group(3))
+    return int(m.group(4)) * 1_000_000 if m.group(4) else int(m.group(1) or m.group(2)) * 1000
+
+
+def update_policy_facts(care: dict[str, Any], message: str) -> set[str]:
+    """Nhớ nơi nhận, khoảng cách, giá trị đơn, chủ đề chính sách (khóa p_*); trả về các mục có trong chính câu này."""
+    n, seen = care_norm(message), set()
+    if care.get("p_topic"):
+        care["p_age"] = int(care.get("p_age") or 0) + 1
+        if care["p_age"] > 3:
+            for key in ("p_topic", "p_open", "p_ret", "p_cert", "p_hour"):
+                care.pop(key, None)
+    zone, label = _policy_place(message, n)
+    if zone and not (zone == "local" and care.get("p_zone") == "hotel" and care.get("p_age", 9) <= 3):
+        if zone != "local":
+            care.pop("p_km", None)
+        if zone == "hotel" and care.get("p_zone") == "hotel" and "resort" not in n and "khach san" not in n:
+            label = str(care.get("p_place") or label)
+        care["p_zone"], care["p_place"] = zone, label
+        seen.add("place")
+    km = re.search(r"\b(\d{1,3})(?: \d)? ?(?:km|cay so)\b", n)
+    if km:
+        care["p_km"] = int(km.group(1))
+        seen.add("km")
+    amount = _policy_amount(n)
+    if amount and re.search(r"\b(?:don|mua|tong|hoa don|het)\b", n) and not re.search(r"\b(?:tam|khoang|duoi|toi da|ngan sach|mua hop|hop qua)\b", n):
+        care["p_sum"] = amount
+        seen.add("sum")
+    hour = re.search(r"\b(?:luc|dat|mua|bay gio|hien tai)(?: la| luc)? (\d{1,2}) ?(?:h|gio)(?: ?\d{2})?( chieu| toi)?\b", n)
+    if hour and int(hour.group(1)) <= 23:
+        h = int(hour.group(1))
+        care["p_hour"] = h + 12 if hour.group(2) and h < 12 else h
+        seen.add("hour")
+    if re.search(r"\bkhanest\b", n) and not re.search(r"\b(?:tre em|be|canxi|taurine)\b", n):
+        care["p_food"] = "kn"
+    elif re.search(r"\byen (?:\w+ ){0,3}?(?:tre em|be)\b|\bbe (?:\w+ ){0,2}?(?:uong|dung|an)\b|\bsua yen\b|\bcanxi\b", n):
+        care["p_food"] = "kid"
+    elif "rong nho" in n and not re.search(r"\b(?:thach|che|baby joy)\b", n):
+        care["p_food"] = "rong"
+    elif re.search(r"\b(?:yen|dtnest|che yen|che to yen)\b", n):
+        care["p_food"] = "yen"
+    if re.search(r"\bviet quat\b", n):
+        care["p_food"] = "viet_quat"
+    if "hop qua" in n:
+        care["p_gift"] = True
+    opened = r"\b(?:mo nap|da mo|mo (?:uong|an|roi|ra)|da khui|khui (?:roi|ra|nap)|(?:uong|an|dung) (?:chua|khong) het|uong do|(?:uong|an|dung) (?:mot )?nua|con mot nua|chua het)\b"
+    if re.search(opened, n) and not re.search(r"\bkhui thung\b|\bmo (?:kien|thung|cua)\b|\bchua (?:mo|khui)\b", n):
+        care["p_open"] = True
+        seen.add("open")
+    elif re.search(r"\bchua (?:mo|khui)\b|\bnguyen (?:goi|hu|hop)\b", n):
+        care.pop("p_open", None)
+    ret = None
+    if re.search(r"\btu (?:lam |tay |minh )?(?:\w+ )?(?:roi|vo|be)\b|\b(?:toi|minh|con|be|chau|lo) (?:\w+ ){0,2}?lam (?:roi|vo|be|rot)\b", n):
+        ret = "self"
+    elif re.search(r"\bkhong (?:bi )?loi\b|\bdoi y\b|\bkhong thich\b|\bkhong ung\b", n):
+        ret = "nofault"
+    elif re.search(r"\b(?:khong con|het) (?:ma|hang|loai|mau|san pham)\b|\bma (?:\w+ ){0,2}?(?:da )?het\b", n):
+        ret = "out"
+    elif re.search(r"\bdo van chuyen\b|\b(?:nap|hu) (?:\w+ ){0,2}?(?:nut|vo)\b", n):
+        ret = "broken"
+    if ret:
+        care["p_ret"] = ret
+        seen.add("ret")
+    cert = [k for k, pat, _ in _CERTS if re.search(pat, n)]
+    if cert:
+        care["p_cert"] = cert[0]
+    topic = None
+    if cert or re.search(r"\bchung nhan\b", n):
+        topic = "cert"
+    elif _RETURN_RE.search(n) or ret:
+        topic = "return"
+    elif re.search(r"\b(?:vat|hoa don)\b", n):
+        topic = "vat"
+    elif re.search(r"\bkhong cho (?:\w+ ){0,2}?(?:mo|kiem|xem|dem)\b", n):
+        topic = "denied"
+    elif _FEE_RE.search(n) or _SHIP_WORD_RE.search(n):
+        topic = "ship"
+    elif re.search(r"\b(?:chuyen khoan|ck|stk|tai khoan|tra truoc|thanh toan|tra tien|cod|ngan hang)\b", n):
+        topic = "pay"
+    elif "open" in seen or re.search(r"\b(?:bao quan|han (?:su )?dung|hsd)\b", n):
+        topic = "storage"
+    if topic:
+        care["p_topic"], care["p_age"] = topic, 0
+    return seen
+
+
+def match_policy_answer(
+    message: str, catalog: CatalogStore, care: dict[str, Any], seen: set[str], *,
+    draft: dict[str, Any] | None = None, complaint: str | None = None,
+) -> CuratedAnswer | None:
+    """Câu hỏi giao hàng, phí, thanh toán, đồng kiểm, đổi trả, bảo quản, chứng nhận, liên hệ: đáp đúng ý vừa hỏi."""
+    n, low, plain = care_norm(message), message.lower(), message.isascii()
+    topic = str(care.get("p_topic") or "")
+    contents = {p.get("policy_id"): str(p.get("content") or "") for p in catalog.policies}
+
+    def has(pat: str) -> bool:
+        return bool(re.search(rf"\b(?:{pat})\b", n))
+
+    def ans(group: str, reply: str, state: str = "CONSULTING") -> CuratedAnswer | None:
+        pid, facts = _POLICY_FACTS[group]
+        body = contents.get(pid)
+        if body is not None and any(f in reply and f not in body for f in facts):
+            return None
+        return CuratedAnswer(f"policy_{group}", reply, policy_ids=[pid], business_state=state, image_mode="none")
+
+    asks = "?" in message or has("khong|chua|chu|nao|gi|sao|dau|lau|may|bao nhieu|bao gio|the nao|xin|cho biet|duoc|a|ak|nhe|ai")
+    if has("chinh sach") or re.search(r"(?<!\d)0\d{8,10}(?!\d)", re.sub(r"[ .]", "", message)):
+        return None
+    if topic == "denied" and (care.get("p_age") == 0 or has("goi|lam sao|sao|phai lam")):
+        return ans("inspect", "Dạ anh/chị gọi ngay 0258.222.6999 ạ. Mình có quyền mở kiện kiểm tra trước khi trả tiền.")
+    if not asks:
+        return None
+    hypo = has(r"neu|lo|thi sao|truong hop|co (?:thuoc|duoc)|(?:doi|tra|hoan tien|hoan) (?:\w+ ){0,2}?(?:duoc|khong)")
+    happened = has("hom qua|hom nay|vua (?:nhan|giao|mo)|moi nhan|da nhan|cua (?:toi|minh|em)|cho (?:toi|minh|em)|roi|gap|xu ly")
+
+    # ---- Đổi trả, hoàn tiền ----
+    refund = has("hoan tien|tien hoan|hoan lai|yeu cau hoan|nhan lai tien")
+    if not happened and hypo:
+        if has(r"(?:giao|gui) (?:\w+ ){0,2}?(?:sai|nham)"):
+            if has("khong (?:muon )?doi") or refund:
+                return ans("return", "Dạ bên em hoàn tiền cho mình trong 07 ngày làm việc từ lúc nhận yêu cầu ạ. Anh/chị báo trong 48 giờ từ lúc nhận hàng nhé.")
+            return ans("return", "Dạ được ạ, giao sai bên em đổi 1-1. Anh/chị báo trong 48 giờ từ lúc nhận và giữ nguyên bao bì giúp em nhé.")
+        if has(r"thieu (?:\w+ ){0,2}?(?:hu|hop|hang|so luong|mon)|(?:giao|hang) (?:bi )?thieu"):
+            return ans("return", "Dạ có ạ, giao thiếu thì anh/chị báo em trong 48 giờ từ lúc nhận để bên em xử lý nhé.")
+    if complaint:
+        return None
+    if has(r"(?:hong|vo|be|mat|hu|nut) (?:\w+ ){0,4}?(?:ai|ben nao) (?:\w+ )?(?:chiu|den|lo)|ai (?:chiu|den)") and not refund:
+        return ans("return", "Dạ bên em chịu trách nhiệm nếu hàng hỏng khi vận chuyển ạ. Anh/chị báo em trong 48 giờ từ lúc nhận để đổi 1-1 hoặc hoàn tiền nhé.")
+    ret = str(care.get("p_ret") or "")
+    wants_return = refund or has("doi (?:tra|hang|lai|duoc|loai)|tra (?:hang|lai|duoc)|bao hanh|den")
+    if ret == "self" and (wants_return or "ret" in seen and has("duoc|sao")):
+        return ans("return", "Dạ trường hợp tự làm rơi vỡ thì bên em không bảo hành được ạ, mong anh/chị thông cảm.")
+    if has("tu choi nhan|khong nhan (?:hang|nua)|bom hang|tra lai shipper") and has("phi|mat|ton|sao|duoc"):
+        return ans("inspect", "Dạ hàng đúng đơn và không lỗi mà mình không nhận thì có phí hoàn hàng bằng phí ship ạ.")
+    if ret == "nofault" and (refund or has("doi tra|tra (?:hang|lai)|doi (?:hang|lai|duoc)")):
+        return ans("return", f"Dạ chính sách đổi trả bên em áp dụng khi hàng lỗi, giao sai hoặc thiếu ạ. Trường hợp đổi ý {_CHECK}", _MISSING)
+    if has("tuong duong") and has("het|khong con") and refund:
+        return ans("return", "Dạ có ạ, hết hàng tương đương thì bên em hoàn tiền trong 07 ngày làm việc.")
+    if has("tuong duong|mon khac|loai khac") and topic == "return" and (ret == "out" or has(r"doi (?:\w+ ){0,3}?tuong duong")):
+        if has("can|bat buoc|phai"):
+            return ans("return", "Dạ không cần ạ. Mã cũ hết thì anh/chị chọn đổi loại tương đương hoặc nhận lại tiền đều được.")
+        return ans("return", "Dạ được ạ, mã cũ hết thì bên em đổi sang loại tương đương nếu anh/chị đồng ý. Không muốn đổi thì bên em hoàn tiền ạ.")
+    if refund:
+        if has("tien mat") and "mất" not in low and not has("mat (?:may|bao)"):
+            return ans("return", "Dạ bên em hoàn qua chuyển khoản hoặc theo thỏa thuận ạ. Anh/chị muốn nhận tiền mặt thì cho em xin mã đơn để bên em sắp xếp nhé.")
+        if has("bang cach nao|cach nao|the nao|qua dau|bang gi|hinh thuc"):
+            return ans("return", "Dạ bên em hoàn qua chuyển khoản hoặc theo thỏa thuận với anh/chị, trong 07 ngày làm việc ạ.")
+        if has("ngay lich|ngay thuong|ngay lam viec") and not has("may ngay|bao lau"):
+            return ans("return", "Dạ tính theo ngày làm việc ạ, tối đa 07 ngày làm việc từ lúc bên em nhận yêu cầu.")
+    if (refund or topic == "return" and has("hoan|yeu cau")) and has("tinh tu|ke tu|tu ngay nao"):
+        return ans("return", "Dạ 07 ngày làm việc tính từ ngày bên em nhận yêu cầu ạ.")
+    if refund:
+        quick = re.search(r"\b(?:(?:mot|1|hai|2|vai) (?:gio|tieng|phut)|trong ngay|ngay lap tuc|lien|hom nay)\b", n)
+        if quick:
+            what = "Một giờ" if quick.group(0) in ("mot gio", "1 gio", "mot tieng", "1 tieng") else "Về ngay"
+            return ans("return", f"Dạ {what.lower()} thì em không dám hứa ạ. Bên em hoàn tiền trong 07 ngày làm việc từ lúc nhận yêu cầu.")
+        if _LONG_RE.search(n):
+            return ans("return", "Dạ trong 07 ngày làm việc từ lúc bên em nhận yêu cầu ạ.")
+    if topic == "return" or wants_return:
+        if has("buu dien"):
+            return ans("return", "Dạ được ạ, anh/chị gửi bưu điện trong 14 ngày từ lúc nhận hàng, giữ nguyên nhãn mác và bao bì nhé.")
+        if has(r"gui (?:\w+ ){0,2}?(?:lai|tra)|tra hang") and _LONG_RE.search(n):
+            return ans("return", "Dạ anh/chị gửi hàng lại trong 14 ngày từ lúc nhận, mang tới cửa hàng hoặc gửi bưu điện đều được ạ.")
+        if has("bao bi|nhan mac|vo hop|hop goc") and has("giu|can|con nguyen|mat|phai"):
+            return ans("return", "Dạ có ạ, anh/chị giữ nguyên nhãn mác và bao bì gốc giúp em.")
+    if has(r"(?:mang|dem|qua|toi|ra|den) (?:\w+ ){0,3}?(?:cua hang|shop|showroom)") and has("tra|doi") and (topic == "return" or care.get("complaint")):
+        sorry = ", em xin lỗi vì giao sai" if care.get("complaint") == "wrong" else ""
+        return ans("return", f"Dạ được ạ{sorry}. Anh/chị mang tới cửa hàng trong 14 ngày từ lúc nhận, giữ nguyên bao bì, và báo mã đơn giúp em nhé.")
+    if has("(?:can|phai) bao|bao (?:doi tra|doi|loi|hong|lai|cho (?:shop|ben))") and _LONG_RE.search(n) and (
+        topic == "return" or wants_return or care.get("complaint") or has("loi|hong")
+    ):
+        if care.get("complaint") == "broken" or ret == "broken":
+            return ans("return", "Dạ em xin lỗi anh/chị ạ. Anh/chị báo trong 48 giờ từ lúc nhận, giữ nguyên bao bì và chụp giúp em tấm hình chỗ nứt vỡ để bên em đổi 1-1 nhé.")
+        return ans("return", "Dạ anh/chị báo em trong 48 giờ từ lúc nhận hàng ạ.")
+
+    # ---- Đồng kiểm ----
+    taste = has("nem|(?:dung|uong|an) thu|thu (?:truoc|(?:mot|1) (?:mieng|hu))") and (plain or bool(re.search(r"nếm|thử", low)))
+    if taste and has("giao|nhan|tra tien|thanh toan|shipper|truoc khi"):
+        if has("luc giao"):
+            return ans("inspect", "Dạ lúc giao hàng bên em chưa hỗ trợ nếm thử ạ. Anh/chị vẫn được mở kiện kiểm tra số lượng và nắp hũ nhé.")
+        return ans("inspect", "Dạ lúc giao hàng mình được mở kiện kiểm tra nhưng chưa hỗ trợ nếm thử ạ. Anh/chị ghé showroom thì được dùng thử miễn phí ạ.")
+    if has(r"shipper (?:\w+ ){0,3}?(?:doi|cho)(?: \w+){0,4} (?:kiem|xem|dem)"):
+        return ans("inspect", "Dạ đúng ạ, shipper phải đợi anh/chị kiểm hàng xong. Nếu shipper không cho kiểm, anh/chị gọi ngay 0258.222.6999 giúp em.")
+    if has("(?:dao|keo|vat nhon|vat sac)") and has("kien|thung|roc|rach|khui") and (plain or bool(re.search(r"\b(?:dao|kéo|vật)\b", low))):
+        return ans("inspect", "Dạ anh/chị tránh dùng dao hay vật nhọn nhé, dễ làm hỏng hũ và hộp bên trong ạ.")
+    if has("dem") and (plain or "đếm" in low) and has("hu|hop|so luong|du|hang"):
+        if has("tra tien truoc|truoc khi dem"):
+            return ans("inspect", "Dạ không cần ạ, mình cứ mở kiện đếm đủ hũ rồi mới trả tiền.")
+        return ans("inspect", "Dạ được ạ, anh/chị cứ mở kiện đếm đủ số lượng, xem đúng mẫu rồi mới trả tiền.")
+    if has(r"(?:kiem|xem) (?:\w+ ){0,3}?nap") and has("duoc|khong"):
+        return ans("inspect", "Dạ được ạ, anh/chị kiểm tra từng nắp hũ còn nguyên rồi mới trả tiền nhé.")
+    if has("mo (?:kien|thung)|xem hang") and has("truoc|duoc") and has("tra tien|thanh toan|nhan") and not has("kiem"):
+        return ans("inspect", "Dạ được ạ, anh/chị mở kiện kiểm tra cùng shipper trước khi trả tiền.")
+
+    # ---- Thanh toán ----
+    greeting_card = has("thiep|loi chuc|in (?:logo|ten)|tren hop")
+    if has("noi dung|ghi gi") and not greeting_card and (topic == "pay" or has("chuyen khoan|ck|chuyen tien")):
+        if has("ma don|so dien thoai|sdt") and has("duoc|khong"):
+            return ans("pay", "Dạ được ạ, anh/chị ghi mã đơn hoặc số điện thoại đều được.")
+        return ans("pay", "Dạ anh/chị ghi số điện thoại hoặc mã đơn hàng ạ.")
+    if has(r"stk|so tai khoan|chu tai khoan|ten (?:\w+ )?tai khoan|tai khoan nao|ngan hang (?:nao|gi)|chuyen (?:khoan )?(?:vao|qua) dau") and not has(
+        "tai khoan (?:cua )?(?:toi|minh)"
+    ):
+        if has(r"chu tai khoan|ten (?:\w+ )?tai khoan"):
+            return ans("pay", f"Dạ chủ tài khoản là Công ty Cổ phần DT Food, {_BANK} ạ.")
+        if has("ngan hang (?:nao|gi)"):
+            return ans("pay", "Dạ Vietcombank CN Khánh Hòa, STK 56766666678, chủ tài khoản Công ty Cổ phần DT Food ạ.")
+        return ans("pay", f"Dạ tài khoản bên em: Công ty Cổ phần DT Food, {_BANK}. Nội dung anh/chị ghi số điện thoại hoặc mã đơn ạ.")
+    if has("(?:quet|ca) the|the (?:tin dung|visa|ngan hang|atm)|visa|mastercard|may pos") and not has("the nao"):
+        head = "Dạ tại cửa hàng anh/chị trả tiền mặt hoặc chuyển khoản được ạ."
+        if has("giao|ship|nhan hang"):
+            head = "Dạ khi nhận hàng anh/chị trả tiền mặt, hoặc chuyển khoản trước được ạ."
+        return ans("pay", f"{head} Riêng quẹt thẻ {_CHECK}", _MISSING)
+    wallet = re.search(r"\b(?:momo|zalo ?pay|vnpay|vi dien tu|apple pay|tra gop)\b", n)
+    if wallet:
+        what = "trả góp" if wallet.group(0) == "tra gop" else "ví điện tử"
+        return ans("pay", f"Dạ bên em nhận tiền mặt, trả tiền khi nhận hàng hoặc chuyển khoản ạ. Riêng {what} {_CHECK}", _MISSING)
+    if (has("coc") and "cốc" not in low and has("dat coc|truoc|bat buoc|phai|can|khong")) or has(
+        r"(?:bat buoc|phai|can) (?:\w+ )?(?:chuyen khoan|tra|thanh toan|ck)(?: tien)? truoc"
+    ):
+        return ans("pay", "Dạ không bắt buộc ạ, anh/chị nhận hàng, kiểm tra rồi mới trả tiền cũng được.")
+    if has("tien mat") and has("showroom|cua hang|tai (?:shop|cho|quay)|truc tiep"):
+        return ans("contact", "Dạ được ạ, anh/chị trả tiền mặt trực tiếp tại showroom. Showroom mở cửa 07:30–21:00 hằng ngày ạ.")
+    if has("nhan (?:hang |duoc hang )?(?:roi |xong )?(?:moi |roi )(?:tra|thanh toan|dua) ?(?:tien)?"):
+        return ans("pay", "Dạ được ạ, anh/chị mở kiện kiểm tra cùng shipper rồi mới trả tiền.")
+
+    # ---- Chứng nhận ----
+    named = [k for k, pat, _ in _CERTS if re.search(pat, n)]
+    if "iso" in named and len(named) > 1:
+        named.remove("iso")
+    cert = named[0] if len(named) == 1 else str(care.get("p_cert") or "") if not named and topic == "cert" else ""
+    if cert and not has("giam gia|uu dai|voucher"):
+        wants_code = (has("ma") and (plain or "mã" in low)) or has(
+            "so (?:dang ky|hieu|chung nhan|giay|may|nao|cu the|bao nhieu)|bao nhieu|chuan (?:nao|gi)|ai cap"
+        )
+        if cert == "ocop" and has("may|bao nhieu|nhung"):
+            food = care.get("p_food")
+            rong = "rong nho" in n or (food == "rong" and "yen" not in n.split())
+            if rong:
+                return ans("cert", "Dạ rong nho tách nước Okinawa đạt OCOP 4 sao ạ.")
+            if food in ("yen", "kn", "kid"):
+                return ans("cert", "Dạ có 5 sản phẩm yến đạt OCOP 3 sao tỉnh Khánh Hòa ạ.")
+            return ans("cert", "Dạ rong nho tách nước Okinawa đạt OCOP 4 sao, 5 sản phẩm yến đạt OCOP 3 sao tỉnh Khánh Hòa ạ.")
+        if wants_code and cert != "ocop":
+            return ans("cert", next(text for k, _, text in _CERTS if k == cert))
+
+    # ---- Bảo quản, hạn dùng ----
+    food = str(care.get("p_food") or "")
+    soaked = has("ngam|ngan da|tu dong|dong da|cap dong")
+    keep = has(
+        r"bao quan|de (?:\w+ ){0,3}?(?:bao lau|b lau|may|duoc|ngoai|tu lanh|ngan mat|lanh|mai)|(?:mot|1|hai|2|ba|3|vai) (?:ngay|hom)"
+        r"|mai (?:\w+ )?(?:dung|uong|an)|(?:uong|dung|an) tiep|de lanh|may do|lanh (?:muc|may)"
+    )
+    if care.get("p_open") and topic == "storage" and keep and not soaked and not has("giao|ship|moi ngay|mot ngay (?:uong|dung|an)"):
+        days = has("hai ngay|2 ngay|hai hom|2 hom")
+        too_long = has("(?:ba|3|bon|4|nam|5|vai) (?:ngay|hom)|(?:mot|1) tuan")
+        tomorrow = has("mai|hom sau|qua dem|de dem")
+        if food == "kn":
+            lead = "Dạ không nên ạ, KhaNest" if days or too_long else "Dạ KhaNest"
+            return ans("storage", f"{lead} đường phèn mở nắp rồi thì để 4–8°C và dùng trong 24 giờ ạ.")
+        if food == "kid":
+            lead = "Dạ không nên ạ, yến" if days or too_long or tomorrow else "Dạ yến"
+            return ans("storage", f"{lead} trẻ em mở nắp rồi thì để 4–8°C và dùng hết trong ngày thôi ạ.")
+        if food != "rong":
+            if too_long:
+                return ans("storage", "Dạ không nên ạ, mở nắp rồi thì đậy kín, để 4–8°C và dùng hết trong 24–48 giờ thôi ạ.")
+            if tomorrow or days:
+                return ans("storage", "Dạ được ạ, anh/chị đậy kín, để 4–8°C và dùng hết trong 24–48 giờ nhé.")
+            return ans("storage", "Dạ anh/chị đậy kín, để 4–8°C và dùng hết trong 24–48 giờ ạ.")
+    if has("han (?:su )?dung|hsd") and not has("het han|qua han|can date"):
+        if has("ngay nao|lo (?:nao|dang|nay|hang|moi)|dang ban|cu the|toi khi nao"):
+            usual = " Hũ chưa mở thường dùng được 12–24 tháng." if food in ("yen", "kn", "kid") else ""
+            return ans("storage", f"Dạ hạn của từng lô em xin phép kiểm tra lại với kho rồi báo anh/chị ạ.{usual}", _MISSING)
+        if has("bao lau|b lau|may (?:thang|nam)|the nao|bao nhieu|chung") and not has("thach|baby joy|nuoc trai cay|mo nap|da mo|tu lanh"):
+            if food == "rong":
+                return ans("storage", "Dạ rong nho để nơi thoáng mát được 6 tháng, để ngăn mát được đến 12 tháng ạ.")
+            if has("che"):
+                return ans("storage", "Dạ chè tổ yến chưa mở dùng được 12–24 tháng ở nơi khô thoáng ạ.")
+            if has("yen|hu"):
+                return ans("storage", "Dạ hũ yến chưa mở dùng được 12–24 tháng ở nơi khô thoáng ạ. Ngày cụ thể in trên nắp hoặc bao bì.")
+    if food == "rong" and not soaked and not care.get("p_open") and has("may thang|bao lau|b lau|may ngay") and has(
+        "de|bao quan|giu|ngan mat|tu lanh"
+    ) and not _SHIP_WORD_RE.search(n):
+        if has("ngan mat|tu lanh") and not has("ngoai|nhiet do"):
+            return ans("storage", "Dạ gói chưa mở để ngăn mát được đến 12 tháng ạ.")
+        return ans("storage", "Dạ để nơi thoáng mát được 6 tháng, để ngăn mát được đến 12 tháng ạ.")
+
+    # ---- Liên hệ, hóa đơn, hàng tạm hết ----
+    holiday = has("ngay le|le tet|nghi tet|mung 1")
+    if (holiday or has("chu nhat|thu bay|thu 7|t7|cn|cuoi tuan")) and has("mo|lam viec|nghi|dong cua") and not has("giao|ship|mo nap"):
+        if holiday:
+            return ans("contact", f"Dạ bên em mở cửa 07:30–21:00 hằng ngày, kể cả Chủ nhật ạ. Riêng lịch nghỉ lễ Tết {_CHECK}", _MISSING)
+        day = "Chủ nhật" if has("chu nhat|cn") else "thứ 7 và Chủ nhật" if has("cuoi tuan") else "thứ 7"
+        return ans("contact", f"Dạ có ạ, {day} bên em vẫn mở cửa 07:30–21:00.")
+    if has("email|gmail|mail") and "@" not in message and not has("hoa don|vat|(?:mail|email) (?:cua )?(?:toi|minh)"):
+        return ans("contact", "Dạ email bên em là info@dtvietnam.com, hotline 0833.41.6868 ạ.")
+    if has("khu cong nghiep|kcn") and has("nha may|xuong|shop|dia chi"):
+        return ans("contact", "Dạ nhà máy ở KCN Đắc Lộc, Vĩnh Phương, Nha Trang ạ.")
+    if topic == "vat" and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
+        return ans("contact", "Dạ anh/chị gửi em tên công ty, mã số thuế, địa chỉ và email nhận hóa đơn nhé. Em chuyển Phòng Kinh doanh xuất VAT cho mình ạ.")
+    if food == "viet_quat" and has("khi nao|bao gio|chung nao|ngay nao|bao lau") and has("nhap|ve|co (?:lai|hang)|lai"):
+        blue = catalog.get_by_code("BJVVQ")
+        if blue and not blue.get("in_stock"):
+            names = {"BJVD": "dâu", "BJVDL": "dưa lưới", "BJVX": "xoài", "BJVV": "vải"}
+            alive = _in_stock(catalog, list(names))
+            same = {_price(catalog, c) for c in alive}
+            price = f", cùng giá {same.pop()}/hộp" if len(same) == 1 else ""
+            more = f" Hiện có vị {', '.join(names[c] for c in alive)}{price}." if alive else ""
+            return ans("contact", f"Dạ Baby Joy vị việt quất đang tạm hết, ngày có lại em xin phép kiểm tra rồi báo ạ.{more}", _MISSING)
+
+    return _match_shipping(message, n, catalog, care, seen, draft, ans, has)
+
+
+def _match_shipping(
+    message: str, n: str, catalog: CatalogStore, care: dict[str, Any], seen: set[str], draft: dict[str, Any] | None,
+    ans: Callable[..., CuratedAnswer | None], has: Callable[[str], bool],
+) -> CuratedAnswer | None:
+    zone, place, topic = str(care.get("p_zone") or ""), str(care.get("p_place") or ""), str(care.get("p_topic") or "")
+    here = "place" in seen
+    word = bool(_SHIP_WORD_RE.search(n))
+    if has(
+        "may bay|ky gui|xach tay|nuoc ngoai|hai quan|don (?:cua|hang cua|so|dt)|(?:chua|khong) thay (?:toi|giao|nhan)"
+        "|chua (?:toi|giao|nhan)|uong|doi tra|mo cua|dong cua|hoan"
+    ):
+        return None
+    if _ORDER_QTY_RE.search(n) and has("dat|lay|mua|chot|them|doi"):
+        return None
+    need = [
+        label for key, label in (("customer_name", "tên người nhận"), ("customer_phone", "số điện thoại"), ("shipping_address", "địa chỉ"))
+        if draft and not draft.get(key)
+    ]
+    tail = f" Anh/chị cho em xin {', '.join(need[:-1]) + ' và ' if len(need) > 1 else ''}{need[-1]} nhé." if need else ""
+
+    if has("xe khach|nha xe|xe do|chanh xe") and has("gui|ship|giao") and has("duoc|khong|nhan"):
+        about = f"về {place} {_DAYS}" if zone == "city" else f"đi tỉnh {_DAYS}"
+        return ans("ship", f"Dạ bên em giao {about} ạ. Riêng gửi nhà xe {_CHECK}", _MISSING)
+    if has("de (?:vo|be)") and not has("cho be|tre"):
+        return ans("ship", "Dạ bên em bọc chống sốc và đóng thùng kỹ trước khi gửi ạ. Hàng hỏng khi vận chuyển thì anh/chị báo em trong 48 giờ để đổi nhé.")
+    if has("niem phong"):
+        far = " đi tỉnh" if has("tinh") or zone == "city" else ""
+        return ans("ship", f"Dạ có ạ, hàng{far} bên em đóng gói niêm phong, bọc chống sốc. Anh/chị được mở kiện kiểm tra trước khi trả tiền ạ.")
+    if has(r"chong soc|dong goi (?:\w+ ){0,2}?(?:ky|can than|chac|khong|the nao|sao)|boc (?:ky|can than)|dong thung"):
+        item = "hộp quà" if care.get("p_gift") else "hàng"
+        far, when_txt = (" đi tỉnh", f" Về {place} {_DAYS} ạ.") if zone == "city" else ("", "")
+        return ans("ship", f"Dạ có ạ, {item}{far} bên em bọc chống sốc và đóng thùng bảo vệ{'.' if when_txt else ' ạ.'}{when_txt}")
+
+    # Phí giao
+    if _FEE_RE.search(n) and not has("phi (?:hoan|doi)"):
+        km, total = int(care.get("p_km") or 0), int(care.get("p_sum") or 0)
+        from_draft = False
+        if "sum" not in seen and draft and draft.get("total_vnd"):
+            total, from_draft = int(draft["total_vnd"]), True
+        free_q = has("mien(?: phi| ship| cuoc)?|free ?ship|freeship")
+        if zone == "city":
+            if here and _LONG_RE.search(n):
+                return None
+            if free_q:
+                return ans("fee", f"Dạ miễn phí ship chỉ áp dụng trong 5km nội thành Nha Trang cho đơn từ 300.000đ ạ. Về {place} phí tính theo đơn vị vận chuyển, bên em báo trước khi gửi.")
+            if draft:
+                return ans("fee", f"Dạ về {place} phí tính theo đơn vị vận chuyển, bên em báo chính xác trước khi gửi ạ.{tail}")
+            return ans("fee", f"Dạ về {place} phí tính theo đơn vị vận chuyển nên em chưa có số chính xác ngay ạ. Anh/chị cho em địa chỉ và số lượng, bên em báo phí trước khi gửi nhé.")
+        if km > 5:
+            if free_q:
+                return ans("fee", f"Dạ {km}km thì chưa được miễn ship ạ, mình chỉ miễn trong bán kính 5km. Phí bên em báo chính xác trước khi gửi.")
+            return ans("fee", "Dạ có ạ, vì ngoài bán kính 5km. Phí tính theo đơn vị vận chuyển, bên em báo trước khi gửi.")
+        if total and (km or zone or "sum" in seen) and not has("bao nhieu tien|tu bao nhieu|don bao nhieu"):
+            money = fmt_vnd(total)
+            if total >= 300_000:
+                if not km:
+                    return ans("fee", f"Dạ đơn {money} thì được miễn phí ship trong bán kính 5km nội thành Nha Trang ạ.{tail}")
+                if "sum" in seen:
+                    return ans("fee", "Dạ được ạ, đơn đủ 300.000đ và trong bán kính 5km nội thành là miễn phí ship ạ.")
+                return ans("fee", f"Dạ đơn mình {money}, trong 5km nội thành nên được miễn phí giao ạ.{tail}")
+            if from_draft:
+                return ans("fee", f"Dạ đơn mình {money}, chưa đủ 300.000đ nên chưa được miễn ship ạ. Phí giao bên em báo trước khi gửi.{tail}")
+            lack = 300_000 - total
+            small = catalog.get_by_code("KN-YDP70")
+            hint = f" Anh/chị thêm 1 hũ KhaNest {fmt_vnd(small['price_vnd'])} là đủ ạ." if small and small.get("in_stock") and lack <= small["price_vnd"] else ""
+            return ans("fee", f"Dạ chưa ạ, đơn từ 300.000đ mới được miễn ship trong 5km, mình còn thiếu {fmt_vnd(lack)} thôi.{hint}")
+        if free_q and zone == "local" and has("bao nhieu|may|tu dau"):
+            return ans("fee", "Dạ đơn từ 300.000đ được miễn phí ship trong bán kính 5km nội thành Nha Trang ạ.")
+        return None
+
+    # Xác nhận đơn
+    if has("xac nhan|xu ly don") and has("don|dat|online"):
+        if has("toi muon|dem|khuya|sau 21|sau 9h toi|ngoai gio"):
+            return ans("ship", "Dạ đơn đặt sau 21:00 bên em xác nhận vào đầu ca sáng hôm sau ạ.")
+        if _LONG_RE.search(n) or has("ngay khong"):
+            return ans("ship", "Dạ đơn đặt online bên em xác nhận trong vòng 24 giờ ạ.")
+
+    # Thời gian giao
+    if not (word or topic == "ship" or (here and has("dat|mua|nhan")) or "hour" in seen):
+        return None
+    fast = re.search(r"\b(\d{1,2}|mot|nua) ?(phut|p|tieng|gio)\b", n)
+    if fast and (fast.group(2) in ("phut", "p") or fast.group(1) in ("1", "mot", "nua")) and (word or has("toi|den|dam bao|kip")):
+        span_txt = f"{fast.group(1)} phút" if fast.group(2) in ("phut", "p") else "nửa tiếng" if fast.group(1) == "nua" else "1 tiếng"
+        return ans("ship", f"Dạ {span_txt} thì em không dám hứa ạ. Nội thành Nha Trang bên em giao trong 2–4 giờ, khách sạn và resort là 2 giờ ạ.")
+    hour = int(care.get("p_hour") or 0)
+    today = has("trong ngay|hom nay|chieu nay|toi nay|trua nay|sang nay")
+    tomorrow = has("mai") and (message.isascii() or bool(re.search(r"\bmai\b", message.lower())))
+    when = bool(_LONG_RE.search(n))
+    late = "Dạ đơn nội thành đặt sau 17h thì em chưa dám hứa giao trong ngày ạ. Anh/chị cứ đặt, bên em xác nhận đơn rồi báo giờ giao nhé."
+    if (today or tomorrow) and has("duoc|kip|khong|chac|chua|chu|nhe"):
+        if zone == "city":
+            return ans("ship", f"Dạ về {place} {_DAYS} nên em chưa dám hứa {'mai' if tomorrow else 'hôm nay'} có hàng ạ.")
+        if zone in ("local", "hotel"):
+            if hour >= 17 and today:
+                return ans("ship", late)
+            speed = "giao tận sảnh trong 2 giờ" if zone == "hotel" else "giao trong 2–4 giờ"
+            return ans("ship", f"Dạ được ạ, đơn nội thành đặt trước 17h bên em {speed} ạ.{tail}")
+        return ans("ship", "Dạ nội thành Nha Trang đặt trước 17h thì giao trong 2–4 giờ, đi tỉnh 2–4 ngày làm việc ạ." + (tail or " Anh/chị nhận hàng ở đâu để em báo cụ thể nhé?"))
+    if hour and zone in ("local", "hotel") and (when or has("nhan")):
+        if hour >= 17:
+            return ans("ship", late)
+        times = f"{hour + 2}h" if zone == "hotel" else f"{hour + 2}h–{hour + 4}h"
+        speed = "2 giờ" if zone == "hotel" else "2–4 giờ"
+        return ans("ship", f"Dạ đơn nội thành đặt trước 17h bên em giao trong {speed}, đặt {hour}h thì khoảng {times} anh/chị nhận được ạ.")
+    if zone == "hotel" and (has("le tan") or not here and when):
+        return ans("ship", f"Dạ bên em giao tận sảnh {place} ở Nha Trang trong 2 giờ, gửi lễ tân được ạ. Anh/chị cho em xin tên {place} nhé.")
+    if when or has("ngay lam viec"):
+        if zone == "city":
+            yes = has("ngay lam viec")
+            go = "gửi ra" if place in ("Hà Nội", "Hải Phòng", "Quảng Ninh") and not yes else "về"
+            return ans("ship", f"Dạ {'đúng ạ, ' if yes else ''}{go} {place} {_DAYS}{'' if yes else ' ạ'}. Phí ship bên em báo chính xác trước khi gửi.")
+        if zone == "local" and not here:
+            return ans("ship", "Dạ nội thành Nha Trang bên em giao trong 2–4 giờ ạ." + (tail or " Anh/chị cho em xin địa chỉ để báo phí giao nhé."))
+        if not zone and (not word or has("chung|toan quoc")):
+            return ans("ship", f"Dạ nội thành Nha Trang khoảng 2–4 giờ, đi tỉnh {_DAYS} ạ.")
+        return None
+    if here and has("khong|duoc|chua|chu") and (word or has("dat|mua|nhan")):
+        if zone == "city" and (word or not has("yen|rong nho|thach|che|baby joy|hop qua")):
+            return ans("ship", f"Dạ được ạ, bên em giao toàn quốc, về {place} {_DAYS}." + (tail or " Anh/chị muốn đặt món nào ạ?"))
+        if zone == "hotel":
+            return ans("ship", f"Dạ có ạ, bên em giao tận sảnh {place} ở Nha Trang trong 2 giờ. Anh/chị ở {place} nào để em báo cụ thể ạ?")
+        if zone == "local" and word:
+            return ans("ship", "Dạ có ạ, nội thành Nha Trang bên em giao trong 2–4 giờ." + (tail or " Anh/chị cho em xin địa chỉ để báo phí giao nhé."))
+    if has("toan quoc") and word:
+        return ans("ship", "Dạ có ạ, bên em giao toàn quốc: nội thành Nha Trang 2–4 giờ, đi tỉnh 2–4 ngày làm việc. Anh/chị nhận hàng ở đâu ạ?")
     return None
