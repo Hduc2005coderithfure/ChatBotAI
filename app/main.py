@@ -3,6 +3,7 @@ import logging
 import re
 import secrets
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -85,7 +86,7 @@ from app.schemas import (
     SupportHandoffRequest,
 )
 from app.sheets_store import LocalCsvSheetsStore
-from app.storage import build_storage
+from app.storage import build_storage, now_iso_vn
 from app.system_status_api import system_router
 from app.vision_inspector import (
     decode_and_save_customer_image,
@@ -118,6 +119,23 @@ def _resolve_uploads_dir(settings: Settings, custom_settings: Settings | None) -
         target = BASE_DIR / raw_uploads
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def record_ai_alert(request: Request, source: str, code: str, detail: str, session_id: str, user_msg: str) -> None:
+    """Ghi lại lần Gemini/n8n nghẽn để nhóm xem ở /api/v1/admin/alerts (chỉ lưu trong bộ nhớ, tối đa 100 dòng mới nhất)."""
+    alerts = getattr(request.app.state, "ai_alerts", None)
+    if alerts is None:
+        return
+    alerts.appendleft(
+        {
+            "at": now_iso_vn(),
+            "source": source,
+            "code": code,
+            "detail": detail,
+            "session": short_session_id(session_id),
+            "question": (user_msg or "")[:200],
+        }
+    )
 
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
@@ -176,6 +194,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.n8n_client = n8n_client
         app.state.qwen_chat = qwen_chat
         app.state.gemini_chat = gemini_chat
+        app.state.ai_alerts = deque(maxlen=100)
         app.state.rate_limiter = rate_limiter
         app.state.fb_http_client = fb_http_client
         app.state.fb_session_psids = {}
@@ -959,6 +978,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         exc.message,
                         short_session_id(session_id),
                     )
+                    record_ai_alert(request, "n8n", exc.error_code, exc.message, session_id, user_msg)
 
             if (
                 action == "chat"
@@ -988,6 +1008,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         gem_res.get("integration_mode", ""),
                     )
                     return _enrich_bot_result(gem_res, user_msg)
+                record_ai_alert(
+                    request,
+                    "gemini",
+                    "GEMINI_NO_REPLY",
+                    "Gemini trực tiếp không trả lời được (hết lượt, quá thời gian hoặc lỗi) -> dùng engine trong máy.",
+                    session_id,
+                    user_msg,
+                )
             return None
 
         # Thực thi theo thứ tự ưu tiên phân tải + dự phòng chéo 2 chiều:

@@ -210,6 +210,7 @@ async def get_admin_overview(request: Request):
             "active_takeovers": active_takeovers,
             "total_user_questions": total_questions,
             "unanswered_count": len(unanswered),
+            "ai_alert_count": len(getattr(request.app.state, "ai_alerts", []) or []),
             "total_orders": len(orders),
             "new_orders": new_orders,
             "revenue_vnd": revenue_vnd,
@@ -327,6 +328,16 @@ async def send_admin_reply_to_customer(session_id: str, payload: AdminReplyReque
         "message": inserted,
         "facebook_delivery": fb_delivery,
     }
+
+
+@admin_router.get("/alerts")
+async def list_ai_alerts(request: Request):
+    """Những lần Gemini/n8n nghẽn gần đây (mới nhất trước), để nhóm biết chỗ nghẽn."""
+    alerts = list(getattr(request.app.state, "ai_alerts", []) or [])
+    by_source: dict[str, int] = {}
+    for item in alerts:
+        by_source[item["source"]] = by_source.get(item["source"], 0) + 1
+    return {"status": "ok", "total": len(alerts), "by_source": by_source, "items": alerts}
 
 
 @admin_router.get("/unanswered")
