@@ -2628,6 +2628,19 @@ class MvpBusinessEngine:
                 "draft_order": draft, "images": images, "integration_mode": "local_mvp_engine",
             }
 
+        def draft_summary():
+            if not items:
+                return "Dạ đơn nháp của anh/chị hiện chưa có sản phẩm nào ạ. Anh/chị muốn đặt món nào ạ?"
+            brief = ", ".join(f"{i['product_name']} x{i['qty']}" for i in items.values())
+            total = format_vnd(int(draft.get("total_vnd") or 0))
+            lines = [f"Dạ đơn nháp hiện có: {brief}. Tạm tính: {total}."]
+            if draft.get("promotion_summary"):
+                lines.append(f"Ưu đãi: {draft['promotion_summary']}.")
+            gifts = draft.get("free_gifts") or []
+            if gifts:
+                lines.append("Quà tặng: " + ", ".join(f"{g.get('product_name', g.get('product_code', ''))} x{g.get('qty', 1)}" for g in gifts) + ".")
+            return " ".join(lines)
+
         async def offer(prods, intro, question, pending=None):
             codes = [p["product_code"] for p in prods]
             if codes:
@@ -2664,11 +2677,10 @@ class MvpBusinessEngine:
             return result
 
         # Hỏi lại đơn đang hiển thị: đọc dữ liệu thật, không nhờ model đoán.
-        if draft and not re.search(r"\b(?:bo|xoa|go)\b", norm) and re.search(r"\b(?:tren don con|don van con|van con tren don|gio hang van con|kiem tra lai don|xem lai don)\b", norm):
+        if draft and not re.search(r"\b(?:bo|xoa|go)\b", norm) and re.search(r"\b(?:don con gi|gio don con gi|don cua minh gom nhung gi|xem don|xem lai don|kiem tra lai don|don van con|van con tren don|gio hang van con|tong bao nhieu|tong tien|don minh gio bao nhieu|co tang gi khong|duoc giam bao nhieu)\b", norm):
             prods = [p for c in items if (p := catalog.get_by_code(c))]
-            total = int(draft.get("total_vnd") or 0)
-            brief = ", ".join(f"{i['product_name']} x{i['qty']}" for i in items.values()) or "chưa có sản phẩm"
-            return view(f"Dạ em kiểm tra lại đơn nháp hiện tại: {brief}. Tổng tạm tính: {format_vnd(total)}. Anh/chị muốn chỉnh món nào ạ?", prods)
+            summary = draft_summary()
+            return view(summary if not items else summary + " Anh/chị muốn chỉnh món nào ạ?", prods)
 
         # Xác định lệnh xóa theo tên có dấu/không dấu, SKU hoặc quy cách trong chính đơn nháp.
         # Không dùng kết quả tìm kiếm toàn danh mục: có thể chứa món chưa hề được thêm vào đơn.
@@ -2780,6 +2792,18 @@ class MvpBusinessEngine:
             named = catalog.match_single_product_by_name(named_order.group(2))
             if named and named.get("in_stock") and normalize_vn(named["product_name"]) == named_order.group(2):
                 return await save(add=[(named, int(named_order.group(1)))])
+
+        # Câu đổi số lượng ngắn chỉ áp dụng khi đơn có đúng một món, tránh đoán món đích.
+        if draft and len(items) == 1 and not inquiry:
+            quantity_only = re.fullmatch(
+                r"(?:(?:a|vay|thoi|the) )?(?:lay )?(?:doi thanh )?([1-9]\d*)(?:\s+(?:cai|mon|hu|hop|loc|khay|tui|goi|chen|tho))?(?:\s+(?:a|nhe|di|nha))?",
+                norm,
+            )
+            if quantity_only and re.search(r"\b(?:lay|doi thanh|thanh|thoi|a vay)\b", norm):
+                code, item = next(iter(items.items()))
+                product = catalog.get_by_code(code)
+                if product and product.get("in_stock"):
+                    return await save(add=[(product, int(quantity_only.group(1)))])
 
         # Sữa yến là một dòng riêng: không thay bằng Taurine/Lysine và không tự đổi hộp thành lốc.
         milk = bool(re.search(r"\b(?:sua yen|yen sua)\b", norm))

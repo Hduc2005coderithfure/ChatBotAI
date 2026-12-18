@@ -119,6 +119,29 @@ async def test_contact_only_turn_acknowledges_fields_without_repeating_items(loc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["đơn còn gì", "xem đơn", "đơn của mình gồm những gì vậy", "tổng bao nhiêu", "có tặng gì không"])
+async def test_draft_questions_return_current_cart_summary(local_app, message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert response["draft_order"]["items"]
+    assert "đơn nháp hiện có" in response["reply"]
+    assert "Tạm tính" in response["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "qty"), [("lấy 3", 3), ("lấy 2 cái", 2), ("đổi thành 5 hũ", 5)])
+async def test_short_quantity_turn_updates_single_item_draft(local_app, message, qty):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert len(response["draft_order"]["items"]) == 1
+    assert response["draft_order"]["items"][0]["qty"] == qty
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("message", "expected_name", "expected_phone", "expected_address", "invalid_phone"),
     [
