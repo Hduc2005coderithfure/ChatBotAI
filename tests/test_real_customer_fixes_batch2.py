@@ -753,3 +753,11 @@ async def test_swaps_and_price_checks_keep_right_cart(local_app, turns, cart):
 async def test_names_and_addresses_are_not_mangled(local_app, turns, name, address):
     draft = (await _talk(local_app, "lấy 3 hũ yến không đường", *turns))["draft_order"]
     assert (draft["customer_name"], draft.get("shipping_address") or None) == (name, address)
+
+
+@pytest.mark.asyncio
+async def test_doctor_question_is_not_wholesale(local_app):
+    r = await _talk(local_app, "yến không đường giá sao", "bác hỏi isomalt là chất gì cơ, bác dùng có cần hỏi bác sĩ không cháu")
+    assert "bán sỉ" not in r["reply"]
+    body = await _talk(local_app, "lấy 3 hộp quà KhaNest đường phèn", "Trần Hưng 0900000503. giao cả 3 qua 55 đường Hoa Giấy phường Vĩnh Hòa Nha Trang nhé")
+    assert body["draft_order"]["shipping_address"].startswith("55 đường Hoa Giấy")

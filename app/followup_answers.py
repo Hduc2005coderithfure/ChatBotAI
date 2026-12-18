@@ -728,6 +728,7 @@ def talk_norm(message: str) -> str:
     t = re.sub(r"(?<!vài )(?<!mấy )\b(?:một )?chục(?=\s+(?:hũ|hủ|lọ|hộp|lốc|khay|gói|túi|chén)\b)", "10", t)
     t = re.sub(r"\bsữa\b(?!\s+(?:yến|bò|tươi|mẹ|bột|lại|đơn|chua|đặc|hạt))", "sữa yến", t)  # "sữa lấy 2 hũ": shop chỉ có sữa yến
     t = re.sub(r"\b((?:lấy|mua|thêm|đặt|chốt) (?:\w{1,4} )?\d{1,3}) ?h\b", r"\1 hũ", t)  # "lấy e 6h loại 50k"
+    t = re.sub(r"\bh(?:ạn|an)\s*sd\b|\bhsd\b", "hạn sử dụng", t)
     t = re.sub(r"\b(\d{1,3})\s*(?:triệu|tr|củ)\s*(\d)?\b(?!\w)", lambda m: f" p{int(m.group(1)) * 1_000_000 + int(m.group(2) or 0) * 100_000} ", t)
     t = re.sub(r"(\d)\s*gam\b", r"\1g", t)
     t = re.sub(r"\(\s*\d+\s*(?:h[ũủu]|chén|gói|cây/hộp|cây|gói/hộp)\s*\)", " ", t)
@@ -1348,7 +1349,7 @@ def clean_address(raw: str | None) -> str | None:
     s = re.split(r"\s+(?:thay(?: cho)?|chứ không phải)\s+(?:địa chỉ|dia chi|chỗ|nhà)\b", s)[0]
     s = re.split(r"\s(?:con|cháu|em|shop|bạn) ơi\b|\s(?:cháu|con|em) ghi\b", s)[0]
     s = re.split(r"[,\s]+(?:đổi|sửa) (?:lại )?(?:địa chỉ|giúp|giùm|hộ)\b|\s(?:cô|chú|shop|bạn|chị|anh) ghi\b", s)[0]
-    s = re.sub(r"^(?:gửi|giao|ship)(?: hàng)?(?: về| tới| đến| qua)?\s+(?=(?:số )?\d)", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^(?:gửi|giao|ship)(?: hàng| hết| cả \d+)?(?: về| tới| đến| qua)?\s+(?=(?:số )?\d)", "", s, flags=re.IGNORECASE)
     s = re.split(r"[?!;\n]|(?<=[^\W\d_]{3})\.\s", s)[0]
     s = s if "(" in s else re.split(
         r"[\s,]+(?:mà|gọi|nhớ|cứ|sđt|sdt|số điện thoại|điện thoại|người nhận|trước khi|trước \d|sau \d|lúc \d|khi nào|giao (?:lúc|trước|sau|giờ|buổi|giúp)|phí ship|ship|mấy giờ|con giao|em giao|cháu giao|trả tiền|thanh toán|giao)\b",
@@ -1881,7 +1882,7 @@ def talk_answer(
         return ans("genuine", "Dạ yến thật 100% của nhà máy D&T Khánh Hòa ạ. Mình kiểm tra bằng mã vạch đầu 893 trên hũ, mở nắp có tiếng 'bụp', và được xem hàng trước khi trả tiền.")
     if (has(r"hoa don|xuat bill") or re.search(r"\bVAT\b", message)) and asked:
         return ans("invoice", "Dạ bên em có hồ sơ chứng nhận ISO, HACCP, OCOP cho sản phẩm ạ. Hóa đơn cho đơn này em xin phép kiểm tra lại rồi báo mình nhé.", state="CONSULTING")
-    if has(r"(?:lay|mua|gia|ban|bo) si|si khong|ban lai|dai ly|tap hoa") and not items:
+    if has(r"(?:lay|mua|gia|ban|bo) si|(?<!bac )si khong|ban lai|dai ly|tap hoa") and not items:
         box = " Yến hũ DTNest 60 hũ/thùng, KhaNest 90 hũ/thùng." if has("thung") else ""
         return ans("wholesale", f"Dạ bên em có bán sỉ ạ.{box} Giá sỉ do Phòng Kinh doanh báo theo số lượng, anh/chị cho em số điện thoại và món cần lấy để bên em gọi lại nhé.")
     if has(r"date|lo (?:hang|dang)|ngay san xuat|nsx|hsd") and has(r"xem|lo|cu the|bao gio|ngay nao|moi khong"):
