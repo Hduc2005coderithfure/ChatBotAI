@@ -3823,6 +3823,12 @@ class MvpBusinessEngine:
                     else format_vnd(subtotal_vnd)
                 )
                 extra_notes = freeship_note
+                gift_txt = ", ".join(
+                    f"{g.get('product_name', g.get('product_code', ''))} x{g.get('qty', 1)}"
+                    for g in (promo_eval["free_gifts"] or [])
+                )
+                if gift_txt:
+                    price_txt = f"{price_txt}, tặng kèm {gift_txt}"
                 base_head = f"{base_head}: {price_txt} (chưa gồm phí giao)"
             if merged_items and not extracted_items and (extracted_name or valid_phone or invalid_phone or extracted_addr):
                 recorded = []
