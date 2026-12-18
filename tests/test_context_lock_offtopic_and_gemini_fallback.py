@@ -297,3 +297,65 @@ async def test_three_tier_n8n_down_falls_back_to_direct_gemini_with_offtopic_gua
             assert b_open["integration_mode"] == "gemini_direct_api"
             assert "kho dữ liệu tự động" not in b_open["reply"].lower()
             assert len(b_open["images"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_n8n_busy_fallback_reply_switches_to_direct_gemini(tmp_path: Path):
+    """n8n trả HTTP 200 kèm câu 'vừa bận trong giây lát' (Gemini 429/Postgres lỗi) -> phải rơi sang Gemini trực tiếp, không báo bận cho khách."""
+    settings = Settings(
+        ORCHESTRATOR_MODE="n8n",
+        SESSION_SECRET_KEY="test-n8n-busy-fallback-key-32-bytes!!",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "busy.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        N8N_WEBHOOK_URL="http://127.0.0.1:5678/webhook/website-mvp",
+        GEMINI_API_KEY="test-injected-gemini-key",
+        GEMINI_DIRECT_FALLBACK_ENABLED=True,
+        RATE_LIMIT_MAX_REQUESTS=60,
+    )
+    app = create_app(settings)
+
+    def _mock_n8n_busy(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "reply": "Dạ hệ thống bên em vừa bận trong giây lát, anh/chị vui lòng thử gửi lại tin nhắn giúp em nhé ạ!",
+                "business_state": "CONSULTING",
+                "integration_mode": "n8n_postgres_gemini_live",
+            },
+        )
+
+    def _mock_gemini_handler(request: httpx.Request) -> httpx.Response:
+        fake_json = {
+            "intent": "consult",
+            "reply": "Dạ em gợi ý hộp quà yến không đường 290.000đ cho bố vợ anh ạ.",
+            "referenced_codes": ["DT-YKD70HQ"],
+            "referenced_policy_ids": [],
+            "draft_proposal": None,
+            "handoff_reason": None,
+        }
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": json.dumps(fake_json, ensure_ascii=False)}]}}]},
+        )
+
+    async with app.router.lifespan_context(app):
+        await app.state.n8n_client.close()
+        app.state.n8n_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_n8n_busy))
+        await app.state.gemini_chat.close()
+        app.state.gemini_chat = DirectGeminiChatClient(
+            app.state.settings,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_mock_gemini_handler)),
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await client.post("/api/v1/sessions", json={"reset": False})
+            r = await client.post(
+                "/api/v1/chat/messages",
+                json={"message": "Mình muốn mua mấy xị quà mang về quê biếu nhạc phụ gọn nhẹ"},
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert "vừa bận trong giây lát" not in body["reply"]
+            assert body["integration_mode"] == "gemini_direct_api"
