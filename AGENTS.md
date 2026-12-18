@@ -40,7 +40,8 @@
 8. **Không dán key, mật khẩu, token vào code, vào tin nhắn hay vào PR.** Không commit `.env`, `data/*.db`, `data/ai_training/review/`.
 9. **Không tự sửa prompt AI** (`app/ai_prompt_spec.py`) và không sửa workflow n8n. Đề xuất cho duc, duc quyết định.
 10. **Không merge PR của mình.** duc merge. Không push vào `main`, không viết lại lịch sử.
-11. **Khi nhờ AI (Claude, Codex, Gemini) sửa code:** dán nguyên quy tắc 1 đến 10 vào lời nhờ, và kiểm tra lại danh sách file đã đổi (`git status`) trước khi commit. Thấy file lạ nằm ngoài luồng của mình thì hoàn tác file đó.
+11. **Khi nhờ AI (Claude, Codex, Gemini) sửa code:** dán nguyên quy tắc 1 đến 12 vào lời nhờ, và kiểm tra lại danh sách file đã đổi (`git status`) trước khi commit. Thấy file lạ nằm ngoài luồng của mình thì hoàn tác file đó.
+12. **Báo cáo và kết quả test chỉ gộp vào MỘT file Word cho mỗi đợt, viết cho người đọc.** Cột bắt buộc: câu hỏi của khách, kết quả thực tế của bot, kết quả cần đạt, Đạt hay Lỗi, ô để duc duyệt. Không đưa duc file `.json` hay `.tsv` để đọc. Kết quả chạy thử từng lần (json, log) ghi vào thư mục tạm ngoài dự án, xong việc thì xóa. Mỗi lần cập nhật thì ghi đè lên đúng file Word đó, không tạo thêm file mới mỗi lần test. Không commit file báo cáo hay file kết quả test vào dự án chính khi duc chưa duyệt.
 
 ## 5. Phân vai khi nhiều agent cùng làm
 - **Claude** (quản lý): lập kế hoạch, chia việc, review, viết báo cáo Word cho duc duyệt trước khi đổi code.
