@@ -35,6 +35,7 @@ from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
     extract_needs_from_message,
+    fix_order_typos,
     format_session_context_tag,
     infer_product_line_for_code,
     is_medical_treatment_query,
@@ -602,6 +603,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if stripped != user_msg:
                 user_msg = stripped
                 payload = {**payload, "message": stripped}
+
+            # "đặc 2 hủ dtnest đường phèng" -> "đặt 2 hũ dtnest đường phèn" để mọi tầng phía sau cùng hiểu đúng
+            fixed = fix_order_typos(user_msg)
+            if fixed != user_msg:
+                user_msg = fixed
+                payload = {**payload, "message": fixed}
 
         # "tôi một lốc đi": gắn đúng mã sản phẩm đang xem để luồng đặt hàng không chọn nhầm dòng khác
         if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:

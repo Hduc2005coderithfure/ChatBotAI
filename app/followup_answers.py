@@ -627,6 +627,8 @@ def resolve_order_unit(message: str, catalog: CatalogStore, ctx: dict[str, Any])
             p for p in catalog.products if p.get("in_stock")
             if p.get("in_stock") and _unit_matches(p, unit) and all(t in normalize_vn(str(p.get("product_name") or "")) for t in wanted)
         ]
+    if len(match) != 1 and pref.get("variant") == "tre em":
+        return None  # nhiều loại cho trẻ em: để engine hỏi lại, không tự chọn
     if len(match) != 1:
         match = [p for p in fam if _unit_matches(p, unit)]
     if len(match) != 1:
