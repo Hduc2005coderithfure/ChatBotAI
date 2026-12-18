@@ -109,6 +109,8 @@ _NON_ORDER_THEM_RE = re.compile(r"\b(?:uong|an|dung|tang|xin|hoi)\s+them\s+\d+\b
 
 
 def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: bool = False) -> bool:
+    if re.search(r"\b(?:hu|hu nao) re nhat\b", norm_msg) and re.search(r"\b(?:lay|dat|mua|\d+)\b", norm_msg):
+        return True
     if any(p in norm_msg for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
         return True
     if ("?" in (message or "")) or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg)):
@@ -130,6 +132,7 @@ def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: boo
 def _normalize_order_terms(message: str) -> str:
     """Chuẩn hóa số lượng viết bằng chữ và tiếng lóng trước khi phân tích giỏ."""
     norm = normalize_messenger_slang(message)
+    norm = re.sub(r"\b([1-9]\d*)\s+chuc\b", lambda m: str(int(m.group(1)) * 10), norm)
     tens = {
         "hai chuc": "20", "hai muoi": "20", "ba muoi": "30", "chuc": "10",
     }
@@ -909,6 +912,10 @@ def _extract_item_requests(
     hoặc chọn sản phẩm hết hàng.
     """
     norm_msg = _normalize_order_terms(message)
+    dozen = re.search(r"\b([1-9]\d*)\s+chuc\s+(?=(?:hu|hop|loc|khay|chen|goi|tui)\b)", norm_msg)
+    if dozen:
+        message = re.sub(r"\b([1-9]\d*)\s+chục\s+(?=(?:hũ|hộp|lốc|khay|chén|gói|túi)\b)", lambda m: str(int(m.group(1)) * 10) + " ", message, flags=re.IGNORECASE)
+        norm_msg = _normalize_order_terms(message)
 
     # Tách các món được liệt kê trong cùng một tin nhắn. Chỉ kích hoạt khi
     # mỗi vế có số lượng và đơn vị sản phẩm, tránh tách cụm mô tả thông thường.
@@ -946,6 +953,8 @@ def _extract_item_requests(
     found: list[tuple[dict[str, Any], int]] = []
     seen_codes: set[str] = set()
     explicit_codes = catalog.extract_explicit_codes(message)
+    # A product name plus a concrete pack and quantity is an order even when
+    # the customer omits an imperative (e.g. "2 hũ KhaNest đường phèn").
     has_order_verb = _has_order_verb_signal(message, norm_msg, has_active_draft=has_active_draft)
     is_interrogative_only = (("?" in (message or "")) or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg))) and not has_order_verb
 
@@ -992,7 +1001,7 @@ def _extract_item_requests(
         seen_codes.add(code)
 
     # Đặt theo tên sản phẩm tự nhiên hoặc đại từ ("đặt 2 hũ yến đông trùng", "đặt 2 KhaNest - Hộp quà yến chưng đường phèn (6 hũ)", "lấy 2 hộp loại đầu tiên")
-    if not found and has_order_verb:
+    if not found and (has_order_verb or bool(re.search(r"\b\d+\s*(?:hop qua|hop|hu|loc|khay|tho|chen|phan|tui|goi)\b", norm_msg))):
         cleaned_for_qty = re.sub(r"\([^)]*\)", " ", norm_msg)
         verb_qty_m = re.search(
             r"(?:đặt|mua|lấy|dat|lay)\s+(?:cho\s+(?:mình|em|anh|chị|minh|chi)\s+|giúp\s+(?:mình|em|anh|chị|minh|chi)\s+)?(\d+)\b",
@@ -2810,9 +2819,16 @@ class MvpBusinessEngine:
                     result["reply"] = f"Dạ em đã bỏ {names} khỏi đơn. " + result["reply"]
             return result
 
+        # Resolve the cheapest single jar dynamically from the stocked catalog.
+        if re.search(r"\b(?:hu|hu nao) re nhat\b", norm) and re.search(r"\b(?:lay|dat|mua|1)\b", norm):
+            jars = [p for p in catalog.products if p.get("in_stock") and unit(p) == "hu"]
+            cheapest_jar = min(jars, key=lambda p: int(p["price_vnd"]), default=None)
+            if cheapest_jar:
+                return await save(add=[(cheapest_jar, 1)])
+
         # A clear "đổi sang [dòng]" request replaces the current line and
         # carries its quantity forward instead of adding a second product.
-        if draft and len(items) == 1 and re.search(r"\b(?:doi (?:sang|qua)|thay (?:sang|qua)|khong lay nua)\b", norm):
+        if draft and len(items) == 1 and re.search(r"\b(?:doi(?: sang| qua)?|thay (?:sang|qua)|khong lay nua)\b", norm):
             old_code, old_item = next(iter(items.items()))
             target_code = None
             if re.search(r"\b(?:yen )?tu vi\b", norm):
@@ -3021,10 +3037,10 @@ class MvpBusinessEngine:
         # Câu đổi số lượng ngắn chỉ áp dụng khi đơn có đúng một món, tránh đoán món đích.
         if draft and len(items) == 1 and not inquiry:
             quantity_only = re.fullmatch(
-                r"(?:(?:a|vay|thoi|the) )?(?:lay )?(?:doi thanh )?([1-9]\d*)(?:\s+(?:cai|mon|hu|hop|loc|khay|tui|goi|chen|tho))?(?:\s+(?:a|nhe|di|nha))?",
+                r"(?:(?:a|vay|thoi|the) )?(?:lay )?(?:doi(?: thanh)? )?([1-9]\d*)(?:\s+(?:cai|mon|hu|hop|loc|khay|tui|goi|chen|tho))?(?:\s+(?:a|nhe|di|nha))?",
                 norm,
             )
-            if quantity_only and re.search(r"\b(?:lay|doi thanh|thanh|thoi|a vay)\b", norm):
+            if quantity_only and re.search(r"\b(?:lay|doi|thanh|thoi|a vay)\b", norm):
                 code, item = next(iter(items.items()))
                 product = catalog.get_by_code(code)
                 if product and product.get("in_stock"):

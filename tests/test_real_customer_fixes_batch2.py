@@ -142,6 +142,52 @@ async def test_short_quantity_turn_updates_single_item_draft(local_app, message,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["đổi thành 5 hũ", "đổi 2 hũ", "à cho mình đổi thành 2 hũ"])
+async def test_order_quantity_revision_phrasings_update_existing_item(local_app, message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert len(response["draft_order"]["items"]) == 1
+    assert response["draft_order"]["items"][0]["qty"] == (5 if "5" in message else 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "code", "qty"),
+    [("2 hũ khanest đường phèn", "KN-YDP70", 2), ("1 hũ dtnest đường phèn", "DT-YDP70", 1),
+     ("3 hộp quà tứ vị", "DT-YTV70HQ", 3), ("1 hũ không đường", "DT-YKD70", 1),
+     ("2 chục hũ khanest đường phèn", "KN-YDP70", 20)],
+)
+async def test_product_pack_and_quantity_without_order_verb_creates_order(local_app, message, code, qty):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert [(i["product_code"], i["qty"]) for i in response["draft_order"]["items"]] == [(code, qty)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["đổi tứ vị", "đổi qua tứ vị nha", "đổi sang tứ vị"])
+async def test_switch_product_line_keeps_existing_pack_quantity(local_app, message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 2 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert [(i["product_code"], i["qty"]) for i in response["draft_order"]["items"]] == [("DT-YTV70", 2)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["1 hũ rẻ nhất", "hũ nào rẻ nhất lấy 1"])
+async def test_cheapest_jar_order_is_selected_from_stocked_catalog(local_app, message):
+    catalog = local_app.state.sheets_store.load_catalog()
+    expected = min((p for p in catalog.products if p.get("in_stock") and p["unit"].lower().startswith("hũ")), key=lambda p: int(p["price_vnd"]))
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert [(i["product_code"], i["qty"]) for i in response["draft_order"]["items"]] == [(expected["product_code"], 1)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("message", "expected_name", "expected_phone", "expected_address", "invalid_phone"),
     [
