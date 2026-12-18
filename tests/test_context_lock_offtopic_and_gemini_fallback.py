@@ -359,3 +359,12 @@ async def test_n8n_busy_fallback_reply_switches_to_direct_gemini(tmp_path: Path)
             body = r.json()
             assert "vừa bận trong giây lát" not in body["reply"]
             assert body["integration_mode"] == "gemini_direct_api"
+
+            # Nhóm phải thấy cảnh báo n8n nghẽn ở /api/v1/admin/alerts (admin gọi từ máy chạy server nên không cần mật khẩu).
+            alerts = await client.get("/api/v1/admin/alerts")
+            assert alerts.status_code == 200
+            data = alerts.json()
+            assert data["total"] >= 1
+            assert data["by_source"].get("n8n", 0) >= 1
+            assert data["items"][0]["source"] == "n8n"
+            assert data["items"][0]["code"] == "UPSTREAM_ERROR"
