@@ -501,6 +501,8 @@ def _r_kids_calcium(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | 
 
 
 def _r_budget(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    if _has(n, "qua tet", "set qua", "gio qua"):
+        return None  # quà Tết là hộp quà: không gợi ý hũ lẻ
     low, high = parse_budget(raw)
     if low is None and high is None:
         return None
@@ -2110,11 +2112,34 @@ def match_policy_answer(
             return None
         return CuratedAnswer(f"policy_{group}", reply, policy_ids=[pid], business_state=state, image_mode="none")
 
-    # duc chốt 18/12/2026: hàng Tết đặt trước Tết 10 ngày; thố yến 800g mở nắp dùng trong 24 giờ, tối đa 24–48 giờ
-    if not complaint and has("tet") and not _ORDER_QTY_RE.search(n) and not has("nghi|mo cua|dong cua|lam viec|mung") and has(
-        "truoc (?:may|bao)|may ngay|bao lau|khi nao|bao gio|luc nao|chung nao|kip|han dat|han chot|som"
-    ):
-        return CuratedAnswer("policy_tet", "Dạ hàng Tết thì anh/chị đặt trước Tết 10 ngày giúp em nhé.", policy_ids=["POL_TET_ORDER"], image_mode="none")
+    # duc chốt 18/12/2026: set quà Tết có sẵn ngay từ bây giờ, shop không nghỉ Tết.
+    # Thố yến 800g mở nắp dùng trong 24 giờ, tối đa 24–48 giờ (duc sẽ cập nhật sau).
+    if not complaint and has("tet") and not _ORDER_QTY_RE.search(n) and not has("nghi|mo cua|dong cua|lam viec|logo|vat|chiet khau"):
+        if has("truoc (?:may|bao)|may ngay|bao lau|kip|han dat|han chot|dat som"):
+            return CuratedAnswer(
+                "policy_tet",
+                "Dạ set quà Tết bên em có sẵn rồi, anh/chị đặt lúc nào cũng được ạ. Nội thành Nha Trang giao 2–4 giờ, đi tỉnh 2–4 ngày làm việc.",
+                policy_ids=["POL_TET_ORDER"], image_mode="none",
+            )
+        if has("giao|ship"):
+            return CuratedAnswer(
+                "policy_tet",
+                "Dạ có ạ, bên em không nghỉ Tết. Nội thành Nha Trang giao 2–4 giờ, đi tỉnh thì em báo thời gian và phí trước khi gửi nhé.",
+                policy_ids=["POL_TET_ORDER"], image_mode="none",
+            )
+        if (
+            has("(?:set|gio|hop|hang) (?:qua )?(?:\w+ )?tet|qua tet") and has("chua|co|con|khi nao|bao gio|luc nao|chung nao|san|gia|bao nhieu|xem|ban|nhung|loai|mau")
+            and parse_budget(message) == (None, None) and not has("sep|doi tac|dong nghiep|ong ba|bo me|ba me|cha me|be|kieng|ruou|banh|mut|hat")
+        ):
+            from app.line_context import giftbox_price_lines
+
+            lines = giftbox_price_lines(catalog)
+            if lines:
+                return CuratedAnswer(
+                    "policy_tet", "Dạ set quà Tết bên em có sẵn rồi ạ, hộp yến 6 hũ có:\n" + "\n".join(lines) + "\nAnh/chị biếu ai để em chọn giúp ạ?",
+                    policy_ids=["POL_TET_ORDER"],
+                    product_codes=_in_stock(catalog, ["KN-YDP70HQ", "DT-YTV70HQ", "DT-YDT70HQ"]),
+                )
     fridge = has("tu lanh|ngan mat|tu mat")
     outside = has("qua dem|(?:de|ben) ngoai|nhiet do (?:phong|thuong)") and not fridge or has("khong (?:co |can |de |bo )?(?:trong )?tu lanh")
     if (
@@ -2355,7 +2380,7 @@ def match_policy_answer(
     holiday = has("ngay le|le tet|nghi tet|mung 1") or has("tet") and has("mo cua|dong cua|nghi|lam viec")
     if (holiday or has("chu nhat|thu bay|thu 7|t7|cn|cuoi tuan")) and has("mo|lam viec|nghi|dong cua") and not has("giao|ship|mo nap"):
         if holiday:
-            return ans("contact", f"Dạ bên em mở cửa 07:30–21:00 hằng ngày, kể cả Chủ nhật ạ. Riêng lịch nghỉ lễ Tết {_CHECK} Hàng Tết mình đặt trước Tết 10 ngày giúp em.", _MISSING)
+            return ans("contact", "Dạ bên em không nghỉ Tết ạ, mở cửa 07:30–21:00 hằng ngày, kể cả ngày lễ và Chủ nhật.")
         day = "Chủ nhật" if has("chu nhat|cn") else "thứ 7 và Chủ nhật" if has("cuoi tuan") else "thứ 7"
         return ans("contact", f"Dạ có ạ, {day} bên em vẫn mở cửa 07:30–21:00.")
     if has("email|gmail|mail") and "@" not in message and not has("hoa don|vat|(?:mail|email) (?:cua )?(?:toi|minh)"):

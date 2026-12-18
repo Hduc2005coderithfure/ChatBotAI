@@ -547,15 +547,19 @@ async def test_single_word_customer_name(local_app, turns, name, address):
 @pytest.mark.parametrize(
     ("question", "needles"),
     [
-        ("tết có mở cửa không", ["kiểm tra lại"]),
+        ("tết có mở cửa không", ["không nghỉ Tết", "07:30–21:00"]),
         ("mai mình ghé cửa hàng mua được không", ["Vĩnh Lương"]),
         ("Yến tươi thố 800g mở ra để được mấy ngày", ["4–8°C", "24–48 giờ"]),
         ("Thố yến 800g mở ra dùng được mấy ngày?", ["24 giờ", "24–48 giờ"]),
         ("Thố yến tươi 800g để ngoài được bao lâu?", ["2–5 tiếng", "không để qua đêm"]),
         ("Yến hũ mở nắp để qua đêm bên ngoài được không?", ["không nên", "4–8°C"]),
         ("Yến hũ mở nắp để qua đêm trong tủ lạnh được không?", ["Dạ được", "24–48 giờ"]),
-        ("Đặt hàng Tết trước mấy ngày?", ["trước Tết 10 ngày"]),
-        ("mua quà tết giao kịp không", ["trước Tết 10 ngày"]),
+        ("Đặt hàng Tết trước mấy ngày?", ["có sẵn", "lúc nào cũng được"]),
+        ("mua quà tết giao kịp không", ["có sẵn", "2–4 ngày làm việc"]),
+        ("Shop có set quà Tết chưa?", ["có sẵn", "240.000đ", "380.000đ"]),
+        ("29 tết còn ship không", ["không nghỉ Tết", "2–4 giờ"]),
+        ("shop nghỉ tết từ ngày nào", ["không nghỉ Tết"]),
+        ("Gợi ý quà Tết dưới 300k", ["Hộp quà", "240.000đ"]),
     ],
 )
 @pytest.mark.asyncio
