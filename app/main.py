@@ -54,6 +54,7 @@ from app.gemini_chat import DirectGeminiChatClient
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
+    is_pending_choice_answer,
     MvpBusinessEngine,
     compute_shipping_policy,
     detect_ambiguous_order_clarification,
@@ -389,6 +390,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return None
         catalog = sheets.load_catalog()
         ctx = await engine._load_ctx(session_id, catalog)
+        if ctx.get("pending_choice_order"):
+            if is_pending_choice_answer(user_msg, ctx):
+                return None
+            ctx.pop("pending_choice_order", None)
+            await engine._save_ctx(session_id, ctx)
         if (
             ctx.get("awaiting_expiry_photo")
             or ctx.get("pending_support_id")

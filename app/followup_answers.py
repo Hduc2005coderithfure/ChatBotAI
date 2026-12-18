@@ -386,7 +386,7 @@ def _format(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer
             f"Dạ, có {short_name(p)}, giá {fmt_vnd(p['price_vnd'])} ạ.",
             product_codes=[p["product_code"]],
         )
-    return _list_answer("followup_format", f"Dạ, loại {label} có:", prods[:5])
+    return _list_answer("followup_format", f"Dạ, loại {label} có:", prods[:5], f"Anh/chị lấy {_UNIT_LABEL[unit]} nào ạ?")
 
 
 def _detail(ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
@@ -474,6 +474,16 @@ def _family_prices(ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer 
     fam = _stocked(catalog, family_variants(codes[0], catalog))
     if not fam:
         return None
+    active = ctx.get("active_product_codes") or []
+    cur = catalog.get_by_code(codes[0])
+    if len(active) == 1 and active[0] == codes[0] and cur and cur.get("in_stock") and codes[0] != family_base(codes[0], catalog):
+        # khách vừa chọn đúng một quy cách (hộp quà, lốc, khay): chỉ báo giá quy cách đó
+        word = (cur.get("unit") or "phần").split()[0].lower()
+        return CuratedAnswer(
+            "followup_price",
+            f"Dạ {short_name(cur)} giá {fmt_vnd(cur['price_vnd'])} ạ. Anh/chị lấy mấy {word} ạ?",
+            product_codes=[codes[0]],
+        )
     g = group_of(codes[0])
     if len(fam) == 1 and g and len(PRODUCT_GROUPS[g]) > 1:
         items = _stocked(catalog, PRODUCT_GROUPS[g])
