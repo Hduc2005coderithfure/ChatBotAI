@@ -1046,6 +1046,24 @@ def _looks_like_person_name(text: str) -> bool:
     return 2 <= len(words) <= 5 and not any(w in _NOT_NAME_WORDS and (i == 0 or w not in later_ok) for i, w in enumerate(words))
 
 
+_GIVEN_NAMES = frozenset(
+    "lan minh nam hoa huong linh trang thao ha thu nga hung dung tuan hai long son thanh phuong mai nhung hien hanh ngoc vy my tam phuc duc huy khoa khanh "
+    "binh cuong dat giang hieu hoang kien loan ly nhi nhu oanh phong quan quang quynh tai thang thuy tien trinh trung tu van viet vinh vu xuan".split()
+)
+_NOT_SINGLE_NAME = frozenset("ok oke shop giao ship cod dtnest khanest okinawa khasea vang da dung roi hue khong chua duoc alo hello hi".split())
+
+
+def _is_single_name(text: str, *, asked: bool = False) -> bool:
+    """Tên một chữ ("Lan"). Viết thường chỉ nhận khi bot đang hỏi tên và là tên thường gặp."""
+    word = (text or "").strip(" .!,")
+    if not re.fullmatch(r"[^\W\d_]{2,12}", word):
+        return False
+    norm = normalize_vn(word)
+    if norm in _NOT_SINGLE_NAME or norm not in _GIVEN_NAMES and (norm in _NOT_NAME_WORDS or _PRODUCT_WORD_RE.search(norm)):
+        return False
+    return norm in _GIVEN_NAMES if asked else word[0].isupper()
+
+
 def _extract_unlabeled_contact(message: str) -> tuple[str | None, str | None]:
     """
     Khách trả lời thông tin nhận hàng không kèm nhãn khi bot đang hỏi:
@@ -1234,7 +1252,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
     text = re.sub(r"\s+(?=(?:tên người nhận|người nhận|họ tên|tên là|tên)\s+\S)(?<!đổi )(?<!sửa )(?<!mình )(?<!và )(?<!lại )(?<!họ )", ", ", text, flags=re.IGNORECASE) if not re.match(r"\s*(?:đổi|sửa|thay)\b", text, re.IGNORECASE) else text
     segs = [x for raw in re.split(r"[,;\n]+", text) if (x := raw.strip(" .!-"))]
     in_addr = False
-    for seg in segs:
+    for idx, seg in enumerate(segs):
         norm = _normalize_order_terms(seg)
         digits = re.sub(r"[\s.]", "", seg)
         if re.fullmatch(r"(?:\+?84|0)\d{9}", digits):
@@ -1286,6 +1304,12 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
             out["name"], in_addr = titled.group(1).strip(), False
             continue
         is_place = bool(extract_shipping_location_info(clean))
+        if (
+            in_addr and out["name"] is None and not is_place and _is_single_name(clean) and extract_shipping_location_info(str(out["addr"]))
+            and (out["phone"] or any(re.fullmatch(r"0\d{9}", x) for x in segs[idx + 1:]))
+        ):
+            out["name"], in_addr = clean, False  # "12 Trần Phú, Nha Trang, Lan, 0905..."
+            continue
         if in_addr and not (out["name"] is None and not is_place and "," in str(out["addr"]) and _looks_like_person_name(clean)):
             out["addr"] = f"{out['addr']}, {clean}"
             continue
@@ -1295,14 +1319,14 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if _looks_like_person_name(clean) and not (is_place and (out["name"] or out["addr"] or clean.upper().startswith("TP"))):
             out["name"] = clean
             continue
-        if set(normalize_vn(clean).split()) <= _PHONE_NOISE_WORDS:
+        if clean != "Minh" and set(normalize_vn(clean).split()) <= _PHONE_NOISE_WORDS:
             continue
         out["rest"].append(clean)
     if out["addr"] and len(out["addr"]) < 5:
         out["addr"] = None
-    if out["name"] is None and out["phone"] and out["addr"]:
-        # "Nam, 0900000001, 12 Lê Lợi": tên một chữ, chỉ nhận khi đã đủ số và địa chỉ
-        single = next((r for r in out["rest"] if re.fullmatch(r"[^\W\d_]{2,12}", r) and r[0].isupper() and normalize_vn(r) not in {"ok", "shop", "giao", "ship", "cod", "dtnest", "khanest", "vang", "dung", "roi"}), None)
+    if out["name"] is None and out["phone"]:
+        # "Nam, 0900000001, 12 Lê Lợi": tên một chữ, chỉ nhận khi có kèm số điện thoại
+        single = next((r for r in out["rest"] if _is_single_name(r)), None)
         if single:
             out["name"] = single
             out["rest"].remove(single)
@@ -3889,6 +3913,8 @@ class MvpBusinessEngine:
                     "draft_order": draft, "images": build_product_gallery_items(prod, max_images=1), "integration_mode": "local_mvp_engine",
                 }
         parts = _split_order_contact(message, voucher)
+        if parts is None and has_items and not (draft or {}).get("customer_name") and _is_single_name(message, asked=True):
+            parts = {"name": message.strip(" .!,").title(), "phone": None, "bad_phone": None, "addr": None, "items": [], "rest": [], "ask_status": False, "edited": False}
         if parts is None or catalog.extract_explicit_codes(message):
             return None
         if any(_PRODUCT_WORD_RE.search(normalize_vn(x)) for x in parts["rest"]):

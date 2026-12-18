@@ -446,3 +446,113 @@ async def test_phone_after_complaint_goes_to_the_same_ticket_not_an_order(local_
 async def test_health_memory_does_not_block_ordering(local_app):
     r = await _talk(local_app, "Bà xã có bầu 7 tháng, đặt 2 hũ yến đường phèn DTNest")
     assert {i["product_code"]: i["qty"] for i in r["draft_order"]["items"]} == {"DT-YDP70": 2}
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Co dam bao toi trong 30 phut o Nha Trang khong?"], ["30 phút", "2–4 giờ"]),
+        (["Đơn đặt tối muộn ở Nha Trang có xác nhận ngay không?"], ["21:00", "sáng hôm sau"]),
+        (["Đơn đúng 300k cách shop 5km nội thành được miễn không?"], ["300.000đ", "5km"]),
+        (["Mua 600k gui ra Bac co freeship khong?"], ["Đi tỉnh", "tính theo đơn vị vận chuyển"]),
+        (["Thiếu hũ so với đơn có thuộc diện đổi trả?"], ["giao thiếu", "48 giờ"]),
+        (["Lay KhaNest duong phen hu le ak", "Mo nap chua het"], ["4–8°C", "24 giờ"]),
+        (["Yến DTNest không đường", "Mở uống một nửa"], ["24–48 giờ"]),
+        (["Mua yến trẻ em DTNest", "Bé uống chưa hết"], ["trong ngày"]),
+        (["Đặt hộp quà", "Gửi ra Hải Phòng"], ["Hải Phòng", "2–4 ngày"]),
+        (["Shop giao toàn quốc?", "Chưa biết gửi tới đâu"], ["nơi nhận", "phí giao"]),
+        (["Gửi hàng cho mẹ", "Mình muốn trả trước"], ["chuyển khoản trước"]),
+        (["Nhận hàng đúng mẫu", "Tự làm rơi vỡ"], ["không bảo hành"]),
+        (["Ở resort Nha Trang"], ["2 giờ"]),
+        (["Tôi đặt lúc 16h"], ["2–4 giờ"]),
+        (["Mua 500k", "Cách shop 6km"], ["Ngoài 5km"]),
+        (["Ship miễn phí từ bao nhiêu ở nội thành Nha Trang?"], ["300.000đ", "5km"]),
+        (["Đơn 350k cách shop 8km freeship ko?"], ["chưa được miễn"]),
+        (["Gui ve Can Tho mat may ngay?"], ["Cần Thơ", "2–4 ngày"]),
+        (["Ship ra Hà Nội có miễn phí không?"], ["Hà Nội", "vận chuyển"]),
+        (["Gui nha xe duoc ko?"], ["kiểm tra lại"]),
+        (["Đơn đặt sau 21h xác nhận khi nào?"], ["sáng hôm sau"]),
+        (["Đặt online bao lâu xác nhận?"], ["24 giờ"]),
+        (["Co can coc truoc ko?"], ["không bắt buộc"]),
+        (["Xin so tai khoan ck"], ["Vietcombank"]),
+        (["Chuyển khoản ghi gì?"], ["mã đơn"]),
+        (["Co duoc tra qua momo khong?"], ["kiểm tra lại"]),
+        (["Co the quet the khong?"], ["kiểm tra lại"]),
+        (["Co mo kien truoc khi tra tien ko?"], ["mở kiện"]),
+        (["Đếm hũ trước khi trả tiền được không?"], ["đếm đủ"]),
+        (["Co duoc nem thu luc giao ko?"], ["chưa hỗ trợ nếm thử"]),
+        (["Nếu giao nhầm thì đổi được không?"], ["1-1"]),
+        (["Nếu thiếu 2 hũ thì có được đổi trả không?"], ["48 giờ"]),
+        (["Hoan tien bao lau?"], ["07 ngày làm việc"]),
+        (["Doi tra can giu hop goc ko?"], ["bao bì"]),
+        (["Rong nho nguyen goi de ngan mat bao lau?"], ["12 tháng"]),
+        (["Yến chưng HSD bao lâu?"], ["12–24 tháng"]),
+        (["Mã FDA là gì?"], ["11023211418"]),
+        (["HACCP mã nào?"], ["HP 338"]),
+        (["Chu nhat co mo cua ko?"], ["07:30–21:00"]),
+        (["Email shop la gi?"], ["info@dtvietnam.com"]),
+        (["Hàng có dễ vỡ không?"], ["chống sốc"]),
+        (["Mua rong nho", "Toi o Da Nang"], ["Đà Nẵng", "2–4 ngày"]),
+        (["O Phu Yen"], ["Phú Yên", "2–4 ngày"]),
+        (["Đã nhận hàng", "Hàng đúng và không lỗi"], ["không lỗi"]),
+        (["Da bao doi hom qua", "Khong con ma cu de doi"], ["tương đương", "nhận lại tiền"]),
+        (["Muốn tới mua trực tiếp"], ["Vĩnh Lương", "07:30–21:00"]),
+        (["Mua yến cho khách", "Khách hỏi HALAL"], ["chứng nhận HALAL"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_shipping_and_storage_policy_followups(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert not r["handoff"]["requested"]
+    assert len(r["reply"].split()) < 60
+
+
+@pytest.mark.asyncio
+async def test_policy_does_not_consume_product_image_request(local_app):
+    r = await _talk(local_app, "Hộp quà yến tứ vị DTNest", "có hình không cho mình xem với")
+    assert "0258.222.6999" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_policy_does_not_consume_order_contact(local_app):
+    r = await _talk(local_app, "Shop giao toàn quốc?", "Lấy 2 hũ yến đường phèn DTNest", "Nguyễn Văn An, 0900000004, số 1 đường Test, TP HCM")
+    assert r["draft_order"]["customer_phone"] == "0900000004"
+    assert r["draft_order"]["items"][0]["qty"] == 2
+
+
+@pytest.mark.asyncio
+async def test_policy_does_not_consume_actual_missing_items_complaint(local_app):
+    r = await _talk(local_app, "Giao hàng mất bao lâu?", "Hôm nay tôi nhận hàng thiếu 2 hũ, xử lý giúp tôi")
+    assert r["business_state"] == "HANDOFF_SAVED"
+
+
+@pytest.mark.parametrize(
+    ("turns", "name", "address"),
+    [
+        (["Đặt 2 hộp yến không đường DTNest giao 12 Trần Phú, Nha Trang, Lan 0900000004"], "Lan", "12 Trần Phú, Nha Trang"),
+        (["Lấy 1 lốc tứ vị DTNest, giao 20 Trần Phú Nha Trang, Nam 0900000004"], "Nam", "20 Trần Phú Nha Trang"),
+        (["Lấy 2 hũ yến đường phèn DTNest", "12 Lê Lợi Cần Thơ", "lan"], "Lan", "12 Lê Lợi Cần Thơ"),
+        (["Lấy 1 lốc tứ vị DTNest", "Minh 0900000004"], "Minh", None),
+        (["Lấy 1 lốc tứ vị DTNest", "5 Nguyễn Huệ, Huế, 0900000004"], None, "5 Nguyễn Huệ, Huế"),
+        (["Lấy 1 lốc tứ vị DTNest", "yến"], None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_single_word_customer_name(local_app, turns, name, address):
+    d = (await _talk(local_app, *turns))["draft_order"]
+    assert (d["customer_name"] or None, d["shipping_address"] or None) == (name, address)
+
+
+@pytest.mark.parametrize(
+    ("question", "needles"),
+    [
+        ("tết có mở cửa không", ["kiểm tra lại"]),
+        ("mai mình ghé cửa hàng mua được không", ["Vĩnh Lương"]),
+        ("Yến tươi thố 800g mở ra để được mấy ngày", ["4–8°C", "kiểm tra lại"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_store_visit_and_tub_storage(local_app, question, needles):
+    r = await _talk(local_app, question)
+    assert all(x in r["reply"] for x in needles), r["reply"]

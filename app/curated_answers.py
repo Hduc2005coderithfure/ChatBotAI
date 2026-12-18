@@ -1733,7 +1733,7 @@ def update_care_facts(care: dict[str, Any], message: str) -> set[str]:
         elif re.search(r"\bdi ung (?:voi )?(?:dau|dua|hanh|bot|rau cau|hat|thuoc|phan|trung|gluten)\b", n):
             new["allergy"] = "khac"
     med = re.search(r"\b(?:uong|dung|cho|ke|co) (?:\w+ )?thuoc(?: (chong dong|huyet ap|tim|da day|khang sinh|ngu))?\b", n)
-    if med and not re.search(r"\b(?:khong phai thuoc|thuoc la|thay thuoc|khong (?:uong|dung) thuoc)\b", n):
+    if med and (message.isascii() or re.search(r"\bthuốc\b", low)) and not re.search(r"\b(?:khong phai thuoc|thuoc la|thay thuoc|khong (?:uong|dung) thuoc)\b", n):
         new["meds"] = {"chong dong": " chống đông", "huyet ap": " huyết áp", "tim": " tim", "da day": " dạ dày", "khang sinh": " kháng sinh", "ngu": " ngủ"}.get(med.group(1) or "", "")
     if re.search(r"\b(?:benh nen|huyet ap|tim mach|suy than|benh than|benh gan|benh tim|tai bien|dot quy|mo mau)\b", n):
         new["chronic"] = "huyết áp" if "huyet ap" in n else "bệnh nền"
@@ -1946,6 +1946,7 @@ _DAYS = "khoảng 2–4 ngày làm việc"
 # Số liệu viết sẵn trong câu trả lời; quản trị đổi chính sách thì bỏ câu viết sẵn, dùng nội dung chính sách mới
 _POLICY_FACTS = {
     "ship": ("POL_SHIP_01", ("2–4 giờ", "2–4 ngày", "24h", "21:00")),
+    "after_hours": ("POL_CSKH_WORK_HOURS", ("21:00",)),
     "fee": ("POL_SHIP_02", ("300.000đ", "5km")),
     "pay": ("POL_PAY_01", ("56766666678", "Vietcombank", "Công ty Cổ phần DT Food")),
     "inspect": ("POL_TOP_INSPECT", ("0258.222.6999",)),
@@ -1973,7 +1974,7 @@ _SHIP_WORD_RE = re.compile(
 )
 _FEE_RE = re.compile(
     r"\bphi (?:ship|giao|van chuyen|gui)\b|\bmien (?:phi|ship|cuoc)\b|\bfree ?ship\b|\b(?:tien|cuoc) (?:ship|giao|gui|phi|van chuyen)\b"
-    r"|\bship (?:bao nhieu|mien phi|free)\b|\bcuoc\b|\btinh (?:them )?phi\b"
+    r"|\bship (?:bao nhieu|mien phi|free)\b|\bcuoc\b|\btinh (?:them )?phi\b|\bduoc mien\b"
 )
 _RETURN_RE = re.compile(r"\b(?:doi tra|doi hang|tra hang|hoan tien|tien hoan|bao hanh|hoan lai|yeu cau hoan|doi 1 1)\b")
 
@@ -2069,7 +2070,9 @@ def update_policy_facts(care: dict[str, Any], message: str) -> set[str]:
         topic = "return"
     elif re.search(r"\b(?:vat|hoa don)\b", n):
         topic = "vat"
-    elif re.search(r"\bkhong cho (?:\w+ ){0,2}?(?:mo|kiem|xem|dem)\b", n):
+    elif re.search(r"\bkhong cho (?:\w+ ){0,2}?(?:mo|kiem|xem|dem)\b", n) and re.search(
+        r"\b(?:shipper|giao hang|kiem hang|kiem tra|dong kiem|mo kien|mo thung|dem hu|xem hang)\b", n
+    ):
         topic = "denied"
     elif _FEE_RE.search(n) or _SHIP_WORD_RE.search(n):
         topic = "ship"
@@ -2104,9 +2107,42 @@ def match_policy_answer(
     asks = "?" in message or has("khong|chua|chu|nao|gi|sao|dau|lau|may|bao nhieu|bao gio|the nao|xin|cho biet|duoc|a|ak|nhe|ai")
     if has("chinh sach") or re.search(r"(?<!\d)0\d{8,10}(?!\d)", re.sub(r"[ .]", "", message)):
         return None
+    if draft and (has("sdt|so dien thoai|dien thoai") or re.search(r"\b\d{5,}\b", n) and has("dia chi|duong|phuong|quan|so")):
+        return None
     if topic == "denied" and (care.get("p_age") == 0 or has("goi|lam sao|sao|phai lam")):
         return ans("inspect", "Dạ anh/chị gọi ngay 0258.222.6999 ạ. Mình có quyền mở kiện kiểm tra trước khi trả tiền.")
-    if not asks:
+    if not draft and not complaint and topic == "ship" and has("chua biet") and has("gui|nhan"):
+        care.pop("p_zone", None)
+        care.pop("p_place", None)
+        return ans("ship", "Dạ khi biết nơi nhận, anh/chị nhắn em để báo thời gian và phí giao cụ thể nhé.")
+    if not complaint and not care.get("ticket") and "?" not in message:
+        if "open" in seen and topic == "storage" and has("mo nap|mo uong|uong chua het|uong mot nua|khui") and not has("bao lau|may|duoc|nen|khong|bao quan|lanh"):
+            food = care.get("p_food")
+            if food == "kn":
+                return ans("storage", "Dạ KhaNest đường phèn mở nắp rồi thì để 4–8°C và dùng trong 24 giờ ạ.")
+            if food == "kid":
+                return ans("storage", "Dạ yến trẻ em mở nắp rồi thì để 4–8°C và dùng hết trong ngày ạ.")
+            if food == "yen":
+                return ans("storage", "Dạ anh/chị đậy kín, để 4–8°C và dùng hết trong 24–48 giờ ạ.")
+        if has("muon tra truoc|muon chuyen khoan") and not draft:
+            return ans("pay", f"Dạ anh/chị có thể chuyển khoản trước qua {_BANK}, chủ tài khoản Công ty Cổ phần DT Food ạ.")
+        if not draft and "ret" in seen and care.get("p_ret") == "self":
+            return ans("return", "Dạ trường hợp tự làm rơi vỡ thì bên em không bảo hành được ạ.")
+        if not draft and re.fullmatch(r"(?:da |hom qua )?nhan hang(?: dung mau)?", n):
+            return ans("return", "Dạ em ghi nhận anh/chị đã nhận hàng ạ.")
+        if not draft and re.fullmatch(r"hang dung(?: loai)? (?:va )?khong loi", n):
+            return ans("return", "Dạ em hiểu hàng mình nhận đúng loại và không lỗi ạ.")
+        if not draft and re.fullmatch(r"khong con ma cu de doi", n):
+            return ans("return", "Dạ nếu mã cũ hết thì anh/chị chọn đổi loại tương đương hoặc nhận lại tiền ạ.")
+        if not draft and re.fullmatch(r"(?:mua tai cua hang|muon toi mua truc tiep)", n):
+            return ans("contact", "Dạ showroom ở xã Vĩnh Lương, mở cửa 07:30–21:00 hằng ngày ạ.")
+        if not draft and re.fullmatch(r"khach hoi halal", n):
+            return ans("cert", "Dạ bên em có chứng nhận HALAL ạ.")
+        if not draft and "place" in seen and care.get("p_zone") == "city" and topic != "ship":
+            place = str(care.get("p_place") or "")
+            if re.fullmatch(r"(?:toi |minh |em )?o " + re.escape(normalize_vn(place)), n):
+                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship bên em báo trước khi gửi nhé.")
+    if not asks and not (seen & {"place", "km", "hour"}):
         return None
     hypo = has(r"neu|lo|thi sao|truong hop|co (?:thuoc|duoc)|(?:doi|tra|hoan tien|hoan) (?:\w+ ){0,2}?(?:duoc|khong)")
     happened = has("hom qua|hom nay|vua (?:nhan|giao|mo)|moi nhan|da nhan|cua (?:toi|minh|em)|cho (?:toi|minh|em)|roi|gap|xu ly")
@@ -2259,6 +2295,8 @@ def match_policy_answer(
         if food == "kid":
             lead = "Dạ không nên ạ, yến" if days or too_long or tomorrow else "Dạ yến"
             return ans("storage", f"{lead} trẻ em mở nắp rồi thì để 4–8°C và dùng hết trong ngày thôi ạ.")
+        if has("tho|800g"):
+            return ans("storage", f"Dạ thố 800g mở rồi thì đậy kín, để ngăn mát 4–8°C, dùng muỗng sạch múc 70–100g mỗi ngày ạ. Để tối đa mấy ngày {_CHECK}", _MISSING)
         if food != "rong":
             if too_long:
                 return ans("storage", "Dạ không nên ạ, mở nắp rồi thì đậy kín, để 4–8°C và dùng hết trong 24–48 giờ thôi ạ.")
@@ -2284,7 +2322,9 @@ def match_policy_answer(
         return ans("storage", "Dạ để nơi thoáng mát được 6 tháng, để ngăn mát được đến 12 tháng ạ.")
 
     # ---- Liên hệ, hóa đơn, hàng tạm hết ----
-    holiday = has("ngay le|le tet|nghi tet|mung 1")
+    if has(r"(?:ghe|toi|den|qua) (?:\w+ )?(?:cua hang|shop|showroom)") and has("mua|xem") and has("duoc|khong") and topic != "return":
+        return ans("contact", "Dạ được ạ, anh/chị ghé showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30–21:00 hằng ngày nhé.")
+    holiday = has("ngay le|le tet|nghi tet|mung 1") or has("tet") and has("mo cua|dong cua|nghi|lam viec")
     if (holiday or has("chu nhat|thu bay|thu 7|t7|cn|cuoi tuan")) and has("mo|lam viec|nghi|dong cua") and not has("giao|ship|mo nap"):
         if holiday:
             return ans("contact", f"Dạ bên em mở cửa 07:30–21:00 hằng ngày, kể cả Chủ nhật ạ. Riêng lịch nghỉ lễ Tết {_CHECK}", _MISSING)
@@ -2293,7 +2333,7 @@ def match_policy_answer(
     if has("email|gmail|mail") and "@" not in message and not has("hoa don|vat|(?:mail|email) (?:cua )?(?:toi|minh)"):
         return ans("contact", "Dạ email bên em là info@dtvietnam.com, hotline 0833.41.6868 ạ.")
     if has("khu cong nghiep|kcn") and has("nha may|xuong|shop|dia chi"):
-        return ans("contact", "Dạ nhà máy ở KCN Đắc Lộc, Vĩnh Phương, Nha Trang ạ.")
+        return ans("contact", "Dạ nhà máy ở KCN Đắc Lộc, Vĩnh Phương, Nha Trang ạ. Showroom ở xã Vĩnh Lương, mở cửa 07:30–21:00.")
     if topic == "vat" and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
         return ans("contact", "Dạ anh/chị gửi em tên công ty, mã số thuế, địa chỉ và email nhận hóa đơn nhé. Em chuyển Phòng Kinh doanh xuất VAT cho mình ạ.")
     if food == "viet_quat" and has("khi nao|bao gio|chung nao|ngay nao|bao lau") and has("nhap|ve|co (?:lai|hang)|lai"):
@@ -2316,12 +2356,15 @@ def _match_shipping(
     zone, place, topic = str(care.get("p_zone") or ""), str(care.get("p_place") or ""), str(care.get("p_topic") or "")
     here = "place" in seen
     word = bool(_SHIP_WORD_RE.search(n))
+    purchase_or_receive = has("dat|nhan") or (has("mua") and not re.search(r"\bmưa\b", message.lower()))
     if has(
         "may bay|ky gui|xach tay|nuoc ngoai|hai quan|don (?:cua|hang cua|so|dt)|(?:chua|khong) thay (?:toi|giao|nhan)"
         "|chua (?:toi|giao|nhan)|uong|doi tra|mo cua|dong cua|hoan"
     ):
         return None
     if _ORDER_QTY_RE.search(n) and has("dat|lay|mua|chot|them|doi"):
+        return None
+    if has("xe khach|nha xe|xe do|chanh xe") and _FEE_RE.search(n):
         return None
     need = [
         label for key, label in (("customer_name", "tên người nhận"), ("customer_phone", "số điện thoại"), ("shipping_address", "địa chỉ"))
@@ -2349,6 +2392,8 @@ def _match_shipping(
         if "sum" not in seen and draft and draft.get("total_vnd"):
             total, from_draft = int(draft["total_vnd"]), True
         free_q = has("mien(?: phi| ship| cuoc)?|free ?ship|freeship")
+        if has("gui ra bac|gui vao nam|mien bac|mien nam|di tinh|ngoai tinh") and not here:
+            return ans("fee", "Dạ, nội thành Nha Trang trong 5km được miễn phí ship cho đơn từ 300.000đ. Đi tỉnh thì phí tính theo đơn vị vận chuyển, bên em báo chính xác trước khi gửi ạ. Anh/chị bổ sung giúp em địa chỉ hoặc tỉnh/thành nhận hàng để em báo cụ thể nhé.")
         if zone == "city":
             if here and _LONG_RE.search(n):
                 return None
@@ -2381,23 +2426,34 @@ def _match_shipping(
 
     # Xác nhận đơn
     if has("xac nhan|xu ly don") and has("don|dat|online"):
-        if has("toi muon|dem|khuya|sau 21|sau 9h toi|ngoai gio"):
-            return ans("ship", "Dạ đơn đặt sau 21:00 bên em xác nhận vào đầu ca sáng hôm sau ạ.")
+        if has("toi muon|dem|khuya|sau 21(?:h| gio)?|sau 9h toi|ngoai gio"):
+            return ans("after_hours", "Dạ đơn đặt sau 21:00 bên em xác nhận vào đầu ca sáng hôm sau ạ.")
         if _LONG_RE.search(n) or has("ngay khong"):
             return ans("ship", "Dạ đơn đặt online bên em xác nhận trong vòng 24 giờ ạ.")
 
     # Thời gian giao
-    if not (word or topic == "ship" or (here and has("dat|mua|nhan")) or "hour" in seen):
-        return None
     fast = re.search(r"\b(\d{1,2}|mot|nua) ?(phut|p|tieng|gio)\b", n)
-    if fast and (fast.group(2) in ("phut", "p") or fast.group(1) in ("1", "mot", "nua")) and (word or has("toi|den|dam bao|kip")):
+    if fast and (fast.group(2) in ("phut", "p") or fast.group(1) in ("1", "mot", "nua")) and (word or (zone and has("toi|den|dam bao|kip"))):
         span_txt = f"{fast.group(1)} phút" if fast.group(2) in ("phut", "p") else "nửa tiếng" if fast.group(1) == "nua" else "1 tiếng"
         return ans("ship", f"Dạ {span_txt} thì em không dám hứa ạ. Nội thành Nha Trang bên em giao trong 2–4 giờ, khách sạn và resort là 2 giờ ạ.")
+    if not (word or topic == "ship" or (here and (purchase_or_receive or zone == "hotel")) or seen & {"hour", "km"}):
+        return None
     hour = int(care.get("p_hour") or 0)
     today = has("trong ngay|hom nay|chieu nay|toi nay|trua nay|sang nay")
     tomorrow = has("mai") and (message.isascii() or bool(re.search(r"\bmai\b", message.lower())))
     when = bool(_LONG_RE.search(n))
     late = "Dạ đơn nội thành đặt sau 17h thì em chưa dám hứa giao trong ngày ạ. Anh/chị cứ đặt, bên em xác nhận đơn rồi báo giờ giao nhé."
+    if "?" not in message:
+        if "km" in seen and re.fullmatch(r"(?:trong noi thanh ban kinh|cach (?:shop|cua hang)) \d+ ?km", n):
+            return ans("fee", "Dạ đơn từ 300.000đ được miễn phí ship trong bán kính 5km nội thành Nha Trang ạ. Ngoài 5km phí tính theo đơn vị vận chuyển.")
+    if "?" not in message and not draft:
+        if here and (re.fullmatch(r"(?:gui ra|gui ve|gui den) " + re.escape(normalize_vn(place)), n) or zone == "hotel" and re.fullmatch(r"(?:toi |minh |mik |em )?o (?:resort|khach san) nha trang", n)):
+            if zone == "city":
+                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship bên em báo trước khi gửi nhé.")
+            if zone == "hotel":
+                return ans("ship", f"Dạ bên em giao tận sảnh {place} ở Nha Trang trong 2 giờ ạ.")
+        if "hour" in seen and re.fullmatch(r"(?:toi |minh |em )?dat luc \d+ ?(?:h|gio)", n):
+            return ans("ship", "Dạ nội thành Nha Trang đặt trước 17h thì giao trong 2–4 giờ ạ. Anh/chị nhận hàng ở đâu ạ?" if hour < 17 else late)
     if (today or tomorrow) and has("duoc|kip|khong|chac|chua|chu|nhe"):
         if zone == "city":
             return ans("ship", f"Dạ về {place} {_DAYS} nên em chưa dám hứa {'mai' if tomorrow else 'hôm nay'} có hàng ạ.")
@@ -2425,7 +2481,7 @@ def _match_shipping(
         if not zone and (not word or has("chung|toan quoc")):
             return ans("ship", f"Dạ nội thành Nha Trang khoảng 2–4 giờ, đi tỉnh {_DAYS} ạ.")
         return None
-    if here and has("khong|duoc|chua|chu") and (word or has("dat|mua|nhan")):
+    if here and has("khong|duoc|chua|chu") and (word or purchase_or_receive):
         if zone == "city" and (word or not has("yen|rong nho|thach|che|baby joy|hop qua")):
             return ans("ship", f"Dạ được ạ, bên em giao toàn quốc, về {place} {_DAYS}." + (tail or " Anh/chị muốn đặt món nào ạ?"))
         if zone == "hotel":
