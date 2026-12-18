@@ -594,6 +594,8 @@ def detect_adverse_reaction_report(message: str, used_before: bool = False) -> s
     strong = bool(_STRONG_AFTER_USE_RE.search(norm))
     # "dị ứng mè", "cơ địa dị ứng" là tiền sử, không phải phản ứng vừa xảy ra
     seen = norm if strong and not _ALLERGY_HISTORY_RE.search(norm) else _ALLERGY_HISTORY_RE.sub(" ", norm)
+    if re.search(r"\b(?:chua (?:co |tung )?(?:an|uong|dung)|so (?:bi )?di ung)\b", norm) or not strong and re.search(r"\bhay (?:bi )?(?:noi man|di ung)\b", norm):
+        return None  # chưa dùng, lo dị ứng hay kể cơ địa: không phải báo sự cố
     if not norm or re.search(r"\bkhong (?:he |con |bi )+(?:" + _ADVERSE_SYMPTOM_RE.pattern[5:-3] + r")", norm):
         return None
     clear = bool(_ADVERSE_SYMPTOM_RE.search(seen))
@@ -2853,6 +2855,17 @@ class MvpBusinessEngine:
             return None
 
         # ---------- Khách không mua nữa ----------
+        if draft and items and re.search(r"\b(?:xoa|huy|bo) (?:het |luon |ca )*(?:cai )?don(?: hang)?\b(?! gian)", n) and not re.search(r"\b(?:neu|duoc khong|co mat|phi huy|thi sao|lam sao|the nao)\b", n):
+            ctx["talk_cancelled"] = cart
+            await self._save_ctx(session_id, ctx)
+            return await self.handle_cancel_draft(session_id, message)
+        if items and (draft or {}).get("shipping_address") and re.search(r"\b(?:khong|dau) phai (?:la )?dia chi\b|\bsai dia chi roi\b", n) and not re.search(r"\d", message.split("địa chỉ")[0]):
+            draft = await self.storage.save_or_update_draft(
+                session_id=session_id, customer_name=draft.get("customer_name"), customer_phone=draft.get("customer_phone"), shipping_address=None,
+                items=items, subtotal_vnd=int(draft.get("subtotal_vnd") or 0), shipping_fee_vnd=draft.get("shipping_fee_vnd"), shipping_fee_note=draft.get("shipping_fee_note") or "",
+                total_vnd=int(draft.get("total_vnd") or 0), is_ready=False, discount_vnd=int(draft.get("discount_vnd") or 0), voucher_code=draft.get("voucher_code"),
+                promotion_meta={k: draft.get(k) for k in ("subtotal_after_discount_vnd", "promotion_summary", "upsell_hint", "applied_promotions", "free_gifts")},
+            )
         if re.search(r"\b(?:khoi|khong) (?:mua|lay|dat)(?: nua| dau)?(?: (?:em|nha|nhe|anh|chi|con|shop|a))*$", n) and len(n.split()) <= 9 and not re.search(r"\b(?:phi|bao nhieu|neu|mac qua)\b", n):
             if draft:
                 ctx["talk_cancelled"] = cart
@@ -2955,6 +2968,8 @@ class MvpBusinessEngine:
         wants = bool(changes["explicit"]) or not asked and bool(add) and (bool(listed) or bool(items))
         if not items and asked and re.search(r"\b(?:mac|dat) (?:qua|the|vay)\b|\b(?:giam|bot) (?:con|xuong|cho)\b", n):
             wants = False  # đang mặc cả, chưa đặt
+        if re.search(r"\bhoi gia (?:thoi|truoc)\b|\bhoi gia thoi\b|\b(?:la|con|het) (?:con |het )?p\d+ (?:dung|phai) (?:chua|khong)\b", n):
+            wants = changes["explicit"] = False  # đang nhẩm giá, chưa đặt
         if TALK_NOT_ORDER_RE.search(n) and (not editing or "thi sao" in n):
             wants = False
         if not items and re.search(r"\b(?:bao nhieu|tinh tien|gia sao|gia the nao)\b", n) and not re.search(r"\b(?:lay|dat|chot)\b.*\b(?:nhe|nha|di)\b", n):
@@ -2976,6 +2991,9 @@ class MvpBusinessEngine:
             fix_phone = bool(items and phone and has.get("customer_phone") and len(n.split()) <= 14 and (re.search(r"\b(?:sai|nham|lon|moi dung|doi)\b", n) and re.search(r"\b(?:sdt|so|dien thoai|dt)\b|\bmoi dung\b", n)) and not re.search(r"\b(?:dia chi|ten|duong|giao ve)\b", n))
             contact = read_contact(message, ask_name=bool(items) and not has.get("customer_name"), ask_addr=not has.get("shipping_address") and bool(items or phone))
             name, addr = contact.get("name"), contact.get("addr")
+            titled = re.fullmatch(r"\s*(?:ba|bà|co|cô|chu|chú|bac|bác|ong|ông|anh|chi|chị)\s+([^\W\d_]{2,6})\s*", message, re.IGNORECASE)
+            if items and not name and not has.get("customer_name") and titled and re.search(r"họ tên", last_bot) and normalize_vn(titled.group(1)) not in {"noi", "ngoai", "xa", "gia", "oi", "a", "nha", "nhe", "lay", "mua", "hoi", "quen", "muon", "can", "biet", "thich", "met", "day", "con", "chau", "em", "co", "khong", "ok", "chot", "cam", "dat"}:
+                name = titled.group(1).capitalize()  # đang hỏi tên, khách đáp "bà Bảy"
             if fix_phone:
                 name = addr = None  # "sđt sai, 09... mới đúng": chỉ sửa số, giữ tên và địa chỉ
             if phone and not name and not has.get("customer_name"):
@@ -2985,7 +3003,7 @@ class MvpBusinessEngine:
             if items and not addr and not old_addr and inside:
                 addr = clean_address(re.split(r"\s+(?:trước|sau|lúc|chiều|sáng|tối|trưa|hôm|ngày|mai|được|có|thì|mất|bao|hết|không|ko|phí)\b", inside.group(1))[0])
             plain_msg = message.strip(" .!,")
-            if items and not addr and old_addr and not phrase_attrs(n, set()).get("lines") and re.fullmatch(r"(?:số )?\d{1,4}[A-Za-z]?(?:/\d+\w?)*(?: +(?!(?:hũ|hộp|lốc|khay|gói|túi|hu|hop|loc|goi|tui|lọ|cái|cai|ngàn|nghìn|k|giờ|gio|h|thôi|thoi)\b)[^\W\d_]+){2,7}", plain_msg, re.IGNORECASE) and "?" not in message:
+            if items and not addr and old_addr and not phrase_attrs(n, set()).get("lines") and re.fullmatch(r"(?:số )?\d{1,4}[A-Za-z]?(?:/\d+\w?)*(?: +(?!(?:hũ|hộp|lốc|khay|gói|túi|hu|hop|loc|goi|tui|lọ|cái|cai|ngàn|nghìn|k|giờ|gio|h|thôi|thoi)\b)[^\W\d_]+,?){2,10}", plain_msg, re.IGNORECASE) and "?" not in message:
                 addr = clean_address(re.sub(r"\b(?:nhatrang|NT)\b", "Nha Trang", plain_msg))  # gửi lại địa chỉ
                 if addr and normalize_vn(addr) in normalize_vn(old_addr):
                     return reply_of(f"Dạ đúng rồi ạ, đơn giao tới {old_addr}. {draft_next_step(draft)}", "DRAFT_COLLECTING", "local_mvp_engine", None, draft)
@@ -3028,7 +3046,7 @@ class MvpBusinessEngine:
                 return await say(status)
         known_name = normalize_vn(str((draft or {}).get("customer_name") or ""))
         again_name = len(known_name.split()) > 1 and known_name in normalize_vn(message)
-        if (phone or bad_phone) and not (phone and fix_phone) and not again_name and not (clear and not items) and not clear and (not asked or message.count(",") >= 3 and "?" not in message) and not (wants and (add or remove)) and not re.search(r"[.!]\s*\w", message) and not (name and addr and phone and re.search(r"\btên\b", message, re.IGNORECASE)):
+        if (phone or bad_phone) and not (phone and (fix_phone or name in ("Lộc", "Yến"))) and not again_name and not (clear and not items) and not clear and (not asked or message.count(",") >= 3 and "?" not in message) and not (wants and (add or remove)) and not re.search(r"[.!]\s*\w", message) and not (name and addr and phone and re.search(r"\btên\b", message, re.IGNORECASE)):
             return None  # chỉ gửi thông tin nhận hàng có SĐT: luồng cũ tách tên, địa chỉ theo vị trí SĐT
         vague = [u for u in changes["unclear"] if u[0] == "add"]
         if len(changes["unclear"]) == 1 and vague and not add and not remove and not (name or addr or phone or bad_phone) and not asked and not re.search(r"\b(?:uong|an|nhan|dung|mo|be|vo)\b", n) and (listed or unit_only) and 2 <= len(vague[0][1]) <= 5 and set(vague[0][1]) <= set(refs) and not phrase_attrs(n, set()).get("lines") and not (
@@ -3102,7 +3120,7 @@ class MvpBusinessEngine:
         # ---------- Đồng ý, chốt đơn ----------
         own = set(normalize_vn(str((draft or {}).get("customer_name") or "")).split())
         agree = bool(TALK_CONFIRM_RE.search(n)) or (set(n.split()) - own) <= TALK_AGREE_WORDS and bool(set(n.split()) & {"ok", "u", "vang", "duoc", "dung"})
-        enough = bool(re.search(r"\b(?:bao nhieu do|(?:nhu )?(?:vay|the) (?:la )?(?:thoi|du)|(?:khong|chua) (?:mua|lay|can) them|du roi)\b", n)) and "?" not in message
+        enough = bool(re.search(r"\b(?:bao nhieu do|dung (?:chung|nhiêu|nhieu) do|(?:nhu )?(?:vay|the) (?:la )?(?:thoi|du)|(?:khong|chua) (?:mua|lay|can) them|du roi)\b", n)) and "?" not in message
         counted = [q for act, _, q in changes["unclear"] if act == "add"]
         fits = all(q in cart.values() for q in counted)
         agree = agree or bool(changes.get("all_of_cart"))

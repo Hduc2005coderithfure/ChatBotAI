@@ -1124,7 +1124,8 @@ def read_cart_changes(
         sw = re.search(r"\b(?:doi|thay|chuyen)\b(.*?)\b(?:qua|sang|thanh|bang|lay)\b (.+)$", c)
         target = phrase_attrs(sw.group(2), prices) if sw and cart else {}
         if any(target.get(k) for k in ("lines", "brand", "price", "size")):
-            src = in_cart(sw.group(1)) if sw.group(1).strip() else []
+            before = sw.group(1) if sw.group(1).strip() else c[: sw.start()]  # "2 hũ tứ vị đổi qua KhaNest": món cũ nói trước
+            src = in_cart(before) if before.strip() else []
             if len(src) != 1 and (len(cart) == 1 or last in cart):
                 src = [next(iter(cart)) if len(cart) == 1 else last]
             old = catalog.get_by_code(src[0]) if len(src) == 1 else None
@@ -1138,7 +1139,7 @@ def read_cart_changes(
                     old_lines = phrase_attrs(talk_norm(str(old["product_name"])), set()).get("lines")
                     want = [p for p in want if phrase_attrs(talk_norm(str(p["product_name"])), set()).get("lines") == old_lines] or want
                 want = want or find_products({k: v for k, v in target.items() if k != "kind"}, catalog)[:1]
-                part, new_qty = clause_quantity(sw.group(1)), clause_quantity(sw.group(2))
+                part, new_qty = clause_quantity(before), clause_quantity(sw.group(2))
                 if len(want) == 1 and want[0]["product_code"] != code:
                     new = want[0]["product_code"]
                     if part and part < cart[code]:
@@ -1176,7 +1177,7 @@ def read_cart_changes(
             asked_about = resolve_product(c, catalog, refs, list(cart), allow_bare=False)
             last = str(asked_about[0]["product_code"]) if len(asked_about) == 1 else last
             continue  # "hộp quà bao nhiêu một hộp": hỏi giá, chưa mua
-        is_drop = _is_remove(raw_c, c) or dropping and not _BUY_RE.search(c) and bool(re.match(r"(?:\d|dtnest|khanest|okinawa|khasea|yen|rong|thach|che|sua yen)", c)) and bool(re.search(r"\d|\b(?:dtnest|khanest|okinawa)\b", c)) and any(place.get(k) for k in ("lines", "brand"))
+        is_drop = _is_remove(raw_c, c) or dropping and not _BUY_RE.search(c) and not re.search(r"\bla (?:duoc|du|ok|xong)\b|\bgiu\b|\bthoi$", c) and bool(re.match(r"(?:\d|dtnest|khanest|okinawa|khasea|yen|rong|thach|che|sua yen)", c)) and bool(re.search(r"\d|\b(?:dtnest|khanest|okinawa)\b", c)) and any(place.get(k) for k in ("lines", "brand"))
         dropping = is_drop
         if not cart and is_drop and (place.get("lines") or place.get("brand")):
             res["absent"] = True
@@ -1261,9 +1262,14 @@ def read_cart_changes(
         # "Sai rồi, sửa thành ..., giữ ...": đơn là đúng những món khách vừa kể
         told = set(res["set"])
         kinds = {product_kind(catalog.get_by_code(x)) for x in told - set(cart)}
-        only = len(told) >= 2 or bool(re.search(r"\b(?:chi (?:mua|lay)|bo het)\b", whole))
+        only = len(told) >= 2 or bool(re.search(r"\b(?:chi (?:mua|lay)|bo het)\b", whole)) and not re.search(r"\bbot\b", whole)
+        if re.search(r"\bbot\b", whole) and told <= set(cart):
+            kinds = set()  # "chỉ lấy 1 hũ tứ vị thôi, bớt 1 hũ": chỉ sửa số lượng tứ vị, không đụng món khác
         res["remove"] += [x for x in cart if x not in told and (only or product_kind(catalog.get_by_code(x)) in kinds)]
         res["explicit"] = True
+    fresh = [x for x in res["set"] if x not in cart]
+    if len(cart) == 1 and len(fresh) == len(res["set"]) == 1 and not swapped and not res["remove"] and re.search(r"\b(?:doi|chuyen|thay)\b.*\b(?:sang|qua|thanh|lay)\b", whole) and not re.search(r"\b(?:them|dia chi)\b", whole):
+        res["remove"], res["explicit"] = list(cart), True  # "đổi sang cái rẻ hơn, vẫn 3 hũ"
     res["remove"] = [x for x in dict.fromkeys(res["remove"]) if x not in res["set"] and x not in keep]
     res["focus"] = last
     return res
@@ -1293,6 +1299,10 @@ def clean_person_name(raw: str | None) -> str | None:
     s = re.split(r"\s+(?:sdt|sđt|đt|dt|số|so dien thoai)\b", s, flags=re.IGNORECASE)[0]
     s = re.sub(r"\s+(?:đầy đủ|thôi nghen|nghen|hỉ|hí)\b.*$", "", s)
     words = s.split()
+    if len(words) > 1 and words[0] in ("tên", "ten", "Tên", "Ten"):
+        words = words[1:]
+    if len(words) > 2 and words[0][:1].isupper() and words[1].lower() in ("ngay", "đầu", "mà", "trong", "viết", "chứ", "rồi") and words[1].islower():
+        words = words[:1]  # "tên Lộc ngay đầu câu đó"
     lead = next((i for i, w in enumerate(words) if not w[:1].isupper()), len(words))
     if lead >= 2 and lead < len(words) and words[lead].lower() in _NAME_TAIL | {"ghi", "số", "sđt", "nhận", "điện"}:
         words = words[:lead]  # "Lê Thị Hai cháu ghi hộ bà nhé"
@@ -1308,10 +1318,10 @@ _ADDR_PLACE_RE = re.compile(
     r"\b(?:duong|pho|phuong|xa|quan|huyen|tp|thanh pho|thon|ap|xom|hem|ngo|kiet|chung cu|toa|khach san|resort|so nha|nha trang|khanh hoa|da lat|ha noi|sai gon|ho chi minh|hcm|can tho|da nang|cam ranh|ninh hoa|dien khanh|tinh)\b"
 )
 _ADDR_BAD_RE = re.compile(
-    r"\b(?:bao nhieu|tinh sao|duoc khong|co khong|phi|ma giam|sua ten|ten nguoi|the nao|may gio|bao lau|khi giao|truoc khi|khong co|tinh tien|thanh toan|may ngay|suy nghi|het dau|giam gia|o dau|dong y|chot don)\b"
+    r"\b(?:bao nhieu|tinh sao|duoc khong|co khong|phi|ma giam|sua ten|ten nguoi|the nao|may gio|bao lau|khi giao|truoc khi|khong co|tinh tien|thanh toan|may ngay|suy nghi|tuoi|gia sao|hu le|het dau|giam gia|o dau|dong y|chot don)\b"
 )
 _ADDR_TAIL_RE = re.compile(
-    r"(?:[\s,]+(?:nha|nhé|nhe|nghen|nhen|hỉ|hí|dùm|giùm|chau|oi|vậy|ạ|á|nè|đó|thôi|luôn|giúp|chứ|em|con|cháu|cô|shop|ơi|bạn|với|hihi|nhỉ|hén|chị|anh|bà|ông|mình|đi|e|a))+$", re.IGNORECASE
+    r"(?:[\s,]+(?:nha|nhé|nhe|nghen|nhen|hỉ|hí|dùm|giùm|chau|oi|vậy|ạ|á|nè|đó|thôi|luôn|giúp|chứ|em|con|cháu|cô|shop|ơi|bạn|với|hihi|nhỉ|hén|chị|anh|bà|ông|mình|đi|e|a|hộ|nhá|tui|giúp))+$", re.IGNORECASE
 )
 _HOUSE_RE = re.compile(  # số nhà đứng đầu cụm hoặc sau từ dẫn, không phải số lượng hay giá tiền
     r"(?:(?<=^)|(?<=[,\n(])|(?<=[,\n] )|(?<=\bở )|(?<=\bsố )|(?<=\bnhà )|(?<=\bvề )|(?<=\btới )|(?<=\bđến )|(?<=\blà )|(?<=\bchỉ )|(?<=\bchi )|(?<=: )|(?<=\btại )|(?<=\bgiao )|(?<=\bthành )|(?<=\bsang )|(?<=\bnhận )|(?<=\. )|(?<=  ))(?:số\s*(?:nhà\s*)?)?\d+[A-Za-z]?(?:/\d+\w?)*\s+(?!(?:tặng|hũ|hủ|hộp|lốc|khay|gói|túi|chén|ngàn|nghìn|k|giờ|ngày|món|tháng|tuổi|người|hu|hop|loc|lọ|phần|đơn|ngan|nghin|gio|mon|goi|giùm|dùm|gium|coi|cái|cai|đi|di|nhé|nhe|nha|thôi|thoi|nữa|nua|là|thì|cũng)\b)[^\W\d_].*",
@@ -1337,6 +1347,8 @@ def clean_address(raw: str | None) -> str | None:
         s = (head.group(0) if head else "") + deep.group(0)  # "chị đi làm mất, đổi giao số 8 đường ...": bỏ lời kể phía trước
     s = re.split(r"\s+(?:thay(?: cho)?|chứ không phải)\s+(?:địa chỉ|dia chi|chỗ|nhà)\b", s)[0]
     s = re.split(r"\s(?:con|cháu|em|shop|bạn) ơi\b|\s(?:cháu|con|em) ghi\b", s)[0]
+    s = re.split(r"[,\s]+(?:đổi|sửa) (?:lại )?(?:địa chỉ|giúp|giùm|hộ)\b|\s(?:cô|chú|shop|bạn|chị|anh) ghi\b", s)[0]
+    s = re.sub(r"^(?:gửi|giao|ship)(?: hàng)?(?: về| tới| đến| qua)?\s+(?=(?:số )?\d)", "", s, flags=re.IGNORECASE)
     s = re.split(r"[?!;\n]|(?<=[^\W\d_]{3})\.\s", s)[0]
     s = s if "(" in s else re.split(
         r"[\s,]+(?:mà|gọi|nhớ|cứ|sđt|sdt|số điện thoại|điện thoại|người nhận|trước khi|trước \d|sau \d|lúc \d|khi nào|giao (?:lúc|trước|sau|giờ|buổi|giúp)|phí ship|ship|mấy giờ|con giao|em giao|cháu giao|trả tiền|thanh toán|giao)\b",
@@ -1381,6 +1393,9 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
     if "name" not in out and ask_name and full and normalize_vn(full[0]).split()[0] in _SURNAMES and clean_person_name(full[0]) and not _PRODUCTISH_RE.search(normalize_vn(full[0])) and not (_ADDR_PLACE_RE.search(normalize_vn(full[0])) and not full[0].lower().startswith("ngô")):
         out["name"] = str(clean_person_name(full[0]))
     short = re.match(r"^(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]{1,6}) (?:nhé|nha|nhe|đây|nghen)\b", msg)
+    homonym = re.match(r"^(?:(?:tên|chị|anh|cô|em|mình)\s+)?(Yến|Lộc)(?:\s+(?:nha|nhé|đây|nghen|nè)\b|\s*[,.:-]?\s*0\d{9}\b)", msg)
+    if "name" not in out and ask_name and homonym:
+        out["name"] = homonym.group(1)  # tên người trùng tên hàng: "Lộc 0900...", "Yến nha shop"
     if "name" not in out and ask_name and short and normalize_vn(short.group(1)) in _GIVEN_NAMES and short.group(1).lower() not in ("anh", "chị", "đúng", "dạ", "vâng", "ba", "mai", "chi", "năm", "bảy", "hai"):
         out["name"] = short.group(1)
     if "name" not in out and ask_name:
@@ -1589,6 +1604,48 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
             return ans("gift_cap", f"Dạ từ {fmt_vnd(top)} trở lại thì có:\n{_price_lines(codes, catalog)}\nAnh/chị lấy mấy hộp ạ?", codes)
     if items and here_to and has(r"(?:bao gio|khi nao|may ngay|may hom|bao lau|chung nao)(?: \w+){0,3}"):
         return ans("ship_time", (f"Dạ nội thành Nha Trang giao trong 2–4 giờ ạ. {step}" if str(here_to["zone"]).startswith("nha_trang") else f"Dạ giao về {here_to['label']} khoảng 2–4 ngày làm việc ạ. {step}"))
+    # Khách chỉ xưng tên, sửa địa chỉ, đòi trả trước
+    intro = re.match(r"^\s*(?:(?:chào|hi|alo|dạ)(?: (?:em|shop|con|cháu|bạn|cô))*[ ,.!]*)?(?:cô|chú|bác|chị|anh|bà|ông|em|mình)(?: tên)?(?: là)? [A-ZĐÀ-Ỹ][^\W\d_]*(?: [A-ZĐÀ-Ỹ][^\W\d_]*)? (?:đây|nè|nha|nhé)\b[^\w]*(?:em|shop|con|cháu)?\W*$", message)
+    if intro and not items:
+        return ans("greet", "Dạ em chào anh/chị ạ 😊 Anh/chị đang tìm yến cho nhà dùng hay làm quà biếu ạ?")
+    if items and re.fullmatch(r"(?:(?:cho|em|shop|chi|anh|co|ba|toi|muon|giup|sai|roi) )*(?:sua|doi)(?: lai)? dia chi(?: (?:moi|khac|giao|nhan|hang|nha|nhe|di|em|shop|giup|co|chi|anh|voi|a))*", n):
+        return ans("ask_addr", "Dạ anh/chị gửi em địa chỉ mới đầy đủ số nhà, tên đường và tỉnh thành, em sửa lại cho mình ngay ạ.")
+    if has(r"chuyen khoan|\w+ tra (?:tien )?truoc|tra (?:tien )?truoc") and has(r"duoc khong|cach|cho (?:\w+ )?xin|muon|the nao") and not has(r"khong (?:can |muon )?chuyen khoan|chua chuyen|khong can|hoan|nhan hang|tien mat|ranh|khong (?:biet|co|xai)"):
+        return ans("prepay", f"Dạ được ạ, mình chuyển khoản trước vào tài khoản Công ty Cổ phần DT Food thì người nhận không phải trả tiền hàng nữa. Nhân viên gọi xác nhận đơn sẽ gửi số tài khoản cho mình nhé. {step}")
+    if has(r"(?:gui|giao) thang (?:cho|toi|den|ve)") and len(n.split()) <= 14 and has(r"khong|chu|ha") and not has(r"nuoc ngoai|my|uc|nhat|han quoc|quoc te|si|dai ly|tau|dao|san bay"):
+        return ans("ship_direct", f"Dạ được ạ, bên em giao thẳng tới người nhận ở xa. {step or 'Anh/chị chọn món rồi cho em tên, số điện thoại và địa chỉ người nhận nhé.'}")
+    if items and has(r"(?:giam|bot) (?:\w+ )?p\d+") and has(r"ap dung|luon ha|ha|phai khong|dung khong"):
+        sub, total = int((draft or {}).get("subtotal_vnd") or 0), int((draft or {}).get("total_vnd") or 0)
+        if sub > total:
+            return ans("discount_ok", f"Dạ đúng ạ, cả đơn mình được giảm {fmt_vnd(sub - total)}, từ {fmt_vnd(sub)} còn {fmt_vnd(total)}. {step}")
+    # Hàm lượng, thành phần, tiền sử dị ứng
+    about = catalog.get_by_code(focus) if focus else (catalog.get_by_code(str(items[-1]["product_code"])) if items else None)
+    if about and not lines and has(r"bao nhieu (?:gam|gram|phan tram)(?: \w+)? yen|luong (?:to )?yen|ham luong|ti le yen|ty le yen|phan tram yen|nhieu yen khong"):
+        share = re.search(r"\((\d{1,2}%)\)", str(about.get("ingredients") or ""))
+        return ans("nest_share", f"Dạ {about['product_name']} có {share.group(1)} tổ yến ghi trên thành phần ạ. Số gam cụ thể từng hũ em xin phép kiểm tra lại rồi báo mình." if share else f"Dạ tỷ lệ yến của {about['product_name']} em xin phép kiểm tra lại với nhà máy rồi báo mình ạ.", [str(about["product_code"])])
+    if re.search(r"\b(?:hay (?:bi )?noi man|co dia|an do la)\b", n) and has(r"be|dua|chau|con") and not has(r"uong xong|an xong|da uong|sau khi"):
+        return ans("kids_allergy", "Dạ bé hay nổi mẩn thì mình hỏi bác sĩ nhi trước khi cho dùng yến ạ, em gửi thành phần từng loại để bác sĩ xem nhé. Bé khỏe mạnh từ 1 tuổi thì dùng được yến trẻ em.")
+    if has(r"may (?:thia|muong)|lan dau") and has(r"be|dua|con|chau|thang|tuoi") and has(r"may|bao nhieu|the nao"):
+        return ans("kids_first", "Dạ bé 1–3 tuổi dùng nửa hũ đến 1 hũ mỗi ngày ạ. Lần đầu dùng mấy thìa thì sản phẩm chưa có hướng dẫn riêng, bé cơ địa dị ứng mình hỏi bác sĩ nhi trước nhé.")
+    bigger = re.search(r"\b(\d{1,2}) tuoi\b", n)
+    if bigger and 1 <= int(bigger.group(1)) <= 15 and has(r"dung sao|uong sao|cach dung|uong the nao|dung the nao|dung nhu the nao"):
+        return ans("kids_dose", "Dạ bé 1–3 tuổi dùng nửa hũ đến 1 hũ mỗi ngày ạ." if int(bigger.group(1)) <= 3 else f"Dạ bé {bigger.group(1)} tuổi dùng 1 hũ mỗi ngày ạ, lắc nhẹ trước khi uống, buổi sáng hoặc xế chiều.")
+    if has(r"khong (?:bo|co|cho|them) (?:\w+ )?(?:chut |ti |xiu )?duong|khong bo (?:ti|chut|xiu)") and not items and not has("duong phen"):
+        return ans("no_sugar_list", f"Dạ có yến không đường DTNest, dùng Isomalt thay đường ạ: hũ lẻ {price('DT-YKD70')}, hộp quà 6 hũ {price('DT-YKD70HQ')}. Người có bệnh nền thì hỏi bác sĩ trước khi dùng nhé.", ["DT-YKD70", "DT-YKD70HQ"])
+    if attrs.get("brand") and len(lines) == 1 and has(r"co|con") and has("khong") and not find_products({"brand": attrs["brand"], "lines": lines}, catalog):
+        other = [p for p in find_products({"lines": lines}, catalog) if p.get("in_stock")][:2]
+        if other:
+            codes = [str(p["product_code"]) for p in other]
+            return ans("brand_lacks", f"Dạ hãng đó chưa có loại này ạ. Bên em có:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", codes)
+    if has(r"tinh (?:la|nhu) \d+ (?:san pham|mon|hu)") and has("khay|loc|hop"):
+        return ans("pack_as_one", "Dạ một khay, một lốc hay một hộp tính là 1 sản phẩm ạ. Ưu đãi nhóm trẻ em cần từ 3 sản phẩm thì mới giảm 20.000đ nhé.")
+    # Đang có đơn mà hỏi giá món khác: trả giá đúng món đó, không báo lại món trong đơn
+    in_lines = {x for i in items for x in phrase_attrs(talk_norm(str(i["product_name"])), set()).get("lines") or []}
+    if items and len(lines) == 1 and lines[0] not in in_lines and has(r"bao nhieu|gia|xem|nhieu tien") and not has(r"tong|het|ca don|doi|thay|lay|chot|dat|ship|giao|phi|re hon|khac|so voi"):
+        seen = [p for p in find_products({k: v for k, v in attrs.items() if k in ("lines", "brand", "kind")}, catalog) if p.get("in_stock")][:4]
+        if seen:
+            codes = [str(p["product_code"]) for p in seen]
+            return ans("price_line", f"Dạ giá đây ạ:\n{_price_lines(codes, catalog)}\nAnh/chị muốn thêm vào đơn thì nhắn em số lượng nhé.", codes)
     # Một lần uống mấy hũ
     kid_now = has(r"be|dua|con nho|chau nho|chau (?:\w+ )?(?:uong|an)") or bool(around) and "tre em" in normalize_vn(str((catalog.get_by_code(around[0]) or {}).get("product_name") or ""))
     if has(r"(?:1|mot) hu (?:la )?(?:uong |dung |an )?(?:1|mot) (?:lan|bua)|(?:1|mot) ngay (?:uong |an |dung )?(?:1|mot|2|hai|3|ba) hu|(?:uong|an|dung) (?:1|mot) ngay (?:1|mot|2|hai) hu|(?:1|mot|2|hai) hu (?:1|mot|moi) ngay") and has(r"khong|ha|a|phai|sao|dung") and not has(r"lay|mua|dat|rong nho"):
@@ -1640,7 +1697,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
             a, b = pair[0]
             save = 6 * int(a["price_vnd"]) - int(b["price_vnd"])
             return ans("loc_compare", f"Dạ {b['product_name']} giá {fmt_vnd(int(b['price_vnd']))}, " + (f"rẻ hơn mua lẻ 6 hũ {fmt_vnd(save)} ạ." if save > 0 else "bằng giá mua lẻ 6 hũ ạ, khác là có lốc xách gọn."), [str(b["product_code"]), str(a["product_code"])])
-    if has(r"loi hon|re hon|tiet kiem hon|hon khong") and has("hop") and not has(r"loc|khay") and has(r"le|hu") and (lines or line):
+    if has(r"loi hon|re hon|dat hon|mac hon|tiet kiem hon|hon khong") and has("hop") and not has(r"loc|khay") and has(r"le|hu") and (lines or line):
         fam = [p for p in find_products({"lines": lines or line, **({"brand": attrs["brand"]} if attrs.get("brand") else {})}, catalog) if p.get("in_stock")]
         brand = normalize_vn(str(fam[0]["product_name"])).split()[0] if fam else ""
         fam = [p for p in fam if normalize_vn(str(p["product_name"])).startswith(brand)]

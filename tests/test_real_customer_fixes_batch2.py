@@ -723,3 +723,33 @@ async def test_receiver_details_survive_spoken_messages(local_app):
 
     body = await _talk(local_app, *start, "giao q7 sài gòn phí sao")
     assert "giao nhầm" not in body["reply"]
+
+
+@pytest.mark.parametrize(
+    ("turns", "cart"),
+    [
+        (["lấy 4 hũ yến không đường", "thêm 2 hũ tứ vị", "2 hũ tứ vị đổi qua loại KhaNest đường phèn 37k đi em"], {"DT-YKD70": 4, "KN-YDP70": 2}),
+        (["lấy 4 hũ yến không đường", "thêm 2 hũ KhaNest đường phèn", "nghĩ lại mẹ chị không ăn ngọt, bỏ luôn KhaNest đi. 4 không đường là dc"], {"DT-YKD70": 4}),
+        (["lấy 6 hũ yến không đường", "thêm 2 hũ tứ vị", "À cô chỉ lấy 1 hũ tứ vị thôi, bớt 1 hũ lại giúp cô"], {"DT-YKD70": 6, "DT-YTV70": 1}),
+        (["sữa yến giá sao", "mua 3 hũ là còn 160 nghìn đúng chưa"], {}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_swaps_and_price_checks_keep_right_cart(local_app, turns, cart):
+    body = await _talk(local_app, *turns)
+    assert _cart(body) == cart, body["reply"]
+
+
+@pytest.mark.parametrize(
+    ("turns", "name", "address"),
+    [
+        (["Lộc 0900000302. giao 18 đường Mây Trắng, Nha Trang"], "Lộc", "18 đường Mây Trắng, Nha Trang"),
+        (["ten tran thi bay", "0900000103", "8 le hong phong nha trang"], "tran thi bay", "8 le hong phong nha trang"),
+        (["Sáu 0900000303", "địa chỉ giao hàng là 22 đường Bông Lúa, phường Nha Trang, Khánh Hòa cô ghi lại giùm tui"], "Sáu", "22 đường Bông Lúa, phường Nha Trang, Khánh Hòa"),
+        (["Sáu 0900000303", "cho bà xã tui 70 tuổi rồi cô. yến ko đường bán hũ lẻ giá sao"], "Sáu", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_names_and_addresses_are_not_mangled(local_app, turns, name, address):
+    draft = (await _talk(local_app, "lấy 3 hũ yến không đường", *turns))["draft_order"]
+    assert (draft["customer_name"], draft.get("shipping_address") or None) == (name, address)
