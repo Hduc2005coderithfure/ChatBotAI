@@ -7,6 +7,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -52,6 +53,8 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
+from app.turn_reader import TurnReader, summarize_needs
+from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
@@ -65,6 +68,7 @@ from app.mvp_engine import (
     is_over_48h_damage_complaint,
     is_customer_complaint,
     is_sour_or_spoiled_complaint,
+    _extract_phone_candidate,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
 from app.post_order_crm_engine import has_post_order_signal
@@ -211,6 +215,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.n8n_client = n8n_client
         app.state.qwen_chat = qwen_chat
         app.state.gemini_chat = gemini_chat
+        app.state.turn_reader = TurnReader(settings, gemini_chat)
+        app.state.turn_reader_locks = WeakValueDictionary()
         app.state.ai_alerts = deque(maxlen=100)
         app.state.rate_limiter = rate_limiter
         app.state.fb_http_client = fb_http_client
@@ -410,10 +416,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 return None
             ctx.pop("pending_choice_order", None)
             await engine._save_ctx(session_id, ctx)
+        # Đang chờ chuyển nhân viên mà khách hỏi mua cho người tiểu đường: vẫn phải gợi ý dòng không đường
+        diabetes_buy = not post_order_route and match_diabetes_product_answer(user_msg, catalog) is not None
         if (
             ctx.get("awaiting_expiry_photo")
             or ctx.get("pending_support_id")
-            or ctx.get("pending_handoff_reason")
+            or (ctx.get("pending_handoff_reason") and not diabetes_buy)
             or ctx.get("pending_post_order_confirm")
             or int(ctx.get("complaint_repeat_count") or 0) >= 1
         ):
@@ -496,6 +504,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if ans.business_state == "CONSULT_SUGGEST_HANDOFF":
             ctx["pending_handoff_reason"] = user_msg
         ctx["known_needs"] = extract_needs_from_message(user_msg, ctx.get("known_needs"))
+        if ans.rule == "diabetes_sugar_free":
+            ctx["known_needs"]["dietary"] = "khong_duong"
+            ctx["pending_handoff_reason"] = None
         await engine._save_ctx(session_id, ctx)
         return {
             "status": "ok",
@@ -583,6 +594,92 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 break
         return history
 
+    async def _acquire_chat_lock(request: Request, session_id: str) -> tuple[bool, asyncio.Lock | None]:
+        state = request.app.state
+        lock = None
+        if state.settings.TURN_READER_ENABLED:
+            lock = state.turn_reader_locks.setdefault(session_id, asyncio.Lock())
+            await lock.acquire()
+        try:
+            locked = await state.storage.acquire_session_lock(session_id)
+        except BaseException:
+            if lock is not None:
+                lock.release()
+            raise
+        if not locked and lock is not None:
+            lock.release()
+        return locked, lock
+
+    async def _try_turn_reader(request: Request, session_id: str, message: str) -> tuple[dict | None, str | None]:
+        state = request.app.state
+        reader = state.turn_reader
+        started = time.monotonic()
+        reason = "unavailable"
+        act = None
+        result = None
+        try:
+            if not reader.is_on:
+                return None, None
+            engine, storage = state.mvp_engine, state.storage
+            catalog = state.sheets_store.load_catalog()
+            ctx = await engine._load_ctx(session_id, catalog)
+            draft = await storage.get_active_draft(session_id)
+            n = talk_norm(message)
+            words = set(n.split())
+            reason = "local_guard"
+            if (
+                "[TEST_" in message or not n or len(message) > 600
+                or any(ctx.get(k) for k in ("pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo", "awaiting_profile_confirmation", "pending_choice_order", "pending_voucher_code"))
+                or (ctx.get("pending_handoff_reason") and (words <= _AGREE_WORDS or n in {"khong", "khong can", "thoi"}))
+                or is_medical_treatment_query(message) or detect_adverse_reaction_report(message)
+                or is_customer_complaint(message) or detect_expiry_complaint_text(message)
+                or is_sour_or_spoiled_complaint(message) or is_over_48h_damage_complaint(message)
+                or is_cancel_order_or_shipping_request(message) or is_prompt_injection_attempt(message)
+                or is_inappropriate_or_abusive_message(message)
+                or re.search(r"\b(?:di ung|benh|ung thu|tieu duong|nhan vien|tu van vien|cskh|ma giam gia|voucher)\b", n)
+                or (words & _GREET_SEED and words <= _GREET_WORDS)
+                or (words <= _AGREE_WORDS and bool(words & {"chot", "xac", "dong", "ok", "dat"}))
+                or any(extract_voucher_action_from_message(message, state.sheets_store.load_promotions()))
+            ):
+                return None, None
+            contact = read_contact(message, ask_name=True, ask_addr=True)
+            phone, invalid = _extract_phone_candidate(message)
+            if (contact or phone or invalid) and not re.search(r"\b(?:lay|dat|mua|them|doi|bot)\b", n):
+                return None, None
+            reason = "no_reading"
+            reading = await reader.read(message=message, history=await storage.get_session_history(session_id), draft=draft,
+                                        needs=summarize_needs(ctx, catalog), catalog=catalog)
+            if reading is None:
+                return None, None
+            act = reading.act
+            if act == "cho_thong_tin":
+                return None, None
+            reason = "answered"
+            result = await engine.answer_reading(session_id, message, reading)
+            if result is not None:
+                current = result.get("draft_order")
+                if act in ("dat", "sua_don") and current and current.get("items"):
+                    contact = read_contact(message, ask_name=True, ask_addr=True)
+                    if any(value and value != current.get(key) for key, value in (
+                        ("customer_phone", phone), ("customer_name", contact.get("name")), ("shipping_address", contact.get("addr"))
+                    )):
+                        saved = await engine._update_order_draft_from_chat(
+                            session_id=session_id, catalog=catalog, existing_draft=current, extracted_items=[],
+                            item_error=None, extracted_name=contact.get("name"), valid_phone=phone,
+                            invalid_phone=invalid, extracted_addr=contact.get("addr"), raw_message=message,
+                        )
+                        result.update(draft_order=saved["draft_order"], business_state=saved["business_state"], reply=saved["reply"])
+                return result, None
+            reason = "local_fallback"
+            # "lớn nhất", "rẻ nhất", "tổng bao nhiêu": lớp cũ tự so từ tin gốc, câu AI viết lại có thể đã chọn sẵn món sai
+            can_rewrite = act in ("hoi_san_pham", "hoi_gia", "hoi_vi", "hoi_chinh_sach") and not re.search(r"\b(?:nhat|tong|tat ca|het)\b", n)
+            return None, reading.rewritten if can_rewrite else None
+        except Exception as err:
+            reason = type(err).__name__
+            return result, None
+        finally:
+            logger.info("Turn reader | act=%s reason=%s elapsed_ms=%d", act, reason, (time.monotonic() - started) * 1000)
+
     async def _dispatch_action_core(
         request: Request,
         action: str,
@@ -592,6 +689,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         cfg: Settings = request.app.state.settings
         user_msg = str(payload.get("message") or "")
         has_uploaded_image = bool(payload.get("uploaded_image"))
+        original_message = user_msg
         n8n_http = getattr(request.app.state.n8n_client, "_client", None)
         is_mock_n8n_transport = bool(
             n8n_http is not None
@@ -639,6 +737,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
             and not request.app.state.sheets_store.simulate_read_error
         ):
+            if cfg.TURN_READER_ENABLED and not post_order_local_route:
+                reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
+                if reading_reply is not None:
+                    reading_reply["brain_tier"] = classify_response_brain_tier(reading_reply["business_state"], reading_reply["integration_mode"])
+                    return _enrich_bot_result(reading_reply, original_message)
+                if rewritten:
+                    user_msg = rewritten
+                    payload = {**payload, "message": rewritten}
             talk_ok = not post_order_local_route
             try:
                 # Chưa từng chốt đơn nào trong phiên thì "đổi", "giảm" là chuyện của món đang chọn, không phải sửa đơn đã chốt
@@ -870,6 +976,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         allow_direct_gemini = bool(
             gemini_chat is not None
             and gemini_chat.is_available
+            and not (cfg.TURN_READER_ENABLED and cfg.ORCHESTRATOR_MODE.strip().lower() == "local")
             and (
                 cfg.ORCHESTRATOR_MODE.strip().lower() != "local"
                 or getattr(gemini_chat, "_injected_client", None) is not None
@@ -1279,7 +1386,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         enforce_rate_limit(request, sid)
 
-        locked = await storage.acquire_session_lock(sid)
+        locked, reader_lock = await _acquire_chat_lock(request, sid)
         if not locked:
             raise HTTPException(
                 status_code=429,
@@ -1290,6 +1397,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
 
         try:
+            if reader_lock is not None and payload.client_msg_id:
+                cached = await storage.find_cached_reply_by_client_msg_id(sid, payload.client_msg_id)
+                if cached:
+                    return BotActionResponse(**cached)
             uploaded_image: dict[str, Any] | None = None
             user_images: list[dict[str, Any]] = []
             if payload.image_data_url:
@@ -1365,7 +1476,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
             return BotActionResponse(**result)
         finally:
-            await storage.release_session_lock(sid)
+            try:
+                await storage.release_session_lock(sid)
+            finally:
+                if reader_lock is not None:
+                    reader_lock.release()
 
     @app.post("/api/v1/orders/confirm", response_model=BotActionResponse)
     async def confirm_draft_order(
@@ -1565,11 +1680,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     if cached:
                         continue
 
-                locked = await storage.acquire_session_lock(sid)
+                locked, reader_lock = await _acquire_chat_lock(request, sid)
                 if not locked:
                     continue
 
                 try:
+                    if reader_lock is not None and mid and await storage.find_cached_reply_by_client_msg_id(sid, mid):
+                        continue
                     user_log_msg: str | None = ev_text or ev_payload or "[Attachment]"
                     fb_user_images: list[dict[str, Any]] = []
                     fb_uploaded_img: dict[str, Any] | None = None
@@ -1728,7 +1845,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         "images": [],
                     }
                 finally:
-                    await storage.release_session_lock(sid)
+                    try:
+                        await storage.release_session_lock(sid)
+                    finally:
+                        if reader_lock is not None:
+                            reader_lock.release()
 
                 outbound = build_messenger_outbound_messages(
                     psid,

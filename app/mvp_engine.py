@@ -984,6 +984,14 @@ def unit_word(product: dict[str, Any]) -> str:
     return str(product["unit"]).split()[0].lower()
 
 
+_SWEET_NAMED_RE = re.compile(r"\b(?:duong phen|tu vi|dong trung|yen tuoi|tho|thach|che|sua|baby joy|nuoc trai cay|tre em|be|canxi|taurine|khanest)\b")
+
+
+def may_have_sugar(code: str) -> bool:
+    """Chỉ yến không đường và rong nho tách nước là an toàn để tự gợi ý cho người kiêng đường."""
+    return not code.startswith(("DT-YKD", "DT-RT", "DT-RH", "KS-RN"))
+
+
 def fit_spoken_unit(code: str, message: str, catalog: CatalogStore) -> str | None:
     """Khách nói "một hũ" thì không được lên lốc: trả mã cùng món đúng quy cách, None nếu món không có quy cách đó."""
     product = catalog.get_by_code(code)
@@ -3261,6 +3269,8 @@ class MvpBusinessEngine:
             needs["recipient"] = reading.recipient
             if reading.recipient != "be":
                 needs["child_age"] = None
+            elif not reading.no_sugar and needs.get("dietary") == "khong_duong":
+                needs["dietary"] = None  # đã chuyển sang mua cho bé
         if reading.no_sugar:
             needs["dietary"] = "khong_duong"
         if reading.customer_type:
@@ -3268,6 +3278,10 @@ class MvpBusinessEngine:
         await self._save_ctx(session_id, ctx)
 
         n = normalize_vn(message)
+        if re.search(r"\b(?:lon|to|nho|be) nhat\b", n):
+            return None  # so cỡ: lớp cũ chọn theo đúng quy cách và dòng đang xem
+        if (draft or {}).get("items") and not reading.cart_ops and re.search(r"\b(?:tong|tat ca|het)\b.*\b(?:bao nhieu|nhieu)\b|\btong (?:tien|don|cong)\b", n):
+            return None  # hỏi tổng giỏ: lớp cũ cộng tiền từ đơn nháp
         if not reading.not_sold and re.search(r"\brong nho tuoi\b", n):
             reading = replace(reading, not_sold="rong nho tươi")  # danh mục chỉ có rong nho tách nước
         extreme = re.search(r"\b(dat|mac|cao|re|thap)(?: tien| gia)? nha[tc]\b", n)
@@ -3286,6 +3300,21 @@ class MvpBusinessEngine:
                     reading, codes=(fitted,),
                     cart_ops=tuple(replace(op, code=fitted) if op is incoming[0] else op for op in reading.cart_ops),
                 )
+        elif reading.act in ("hoi_san_pham", "hoi_gia") and len(reading.codes) == 1 and not extreme:
+            fitted = fit_spoken_unit(reading.codes[0], message, catalog)
+            if fitted is None:
+                return None
+            reading = replace(reading, codes=(fitted,))
+        if (needs.get("dietary") == "khong_duong" or (ctx.get("care") or {}).get("diabetes")) and not _SWEET_NAMED_RE.search(n):
+            # Khách kiêng đường mà không gọi tên món ngọt: không để AI tự đưa món có đường vào gợi ý hay giỏ
+            in_cart = {i["product_code"] for i in (draft or {}).get("items", [])}
+            if any(may_have_sugar(op.code) and op.code not in in_cart for op in incoming):
+                return None
+            if reading.act in ("hoi_san_pham", "hoi_gia", "dat", "sua_don") and reading.codes:
+                safe = tuple(c for c in reading.codes if c in in_cart or not may_have_sugar(c))
+                if not safe:
+                    return None
+                reading = replace(reading, codes=safe)
         products = [p for code in reading.codes[:4] if (p := catalog.get_by_code(code))]
         refs = [p["product_code"] for p in products]
         state = "CONSULTING"
@@ -3308,7 +3337,7 @@ class MvpBusinessEngine:
                 refs = []
         elif ctx.get("customer_type") in ("si", "xuat_khau") and (
             act == "hoi_gia" or re.search(r"\b(?:chiet khau|hop dong|nhap si|dai ly|xuat khau|bao gia)\b", n)
-            or act in ("dat", "sua_don")
+            or act in ("dat", "sua_don") and (not reading.cart_ops or any((op.qty or 0) >= 20 for op in incoming))
         ):
             reply = _build_out_of_scope_polite_reply("chiết khấu sỉ", catalog)
             ctx["pending_handoff_reason"] = "Báo giá Phòng Kinh doanh"

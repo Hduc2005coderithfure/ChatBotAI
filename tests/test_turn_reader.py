@@ -356,3 +356,156 @@ async def test_reader_fresh_seagrape_even_if_reader_missed_it(engine, sid):
 async def test_reader_naming_item_in_cart_does_not_ask_quantity_again(engine, filled):
     r = await engine.answer_reading(filled, "loại tứ vị đó", reading(codes=("DT-YTV70",)))
     assert "lấy mấy" not in r["reply"] and r["draft_order"]["items"][0]["qty"] == 1
+
+
+@pytest_asyncio.fixture
+async def app_reader(tmp_path):
+    settings = Settings(ORCHESTRATOR_MODE="local", DATABASE_URL="", TURN_READER_ENABLED=True,
+                        SESSION_SECRET_KEY="reader-api-test-secret-key-32chars!!",
+                        LOCAL_SQLITE_PATH=str(tmp_path / "api.db"),
+                        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+                        LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+                        GEMINI_API_KEY="mock", QWEN_ENABLED=False, _env_file=None)
+    app = create_app(settings)
+    calls, answers = [], []
+
+    async def handler(request):
+        calls.append(request)
+        await asyncio.sleep(0.02)
+        raw = answers.pop(0)
+        if raw is None:
+            return httpx.Response(429)
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(raw)}]}}]})
+
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock:
+        app.state.turn_reader.client = DirectGeminiChatClient(settings, http_client=mock)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            await client.post("/api/v1/sessions", json={"reset": True})
+            yield app, client, calls, answers
+
+
+@pytest.mark.asyncio
+async def test_reader_api_replay(app_reader):
+    app, client, calls, answers = app_reader
+    cases = [
+        ("san phammr cho trẻ em", {"act": "hoi_san_pham", "codes": ["KN-YKC70"], "recipient": "be"}, "trẻ em"),
+        ("trên 20 tuổi", {"act": "hoi_san_pham", "codes": ["KN-YDP70"], "recipient": "nguoi_lon"}, "đường phèn"),
+        ("annh muốn lốc", {"act": "hoi_san_pham", "codes": ["KN-YDP70L6"]}, "lốc"),
+        ("cho xem rong nho", {"act": "hoi_san_pham", "codes": ["DT-RT100"]}, "rong nho"),
+        ("túi zip đi", {"act": "hoi_gia", "codes": ["DT-RT100"]}, "zip 100g"),
+        ("thạch mềm rong nho", {"act": "hoi_gia", "codes": ["TM4V"]}, "thạch mềm"),
+        ("có vị khác không", {"act": "hoi_vi", "codes": ["TM4V"]}, "thạch mềm"),
+        ("thạch mềm rong nho ấy", {"act": "hoi_vi", "codes": ["TM4V"]}, "thạch mềm"),
+    ]
+    for message, raw, expected in cases:
+        answers.append({**raw, "rewritten": message})
+        response = (await client.post("/api/v1/chat/messages", json={"message": message})).json()
+        assert expected in response["reply"].lower(), response
+        if message == "trên 20 tuổi":
+            assert "trẻ em" not in response["reply"]
+        if raw["act"] == "hoi_vi":
+            assert "túi lưới" not in response["reply"]
+    assert len(calls) == len(cases)
+
+
+@pytest.mark.asyncio
+async def test_reader_api_contact_and_wholesale(app_reader):
+    app, client, calls, answers = app_reader
+    answers.extend([
+        {"act": "dat", "rewritten": "lấy 2 hộp thạch mềm", "codes": ["TM4V"], "cart_ops": [{"op": "set", "code": "TM4V", "qty": 2}]},
+        {"act": "hoi_gia", "rewritten": "nhập sỉ", "customer_type": "si"},
+        {"act": "hoi_gia", "rewritten": "chiết khấu", "codes": ["TM4V"]},
+    ])
+    response = (await client.post("/api/v1/chat/messages", json={"message": "lấy 2 hộp thạch mềm, Nguyễn Văn An 0900000003, 12 Trần Phú Nha Trang"})).json()
+    draft = response["draft_order"]
+    assert draft["items"][0]["qty"] == 2 and draft["customer_phone"] == "0900000003"
+    assert "Trần Phú" in draft["shipping_address"]
+    for message in ("bên anh muốn nhập sỉ làm đại lý", "chiết khấu sao em"):
+        response = (await client.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert "Phòng Kinh doanh" in response["reply"] and response["draft_order"]["items"][0]["qty"] == 2
+
+
+@pytest.mark.asyncio
+async def test_reader_api_guards_and_fallback(app_reader):
+    app, client, calls, answers = app_reader
+    for message in ("yến có chữa khỏi ung thư không", "chốt đơn", "xin chào"):
+        await client.post("/api/v1/chat/messages", json={"message": message})
+    assert not calls
+    answers.extend([None] * 5)
+    result = (await client.post("/api/v1/chat/messages", json={"message": "cho mình xem rong nho"})).json()
+    assert result["status"] == "ok" and "bận" not in result["reply"] and "rong nho" in result["reply"].lower()
+    assert calls
+    before = len(calls)
+    app.state.settings.TURN_READER_ENABLED = False
+    await client.post("/api/v1/chat/messages", json={"message": "túi zip đi"})
+    assert len(calls) == before
+
+
+@pytest.mark.asyncio
+async def test_reader_api_concurrent_messages(app_reader):
+    app, client, calls, answers = app_reader
+    answers.append({"act": "dat", "rewritten": "lấy 1 hộp thạch mềm", "codes": ["TM4V"],
+                    "cart_ops": [{"op": "add", "code": "TM4V", "qty": 1}]})
+    first = asyncio.create_task(client.post("/api/v1/chat/messages", json={"message": "lấy 1 hộp thạch mềm", "client_msg_id": "first"}))
+    while not calls:
+        await asyncio.sleep(0.001)
+    second, duplicate = await asyncio.gather(
+        client.post("/api/v1/chat/messages", json={"message": "giao Nha Trang nha", "client_msg_id": "second"}),
+        client.post("/api/v1/chat/messages", json={"message": "lấy 1 hộp thạch mềm", "client_msg_id": "first"}),
+    )
+    assert (await first).status_code == second.status_code == duplicate.status_code == 200
+    assert second.json()["draft_order"]["items"][0]["qty"] == 1
+    assert duplicate.json()["draft_order"]["items"][0]["qty"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reader_api_diabetes_keeps_sugar_free(app_reader):
+    app, client, calls, answers = app_reader
+    answers.extend([
+        {"act": "hoi_gia", "rewritten": "nhập sỉ", "customer_type": "si"},
+        {"act": "dat", "rewritten": "lấy 3 hũ", "codes": ["KN-YDP70"], "cart_ops": [{"op": "set", "code": "KN-YDP70", "qty": 3}]},
+    ])
+    replies = [(await client.post("/api/v1/chat/messages", json={"message": m})).json()
+               for m in ("bên anh muốn nhập sỉ", "mẹ anh bị tiểu đường uống loại nào", "lấy 3 hũ loại đó")]
+    assert "không đường" in replies[1]["reply"]
+    assert [(i["product_code"], i["qty"]) for i in replies[2]["draft_order"]["items"]] == [("DT-YKD70", 3)]
+
+
+@pytest.mark.asyncio
+async def test_reader_sugar_free_need_filters_list_but_allows_named_item(engine, sid):
+    r = await engine.answer_reading(sid, "có loại nào", reading(act="hoi_san_pham", codes=("KN-YDP70", "DT-YKD70"), no_sugar=True))
+    assert "không đường" in r["reply"] and "đường phèn" not in r["reply"]
+    r = await engine.answer_reading(sid, "lấy 1 hũ đường phèn KhaNest", reading(cart_ops=(CartOp("add", "KN-YDP70", 1),)))
+    assert r["draft_order"]["items"][0]["product_code"] == "KN-YDP70"
+
+
+@pytest.mark.asyncio
+async def test_reader_wholesale_customer_can_still_buy_few(engine, sid):
+    r = await engine.answer_reading(sid, "lấy 3 hũ đường phèn", reading(customer_type="si", cart_ops=(CartOp("set", "KN-YDP70", 3),)))
+    assert r["draft_order"]["items"][0]["qty"] == 3
+    r = await engine.answer_reading(sid, "lấy 200 hũ đường phèn", reading(cart_ops=(CartOp("set", "KN-YDP70", 200),)))
+    assert "Phòng Kinh doanh" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_api_biggest_box_is_a_box(app_reader):
+    app, client, calls, answers = app_reader
+    answers.extend([
+        {"act": "hoi_san_pham", "rewritten": "thạch rong nho", "codes": ["TTRN", "TTRN500", "TTRN1000", "TM4V"]},
+        {"act": "hoi_san_pham", "rewritten": "thạch thanh túi lưới 1000g", "codes": ["TTRN1000"]},
+    ])
+    for m in ("thạch rong nho có loại nào", "cho anh hộp lớn nhất"):
+        r = (await client.post("/api/v1/chat/messages", json={"message": m})).json()
+    assert "216.000đ" in r["reply"] and "túi" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_api_total_is_cart_total(app_reader):
+    app, client, calls, answers = app_reader
+    answers.extend([
+        {"act": "dat", "rewritten": "x", "codes": ["TM4V"], "cart_ops": [{"op": "set", "code": "TM4V", "qty": 2}]},
+        {"act": "hoi_gia", "rewritten": "giá thạch mềm", "codes": ["TM4V"]},
+    ])
+    for m in ("lấy 2 hộp thạch mềm", "tổng bao nhiêu"):
+        r = (await client.post("/api/v1/chat/messages", json={"message": m})).json()
+    assert "432.000đ" in r["reply"] and "lấy mấy" not in r["reply"]
