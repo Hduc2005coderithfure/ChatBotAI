@@ -52,6 +52,7 @@ from app.facebook_messenger import (
 )
 from app.gemini_chat import DirectGeminiChatClient
 from app.qwen_chat import DirectQwenChatClient
+from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
     MvpBusinessEngine,
     compute_shipping_policy,
@@ -452,8 +453,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
             )
         remember_budget(ctx, user_msg)
+        pref_before = dict(ctx.get("order_pref") or {})
+        update_order_pref(ctx, user_msg)
         if ans is None:
-            if ctx.get("budget_range") or was_promo_followup or ctx.get("topic_line") != topic_before:
+            if (
+                ctx.get("budget_range")
+                or was_promo_followup
+                or ctx.get("topic_line") != topic_before
+                or (ctx.get("order_pref") or {}) != pref_before
+            ):
                 await engine._save_ctx(session_id, ctx)
             return None
         if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER and not (promo_ok and ans.rule.startswith("promo_")):

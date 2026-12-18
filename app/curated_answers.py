@@ -135,6 +135,12 @@ def parse_budget(message: str) -> tuple[int | None, int | None]:
         b = _parse_amount(m.group(1), m.group(2))
         if b:
             return None, b
+    # "có 300k mua quà biếu", "ngân sách 500k": một mức tiền đơn lẻ = trần ngân sách
+    m = re.search(r"(?:^|\s)(?:chỉ có|chỉ|có|ngân sách|budget)\s*" + _AMOUNT + r"(?!\s*(?:/|một|mỗi))", low)
+    if m and re.search(r"\b(?:mua|quà|biếu|tặng|lấy|chọn)\b", low):
+        b = _parse_amount(m.group(1), m.group(2))
+        if b:
+            return None, b
     return None, None
 
 

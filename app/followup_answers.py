@@ -618,7 +618,17 @@ def resolve_order_unit(message: str, catalog: CatalogStore, ctx: dict[str, Any])
     if not qty:
         return None
     fam = _stocked(catalog, family_variants(codes[0], catalog))
-    match = [p for p in fam if _unit_matches(p, unit)]
+    pref = ctx.get("order_pref") or {}
+    wanted = [t for t in (pref.get("brand"), pref.get("variant")) if t]
+    match: list[dict[str, Any]] = []
+    if wanted:
+        # Khách đã nói rõ hãng/loại (vd. "loại canxi") thì chọn đúng loại đó, không theo món đang đứng đầu danh sách
+        match = [
+            p for p in catalog.products if p.get("in_stock")
+            if p.get("in_stock") and _unit_matches(p, unit) and all(t in normalize_vn(str(p.get("product_name") or "")) for t in wanted)
+        ]
+    if len(match) != 1:
+        match = [p for p in fam if _unit_matches(p, unit)]
     if len(match) != 1:
         return None
     code = match[0]["product_code"]
