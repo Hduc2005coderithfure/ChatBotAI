@@ -552,6 +552,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
+                await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result)
+            except Exception as soft_err:
+                logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
+            try:
                 await _remember_products_in_reply(request, session_id, result)
             except Exception as track_err:
                 logger.warning("Bỏ qua ghi nhớ sản phẩm trong câu trả lời: %s", type(track_err).__name__)
@@ -635,6 +639,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
             and not request.app.state.sheets_store.simulate_read_error
         ):
+            talk_ok = not post_order_local_route
+            try:
+                # Chưa từng chốt đơn nào trong phiên thì "đổi", "giảm" là chuyện của món đang chọn, không phải sửa đơn đã chốt
+                talk_ok = talk_ok or not route_ctx.get("pending_post_order_confirm") and not await request.app.state.storage.list_session_confirmed_orders(session_id)
+                heard = None if not talk_ok else await request.app.state.mvp_engine.try_understand_turn(session_id, user_msg)
+            except Exception as talk_err:
+                logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
+                heard = None
+            if heard is not None:
+                heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
+                return _enrich_bot_result(heard, user_msg)
             cared = await request.app.state.mvp_engine.try_handle_care_turn(session_id, user_msg)
             if cared is not None:
                 cared["brain_tier"] = classify_response_brain_tier(cared["business_state"], cared["integration_mode"])
@@ -704,6 +719,25 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 curated = None
             if curated is not None:
                 return _enrich_bot_result(curated, user_msg)
+
+        # Chào hỏi, than phiền, "cho các bé", "già"...: hiểu theo hội thoại trước khi tra từ khóa
+        if (
+            action == "chat" and not has_uploaded_image and not is_mock_n8n_transport and not post_order_local_route
+            and not request.app.state.sheets_store.simulate_read_error
+        ):
+            qwen_ref, gemini_ref = getattr(request.app.state, "qwen_chat", None), getattr(request.app.state, "gemini_chat", None)
+            llm_on = any(
+                ref is not None and ref.is_available and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or getattr(ref, "_injected_client", None) is not None)
+                for ref in (qwen_ref, gemini_ref)
+            )
+            try:
+                heard = await request.app.state.mvp_engine.try_understand_turn(session_id, user_msg, late=True, has_llm=llm_on)
+            except Exception as talk_err:
+                logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
+                heard = None
+            if heard is not None:
+                heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
+                return _enrich_bot_result(heard, user_msg)
 
         # Medical questions must not reach FAQ, product search or external models.
         if action == "chat" and is_medical_treatment_query(user_msg):

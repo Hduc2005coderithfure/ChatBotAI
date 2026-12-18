@@ -261,7 +261,7 @@ def match_promo_answer(
         return reply(text, "promo_order_amount")
 
     # 4. Hỏi xin mã / mã nào lợi nhất: không tiết lộ mã
-    if _BEST_CODE_RE.search(norm) or re.search(r"\b(?:voucher|coupon|code giam|ma giam|ma uu dai|ma khuyen mai)\b", norm):
+    if _BEST_CODE_RE.search(norm) and not re.search(r"\b(?:cơ|thế|vậy|nhưng|có) mà\b", message.lower()) or re.search(r"\b(?:voucher|coupon|code giam|ma giam|ma uu dai|ma khuyen mai)\b", norm):
         text = "Dạ shop có ưu đãi theo đơn hàng, em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ."
         if order_promos:
             text += " Ví dụ " + ", ".join(f"đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos[:2]) + " ạ."

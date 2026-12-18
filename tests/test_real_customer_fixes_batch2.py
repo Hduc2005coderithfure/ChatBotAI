@@ -645,3 +645,81 @@ async def test_flow2_direct_questions_are_answered_directly(local_app, turns, mu
             assert part in data["reply"], data["reply"]
         for part in must_not:
             assert part not in data["reply"], data["reply"]
+
+
+def test_storage_answer_survives_policy_split_into_rows():
+    from types import SimpleNamespace
+
+    from app.curated_answers import match_policy_answer, update_policy_facts
+
+    catalog = SimpleNamespace(products=[], get_by_code=lambda code: None, policies=[
+        {"policy_id": "POL_TOP_SHELFLIFE", "content": "Hạn sử dụng 12–24 tháng ở nơi khô thoáng."},
+        {"policy_id": "POL_TOP_RN_STORAGE", "content": "Rong nho nơi thoáng mát được 6 tháng, ngăn mát đến 12 tháng."},
+    ])
+    care: dict = {}
+    message = "Rong nho để được mấy tháng?"
+    answer = match_policy_answer(message, catalog, care, update_policy_facts(care, message))
+    assert answer is not None and "6 tháng" in answer.reply
+
+
+# ---------- Hiểu ngữ cảnh: phiên chat thật của chủ shop và khách đóng vai (19/12) ----------
+def _cart(body):
+    return {i["product_code"]: i["qty"] for i in (body.get("draft_order") or {}).get("items") or []}
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles", "banned"),
+    [
+        (["xin caho"], ["chào"], ["ngoài chuyên môn"]),
+        (["ông bà tiểu đường ăn loại nào", "cho các bé"], ["trẻ em"], ["Isomalt"]),
+        (["bạn có những sản phẩm nào"], ["Yến chưng", "Rong nho"], ["ngoài chuyên môn"]),
+        (["yến cho trẻ em có loại nào", "đặt cho một đơn hàng đắt tiền nhát"], ["1.200.000đ"], []),
+        (["bà muốn mua yến cho thằng cháu nội"], ["trẻ em"], ["người lớn tuổi"]),
+        (["cho hỏi có bán yến không", "thời tiết hôm nay thế nào"], ["chỉ hỗ trợ"], []),
+        (["yến không đường hũ giá bao nhiêu", "một hũ là một lần uống hả con"], ["1–2 hũ"], ["ghi nhận"]),
+        (["Mẹ tôi mới phẫu thuật", "bác sĩ nói ăn được, kiêng đồ ngọt thôi"], ["không đường"], ["hỏi bác sĩ"]),
+        (["rong nho với yến cái nào tốt hơn"], ["khác nhau"], []),
+    ],
+)
+@pytest.mark.asyncio
+async def test_context_is_understood(local_app, turns, needles, banned):
+    reply = (await _talk(local_app, *turns))["reply"]
+    assert all(x in reply for x in needles), reply
+    assert not any(x in reply for x in banned), reply
+
+
+@pytest.mark.parametrize(
+    ("turns", "cart"),
+    [
+        (["các sản phẩm cho các bé", "đặt một hủ yến ở giữa đi", "loại yến canxi kìa"], {"KN-YKC70": 1}),
+        (["yến chưng đường phèn khanest hũ giá bao nhiêu", "cho a 2 l loại này"], {"KN-YDP70": 2}),
+        (["hộp quà yến tứ vị giá sao", "cho anh đặt 2 hộp này đi"], {"DT-YTV70HQ": 2}),
+        (["cho tôi 2 hộp tứ vị", "không, loại lốc kia, không phải hộp"], {"DT-YTV70L6": 2}),
+        (["lấy 2 hộp khanest đường phèn", "thêm 1 lốc khanest đường phèn", "đắt thế, bớt cái lốc ra"], {"KN-YDP70HQ": 2}),
+        (["cho tôi 4 gói rong nho 100g", "lấy thêm 1 hộp 5 gói rong nho", "à thôi khỏi, giữ 4 bịch thôi"], {"DT-RT100": 4}),
+        (["lấy 2 chục hũ yến không đường"], {"DT-YKD70": 20}),
+        (["lấy 3 hũ yến không đường", "thôi huỷ giúp mình", "à mà thôi lấy lại đi"], {"DT-YKD70": 3}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_spoken_orders_keep_right_cart(local_app, turns, cart):
+    body = await _talk(local_app, *turns)
+    assert _cart(body) == cart, body["reply"]
+
+
+@pytest.mark.asyncio
+async def test_receiver_details_survive_spoken_messages(local_app):
+    start = ["lấy 6 hũ yến không đường", "tính tiền đi em"]
+    body = await _talk(local_app, *start)
+    assert not body["draft_order"].get("shipping_address")
+
+    body = await _talk(local_app, *start, "bà tên Trần Thị Năm", "0900000713", "ở chợ Đầm, số 9 Phan Bội Châu")
+    draft = body["draft_order"]
+    assert _cart(body) == {"DT-YKD70": 6} and draft["customer_name"] == "Trần Thị Năm" and "9 Phan Bội Châu" in draft["shipping_address"]
+
+    body = await _talk(local_app, *start, "Lê Thu Hà, 0900000725, 45 Nguyễn Huệ, Quy Nhơn", "à sđt sai, 0900000726 mới đúng")
+    draft = body["draft_order"]
+    assert (draft["customer_name"], draft["customer_phone"]) == ("Lê Thu Hà", "0900000726") and "45 Nguyễn Huệ" in draft["shipping_address"]
+
+    body = await _talk(local_app, *start, "giao q7 sài gòn phí sao")
+    assert "giao nhầm" not in body["reply"]

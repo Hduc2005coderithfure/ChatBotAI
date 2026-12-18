@@ -2108,7 +2108,8 @@ def match_policy_answer(
     def ans(group: str, reply: str, state: str = "CONSULTING") -> CuratedAnswer | None:
         pid, facts = _POLICY_FACTS[group]
         body = contents.get(pid)
-        if body is not None and any(f in reply and f not in body for f in facts):
+        # Trang quản trị có thể tách một chính sách thành nhiều dòng: số liệu còn ở dòng nào cũng được
+        if body is not None and any(f in reply and f not in body and not any(f in c for c in contents.values()) for f in facts):
             return None
         return CuratedAnswer(f"policy_{group}", reply, policy_ids=[pid], business_state=state, image_mode="none")
 

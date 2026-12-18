@@ -243,6 +243,10 @@ _ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\brn(?=\s+\d{3}\s*g)", "rong nho"), (r"\bKN\b(?!-)", "KhaNest"),
         (rf"(?<!siêu thị )(?<!-)\bDT\b(?!-)(?=\s+{_YEN_LINE_WORDS})", "DTNest"),
         (r"(?<=đường )DT\b(?!-)|(?<=đường phèn )DT\b(?!-)|(?<=tứ vị )DT\b(?!-)", "DTNest"),
+        # Tiếng địa phương (chỉ đổi khi gõ có dấu để không đụng tên người, địa chỉ)
+        (r"\b(ở|chỗ|bên)\s+mô\b", r"\1 đâu"), (r"\b(loại|cái|món|hộp|hũ|hàng)\s+mô\b", r"\1 nào"), (r"\b(?:rứa|dzậy|zậy|dậy(?=\s*[?.!]|\s*$))", "vậy"),
+        (r"\b(?:hông|hổng|hong)\b(?!\s+\d)", "không"), (r"\bkhác chi\b", "khác gì"), (r"\blà chi\b", "là gì"), (r"\bchừng nớ\b", "nhiêu đó"),
+        (r"\bbao tiền\b", "bao nhiêu tiền"), (r"\bbây nhiêu(?=\s+(?:phút|tiền|ngày|hũ))", "bao nhiêu"), (r"\bloại ni\b", "loại này"),
         # Nối nhiều món trong một câu
         (r"\s+(?:với|vs|\+)\s+(?=\d+\s+(?:hộp|hũ|lốc|khay|thạch|túi|gói|chén|thố))", " và "),
         (r"\b(\d+)\s+thạch(?:\s+rong\s+nho)?\s+3\s+vị\b", r"\1 hộp thạch rong nho 3 vị"),
