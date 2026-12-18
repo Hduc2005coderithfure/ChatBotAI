@@ -973,7 +973,40 @@ def _extract_item_requests(
         if qty <= 0:
             return ([], "Số lượng đặt mua phải là số nguyên dương (tối thiểu từ 1 sản phẩm trở lên) ạ.")
 
-        exact_prod = catalog.match_single_product_by_name(message)
+        # Resolve common spoken product attributes before fuzzy full-name matching.
+        # This keeps "hũ", "hộp quà" and flavor/brand intent from being swallowed
+        # by a longer neighboring catalog name (for example a six-jar tray).
+        structured_codes: list[str] = []
+        padded = f" {norm_msg} "
+        brand_dt = bool(re.search(r"\b(?:dtnest|dt nest)\b", norm_msg))
+        brand_kn = bool(re.search(r"\b(?:khanest|kha nest)\b", norm_msg))
+        fmt = next((f for f, pat in (("hop_qua", r"\b(?:hop qua|hq)\b"), ("loc", r"\bloc\b"), ("khay", r"\bkhay\b"), ("hu", r"\b(?:hu|hu le|hũ)\b")) if re.search(pat, norm_msg)), None)
+        if re.search(r"\byen\b", padded):
+            if re.search(r"\b(?:tu vi|bon vi)\b", norm_msg):
+                structured_codes = (["DT-YTV70HQ"] if fmt == "hop_qua" else ["DT-YTV70L6"] if fmt in ("loc", "khay") else ["DT-YTV70"])
+            elif re.search(r"\b(?:dong trung|dong trung ha thao)\b", norm_msg):
+                structured_codes = (["DT-YDT70HQ"] if fmt == "hop_qua" else ["DT-YDT70L6"] if fmt in ("loc", "khay") else ["DT-YDT70"])
+            elif re.search(r"\b(?:tre em|yen kids|cho be)\b", norm_msg):
+                if "canxi" in norm_msg:
+                    structured_codes = ["KN-YKC70L6" if fmt in ("loc", "khay") else "KN-YKC70"]
+                elif "taurine" in norm_msg or "lysine" in norm_msg:
+                    structured_codes = ["KN-YKT70L6" if fmt in ("loc", "khay") else "DT-YK70" if brand_dt else "KN-YKT70"]
+                else:
+                    structured_codes = ["DT-YK70" if brand_dt else "KN-YKT70"]
+            elif re.search(r"\b(?:duong phen|nguyen ban)\b", norm_msg):
+                if brand_dt:
+                    structured_codes = ["DT-YDP70HQ" if fmt == "hop_qua" else "DT-YDP70L6" if fmt in ("loc", "khay") else "DT-YDP70"]
+                elif brand_kn:
+                    structured_codes = ["KN-YDP70HQ" if fmt == "hop_qua" else "KN-YDP70L6" if fmt in ("loc", "khay") else "KN-YDP70"]
+                elif fmt == "hu":
+                    structured_codes = ["KN-YDP70", "DT-YDP70"]
+            elif re.search(r"\b(?:yen tu vi|tu vi)\b", norm_msg):
+                structured_codes = ["DT-YTV70HQ" if fmt == "hop_qua" else "DT-YTV70L6" if fmt in ("loc", "khay") else "DT-YTV70"]
+        if not structured_codes and re.search(r"\b(?:che yen|chen)\b", norm_msg):
+            structured_codes = ["CYH4" if re.search(r"\b4 chen\b", norm_msg) else "CYH2" if re.search(r"\b2 chen\b", norm_msg) else "CYRN"]
+        if not structured_codes and re.search(r"\brong nho\b", norm_msg) and re.search(r"\b240\s*(?:gr|g|gram)\b", norm_msg):
+            structured_codes = ["DT-RH240"]
+        exact_prod = (catalog.get_by_code(structured_codes[0]) if len(structured_codes) == 1 else None) or catalog.match_single_product_by_name(message)
         context_pick = _pick_context_product_by_format(catalog, last_codes, message) if exact_prod is None else None
         if exact_prod is not None:
             matched_one = exact_prod
@@ -2675,6 +2708,20 @@ class MvpBusinessEngine:
                     names = ", ".join(items[c]["product_name"] for c in remove)
                     result["reply"] = f"Dạ em đã bỏ {names} khỏi đơn. " + result["reply"]
             return result
+
+        # A clear "đổi sang [dòng]" request replaces the current line and
+        # carries its quantity forward instead of adding a second product.
+        if draft and len(items) == 1 and re.search(r"\b(?:doi sang|thay sang|khong lay nua)\b", norm):
+            old_code, old_item = next(iter(items.items()))
+            target_code = None
+            if re.search(r"\b(?:yen )?tu vi\b", norm):
+                target_code = "DT-YTV70"
+            elif re.search(r"\b(?:yen )?dong trung\b", norm):
+                target_code = "DT-YDT70"
+            if target_code and target_code != old_code:
+                target = catalog.get_by_code(target_code)
+                if target and target.get("in_stock"):
+                    return await save(add=[(target, int(old_item["qty"]))], remove=[old_code])
 
         # Hỏi lại đơn đang hiển thị: đọc dữ liệu thật, không nhờ model đoán.
         if draft and not re.search(r"\b(?:bo|xoa|go)\b", norm) and re.search(r"\b(?:don con gi|gio don con gi|don cua minh gom nhung gi|xem don|xem lai don|kiem tra lai don|don van con|van con tren don|gio hang van con|tong bao nhieu|tong tien|don minh gio bao nhieu|co tang gi khong|duoc giam bao nhieu)\b", norm):

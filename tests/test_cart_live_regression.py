@@ -33,6 +33,30 @@ def items(r):
 
 
 @pytest.mark.asyncio
+async def test_spoken_catalog_attributes_choose_exact_variant(shop):
+    cases = [
+        ("đặt 1 hũ yến đường phèn DTNest", {"DT-YDP70": 1}),
+        ("mua 2 hũ yến đường phèn KhaNest", {"KN-YDP70": 2}),
+        ("lấy 1 hộp quà yến tứ vị", {"DT-YTV70HQ": 1}),
+        ("lay 2 hop qua yen dong trung", {"DT-YDT70HQ": 2}),
+        ("đặt 1 hộp chè yến 4 chén", {"CYH4": 1}),
+        ("mua 3 hũ yến trẻ em DTNest", {"DT-YK70": 3}),
+        ("lấy 1 hộp rong nho 240gr", {"DT-RH240": 1}),
+    ]
+    for message, expected in cases:
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        result = await say(shop, message)
+        assert items(result) == expected, (message, result)
+
+
+@pytest.mark.asyncio
+async def test_switching_product_line_replaces_existing_quantity(shop):
+    await say(shop, "đặt 2 hũ yến đường phèn DTNest")
+    result = await say(shop, "à không, đổi sang yến tứ vị")
+    assert items(result) == {"DT-YTV70": 2}, result
+
+
+@pytest.mark.asyncio
 async def test_actual_conversation(shop):
     a = await say(shop, "có loại nào ăn vui vui hong")
     assert "thạch" in a["reply"].lower() and "chè" in a["reply"].lower()

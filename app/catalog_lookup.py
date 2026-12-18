@@ -1814,7 +1814,9 @@ def filter_products_by_format(products: list[dict[str, Any]], fmt: str) -> list[
             if "khay" in u or "khay" in n:
                 matched.append(p)
         elif fmt == "hu":
-            if "hu" in u and "hop" not in u and "loc" not in u and "khay" not in u:
+            # A jar is the individual 70ml item; never treat a six-jar tray,
+            # carry pack, or gift box as a jar merely because its name mentions jars.
+            if "hu 70ml" in u or u == "hu":
                 matched.append(p)
         elif fmt == "chen":
             if "chen" in u and "hop" not in u:
