@@ -12,6 +12,7 @@ import pytest_asyncio
 from app.config import Settings
 from app.main import create_app
 from app.mvp_engine import _extract_phone_candidate, _extract_unlabeled_contact, detect_adverse_reaction_report
+from app.catalog_lookup import infer_product_line_for_code
 
 TINY_PNG = "data:image/png;base64," + base64.b64encode(
     base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
@@ -185,6 +186,87 @@ async def test_cheapest_jar_order_is_selected_from_stocked_catalog(local_app, me
         await c.post("/api/v1/sessions", json={"reset": True})
         response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
     assert [(i["product_code"], i["qty"]) for i in response["draft_order"]["items"]] == [(expected["product_code"], 1)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        "2 hộp quà yến đường phèn DTNest bao nhiêu tiền",
+        "6 hũ yến không đường DTNest có được freeship không",
+        "5 hũ khanest đường phèn giá sao",
+        "3 lốc yến tứ vị hết nhiêu vậy",
+    ],
+)
+async def test_price_and_shipping_questions_with_quantity_do_not_create_order(local_app, message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert response["draft_order"] is None
+    assert "đã ghi nhận" not in response["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "line_hint", "qty", "order"),
+    [
+        ("hũ nào rẻ nhất", None, None, False),
+        ("hũ nào rẻ nhất lấy 5", None, 5, True),
+        ("hũ rẻ nhất 3 hũ", None, 3, True),
+        ("hũ rẻ nhất cho bé", "yen_tre_em", None, False),
+        ("hũ rẻ nhất dòng đông trùng", "yen_dong_trung", None, False),
+        ("hũ rẻ nhất không đường", "yen_khong_duong", None, False),
+        ("hũ rẻ nhất tứ vị", "yen_duong_phen_tu_vi", None, False),
+    ],
+)
+async def test_cheapest_jar_query_and_requested_line_or_quantity(local_app, message, line_hint, qty, order):
+    catalog = local_app.state.sheets_store.load_catalog()
+    candidates = [p for p in catalog.products if p.get("in_stock") and p["unit"].lower().startswith("hũ")]
+    if line_hint:
+        candidates = [p for p in candidates if infer_product_line_for_code(p["product_code"]) == line_hint]
+    expected = min(candidates, key=lambda p: int(p["price_vnd"]))
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    if order:
+        assert [(i["product_code"], i["qty"]) for i in response["draft_order"]["items"]] == [(expected["product_code"], qty)]
+    else:
+        assert response["draft_order"] is None
+        assert expected["product_name"] in response["reply"]
+        assert str(expected["price_vnd"]) in response["reply"].replace(",", "").replace(".", "")
+
+
+@pytest.mark.asyncio
+async def test_child_yen_canxi_selection_is_kept_for_later_pack_choice(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "yến cho bé 5t"})
+        await c.post("/api/v1/chat/messages", json={"message": "loại canxi"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "1 lốc"})).json()
+    assert len(response["draft_order"]["items"]) == 1
+    assert "canxi" in response["draft_order"]["items"][0]["product_name"].lower()
+    assert response["draft_order"]["items"][0]["qty"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_message", ["yến bé bn", "yến bé"])
+async def test_child_yen_pack_choice_asks_for_type_when_need_is_unknown(local_app, first_message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": first_message})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "1 lốc"})).json()
+    assert response["draft_order"] is None
+    assert any(word in response["reply"].lower() for word in ("canxi", "taurine", "dòng nào", "loại nào"))
+
+
+@pytest.mark.asyncio
+async def test_voucher_mentioned_on_draft_is_applied_without_echoing_code(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "đặt 1 hộp chè yến 4 chén"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "mình có mả DTFOOD10"})).json()
+    assert response["draft_order"]["voucher_code"]
+    assert response["draft_order"]["voucher_code"] not in response["reply"]
 
 
 @pytest.mark.asyncio

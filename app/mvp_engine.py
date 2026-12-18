@@ -100,6 +100,10 @@ _INTERROGATIVE_ORDER_GUARD_RE = re.compile(
     r"\b(?:co duoc|co sao khong|co bi|co can|co phai|xach tay|ky gui|may bay|tang them|bot tien|bao nhieu|the nao|ra sao|hay phai|moi ngay"
     r"|uu dai|khuyen mai|(?:san pham|loai|mau|dong) nao|mua \d+ tang \d+)\b"
 )
+_PRICE_OR_SHIPPING_QUESTION_RE = re.compile(
+    r"\b(?:gia|bao nhieu|nhieu|bn|bnhieu|may|freeship|ship|giam|sao|the nao|hay)\b"
+    r"|\b(?:khong|ko|k)\s*$|\bduoc (?:khong|ko|k)\b"
+)
 _STRONG_ORDER_CMD_RE = re.compile(
     r"\b(?:doi sang|thay bang|chuyen sang)\b.*\b(?:lay|dat|mua|chot)\b"
 )
@@ -109,7 +113,7 @@ _NON_ORDER_THEM_RE = re.compile(r"\b(?:uong|an|dung|tang|xin|hoi)\s+them\s+\d+\b
 
 
 def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: bool = False) -> bool:
-    if re.search(r"\b(?:hu|hu nao) re nhat\b", norm_msg) and re.search(r"\b(?:lay|dat|mua|\d+)\b", norm_msg):
+    if re.search(r"\b(?:hu|hu nao) re nhat\b", norm_msg) and re.search(r"\b(?:lay|dat|mua)\b", norm_msg):
         return True
     if any(p in norm_msg for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
         return True
@@ -956,7 +960,11 @@ def _extract_item_requests(
     # A product name plus a concrete pack and quantity is an order even when
     # the customer omits an imperative (e.g. "2 hũ KhaNest đường phèn").
     has_order_verb = _has_order_verb_signal(message, norm_msg, has_active_draft=has_active_draft)
-    is_interrogative_only = (("?" in (message or "")) or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg))) and not has_order_verb
+    is_interrogative_only = (
+        ("?" in (message or ""))
+        or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg))
+        or bool(_PRICE_OR_SHIPPING_QUESTION_RE.search(norm_msg))
+    ) and not has_order_verb
 
     # Khớp từng mã hàng chính thức xuất hiện trong tin nhắn (ví dụ: "2 hũ DT-YDT70", "CYRN x 3", "1 hộp HCYTT")
     for code in explicit_codes:
@@ -1001,7 +1009,7 @@ def _extract_item_requests(
         seen_codes.add(code)
 
     # Đặt theo tên sản phẩm tự nhiên hoặc đại từ ("đặt 2 hũ yến đông trùng", "đặt 2 KhaNest - Hộp quà yến chưng đường phèn (6 hũ)", "lấy 2 hộp loại đầu tiên")
-    if not found and (has_order_verb or bool(re.search(r"\b\d+\s*(?:hop qua|hop|hu|loc|khay|tho|chen|phan|tui|goi)\b", norm_msg))):
+    if not found and not is_interrogative_only and (has_order_verb or bool(re.search(r"\b\d+\s*(?:hop qua|hop|hu|loc|khay|tho|chen|phan|tui|goi)\b", norm_msg))):
         cleaned_for_qty = re.sub(r"\([^)]*\)", " ", norm_msg)
         verb_qty_m = re.search(
             r"(?:đặt|mua|lấy|dat|lay)\s+(?:cho\s+(?:mình|em|anh|chị|minh|chi)\s+|giúp\s+(?:mình|em|anh|chị|minh|chi)\s+)?(\d+)\b",
@@ -2719,6 +2727,17 @@ class MvpBusinessEngine:
         norm = re.sub(r"\bik\b", "di", norm)
         catalog = self.sheets_store.load_catalog()
         ctx = await self._load_ctx(session_id, catalog)
+        if re.search(r"\b(?:yen (?:cho )?be|tre em|yen kids)\b", norm):
+            child_codes = [
+                p["product_code"] for p in catalog.products
+                if infer_product_line_for_code(p["product_code"]) == "yen_tre_em"
+            ]
+            if child_codes:
+                ctx["active_product_line"] = "yen_tre_em"
+                ctx["active_product_codes"] = child_codes[:4]
+                ctx["last_product_codes"] = child_codes[:4]
+                ctx["preferred_child_yen_type"] = None
+                await self._save_ctx(session_id, ctx)
         brand_signal = re.search(r"\b(dtnest|dt nest|khanest|kha nest)\b", normalize_vn(message))
         brand_context_norm = normalize_vn(message)
         if brand_signal and re.search(r"\b(?:yen|hop qua|tre em|dong trung|tu vi|duong phen|khong duong)\b", brand_context_norm):
@@ -2733,6 +2752,17 @@ class MvpBusinessEngine:
         draft = await self.storage.get_active_draft(session_id)
         if draft and draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
             return None
+        if draft and hasattr(self.sheets_store, "load_promotions"):
+            turn_voucher, turn_clear_voucher = extract_voucher_action_from_message(
+                message, self.sheets_store.load_promotions()
+            )
+            if turn_voucher or turn_clear_voucher:
+                return await self._update_order_draft_from_chat(
+                    session_id=session_id, catalog=catalog, existing_draft=draft,
+                    extracted_items=[], item_error=None, extracted_name=None,
+                    valid_phone=None, invalid_phone=None, extracted_addr=None,
+                    voucher_action=(turn_voucher, turn_clear_voucher), raw_message=message,
+                )
         confirm_phrases = {
             "chot don", "chot", "chot luon", "xac nhan", "ok chot", "dat luon", "len don",
             "xac nhan dat hang", "xac nhan don hang", "chot don luon", "ok chot don", "ok chot don luon", "chot don chinh thuc",
@@ -2819,12 +2849,35 @@ class MvpBusinessEngine:
                     result["reply"] = f"Dạ em đã bỏ {names} khỏi đơn. " + result["reply"]
             return result
 
-        # Resolve the cheapest single jar dynamically from the stocked catalog.
-        if re.search(r"\b(?:hu|hu nao) re nhat\b", norm) and re.search(r"\b(?:lay|dat|mua|1)\b", norm):
-            jars = [p for p in catalog.products if p.get("in_stock") and unit(p) == "hu"]
+        # Resolve the cheapest single jar dynamically; honor a requested line
+        # and quantity, while a plain question returns a price without a draft.
+        if re.search(r"\b(?:hu|hu nao) re nhat\b", norm):
+            line_id = next((line for pattern, line in (
+                (r"\b(?:tre em|cho be|yen kids)\b", "yen_tre_em"),
+                (r"\bdong trung\b", "yen_dong_trung"),
+                (r"\bkhong duong\b", "yen_khong_duong"),
+                (r"\btu vi\b", "yen_duong_phen_tu_vi"),
+                (r"\bduong phen\b", "yen_duong_phen"),
+            ) if re.search(pattern, norm)), None)
+            jars = [
+                p for p in catalog.products
+                if p.get("in_stock") and unit(p) == "hu"
+                and (line_id is None or infer_product_line_for_code(p["product_code"]) == line_id)
+            ]
             cheapest_jar = min(jars, key=lambda p: int(p["price_vnd"]), default=None)
             if cheapest_jar:
-                return await save(add=[(cheapest_jar, 1)])
+                qty_m = re.search(r"\b(?:lay|dat|mua)\s+(\d+)\b", norm)
+                if not qty_m:
+                    qty_m = re.search(r"\b(\d+)\s*hu\b", norm)
+                has_order_verb = bool(re.search(r"\b(?:lay|dat|mua)\b", norm))
+                if qty_m or has_order_verb:
+                    qty = int(qty_m.group(1)) if qty_m else 1
+                    if qty > 0:
+                        return await save(add=[(cheapest_jar, qty)])
+                return view(
+                    f"Dạ hũ {cheapest_jar['product_name']} rẻ nhất{(' trong dòng ' + line_id.replace('_', ' ')) if line_id else ''} có giá {format_vnd(cheapest_jar['price_vnd'])}/{cheapest_jar['unit']} ạ.",
+                    [cheapest_jar],
+                )
 
         # A clear "đổi sang [dòng]" request replaces the current line and
         # carries its quantity forward instead of adding a second product.
@@ -3050,6 +3103,29 @@ class MvpBusinessEngine:
         milk = bool(re.search(r"\b(?:sua yen|yen sua)\b", norm))
         order = bool(re.search(r"\b(?:lay|dat|mua|them)\s+(?:(?:cho|giup) (?:toi|minh|em)\s+|them\s+)*([1-9]\d*)\b", norm))
         qty_match = re.search(r"\b([1-9]\d*)\s*(hu|hop|loc|khay|phan|tui|goi)\b", norm)
+        child_type = re.search(r"\b(canxi|taurine|lysine)\b", norm)
+        child_line_active = ctx.get("active_product_line") == "yen_tre_em"
+        if child_line_active and child_type:
+            selected_type = "canxi" if child_type.group(1) == "canxi" else "taurine"
+            child_codes = [
+                p["product_code"] for p in catalog.products
+                if infer_product_line_for_code(p["product_code"]) == "yen_tre_em"
+                and selected_type in normalize_vn(p.get("product_name", ""))
+            ]
+            if child_codes:
+                ctx["preferred_child_yen_type"] = selected_type
+                ctx["active_product_codes"] = child_codes[:4]
+                ctx["last_product_codes"] = child_codes[:4]
+                await self._save_ctx(session_id, ctx)
+                selected_products = stocked(child_codes)
+                return await offer(
+                    selected_products,
+                    "Dạ dòng yến trẻ em " + ("Canxi + D3" if selected_type == "canxi" else "Taurine + Lysine") + " ạ:",
+                    "Anh/chị muốn chọn hũ hay lốc ạ?",
+                )
+        elif child_line_active and qty_match and qty_match.group(2) in ("loc", "hu"):
+            if not ctx.get("preferred_child_yen_type"):
+                return view("Dạ yến trẻ em có dòng Canxi + D3 hoặc Taurine + Lysine ạ. Anh/chị muốn chọn dòng nào?")
         pending = ctx.get("pending_cart_choice")
         if pending and isinstance(pending, dict):
             prods = stocked(pending.get("codes", []))
