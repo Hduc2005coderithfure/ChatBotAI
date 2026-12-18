@@ -345,3 +345,20 @@ async def test_luong4_remember_brand_variant_and_cheapest_jar(shop):
     assert "290.000" in a["reply"] and "320.000" not in a["reply"]
     a = await say(shop, "2 hộp quà yến đường phèn DTNest bao nhiêu tiền")
     assert items(a) == {}
+
+
+@pytest.mark.asyncio
+async def test_luong4_add_quantity_budget_box_and_names_with_anh(shop):
+    await say(shop, "đặt 2 hũ yến không đường DTNest")
+    a = await say(shop, "thêm 3 hũ nữa")
+    assert items(a) == {"DT-YKD70": 5}
+    a = await say(shop, "Lan Anh, 0912345678, 12 Lê Lợi Nha Trang")
+    assert a["draft_order"]["customer_name"] == "Lan Anh"
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "có 250k mua quà cho mẹ")
+    a = await say(shop, "lấy 1 hộp")
+    assert items(a) == {} and "hộp quà" in a["reply"]
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "đặt 2 hũ yến không đường DTNest")
+    a = await say(shop, "Lan Anh")
+    assert a["draft_order"]["customer_name"] == "Lan Anh"

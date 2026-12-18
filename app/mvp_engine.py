@@ -795,7 +795,9 @@ def _looks_like_person_name(text: str) -> bool:
     if not m:
         return False
     words = normalize_vn(m.group(1)).split()
-    return 2 <= len(words) <= 5 and not any(w in _NOT_NAME_WORDS for w in words)
+    # "anh/chị/em" ở đầu là cách xưng hô, nhưng ở sau là tên thật (Lan Anh, Minh Chi)
+    later_ok = {"anh", "chi", "em"}
+    return 2 <= len(words) <= 5 and not any(w in _NOT_NAME_WORDS and (i == 0 or w not in later_ok) for i, w in enumerate(words))
 
 
 def _extract_unlabeled_contact(message: str) -> tuple[str | None, str | None]:
@@ -847,7 +849,7 @@ def _extract_unlabeled_contact(message: str) -> tuple[str | None, str | None]:
         looks_name = (
             2 <= len(words) <= 5
             and (allowed_digits or _looks_like_person_name(candidate) or all(re.fullmatch(r"[a-z]+", w) for w in words))
-            and not any(w in _NOT_NAME_WORDS for w in words)
+            and not any(w in _NOT_NAME_WORDS and (i == 0 or w not in {"anh", "chi", "em"}) for i, w in enumerate(words))
         )
         if looks_name:
             name = candidate
@@ -2623,11 +2625,17 @@ class MvpBusinessEngine:
         elif pending_qc:
             ctx["pending_qty_change"] = None
         qty_change = _parse_draft_quantity_change(_normalize_order_terms(message), active_draft)
-        if qty_change is not None and not _extract_item_requests(
+        plain_add = bool(re.fullmatch(
+            r"(?:cho (?:minh|em) )?(?:mua |lay |dat )?them \d+(?: " + _QTY_UNIT_PATTERN + r")?(?: nua)?(?: nhe| nha| di| ne| a)?",
+            _normalize_order_terms(message).strip(" .!"),
+        ))
+        if qty_change is not None and (plain_add or not _extract_item_requests(
             message, catalog, last_codes, True, ctx.get("active_product_line")
-        )[0]:
+        )[0]):
             qc_prod = catalog.get_by_code(qty_change[0])
-            if qc_prod is not None and qc_prod.get("in_stock") and re.search(r"\bthem\b|\bnua\b", _normalize_order_terms(message)) and not re.search(r"\bdoi\b", norm_msg):
+            if qc_prod is not None and qc_prod.get("in_stock") and re.search(r"\bthem\b|\bnua\b", _normalize_order_terms(message)) and not re.search(r"\bdoi\b", norm_msg) and (
+                "?" in message or re.search(r"\b(?:thi sao|duoc khong|duoc ko|khong a|ko)\b", norm_msg)
+            ):
                 # "mua thêm 1 hộp nữa thì sao": báo giá mới và hỏi lại, chưa tự đổi đơn
                 promos_q = self.sheets_store.load_promotions() if hasattr(self.sheets_store, "load_promotions") else []
                 new_items = [
@@ -2727,6 +2735,27 @@ class MvpBusinessEngine:
                     return {
                         "status": "ok",
                         "reply": f"Dạ dòng này có {', '.join(parts)} ạ. Anh/chị lấy {cai_m.group(1)} phần loại nào để em lên đơn ạ?",
+                        "business_state": "CONSULTING", "reference_id": None, "session_id": session_id,
+                        "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                        "draft_order": None, "images": [], "integration_mode": "local_mvp_engine",
+                    }
+
+        # 3W1b. "lấy 1 hộp" khi chỉ đang xem hũ lẻ: hỏi hộp quà nào, không tự gán 1 hũ
+        hop_m = re.fullmatch(r"(?:lay|mua|dat)\s+(\d{1,3})\s*hop", norm_terms.strip(" .!"))
+        if hop_m and active_draft is None and last_codes and ctx.get("budget_range"):
+            seen = [catalog.get_by_code(c) for c in last_codes]
+            if seen and all(p and _draft_pack_kind(str(p.get("product_name") or "")) == "hu" for p in seen):
+                _, high = (ctx.get("budget_range") or [None, None])[0:2] if ctx.get("budget_range") else (None, None)
+                boxes = sorted(
+                    (p for p in catalog.products if p.get("in_stock") and "hop qua" in normalize_vn(str(p.get("product_name") or ""))
+                     and (high is None or int(p.get("price_vnd") or 0) <= int(high))),
+                    key=lambda p: int(p.get("price_vnd") or 0),
+                )[:3]
+                if boxes:
+                    listing = "; ".join(f"{b['product_name']} {format_vnd(int(b['price_vnd']))}" for b in boxes)
+                    return {
+                        "status": "ok",
+                        "reply": f"Dạ hộp quà bên em có: {listing}. Anh/chị lấy loại nào để em lên {hop_m.group(1)} hộp ạ?",
                         "business_state": "CONSULTING", "reference_id": None, "session_id": session_id,
                         "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
                         "draft_order": None, "images": [], "integration_mode": "local_mvp_engine",
