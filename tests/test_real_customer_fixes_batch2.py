@@ -11,7 +11,7 @@ import pytest_asyncio
 
 from app.config import Settings
 from app.main import create_app
-from app.mvp_engine import _extract_unlabeled_contact, detect_adverse_reaction_report
+from app.mvp_engine import _extract_phone_candidate, _extract_unlabeled_contact, detect_adverse_reaction_report
 
 TINY_PNG = "data:image/png;base64," + base64.b64encode(
     base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
@@ -59,6 +59,134 @@ def _contact(resp: dict) -> tuple:
 )
 def test_unlabeled_contact_parsing(message, expected):
     assert _extract_unlabeled_contact(message) == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Trần Bình, 12345, 5 Hùng Vương Nha Trang", ("Trần Bình", "5 Hùng Vương Nha Trang")),
+        ("nguyễn văn tèo 0911222333 ở 10 phan chu trinh đà nẵng", ("nguyễn văn tèo", "10 phan chu trinh đà nẵng")),
+        ("giao 12 Lê Lợi Nha Trang, anh Tuấn 0905111222", ("Tuấn", "12 Lê Lợi Nha Trang")),
+        ("Nguyễn Văn A, 0912345678, 12 Lê Lợi Hà Nội", ("Nguyễn Văn A", "12 Lê Lợi Hà Nội")),
+        ("Test Luong4 Quet, 0900000004, So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)", ("Test Luong4 Quet", "So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)")),
+        ("mình tên Test Luong4 Quet, sdt 0900000004", ("Test Luong4 Quet", None)),
+    ],
+)
+def test_customer_contact_variants(message, expected):
+    assert _extract_unlabeled_contact(message) == expected
+
+
+def test_standalone_invalid_phone_candidate_is_reported():
+    assert _extract_phone_candidate("12345") == (None, "12345")
+    assert _extract_unlabeled_contact("Giao đến số 12345 Hùng Vương Nha Trang") == (None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phrase", ["chốt đơn", "chốt", "chốt luôn", "xác nhận", "ok chốt", "đặt luôn", "lên đơn"])
+async def test_ready_draft_chat_confirm_phrases_remind_customer_to_press_button(local_app, phrase):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        ready = (await c.post("/api/v1/chat/messages", json={"message": "Nguyễn Văn An, 0912345678, 12 Lê Lợi, Nha Trang"})).json()
+        assert ready["business_state"] == "DRAFT_READY"
+        response = (await c.post("/api/v1/chat/messages", json={"message": phrase})).json()
+    assert response["business_state"] == "DRAFT_READY"
+    assert "bấm nút 'Xác nhận đặt hàng'" in response["reply"]
+
+
+@pytest.mark.asyncio
+async def test_contact_before_product_is_held_and_applied_to_new_draft(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        contact = (await c.post("/api/v1/chat/messages", json={"message": "Nguyễn Văn A, 0912345678, 12 Lê Lợi Hà Nội"})).json()
+        assert contact["draft_order"] is None
+        assert "đã ghi nhận thông tin nhận hàng" in contact["reply"]
+        assert "Anh/chị muốn đặt sản phẩm nào, số lượng bao nhiêu ạ?" in contact["reply"]
+        order = (await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})).json()
+    assert _contact(order) == ("Nguyễn Văn A", "0912345678", "12 Lê Lợi Hà Nội")
+    assert order["business_state"] == "DRAFT_READY"
+
+
+@pytest.mark.asyncio
+async def test_contact_only_turn_acknowledges_fields_without_repeating_items(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "Nguyễn Văn An"})).json()
+    assert "đã ghi nhận tên Nguyễn Văn An" in response["reply"]
+    assert "Yến chưng" not in response["reply"]
+    assert "số điện thoại" in response["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["đơn còn gì", "xem đơn", "đơn của mình gồm những gì vậy", "tổng bao nhiêu", "có tặng gì không"])
+async def test_draft_questions_return_current_cart_summary(local_app, message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert response["draft_order"]["items"]
+    assert "đơn nháp hiện có" in response["reply"]
+    assert "Tạm tính" in response["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "qty"), [("lấy 3", 3), ("lấy 2 cái", 2), ("đổi thành 5 hũ", 5)])
+async def test_short_quantity_turn_updates_single_item_draft(local_app, message, qty):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert len(response["draft_order"]["items"]) == 1
+    assert response["draft_order"]["items"][0]["qty"] == qty
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected_name", "expected_phone", "expected_address", "invalid_phone"),
+    [
+        ("Trần Bình, 12345, 5 Hùng Vương Nha Trang", "Trần Bình", None, "5 Hùng Vương Nha Trang", "12345"),
+        ("nguyễn văn tèo 0911222333 ở 10 phan chu trinh đà nẵng", "nguyễn văn tèo", "0911222333", "10 phan chu trinh đà nẵng", None),
+        ("giao 12 Lê Lợi Nha Trang, anh Tuấn 0905111222", "Tuấn", "0905111222", "12 Lê Lợi Nha Trang", None),
+    ],
+)
+async def test_contact_variants_update_active_draft(local_app, message, expected_name, expected_phone, expected_address, invalid_phone):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    draft = response["draft_order"]
+    assert draft["customer_name"] == expected_name
+    assert draft["customer_phone"] == expected_phone
+    assert draft["shipping_address"] == expected_address
+    if invalid_phone:
+        assert invalid_phone in response["reply"] and "chưa hợp lệ" in response["reply"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_phone_is_reported_and_test_name_with_digit_is_kept(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        invalid = (await c.post("/api/v1/chat/messages", json={"message": "12345"})).json()
+        assert "12345" in invalid["reply"] and "chưa hợp lệ" in invalid["reply"]
+
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "đặt 1 hũ yến đường phèn DTNest"})
+        full_contact = "Test Luong4 Quet, 0900000004, So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)"
+        ready = (await c.post("/api/v1/chat/messages", json={"message": full_contact})).json()
+    assert _contact(ready) == ("Test Luong4 Quet", "0900000004", "So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)")
+    assert ready["business_state"] == "DRAFT_READY"
+
+
+@pytest.mark.asyncio
+async def test_empty_draft_is_not_told_to_confirm(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "chốt đơn"})).json()
+    assert response["draft_order"] is None
+    assert "Xác nhận đặt hàng" not in response["reply"]
 
 
 @pytest.mark.asyncio

@@ -33,6 +33,103 @@ def items(r):
 
 
 @pytest.mark.asyncio
+async def test_spoken_catalog_attributes_choose_exact_variant(shop):
+    cases = [
+        ("đặt 1 hũ yến đường phèn DTNest", {"DT-YDP70": 1}),
+        ("mua 2 hũ yến đường phèn KhaNest", {"KN-YDP70": 2}),
+        ("lấy 1 hộp quà yến tứ vị", {"DT-YTV70HQ": 1}),
+        ("lay 2 hop qua yen dong trung", {"DT-YDT70HQ": 2}),
+        ("đặt 1 hộp chè yến 4 chén", {"CYH4": 1}),
+        ("mua 3 hũ yến trẻ em DTNest", {"DT-YK70": 3}),
+        ("lấy 1 hộp rong nho 240gr", {"DT-RH240": 1}),
+    ]
+    for message, expected in cases:
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        result = await say(shop, message)
+        assert items(result) == expected, (message, result)
+
+
+@pytest.mark.asyncio
+async def test_multi_item_order_resolves_each_brand_line_and_format(shop):
+    result = await say(
+        shop,
+        "cho mình 2 hộp quà yến đông trùng, 1 thố yến tươi 800g và 3 hũ yến trẻ em DTNest",
+    )
+    assert items(result) == {"DT-YDT70HQ": 2, "DT-YT800": 1, "DT-YK70": 3}, result
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    result = await say(
+        shop,
+        "đặt 1 lốc yến đường phèn KhaNest và 1 hộp thạch rong nho 3 vị",
+    )
+    assert items(result) == {"KN-YDP70L6": 1, "TTRN": 1}, result
+
+
+@pytest.mark.asyncio
+async def test_spelled_quantity_and_messenger_slang_resolve_order(shop):
+    result = await say(shop, "cho em hai chục hủ yến đường phèn KhaNest")
+    assert items(result) == {"KN-YDP70": 20}, result
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    result = await say(shop, "đặt 1 lốt yến đp kn")
+    assert items(result) == {"KN-YDP70L6": 1}, result
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    result = await say(shop, "đặt 1 hộp quà yến đông trùng DTNest")
+    assert items(result) == {"DT-YDT70HQ": 1}, result
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    result = await say(
+        shop,
+        "2 hộp quà đông trùng + 1 thố 800g + 3 hũ trẻ em DTNest",
+    )
+    assert items(result) == {"DT-YDT70HQ": 2, "DT-YT800": 1, "DT-YK70": 3}, result
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    result = await say(
+        shop,
+        "cho mik 2 hôp quà yến đông chùng, 1 thố yến tưi 800g và 3 hủ yến trẻ em DTNest",
+    )
+    assert items(result) == {"DT-YDT70HQ": 2, "DT-YT800": 1, "DT-YK70": 3}, result
+
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    result = await say(
+        shop,
+        "lấy 1 thố, thêm 2 hộp quà đông trùng và 3 hũ yến trẻ em DTNest",
+    )
+    assert items(result) == {"DT-YT800": 1, "DT-YDT70HQ": 2, "DT-YK70": 3}, result
+
+
+@pytest.mark.asyncio
+async def test_unbranded_jar_variant_asks_customer_to_choose_brand(shop):
+    result = await say(shop, "2 hũ yến đường phèn")
+    assert result["draft_order"] is None
+    assert "KhaNest" in result["reply"] and "DTNest" in result["reply"]
+    assert "37.000" in result["reply"] and "45.000" in result["reply"]
+
+
+@pytest.mark.asyncio
+async def test_followup_jar_order_keeps_explicit_brand_from_context(shop):
+    await say(shop, "yến chưng đường phèn DTNest giá bao nhiêu")
+    result = await say(shop, "lấy cho mình 2 hũ")
+    assert items(result) == {"DT-YDP70": 2}, result
+
+
+@pytest.mark.asyncio
+async def test_short_variant_change_replaces_existing_line_and_keeps_quantity(shop):
+    await say(shop, "đặt 2 hũ yến đường phèn DTNest")
+    result = await say(shop, "thôi đổi qua tứ vị")
+    assert items(result) == {"DT-YTV70": 2}, result
+
+
+@pytest.mark.asyncio
+async def test_switching_product_line_replaces_existing_quantity(shop):
+    await say(shop, "đặt 2 hũ yến đường phèn DTNest")
+    result = await say(shop, "à không, đổi sang yến tứ vị")
+    assert items(result) == {"DT-YTV70": 2}, result
+
+
+@pytest.mark.asyncio
 async def test_actual_conversation(shop):
     a = await say(shop, "có loại nào ăn vui vui hong")
     assert "thạch" in a["reply"].lower() and "chè" in a["reply"].lower()
