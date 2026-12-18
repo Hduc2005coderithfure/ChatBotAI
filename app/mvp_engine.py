@@ -2651,6 +2651,12 @@ class MvpBusinessEngine:
                     f"tiền hàng {format_vnd(ev['subtotal_vnd'])}, giảm {format_vnd(disc)}, còn {format_vnd(ev['subtotal_after_discount_vnd'])}"
                     if disc > 0 else f"tiền hàng {format_vnd(ev['subtotal_vnd'])}"
                 )
+                gift_q = ", ".join(
+                    f"{g.get('product_name', g.get('product_code', ''))} x{g.get('qty', 1)}"
+                    for g in (ev.get("free_gifts") or [])
+                )
+                if gift_q:
+                    price = f"{price}, tặng kèm {gift_q}"
                 return {
                     "status": "ok",
                     "reply": f"Dạ thêm vào là {qty_change[1]} {unit_w}, {price} ạ. Em lên {qty_change[1]} {unit_w} cho mình nhé?",
