@@ -21,6 +21,7 @@ from app.catalog_lookup import (
     build_policy_images,
     build_product_gallery_items,
     build_product_images,
+    is_medical_treatment_query,
     normalize_vn,
 )
 
@@ -1633,3 +1634,302 @@ def strip_in_stock_mentions(text: str, user_message: str = "") -> str:
     for pat, rep in _CON_HANG_RE:
         out = pat.sub(rep, out)
     return out
+
+
+# ==================== SỨC KHỎE: NHỚ TÌNH TRẠNG KHÁCH KỂ, KHÔNG HỨA CHỮA BỆNH ====================
+
+_CARE_ALIASES = {"ko": "khong", "k": "khong", "kh": "khong", "hok": "khong", "khum": "khong", "dc": "duoc", "dk": "duoc",
+                 "mun": "muon", "nv": "nhan vien", "nvien": "nhan vien", "tui": "toi", "mik": "minh", "bs": "bac si"}
+_NO_DRUG = "Dạ yến là thực phẩm bồi bổ, không phải thuốc"
+_USE_Q_RE = re.compile(
+    r"\b(?:dung|uong|an) (?:\w+ ){0,4}?(?:duoc|noi)\b|\b(?:duoc|co nen|nen) (?:dung|uong|an)\b|\bduoc (?:khong|chua|chu)\b|\btuong tac\b"
+    r"|\ban toan\b|\bchon (?:loai|gi)\b|\bloai nao\b|\bmuon (?:thu|mua|dung|boi bo)\b|\bhuong dan\b"
+)
+_DOSE_RE = re.compile(
+    r"\b(?:mot|1|moi) ngay\b(?! (?:giao|nhan))|\blieu (?:dung|luong|theo|rieng)\b|\b(?:an|uong|dung) (?:\w+ ){0,5}?(?:may|bao nhieu) hu\b|\b(?:ngay|tuan) (?:an|uong|dung)? ?(?:may|bao nhieu)\b"
+)
+_ORDER_QTY_RE = re.compile(r"\b(?:\d{1,3}|mot|hai|ba|bon|nam|sau|chuc) (?:hu|hop|loc|khay|goi|tui|tho|chen)\b(?! (?:nao|gi)\b)")
+_DISEASES = (
+    ("ung thu", "ung thư"), ("thieu mau", "thiếu máu"), ("khop", "bệnh khớp"), ("bieng an", "biếng ăn"), ("mat ngu", "mất ngủ"),
+    ("huyet ap", "bệnh huyết áp"), ("tieu duong", "tiểu đường"), ("da day", "bệnh dạ dày"), ("viem phoi", "viêm phổi"), ("suy nhuoc", "suy nhược"),
+    ("gan", "bệnh gan"), ("ho", "ho"), ("cam cum", "cảm cúm"), ("tim", "bệnh tim"), ("than", "bệnh thận"),
+)
+
+
+def care_norm(message: str) -> str:
+    words = [_CARE_ALIASES.get(w, w) for w in normalize_vn(message).split()]
+    return re.sub(r"\byenn+\b", "yen", " ".join(words))
+
+
+def _accented(raw: str, plain: str, *, marked: str) -> bool:
+    """Chữ dễ nhầm khi bỏ dấu (chữa/chưa, dừng/dùng): câu có dấu thì xét đúng dấu, câu không dấu mới xét bản thường."""
+    if re.search(marked, raw.lower()):
+        return True
+    return raw.isascii() and bool(re.search(plain, care_norm(raw)))
+
+
+def is_stop_medicine(raw: str) -> bool:
+    return _accented(
+        raw,
+        r"\b(?:ngung|bo|cat|nghi|khong uong) (?:uong |dung |han )?(?:thuoc(?! la)|phac do|insulin|dieu tri)\b",
+        marked=r"\b(?:ngừng|ngưng|dừng|bỏ|cắt|nghỉ|không uống|giảm) (?:uống |dùng |hẳn |bớt )?(?:thuốc(?! lá)|phác đồ|insulin|điều trị)",
+    )
+
+
+def is_cure_claim(raw: str) -> bool:
+    """Khách hỏi/đòi cam kết yến, rong nho chữa được bệnh."""
+    n = care_norm(raw)
+    if re.search(r"\b(?:tang|ha|on dinh|giam) (?:\w+ )?(?:huyet ap|duong huyet)\b|\bduong huyet (?:\w+ ){0,3}binh thuong\b|\b(?:tang|nhieu|co|goi|loi) sua\b(?= (?:chac|khong|hon|me))", n):
+        return bool(re.search(r"\b(?:yen|rong nho|san pham|uong|dung|an|dong trung)\b", n))
+    if re.search(r"\b(?:chua|tri|dieu tri) (?:benh )?xong\b", n):
+        return False  # đã chữa xong, giờ chỉ muốn bồi bổ
+    if re.search(r"\b(?:giup|lam|co|uong|an|dung) (?:\w+ ){0,4}?(?:het|giam|do|bot) (?:mat ngu|thieu mau|bieng an|dau khop|dau da day|ho)\b", n):
+        return True
+    marked = (
+        r"\bchữa\b|(?<!giá )(?<!dinh dưỡng )(?<!hóa )(?<!hoá )(?<!xạ )(?<!điều )\btrị\b(?! giá)|\bđiều trị (?:được|khỏi|dứt)"
+        r"|(?<!mới )(?<!vừa )(?<!đã )(?<!sau khi )\bkhỏi (?:bệnh|hẳn|nhanh|hết|không|chưa|được)\b|\b(?:hết|dứt) (?:bệnh|hẳn)\b"
+    )
+    plain = (
+        r"\bchua (?:khoi|het|duoc benh|benh|dut|bieng an|" + "|".join(k for k, _ in _DISEASES if len(k) > 4) + r")\b"
+        r"|(?<!gia )(?<!dinh duong )\btri (?:benh|dut|khoi|duoc|het|" + "|".join(k for k, _ in _DISEASES if len(k) > 4) + r")\b"
+        r"|(?<!moi )(?<!vua )(?<!da )\bkhoi (?:benh|han|nhanh)\b"
+    )
+    return _accented(raw, plain, marked=marked)
+
+
+def update_care_facts(care: dict[str, Any], message: str) -> set[str]:
+    """Ghi tình trạng khách vừa kể vào bộ nhớ phiên; trả về các mục mới có trong chính câu này."""
+    n = care_norm(message)
+    low = message.lower()
+    new: dict[str, Any] = {}
+    bau = bool(re.search(r"\b(?:ba|me|vo|em|minh|toi|dang|co|bi|chi|moi|^)? ?bau\b(?! (?:khong khi|cu|troi|chon|bi|duc|show))", n)) and (message.isascii() or "bầu" in low)
+    if bau or re.search(r"\b(?:mang thai|co thai|thai ky|bau bi|nghen nang|om nghen)\b", n):
+        m = re.search(r"\b(?:thang (?:thu )?(\d{1,2})|(\d{1,2}) thang)\b", n)
+        new["preg"] = int(m.group(1) or m.group(2)) if m else (2 if re.search(r"\b(?:thang dau|3 thang dau|nghen)\b", n) else 0)
+    if re.search(r"\b(?:sau sinh|moi sinh|sinh xong|cho con bu|o cu)\b", n) and not re.search(r"\b(?:be|tre|chau|con) (?:\w+ )?moi sinh\b", n):
+        new["post"] = 1
+    child = re.search(r"\b(?:be|tre|chau|con|nhoc)\b", n)
+    months = re.search(r"\b(\d{1,2}) thang\b", n)
+    if "preg" not in new and (re.search(r"\b(?:duoi (?:1|mot) tuoi|so sinh|(?:be|tre|chau) (?:\w+ )?moi sinh)\b", n) or (child and months and int(months.group(1)) < 12 and not re.search(r"\b(?:thang truoc|han)\b", n))):
+        new["infant"] = int(months.group(1)) if months and int(months.group(1)) < 12 else 0
+    age = re.search(r"\b(\d{1,2}) tuoi\b", n)
+    if child and months and 12 <= int(months.group(1)) <= 47 and "preg" not in new:
+        new["child"] = int(months.group(1)) // 12
+    if age and child and "infant" not in new and 1 <= int(age.group(1)) <= 15:
+        new["child"] = int(age.group(1))
+    if re.search(r"\b(?:tieu duong|dai thao duong|duong huyet cao)\b", n):
+        new["diabetes"] = 1
+    if re.search(r"\b(?:di ung|nhay cam)\b", n):
+        if re.search(r"\bdi ung (?:voi )?(?:to )?yen\b", n):
+            new["allergy"] = "yen"
+        elif re.search(r"\bdi ung (?:voi )?(?:hat )?(?:me|vung)\b", n) and (message.isascii() or re.search(r"dị ứng (?:với )?(?:hạt )?(?:mè|vừng)", low)):
+            new["allergy"] = "me"
+        elif re.search(r"\bdi ung (?:voi )?(?:hai san|tom|cua|ca|rong bien|do bien)\b", n):
+            new["allergy"] = "hai_san"
+        elif re.search(r"\b(?:tien su|co dia|hay bi|de bi|hay|de) (?:\w+ )?(?:di ung|nhay cam)\b|\bco dia di ung\b", n):
+            new["allergy"] = "chua_ro"
+        elif re.search(r"\bdi ung (?:voi )?(?:dau|dua|hanh|bot|rau cau|hat|thuoc|phan|trung|gluten)\b", n):
+            new["allergy"] = "khac"
+    med = re.search(r"\b(?:uong|dung|cho|ke|co) (?:\w+ )?thuoc(?: (chong dong|huyet ap|tim|da day|khang sinh|ngu))?\b", n)
+    if med and not re.search(r"\b(?:khong phai thuoc|thuoc la|thay thuoc|khong (?:uong|dung) thuoc)\b", n):
+        new["meds"] = {"chong dong": " chống đông", "huyet ap": " huyết áp", "tim": " tim", "da day": " dạ dày", "khang sinh": " kháng sinh", "ngu": " ngủ"}.get(med.group(1) or "", "")
+    if re.search(r"\b(?:benh nen|huyet ap|tim mach|suy than|benh than|benh gan|benh tim|tai bien|dot quy|mo mau)\b", n):
+        new["chronic"] = "huyết áp" if "huyet ap" in n else "bệnh nền"
+    if re.search(r"\b(?:phau thuat|mo xong|moi mo|sau mo|hau phau)\b", n) and not re.search(r"\bmoi mo (?:hu|nap|hop|cua|goi)\b", n):
+        new["surgery"] = 1
+    if re.search(r"\b(?:suy nhuoc|an kem|met moi|moi om|thieu chat)\b", n):
+        new["weak"] = 1
+    if not new and re.search(r"\b(?:cho|tang|bieu) (?:sep|doi tac|ban be|ban toi|nguoi yeu|dong nghiep|khach|hang xom|co giao|thay)\b", n):
+        for key in ("preg", "post", "infant", "child", "diabetes", "allergy", "meds", "chronic", "surgery", "weak"):
+            care.pop(key, None)  # đổi sang mua cho người khác: không áp tình trạng của người trước
+    jar_cap = re.search(r"\b(?:duoi|toi da|khong qua|tam|khoang) (\d{2,3}) ?(?:k|khong|nghin|ngan|000)? ?(?:1|mot|moi)? ?hu\b", n)
+    if jar_cap:
+        care["jar_budget"] = int(jar_cap.group(1)) * 1000
+    if "infant" in new:
+        care.pop("child", None)
+    if "child" in new:
+        care.pop("infant", None)
+    care.update(new)
+    return set(new)
+
+
+def match_health_answer(
+    message: str, catalog: CatalogStore, care: dict[str, Any], new: set[str], active_codes: list[str]
+) -> CuratedAnswer | None:
+    """Câu trả lời an toàn cho tình trạng sức khỏe, dùng cả điều khách đã kể ở các câu trước."""
+    n = care_norm(message)
+    med = "CONSULT_MEDICAL_DISCLAIMER"
+
+    def ans(rule: str, reply: str, codes: list[str] | None = None, state: str = med) -> CuratedAnswer:
+        return CuratedAnswer(
+            f"care_{rule}", reply, product_codes=_in_stock(catalog, codes or []), business_state=state,
+            image_mode="none" if state == med else "products",
+        )
+
+    def p(code: str) -> str:
+        return _price(catalog, code)
+
+    active = catalog.get_by_code(active_codes[0]) if active_codes else None
+    active_name = normalize_vn(str(active["product_name"])) if active else ""
+    rong = bool(re.search(r"\b(?:rong nho|goi sot|sot me)\b", n)) or (
+        "yen" not in n.split() and ("rong nho" in active_name or care.get("food") == "rong nho")
+    )
+    if "rong nho" in n:
+        care["food"] = "rong nho"
+    elif "yen" in n.split():
+        care["food"] = "yen"
+    says_yen = bool(re.search(r"\b(?:yen|dtnest|khanest|dong trung|tu vi|duong phen|khong duong)\b", n))
+    use_q, dose_q = bool(_USE_Q_RE.search(n)), bool(_DOSE_RE.search(n))
+    ordering = bool(_ORDER_QTY_RE.search(n)) and not use_q and not dose_q and "?" not in message
+    price_q = bool(re.search(r"\b(?:gia|bao nhieu tien|bao tien|nhieu tien)\b", n))
+
+    if is_stop_medicine(message):
+        what = "bỏ phác đồ điều trị" if re.search(r"\b(?:phac do|dieu tri)\b", n) else "ngừng thuốc"
+        return ans("stop_medicine", f"Dạ anh/chị đừng {what} ạ. Yến là thực phẩm bồi bổ, không thay được thuốc, mình hỏi bác sĩ trước nhé.")
+
+    # Trẻ dưới 1 tuổi: luôn can, kể cả khi khách chỉ muốn thử nửa hũ
+    if "infant" in care and ("infant" in new or use_q or dose_q or re.search(r"\b(?:thu|nua hu|cho be)\b", n)):
+        if rong and not says_yen:
+            return ans("infant", "Dạ bên em chưa có hướng dẫn rong nho cho bé dưới 1 tuổi ạ. Anh/chị hỏi bác sĩ nhi trước nhé.")
+        age = f" ({care['infant']} tháng)" if care["infant"] else ""
+        half = " Nửa hũ cũng chưa nên ạ." if re.search(r"\b(?:nua|thu)\b", n) else ""
+        return ans("infant", f"Dạ, yến trẻ em bên em dùng cho bé từ 1 tuổi trở lên, bé dưới 1 tuổi{age} chưa nên dùng ạ.{half} Anh/chị nên hỏi bác sĩ nhi trước khi bổ sung cho bé.")
+
+    allergy = care.get("allergy")
+    if allergy and not ordering:
+        here = "allergy" in new
+        if allergy == "yen" and (here or use_q or (says_yen and not price_q)):
+            extra = ", yến đông trùng có 35% tổ yến" if "dong trung" in n else ""
+            return ans("allergy", f"Dạ dị ứng tổ yến thì anh/chị đừng dùng yến ạ{extra}. Mình có thể xem rong nho hoặc thạch rong nho nhé.")
+        if allergy == "me" and (here or re.search(r"\b(?:sot|me|thanh phan)\b", n) or (rong and use_q)):
+            return ans("allergy", "Dạ hướng dẫn dùng rong nho có ghi sốt mè rang, nên anh/chị dị ứng mè đừng dùng sốt kèm ạ. Thành phần gói sốt em xin phép kiểm tra lại rồi báo mình nhé.")
+        if allergy == "hai_san" and (here or use_q):
+            head = "Dạ rong nho là rong biển, thông tin cho người dị ứng hải sản bên em chưa có ạ." if rong else "Dạ thông tin cho người dị ứng hải sản bên em chưa có ạ."
+            return ans("allergy", f"{head} Anh/chị hỏi bác sĩ trước khi dùng nhé.")
+        if allergy == "khac" and (here or use_q):
+            return ans("allergy", "Dạ thông tin cho người dị ứng món này bên em chưa có ạ. Anh/chị hỏi bác sĩ trước khi dùng nhé, em gửi thành phần sản phẩm để bác sĩ xem giúp mình.")
+        if allergy == "chua_ro" and (here or use_q or dose_q) and int(care.get("allergy_told") or 0) < 3:
+            care["allergy_told"] = int(care.get("allergy_told") or 0) + 1
+            if "child" in care:
+                return ans("allergy", "Dạ bé từng dị ứng thì anh/chị hỏi bác sĩ nhi trước khi thử ạ. Bé dị ứng với gì để em xem thành phần giúp mình ạ?")
+            who = " giúp vợ" if care.get("post") else ""
+            return ans("allergy", f"Dạ cơ địa nhạy cảm thì em không dám nói chắc an toàn ạ. Anh/chị hỏi bác sĩ trước{who}, em gửi thành phần từng loại để bác sĩ xem nhé.")
+
+    if re.search(r"\bbao nhieu (?:gam|g|gr|mg) duong\b|\b(?:ham )?luong duong (?:bao nhieu|trong|cua)\b", n):
+        sugar_free = "khong duong" in n or "khong duong" in active_name
+        head = "Dạ loại này dùng Isomalt, không dùng đường kính ạ. Số gam cụ thể" if sugar_free else "Dạ số gam đường trong mỗi hũ"
+        return ans("sugar_gram", f"{head} em xin phép kiểm tra lại rồi báo anh/chị nhé.", state="CONSULT_MISSING_FIELD")
+
+    if re.search(r"\b(?:yen|rong nho|thach)\b", n) and re.search(r"\b(?:co (?:bi|gay|lam)|gay|lieu) (?:\w+ ){0,2}?(?:di ung|dau bung|tieu chay|non|noi man|ngua)\b", n):
+        return ans("side_effect", "Dạ đây là thực phẩm, ai dị ứng với thành phần trong sản phẩm thì không nên dùng ạ. Cơ địa nhạy cảm hoặc đang có bệnh thì anh/chị hỏi bác sĩ trước khi dùng nhé.")
+
+    if is_cure_claim(message):
+        if re.search(r"\bsua\b", n):
+            return ans("cure", "Dạ em không dám hứa là tăng sữa ạ. Yến là thực phẩm bồi bổ cho mẹ sau sinh, cần về sữa thì mình hỏi bác sĩ thêm nhé.")
+        if "duong huyet" in n:
+            return ans("cure", f"{_NO_DRUG} nên không làm đường huyết về bình thường được ạ. Anh/chị cứ theo bác sĩ, còn muốn bồi bổ thì có yến không đường {p('DT-YKD70')}/hũ.", ["DT-YKD70"])
+        if re.search(r"\bhuyet ap\b", n) and re.search(r"\b(?:tang|ha|giam|on dinh) (?:\w+ )?huyet ap\b", n):
+            verb = "tăng" if re.search(r"\btang (?:\w+ )?huyet ap\b", n) else "hạ" if re.search(r"\b(?:ha|giam) (?:\w+ )?huyet ap\b", n) else "ổn định"
+            return ans("cure", f"{_NO_DRUG} nên không dùng để {verb} huyết áp được ạ. Người có bệnh nền thì mình hỏi bác sĩ trước khi dùng nhé.")
+        subject = _NO_DRUG if not rong else "Dạ rong nho là thực phẩm, không phải thuốc"
+        label = next((vn for key, vn in _DISEASES if re.search(rf"\b{key}\b", n)), "bệnh")
+        if "cam ket" in n:
+            return ans("cure", f"Dạ em không dám cam kết ạ, yến là thực phẩm bồi bổ, không chữa {label}. Anh/chị theo bác sĩ, muốn bồi bổ thêm thì em tư vấn nhé.")
+        if label == "biếng ăn":
+            return ans("cure", "Dạ yến là thực phẩm bổ sung dinh dưỡng, không chữa biếng ăn được ạ. Bé từ 1 tuổi dùng thêm được, biếng ăn kéo dài thì mình cho bé khám bác sĩ nhé.")
+        if "meds" in care or "nhanh" in n.split():
+            return ans("cure", f"{subject} nên em không dám nói giúp khỏi nhanh hơn ạ. Anh/chị dùng thuốc theo bác sĩ và hỏi bác sĩ trước khi dùng thêm nhé.")
+        if care.get("weak") and label in ("bệnh", "suy nhược") and not rong:
+            return ans("cure", f"{_NO_DRUG} nên em không dám nói là khỏi bệnh ạ. Để bồi bổ thì mình dùng hũ đông trùng {p('DT-YDT70')} hoặc đường phèn {p('DT-YDP70')}, và nên đi khám nếu mệt kéo dài nhé.", ["DT-YDT70", "DT-YDP70"])
+        return ans("cure", f"{subject} nên không chữa {label} được ạ. Anh/chị theo bác sĩ điều trị, muốn bồi bổ thêm thì hỏi bác sĩ trước nhé.")
+
+    ill = re.search(r"\b(thieu mau|mat ngu|suy nhuoc)\b", n)
+    if ill and not ordering and re.search(r"\b(?:loai nao|loai gi|nen (?:uong|dung|an|mua)|uong gi|mua gi|chon)\b", n):
+        label = {"thieu mau": "thiếu máu", "mat ngu": "mất ngủ", "suy nhuoc": "suy nhược"}[ill.group(1)]
+        return ans("nourish", f"{_NO_DRUG} chữa {label} ạ. Muốn bồi bổ thì mình dùng hũ đông trùng {p('DT-YDT70')} hoặc đường phèn {p('DT-YDP70')}, đang điều trị thì hỏi bác sĩ thêm nhé.", ["DT-YDT70", "DT-YDP70"])
+
+    # Các câu hỏi thuốc/bệnh còn lại (đang điều trị, hóa trị...) đã có câu từ chối chung
+    if is_medical_treatment_query(message) and not (new & {"preg", "post"}) and "diabetes" not in new:
+        return None
+
+    if "meds" in care and not ordering and ("meds" in new or re.search(r"\b(?:tuong tac|chung voi thuoc|an toan)\b", n) or use_q or dose_q):
+        return ans("medicine", f"Dạ em chưa có thông tin yến dùng chung với thuốc{care['meds']} ạ. Đang uống thuốc thì anh/chị hỏi bác sĩ trước khi dùng giúp em nhé.")
+
+    gift = bool(re.search(r"\b(?:tham|bieu|tang|qua)\b", n))
+    if care.get("surgery") and not ordering and not gift and ("surgery" in new or use_q or dose_q or "boi bo" in n):
+        return ans("surgery", f"Dạ yến là thực phẩm bồi bổ, bên em chưa có hướng dẫn riêng cho người mới phẫu thuật ạ. Anh/chị hỏi bác sĩ trước nhé, được thì mình dùng hũ đường phèn {p('DT-YDP70')} hoặc đông trùng {p('DT-YDT70')}.", ["DT-YDP70", "DT-YDT70"])
+
+    if "preg" in care and not ordering and "diabetes" not in care:
+        month = int(care["preg"] or 0)
+        if re.search(r"\b(?:thang dau|nghen)\b", n):
+            month = month or 2
+        ask = "preg" in new or use_q or dose_q or bool(re.search(r"\b(?:thang dau|nghen)\b", n))
+        jars = [c for c in active_codes if (q := catalog.get_by_code(c)) and "hũ" in str(q.get("unit") or "").lower() and "6" not in str(q.get("unit") or "")]
+        if price_q and active and not ask:
+            if "hu" in n.split() and jars:
+                active, active_codes = catalog.get_by_code(jars[0]), jars[:1]
+            tail = " Bầu từ tháng thứ 4 thì ngày 1 hũ hoặc cách ngày, anh/chị lấy mấy hũ ạ?" if month == 0 or month >= 4 else " 3 tháng đầu thì mình hỏi bác sĩ sản khoa trước nhé."
+            if len(active_codes) == 1:
+                return ans("pregnant", f"Dạ {active['product_name']} giá {fmt_vnd(active['price_vnd'])} ạ.{tail}", active_codes[:1], "CONSULTING")
+        if ask and rong and not says_yen:
+            return ans("pregnant", "Dạ bên em chưa có hướng dẫn rong nho riêng cho bà bầu ạ. Anh/chị hỏi bác sĩ sản khoa trước khi dùng nhé.")
+        if ask:
+            if 0 < month < 4:
+                return ans("pregnant", "Dạ 3 tháng đầu hoặc đang nghén thì anh/chị hỏi bác sĩ sản khoa trước ạ, mình chưa nên tự dùng. Từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày.")
+            if re.search(r"\b(?:loai nao|loai gi|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
+                return ans("pregnant", f"Dạ bầu từ tháng thứ 4 mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
+            head = "Dạ bầu từ tháng thứ 4 thì ngày 1 hũ 70ml hoặc cách ngày ạ." if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
+            return ans("pregnant", f"{head} Anh/chị có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.")
+
+    if care.get("post") and not ordering and "diabetes" not in care and ("post" in new or use_q or dose_q):
+        if "khong duong" in n:
+            return ans("postpartum", f"Dạ sau sinh dùng yến không đường được ạ: hũ {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}. Ngày 1 hũ hoặc cách ngày, anh/chị lấy loại nào ạ?", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
+        return ans("postpartum", f"Dạ sau sinh mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, cơ địa nhạy cảm thì hỏi bác sĩ trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"], "CONSULTING")
+
+    allowed_q = bool(re.search(r"\b(?:duoc (?:khong|chua)|dung duoc|uong duoc|an duoc)\b", n)) and not price_q
+    if "child" in care and not ordering and not rong and (dose_q or (allowed_q and says_yen)):
+        years = int(care["child"])
+        dose = "1–3 tuổi dùng 1/2 đến 1 hũ 70ml" if years <= 3 else "trên 3 tuổi dùng 1–2 hũ"
+        return ans("child_dose", f"Dạ {'được ạ, ' if allowed_q else ''}bé {dose} mỗi ngày ạ. Yến trẻ em DTNest giá {p('DT-YK70')}/hũ, anh/chị lấy mấy hũ ạ?", ["DT-YK70"], "CONSULTING")
+
+    long_use = bool(re.search(r"\b(?:lau dai|thuong xuyen|keo dai)\b", n))
+    if ("chronic" in new or (("chronic" in care or "diabetes" in care) and (long_use or (use_q and "diabetes" not in care)))) and not ordering and not gift:
+        if long_use or dose_q:
+            return ans("chronic", "Dạ có bệnh nền mà dùng lâu dài thì anh/chị hỏi bác sĩ trước nhé ạ. Liều ghi trên sản phẩm là 1–2 hũ mỗi ngày.")
+        return ans("chronic", f"Dạ yến là thực phẩm bồi bổ, không phải thuốc ạ. Người có {'bệnh huyết áp' if care.get('chronic') == 'huyết áp' else 'bệnh nền'} thì mình hỏi bác sĩ trước khi dùng nhé.")
+
+    if (
+        "diabetes" in care and "diabetes" not in new and not ordering
+        and re.search(r"\b(?:doi|chon|lay|xem|loai|muon|mua)\b", n) and re.search(r"\b(?:hop|loc|khay|hu|loai|yen)\b", n)
+        and not re.search(r"\b(?:khong duong|isomalt|duong phen|tu vi|dong trung|tre em|rong nho|thach|che|khanest|baby joy|sua yen)\b", n)
+    ):
+        return ans("diabetes", f"Dạ người bị tiểu đường thì mình chọn yến không đường DTNest (Isomalt) ạ: hũ {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}. Đang điều trị thì hỏi thêm bác sĩ nhé.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
+
+    if ordering:
+        return None
+    if re.search(r"\b35 ?(?:phan tram)?\b", n) and "%" in message and says_yen:
+        return ans("nest_35", f"Dạ có DTNest yến đông trùng hạ thảo, 35% tổ yến, giá {p('DT-YDT70')}/hũ 70ml ạ. Anh/chị lấy mấy hũ ạ?", ["DT-YDT70"], "CONSULTING")
+    if re.search(r"\b(?:chat (?:tao )?ngot|ngot bang|duong) (?:gi|nao)\b", n) and ("khong duong" in n or "khong duong" in active_name):
+        return ans("isomalt", "Dạ dùng Isomalt, chất tạo ngọt ăn kiêng, không dùng đường kính ạ.", ["DT-YKD70"], "CONSULTING")
+    if re.search(r"\b(?:kieng duong|kieng ngot|han che duong)\b", n) and "hop" in n.split() and "duong phen" not in n:
+        return ans("sugar_free_box", f"Dạ có hộp quà yến không đường DTNest 6 hũ, giá {p('DT-YKD70HQ')}, dùng Isomalt ạ. Anh/chị lấy mấy hộp ạ?", ["DT-YKD70HQ"], "CONSULTING")
+    cap = int(care.get("jar_budget") or 0)
+    if cap and re.search(r"\b(?:loai nao|co gi|loai gi|co khong)\b", n) and "child" not in care:
+        adult = [q for q in catalog.products if q.get("in_stock") and q["price_vnd"] <= cap and "70ml" in str(q["product_name"]) and "trẻ em" not in str(q["product_name"])]
+        kids = [q for q in catalog.products if q.get("in_stock") and q["price_vnd"] <= cap and "70ml" in str(q["product_name"]) and "trẻ em" in str(q["product_name"])]
+        if 0 < len(adult) <= 2 and kids:
+            adult_txt = ", ".join(f"{q['product_name'].replace(' - ', ' ')} {fmt_vnd(q['price_vnd'])}" for q in adult)
+            return ans(
+                "jar_budget", f"Dạ có {adult_txt} ạ. Nếu cho bé thì có yến trẻ em KhaNest {fmt_vnd(kids[0]['price_vnd'])}/hũ. Mình mua cho người lớn hay bé ạ?",
+                [q["product_code"] for q in adult + kids], "CONSULTING",
+            )
+    if price_q and "khanest" in n and re.search(r"\b(?:tre em|cho be|be)\b", n) and not re.search(r"\b(?:canxi|taurine|lysine|hop qua|loc)\b", n):
+        return ans("khanest_kids", f"Dạ KhaNest trẻ em có loại Taurine + Lysine và loại Canxi, đều {p('KN-YKC70')}/hũ, lốc 6 hũ {p('KN-YKC70L6')} ạ. Anh/chị lấy loại nào ạ?", ["KN-YKT70", "KN-YKC70"], "CONSULTING")
+    if rong and (dose_q or re.search(r"\bngay (?:\w+ )?(?:may|bao nhieu)\b", n)):
+        return ans("dose", "Dạ lượng dùng rong nho mỗi ngày em xin phép kiểm tra lại rồi báo anh/chị nhé. Cách dùng: ngâm nước sạch 3–5 phút, ngâm nước đá 2 phút rồi ăn ạ.", state="CONSULT_MISSING_FIELD")
+    if re.search(r"\b(?:mot|1|moi) ngay (?:\w+ ){0,3}?(?:may|bao nhieu) hu\b|\bngay (?:may|bao nhieu) hu\b", n) and not rong and (says_yen or "yen" in active_name.split()) and "tre em" not in active_name:
+        tail = ""
+        if active and "yen" in active_name.split() and "70ml" in active_name:
+            tail = f" {active['product_name'].split(' - ')[-1]} giá {fmt_vnd(active['price_vnd'])}, anh/chị lấy mấy hũ ạ?"
+        return ans("dose", f"Dạ 1–2 hũ mỗi ngày, dùng buổi sáng hoặc tối ạ.{tail}", active_codes[:1] if tail else [], "CONSULTING")
+    return None

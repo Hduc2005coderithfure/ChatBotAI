@@ -617,6 +617,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 user_msg = fixed
                 payload = {**payload, "message": fixed}
 
+        # Sức khỏe, sự cố, khiếu nại, gặp nhân viên: xử lý tất định trước mọi bước bán hàng
+        if (
+            action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
+            and not request.app.state.sheets_store.simulate_read_error
+        ):
+            cared = await request.app.state.mvp_engine.try_handle_care_turn(session_id, user_msg)
+            if cared is not None:
+                cared["brain_tier"] = classify_response_brain_tier(cared["business_state"], cared["integration_mode"])
+                return _enrich_bot_result(cared, user_msg)
+
         # "tôi một lốc đi": gắn đúng mã sản phẩm đang xem để luồng đặt hàng không chọn nhầm dòng khác
         if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
             try:

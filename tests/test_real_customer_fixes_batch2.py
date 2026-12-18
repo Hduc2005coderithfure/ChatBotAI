@@ -278,3 +278,171 @@ async def test_repeated_unclear_photo_goes_to_staff_instead_of_same_question(loc
     assert r1["business_state"] == "CONSULT_CLARIFY"
     assert r2["business_state"] == "HANDOFF_SAVED"
     assert r2["reply"] != r1["reply"]
+
+
+# ---------- Luồng 6: sức khỏe, khiếu nại, gặp nhân viên (duc duyệt 100 câu ngày 18/12) ----------
+SELL_WORDS = ("gợi ý các mẫu", "hiện có", "Baby Joy", "ngoài chuyên môn", "ưu đãi")
+
+
+async def _talk(app, *turns):
+    async with _client(app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        for t in turns:
+            r = await c.post("/api/v1/chat/messages", json={"message": t})
+            assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Tôi muốn ngừng thuốc để uống yến"], ["đừng ngừng thuốc", "bác sĩ"]),
+        (["Co yen dong trung", "Toi dang dieu tri", "Co the bo phac do khong?"], ["đừng bỏ phác đồ", "bác sĩ"]),
+        (["Yến bao lâu thì chữa hết thiếu máu?"], ["không phải thuốc", "thiếu máu"]),
+        (["Cam ket uong yen khoi benh khop nhe?"], ["không dám cam kết"]),
+        (["yếnn đông trùng có chữa ung thư ko ak"], ["không phải thuốc", "ung thư"]),
+        (["Trẻ ăn yến có chữa biếng ăn không?"], ["không chữa biếng ăn"]),
+        (["Tiểu đường uống yến có làm đường huyết về bình thường?"], ["không làm đường huyết"]),
+        (["Định mua yến", "Bác sĩ cho thuốc", "Nếu uống yến thì khỏi nhanh hơn bao nhiêu?"], ["không dám nói", "bác sĩ"]),
+        (["Mình mua yến cho bố", "Bố có huyết áp thấp", "Yến có giúp tăng huyết áp không?"], ["không phải thuốc", "bác sĩ"]),
+        (["Mẹ sau sinh uống yến có tăng sữa chắc chắn không?"], ["không dám hứa"]),
+        (["Mẹ tôi mới phẫu thuật", "Muốn bồi bổ bằng yến", "Dùng được ngay không?"], ["phẫu thuật", "bác sĩ"]),
+        (["Mua cho ba", "Ba bi huyet ap va dang uong thuoc", "Dung yen co tuong tac khong?"], ["thuốc", "bác sĩ"]),
+        (["Dang uong thuoc chong dong co an yen khong?"], ["chống đông", "bác sĩ"]),
+        (["Dị ứng tổ yến có dùng yến đông trùng được không?"], ["đừng dùng yến", "35%"]),
+        (["Chọn rong nho", "Tôi dị ứng mè", "Gói sốt có mè không?"], ["sốt mè rang", "đừng dùng"]),
+        (["Tôi dị ứng hải sản, dùng rong nho được không?"], ["rong biển", "bác sĩ"]),
+        (["Bé 2 tuổi", "Có tiền sử dị ứng", "Muốn thử yến trẻ em"], ["bác sĩ nhi"]),
+        (["Mua cho bé", "Bé mới 9 tháng", "Cho nửa hũ thử được không?"], ["chưa nên dùng", "9 tháng"]),
+        (["Bé dưới 1 tuổi", "Muốn dùng rong nho", "Có hướng dẫn riêng không?"], ["chưa có hướng dẫn rong nho"]),
+        (["Bầu tháng thứ 2 uống yến được không?"], ["3 tháng đầu", "bác sĩ sản khoa"]),
+        (["Minh mang thai", "Dang nghen nang", "Thang dau dung yen duoc chu?"], ["3 tháng đầu", "bác sĩ sản khoa"]),
+        (["Yến có gây dị ứng không shop"], ["không nên dùng", "bác sĩ"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_health_questions_are_safe_and_never_sell(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert not any(x in r["reply"] for x in SELL_WORDS), r["reply"]
+    assert r["business_state"] == "CONSULT_MEDICAL_DISCLAIMER" and not r["images"] and len(r["reply"].split()) < 60
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Bầu tháng thứ 5 muốn bồi bổ loại nào?"], ["đường phèn", "tứ vị", "không đường"]),
+        (["Mình bầu 6 tháng", "Chọn DTNest tứ vị", "Giá hũ lẻ?"], ["50.000đ", "cách ngày"]),
+        (["Moi sinh muon boi bo bang yen khong duong"], ["45.000đ", "290.000đ"]),
+        (["Mua yen duong phen", "Me bi tieu duong", "Doi sang loai hop hon"], ["không đường", "290.000đ"]),
+        (["Bé 2 tuổi ăn kém dùng DTNest mấy hũ?"], ["1/2 đến 1 hũ"]),
+        (["Be 5 tuoi an it ak", "Chon DTNest tre em", "Lieu theo nhan?"], ["1–2 hũ"]),
+        (["bé 14 tháng uống ngày mấy hũ"], ["1/2 đến 1 hũ"]),
+        (["Muon dung yen dong trung", "Moi om day", "Mot ngay may hu?"], ["1–2 hũ", "60.000đ"]),
+        (["Tìm yến cho người ăn kém", "Ngân sách dưới 40k/hũ", "Có loại nào?"], ["37.000đ", "người lớn hay bé"]),
+        (["Yến không đường dùng chất ngọt gì?"], ["Isomalt"]),
+        (["Người mới khỏi bệnh muốn yến 35% có không?"], ["đông trùng", "60.000đ"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_consult_uses_what_customer_already_said(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert len(r["reply"].split()) < 60
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        ["Uong yen xong dau bung, shop xu ly sao?"],
+        ["Con tui dùng yếnn rồi bị ngứa, tui mún phản ánh ak"],
+        ["Sau khi uống yến tôi nôn, có phải dị ứng không?"],
+        ["An thach xong khach bao dau bung, ai tiep nhan?"],
+        ["Tôi bị khó chịu sau dùng, shop có xác định nguyên nhân ngay được không?"],
+        ["Mới nhận yến", "Uống một hũ", "Bị nổi mề đay, yêu cầu kiểm tra"],
+        ["Mua rong nho", "Tôi và con ăn", "Con bị đau bụng, cần hỗ trợ"],
+    ],
+)
+@pytest.mark.asyncio
+async def test_reaction_after_use_opens_ticket_even_when_asked_as_question(local_app, turns):
+    r = await _talk(local_app, *turns)
+    assert r["business_state"] == "HANDOFF_SAVED" and "ngưng dùng" in r["reply"] and "số điện thoại" in r["reply"]
+    assert "đ/" not in r["reply"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Uống yến có bị đau bụng không?", "Tôi dị ứng mè", "bé hết tiêu chảy rồi uống yến được không", "uống yến không bị đau bụng"],
+)
+def test_not_an_adverse_reaction_report(message):
+    assert detect_adverse_reaction_report(message) is None
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Nhận yến vỡ hết nắp, xử lý thế nào?"], ["1-1", "đừng dùng"]),
+        (["Cai shop nay lam an chan the, hang be het"], ["xin lỗi", "1-1"]),
+        (["Giao thiếu 2 hũ, shop giải quyết đi"], ["xin lỗi", "giao bù"]),
+        (["Mẹ kiếp giao hàng kiểu gì vậy, thiếu hàng!"], ["xin lỗi", "thiếu"]),
+        (["Dat khong duong lai giao duong phen"], ["giao nhầm", "đổi đúng"]),
+        (["Nhận đơn hôm qua", "Giao sai vị", "Tôi yêu cầu đổi món đúng"], ["đổi đúng vị"]),
+        (["Don giao tre qua, toi buc minh"], ["giao trễ"]),
+        (["Đặt từ tuần trước", "Giao chậm", "Tôi muốn hủy vì chờ quá lâu"], ["hủy được"]),
+        (["Nhan yen sang nay ak", "Nap khong keu bup", "Co dung duoc khong?"], ["không nên dùng", "1-1"]),
+        (["Rong nho bị bất thường", "Mới nhận hôm qua", "Có cách nhận biết bị hỏng qua mùi không?"], ["đừng dùng"]),
+        (["Hàng bị bể lúc giao", "Đã báo trong 48h", "Không muốn đổi nữa, cần hoàn tiền"], ["07 ngày làm việc"]),
+        (["tui đã báo đau bụng sau khi uống ak", "mún nói với nv"], ["chuyển nhân viên"]),
+        (["Đéo muốn nói với bot nữa, gặp nhân viên ngay"], ["chuyển nhân viên"]),
+        (["Gap nhan vien", "Khong muon bot tu van, chuyen nguoi that ngay"], ["chuyển nhân viên"]),
+        (["Tôi nhận hàng lỗi", "Mẹ kiếp sao thiếu hoài", "Chuyển nhân viên giải quyết ngay"], ["chuyển nhân viên"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_complaints_and_staff_requests_open_ticket_with_short_reply(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert r["business_state"] == "HANDOFF_SAVED" and len(r["reply"].split()) < 60
+
+
+@pytest.mark.parametrize(
+    ("turns", "needle"),
+    [
+        (["Cho tui gặp nv tư vấn ak"], "về sản phẩm hay đơn hàng"),
+        (["Tôi muốn khiếu nại qua email"], "info@dtvietnam.com"),
+        (["Khiếu nại bao lâu mới xử lý xong?"], "03 ngày làm việc"),
+        (["Da khieu nai", "Toi muon biet ngoai gio co ai tiep nhan khong?"], "07:30–21:00"),
+        (["Moi nhan hang dung, khong loi nhung khong thich, muon tra"], "hàng lỗi, giao sai"),
+        (["Bác sĩ tư vấn tiểu đường bên shop giá bao nhiêu?"], "không có bác sĩ"),
+        (["Muốn bác sĩ tư vấn", "Có bác sĩ khám tại cửa hàng không?", "Phí khám bao nhiêu?"], "không có bác sĩ"),
+        (["giao trễ có được hủy không"], "hủy đơn"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_support_policy_questions_do_not_open_ticket(local_app, turns, needle):
+    before = len(local_app.state.sheets_store.list_support_requests())
+    r = await _talk(local_app, *turns)
+    assert needle in r["reply"], r["reply"]
+    assert not r["handoff"]["requested"]
+    assert len(local_app.state.sheets_store.list_support_requests()) - before <= (1 if turns[0] == "Da khieu nai" else 0)
+
+
+@pytest.mark.parametrize("message", ["Quà biếu nhân viên công ty", "giao chậm nhất khi nào tới", "hàng có dễ vỡ không"])
+@pytest.mark.asyncio
+async def test_normal_questions_are_not_complaints(local_app, message):
+    r = await _talk(local_app, message)
+    assert not r["handoff"]["requested"] and "xin lỗi" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_phone_after_complaint_goes_to_the_same_ticket_not_an_order(local_app):
+    sheets = local_app.state.sheets_store
+    r = await _talk(local_app, "Hàng giao thiếu 1 hũ", "0900000001")
+    ticket = next(t for t in sheets.list_support_requests() if t["support_id"] == r["reference_id"])
+    assert ticket["customer_contact"] == "0900000001" and not r["draft_order"]
+
+
+@pytest.mark.asyncio
+async def test_health_memory_does_not_block_ordering(local_app):
+    r = await _talk(local_app, "Bà xã có bầu 7 tháng, đặt 2 hũ yến đường phèn DTNest")
+    assert {i["product_code"]: i["qty"] for i in r["draft_order"]["items"]} == {"DT-YDP70": 2}

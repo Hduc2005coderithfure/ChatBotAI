@@ -108,6 +108,7 @@ def default_session_context() -> dict[str, Any]:
         "recent_confirmed_order_ids": [],
         "last_order_revision_id": None,
         "pending_post_order_confirm": None,
+        "care": {},
         "known_needs": {
             "recipient": None,
             "purpose": None,
@@ -204,6 +205,8 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
     pend_po = raw.get("pending_post_order_confirm")
     if isinstance(pend_po, dict) and pend_po.get("action"):
         ctx["pending_post_order_confirm"] = dict(pend_po)
+    if isinstance(raw.get("care"), dict):  # tình trạng sức khỏe / sự cố khách đã kể trong phiên
+        ctx["care"] = {str(k): v for k, v in raw["care"].items() if isinstance(v, (str, int, bool))}
 
     raw_needs = raw.get("known_needs")
     if isinstance(raw_needs, dict):
