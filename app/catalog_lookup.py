@@ -252,6 +252,7 @@ def normalize_messenger_slang(query: str) -> str:
     # thay đổi mã hàng hay các từ dài có chứa cùng ký tự.
     token_aliases = {
         "lot": "loc", "thang": "thanh",
+        "rog": "rong", "iens": "yen",
         "k": "khong", "hq": "hop qua", "dp": "duong phen",
         "kn": "khanest", "dt": "dtnest",
         "nhiu": "nhieu", "ko": "khong", "hok": "khong",
@@ -672,8 +673,9 @@ class CatalogStore:
         active_format: str | None = None,
     ) -> dict[str, Any]:
         # Keep flavor and quantity terms distinct before normalizing the search text.
-        query = re.sub(r"(?iu)\bvài\b", " ", unicodedata.normalize("NFC", query))
+        query = re.sub(r"(?iu)\b(?:vài|đầu)\b", " ", unicodedata.normalize("NFC", query))
         query = re.sub(r"(?i)\b(?:(?:mot|1)\s+vai\b|vai(?=\s+(?:sp|san\s*pham\w*|loai|mon|mau|hop|hu|goi|loc)\b))", " ", query)
+        query = re.sub(r"(?i)\b(?:lan\s+dau|dau\s+tien|(?:loai|mon|cai|hop|hu)\s+dau)\b", " ", query)
         raw_norm_q = normalize_vn(query)
         raw_slang_q = normalize_messenger_slang(query)
         padded_raw = f" {raw_norm_q} {raw_slang_q} "
@@ -824,6 +826,11 @@ class CatalogStore:
             re.search(r"\bhop\b", padded_raw)
         )
         asking_for_canxi = bool(re.search(r"\b(?:canxi|chieu cao)\b", padded_raw))
+        asking_for_rong_nho_only = (
+            bool(re.search(r"\brong nho\b", padded_raw))
+            and not asking_for_thach
+            and not bool(re.search(r"\b(?:che|baby joy|nuoc trai cay)\b", padded_raw))
+        )
         asking_both_yen_and_rongnho = (
             bool(re.search(r"\b(?:yen sao|yen chung|to yen)\b", padded_raw))
             and bool(re.search(r"\brong nho\b", padded_raw))
@@ -896,6 +903,11 @@ class CatalogStore:
                         score += 35
                     if asking_thach_tui and prod["product_code"] in ("TTRN500", "TTRN1000"):
                         score += 35
+                if asking_for_rong_nho_only:
+                    if prod["product_code"] in ("DT-RT100", "KS-RN100", "DT-RH100", "DT-RH240"):
+                        score += 45
+                    elif prod["product_code"] in ("TTRN", "TTRN500", "TTRN1000", "TM4V"):
+                        score -= 45
                 if asking_sugar_free and "khong duong" in prod["_norm_name"]:
                     score += 60
                 if asking_for_adults_or_elderly and prod["category"] == "Sản phẩm Trẻ em":
@@ -3356,7 +3368,7 @@ def browse_products(message, catalog, ctx, session_id):
         if 'cuoi' in s:
             index = len(rows)
         if not rows:
-            return ('Anh/chị gửi em tên hoặc ảnh sản phẩm muốn hỏi nhé.', [], [], [])
+            return ('Dạ anh/chị cho em xin tên hoặc hình món mình đang xem, em báo giá liền ạ.', [], [], [])
         if not index and len(current) == 1:
             index = next((i for i, p in enumerate(rows, 1) if p['product_code'] == current[0]), None)
         if not index or index > len(rows):

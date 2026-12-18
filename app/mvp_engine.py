@@ -4950,7 +4950,7 @@ class MvpBusinessEngine:
                 elif is_excluded_yen:
                     hdr = "Dạ ngoài yến sào, bên em có rong nho và thạch rong nho Khánh Hòa:"
                 elif is_context_locked_fmt:
-                    hdr = "Dạ quy cách anh/chị chọn hiện có các mẫu sẵn hàng:"
+                    hdr = "Dạ quy cách anh/chị chọn hiện có:"
                 elif max_budget is not None and min_budget is not None:
                     hdr = f"Dạ tầm giá từ {format_vnd(min_budget)} đến {format_vnd(max_budget)}, em gợi ý:"
                 elif max_budget is not None:
