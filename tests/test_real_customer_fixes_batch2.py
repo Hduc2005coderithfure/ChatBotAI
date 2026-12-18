@@ -556,3 +556,82 @@ async def test_single_word_customer_name(local_app, turns, name, address):
 async def test_store_visit_and_tub_storage(local_app, question, needles):
     r = await _talk(local_app, question)
     assert all(x in r["reply"] for x in needles), r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_shelf_lists_lines_with_catalog_price_and_skips_out_of_stock(local_app):
+    async with _client(local_app) as client:
+        items = (await client.get("/api/v1/shelf")).json()["items"]
+        page = (await client.get("/")).text
+        catalog = local_app.state.sheets_store.load_catalog()
+        rong = next(i for i in items if i["name"] == "Rong nho")
+        assert rong["price_from_vnd"] == min(
+            int(catalog.get_by_code(c)["price_vnd"]) for c in ("DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100")
+        )
+        assert len(items) == 8 and 'id="shelf"' in page
+        for item in items:
+            assert (await client.get(item["image_url"])).status_code == 200
+            assert set(item) == {"name", "tone", "prompt", "image_url", "price_from_vnd"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "code", "qty"),
+    [
+        ("lấy 1 hộp 240g", "DT-RH240", 1),
+        ("lấy hộp 240g nha", "DT-RH240", 1),
+        ("cho mình 1 hộp 12 gói", "DT-RH240", 1),
+        ("lấy 3 hộp 100g", "DT-RH100", 3),
+        ("lấy 2 hộp", None, 0),
+    ],
+)
+async def test_rong_nho_box_picked_after_short_price_list(local_app, message, code, qty):
+    async with _client(local_app) as client:
+        sid = (await client.post("/api/v1/sessions", json={"reset": True})).json()["session_id"]
+        for i, text in enumerate(("cho mình xem rong nho", message)):
+            data = (await client.post("/api/v1/chat/messages", json={
+                "session_id": sid, "client_message_id": f"rong-nho-{i}-{sid[:8]}", "message": text,
+            })).json()
+        items = (data.get("draft_order") or {}).get("items") or []
+        if code is None:
+            assert not items and "240gr" in data["reply"] and "Khasea" in data["reply"]
+        else:
+            assert len(items) == 1
+            assert code in str(items[0]) and qty in items[0].values()
+
+
+@pytest.mark.asyncio
+async def test_return_policy_button_gets_short_answer(local_app):
+    async with _client(local_app) as client:
+        sid = (await client.post("/api/v1/sessions", json={"reset": True})).json()["session_id"]
+        data = (await client.post("/api/v1/chat/messages", json={
+            "session_id": sid, "client_message_id": f"doi-tra-{sid[:8]}", "message": "Chính sách đổi trả bên mình thế nào?",
+        })).json()
+        assert "48 giờ" in data["reply"] and "14 ngày" in data["reply"] and len(data["reply"].split()) < 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("turns", "must", "must_not"),
+    [
+        (["Yến không đường có mấy loại?", "Hộp 6 hũ giá 290 nghìn đúng không?"], ["đúng ạ", "không đường", "290.000đ"], ["45.000đ"]),
+        (["Ông bà kiêng ngọt nhưng không thích hộp quà, có hũ lẻ không?"], ["hũ lẻ", "45.000đ"], ["290.000đ"]),
+        (["Ông bà kiêng ngọt, có hộp quà không?"], ["290.000đ"], []),
+        (["Hũ 45 nghìn là đường phèn hay không đường?"], ["đường phèn", "không đường", "45.000đ"], ["290.000đ"]),
+        (["Gói rong nho 100g giá bao nhiêu, nở ra khoảng bao nhiêu?"], ["70.000đ", "250–300g"], []),
+        (["cháu 5 tuổi dùng yến loại nào", "Hộp quà dưới 100 nghìn, nếu không có thì nói thẳng"], ["chưa có hộp quà cho bé", "296.000đ"], ["38.000đ"]),
+        (["Ngoài yến còn sản phẩm nào khoảng 70 nghìn?"], ["70.000đ"], ["còn hàng"]),
+        (["Cho mình xem yến cho bé", "Nếu mua nhiều hũ thì sao?"], ["bao nhiêu hũ"], []),
+    ],
+)
+async def test_flow2_direct_questions_are_answered_directly(local_app, turns, must, must_not):
+    async with _client(local_app) as client:
+        sid = (await client.post("/api/v1/sessions", json={"reset": True})).json()["session_id"]
+        for i, text in enumerate(turns):
+            data = (await client.post("/api/v1/chat/messages", json={
+                "session_id": sid, "client_message_id": f"luong2-{i}-{sid[:8]}", "message": text,
+            })).json()
+        for part in must:
+            assert part in data["reply"], data["reply"]
+        for part in must_not:
+            assert part not in data["reply"], data["reply"]

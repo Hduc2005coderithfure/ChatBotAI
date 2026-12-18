@@ -946,7 +946,7 @@ def compute_shipping_policy(subtotal_vnd: int, shipping_address: str | None) -> 
         if subtotal_vnd >= 300_000:
             return (
                 None,
-                "Miễn phí nội thành Nha Trang <= 5km (đơn từ 300.000đ); nhân viên sẽ xác nhận khoảng cách thực tế",
+                "Miễn phí nội thành Nha Trang trong 5km cho đơn từ 300.000đ; nhân viên sẽ xác nhận khoảng cách",
             )
         return (
             None,
@@ -1475,6 +1475,7 @@ _YEN_PACKS: dict[tuple[str, str], dict[str, str]] = {
     ("canxi", "khanest"): {"hu": "KN-YKC70", "loc": "KN-YKC70L6"},
     ("tre em", "dtnest"): {"hu": "DT-YK70", "khay": "DT-YK70C", "loc": "DT-YK70L6", "hop": "DT-YK70HQ"},
 }
+_RONG_NHO_TACH_NUOC = {"DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100"}
 _BOX_LABELS = {"hop": "hộp", "loc": "lốc", "khay": "khay"}
 
 
@@ -3013,13 +3014,16 @@ class MvpBusinessEngine:
                     )
 
         # Đang xem rong nho mà khách nói "đặt 2 hộp 12 gói" / "lấy 2 hộp 240g" -> hiểu là hộp rong nho
+        seen_codes = set(ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
         if (
-            ctx.get("active_product_line") == "rong_nho_tach_nuoc"
+            (ctx.get("active_product_line") == "rong_nho_tach_nuoc" or (seen_codes and seen_codes <= _RONG_NHO_TACH_NUOC))
             and re.fullmatch(
-                r"(?:(?:dat|lay|mua|cho minh|cho em) )+\d{1,3} hop (?:loai )?(?:12 goi|5 goi|240 ?(?:g|gr)|100 ?(?:g|gr))(?: (?:di|nhe|nha|a))*",
+                r"(?:(?:dat|lay|mua|cho minh|cho em|cho) )+(?:\d{1,3} )?hop(?: (?:loai )?(?:12 goi|5 goi|240 ?(?:g|gr)|100 ?(?:g|gr)))?(?: (?:di|nhe|nhen|nha|a))*",
                 _normalize_order_terms(message).strip(" .!"),
             )
         ):
+            if not re.search(r"\d\s*h[oộ]p", message, re.I):
+                message = re.sub(r"h[oộ]p", "1 hộp", message, count=1, flags=re.I)
             message = f"{message} rong nho"
             norm_msg = normalize_vn(message)
 
@@ -6238,7 +6242,7 @@ class MvpBusinessEngine:
                     if p.get("in_stock") and ("hop qua" in p["_norm_cat"] or "hop qua" in normalize_vn(p["unit"]))
                 ]
                 if for_kids:
-                    gift_pool = [p for p in gift_pool if p.get("category") == "Sản phẩm Trẻ em"]
+                    gift_pool = [p for p in gift_pool if "trẻ em" in str(p["product_name"]).lower()]
                 affordable_gifts = [p for p in gift_pool if int(p["price_vnd"]) <= max_budget]
                 if affordable_gifts:
                     lines = [f"Dạ các hộp quà phù hợp ngân sách dưới {format_vnd(max_budget)}:"]

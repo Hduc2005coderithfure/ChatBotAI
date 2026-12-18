@@ -177,11 +177,67 @@ def _lines_text(prods: list[dict[str, Any]]) -> str:
     return "\n".join(f"- {_short(p)}: {fmt_vnd(p['price_vnd'])}" for p in prods)
 
 
+_PRICE_POINT_RE = re.compile(r"(?<![\d.,])(\d{2,3})(?:[.,]000\s*(?:đ|vnd)?|\s*k\b|\s*ngh[iì]n\b|\s*ng[aà]n\b)", re.IGNORECASE)
+_PRICE_UNITS = {"hop": "hop", "loc": "loc", "khay": "khay", "hu": "hu"}
+
+
+def _match_price_point(message: str, catalog: Any, ctx: dict[str, Any]) -> CuratedAnswer | None:
+    """Khách nêu đúng một mức giá: xác nhận giá, hỏi giá đó là loại nào, hoặc hộp quà dưới mức thấp nhất."""
+    prices = _PRICE_POINT_RE.findall(message)
+    if len(prices) != 1:
+        return None
+    n, price = _pad(normalize_vn(message)), int(prices[0]) * 1000
+
+    if _has(n, "hop qua") and _has(n, "duoi", "khong qua", "toi da") and not _has(n, "rong nho", "thach", "che") and not order_like(n):
+        gifts = [p for p in catalog.products if p.get("in_stock") and "HQ" in p["product_code"]]
+        kids = [p for p in gifts if "trẻ em" in str(p["product_name"])]
+        seen = [catalog.get_by_code(c) for c in ctx.get("active_product_codes") or []]
+        if kids and seen and all(p and p["category"] == "Sản phẩm Trẻ em" for p in seen):
+            cheapest = min(kids, key=lambda p: int(p["price_vnd"]))
+            if price < int(cheapest["price_vnd"]):
+                return CuratedAnswer(
+                    "line_gift_floor",
+                    f"Dạ bên em chưa có hộp quà cho bé nào dưới {fmt_vnd(price)} ạ. Hộp quà cho bé giá thấp nhất là "
+                    f"{_short(cheapest)}, {fmt_vnd(cheapest['price_vnd'])}. Anh/chị xem mẫu này không ạ?",
+                    product_codes=[cheapest["product_code"]],
+                )
+        return None
+
+    unit = next((u for w, u in _PRICE_UNITS.items() if _has(n, w)), None)
+    confirm = _has(n, "dung khong", "dung ko", "dung k", "phai khong", "phai ko", "dung chu")
+    which = _has(n, "hay", "loai nao", "la loai gi")
+    if not unit or not (confirm or which) or order_like(n) or _has(n, "duoi", "tren", "tam", "khoang", "khong qua", "toi da"):
+        return None
+    hits = [
+        p for p in catalog.products
+        if p.get("in_stock") and int(p["price_vnd"]) == price and normalize_vn(str(p["unit"])).startswith(unit)
+    ]
+    if confirm:
+        seen_lines = {line for line, (_, codes) in LINES.items() if set(codes) & set(ctx.get("active_product_codes") or [])}
+        same = [p for p in hits if any(p["product_code"] in LINES[line][1] for line in seen_lines)]
+        hits = same or hits
+        if len(hits) != 1:
+            return None
+        return CuratedAnswer(
+            "line_price_confirm", f"Dạ đúng ạ, {_short(hits[0])} giá {fmt_vnd(price)}. Anh/chị lấy mấy {_unit_word(hits[0])} ạ?",
+            product_codes=[hits[0]["product_code"]],
+        )
+    if not 1 <= len(hits) <= 3:
+        return None
+    seen_codes = set(ctx.get("active_product_codes") or [])
+    keep = [p for p in hits if p["product_code"] in seen_codes] or hits  # giữ mạch loại khách đang xem
+    names = " và ".join(_short(p) for p in hits)
+    tail = "Anh/chị lấy loại nào ạ?" if len(hits) > 1 else f"Anh/chị lấy mấy {_unit_word(hits[0])} ạ?"
+    return CuratedAnswer("line_price_which", f"Dạ giá {fmt_vnd(price)} có {names} ạ. {tail}", product_codes=[p["product_code"] for p in keep])
+
+
 def match_line_context(
     message: str, catalog: Any, ctx: dict[str, Any], allow_bare_format: bool = True
 ) -> CuratedAnswer | None:
     """Trả lời câu hỏi/gõ cụt theo dòng sản phẩm đang hỏi; ghi ctx["topic_line"] khi đã trả lời."""
     found: dict[str, str] = {}
+    if (hit := _match_price_point(message, catalog, ctx)) is not None:
+        return hit
     ans = _match(message, catalog, ctx, found, allow_bare_format)
     if ans is not None and found.get("line"):
         ctx["topic_line"] = found["line"]
@@ -692,6 +748,8 @@ def _match(
 
     # "hộp 12 gói thì sao", "hộp 15 cây": đúng một quy cách đóng gói
     pack = _PACK_RE.search(n)
+    if pack and re.search(r" \d+ $", n[: pack.start() + 1]):
+        return None  # "cho mình 1 hộp 12 gói" là đặt hàng: để luồng đơn ghi nhận
     if pack and not any(c in n for c in (" lay ", " dat ", " mua ", " chot ")):
         hit = [p for p in prods if f"{pack.group(1)} {pack.group(2)}" in normalize_vn(f"{p['unit']} {p['product_name']}")]
         if len(hit) == 1:

@@ -142,6 +142,19 @@ def record_ai_alert(request: Request, source: str, code: str, detail: str, sessi
     )
 
 
+# (tên trên kệ, màu vỏ hộp, mã sản phẩm: mã đầu tiên dùng làm ảnh, câu gửi vào khung chat)
+_SHELF_LINES: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
+    ("Yến đường phèn", "do", ("KN-YDP70", "DT-YDP70"), "Yến đường phèn có mấy loại?"),
+    ("Hộp quà yến", "kem", ("DT-YTV70HQ", "DT-YDP70HQ", "KN-YDP70HQ", "DT-YKD70HQ", "DT-YDT70HQ"), "Cho mình xem hộp quà yến"),
+    ("Rong nho", "xanh", ("DT-RH240", "DT-RT100", "KS-RN100", "DT-RH100"), "Cho mình xem rong nho"),
+    ("Yến cho bé", "vang", ("KN-YKC70", "KN-YKT70", "DT-YK70"), "Cho mình xem yến cho bé"),
+    ("Yến đông trùng", "lam", ("DT-YDT70", "DT-YDT70L6"), "Cho mình xem yến đông trùng hạ thảo"),
+    ("Yến không đường", "kem", ("DT-YKD70",), "Yến không đường có mấy loại?"),
+    ("Yến tứ vị", "cam", ("DT-YTV70", "DT-YTV70L6"), "Yến tứ vị có mấy loại?"),
+    ("Chè tổ yến", "do", ("CYH2", "CYRN", "CYNV"), "Chè tổ yến giá bao nhiêu?"),
+)
+
+
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
     uploads_dir = _resolve_uploads_dir(settings, custom_settings)
@@ -1987,6 +2000,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
     if FRONTEND_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+    @app.get("/api/v1/shelf")
+    async def product_shelf(request: Request):
+        """Kệ hàng trên trang khách: giá và ảnh lấy từ danh mục hiện tại, món hết hàng tự ẩn."""
+        catalog = request.app.state.sheets_store.load_catalog()
+        items = []
+        for name, tone, codes, prompt in _SHELF_LINES:
+            prods = [p for c in codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+            if prods:
+                items.append({
+                    "name": name, "tone": tone, "prompt": prompt, "image_url": prods[0].get("image_url") or "",
+                    "price_from_vnd": min(int(p["price_vnd"]) for p in prods),
+                })
+        return {"items": items}
 
     @app.get("/")
     async def serve_index():

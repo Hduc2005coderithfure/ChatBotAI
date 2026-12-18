@@ -114,6 +114,7 @@
 
   function stateLabel(st) {
     const map = {
+      EMPTY: { text: "Chưa nhắn gì", cls: "pill-gray" },
       CONSULTING: { text: "AI tư vấn", cls: "pill-green" },
       CONSULT_CLARIFY: { text: "Làm rõ nhu cầu", cls: "pill-gray" },
       CONSULT_MISSING_FIELD: { text: "Thiếu dữ liệu SP", cls: "pill-amber" },
@@ -156,8 +157,8 @@
 
     const modeTxt =
       data.system.orchestrator_mode === "n8n_webhook"
-        ? "Điều phối: n8n + Google Gemini"
-        : "Điều phối: Local Engine (" + data.system.storage_mode.split(" ")[0] + ")";
+        ? "Đang chạy qua n8n và Gemini"
+        : "Đang chạy bộ não tại máy";
     if ($("engine-pill-text")) {
       $("engine-pill-text").textContent = modeTxt;
     } else if ($("engine-pill")) {
@@ -370,7 +371,7 @@
     const blocks = [];
     blocks.push(
       '<div class="info-kv">' +
-        "<strong>Trạng thái phiên:</strong> " + escapeHtml(sess.status) + "<br/>" +
+        "<strong>Trạng thái phiên:</strong> " + escapeHtml({ ACTIVE: "Đang mở", CLOSED: "Đã đóng" }[sess.status] || sess.status) + "<br/>" +
         "<strong>Chế độ xử lý:</strong> " + (isTakeover ? "Nhân viên trực tiếp" : "AI tự động") + "<br/>" +
         "<strong>Khởi tạo:</strong> " + formatTime(sess.created_at) +
       "</div>"
@@ -394,12 +395,12 @@
         : "";
       blocks.push(
         '<div class="info-kv">' +
-          "<strong>Đơn hàng nháp (v" + draft.version + " · " + escapeHtml(draft.status) + ")</strong><br/>" +
+          "<strong>Đơn nháp: " + escapeHtml({ COLLECTING: "đang lấy thông tin", READY: "chờ khách xác nhận", READY_TO_CONFIRM: "chờ khách xác nhận", AWAITING_CONFIRMATION: "chờ khách xác nhận", CONFIRMED: "đã chốt", CANCELLED: "đã hủy" }[draft.status] || draft.status) + "</strong><br/>" +
           (draft.order_id ? "Mã đơn dự kiến: <code>" + escapeHtml(draft.order_id) + "</code><br/>" : "") +
           "Người nhận: " + escapeHtml(draft.customer_name || "Chưa có") + "<br/>" +
           "Điện thoại: " + escapeHtml(draft.customer_phone || "Chưa có") + "<br/>" +
           "Địa chỉ: " + escapeHtml(draft.shipping_address || "Chưa có") + "<br/>" +
-          '<hr style="margin:7px 0;border:none;border-top:1px solid #e2e8e5;"/>' +
+          '<hr style="margin:7px 0;border:none;border-top:1px solid #d7e2db;"/>' +
           (itemsHtml || "Chưa có sản phẩm") + "<br/>" +
           (giftsAdminHtml ? giftsAdminHtml + "<br/>" : "") +
           discLineHtml +
@@ -523,7 +524,7 @@
             '<option value="2"' + (tierStr === "2" ? " selected" : "") + ">Cấp 2 (Ngữ cảnh)</option>" +
             '<option value="3"' + (tierStr === "3" ? " selected" : "") + ">Cấp 3 (Ít gặp)</option>" +
           "</select><br/>" +
-          "<code style='font-size:0.71rem;color:#64748b;'>" + escapeHtml(p.policy_id) + "</code>" +
+          "<code style='font-size:0.71rem;color:#5f7066;'>" + escapeHtml(p.policy_id) + "</code>" +
           (hits > 0 ? ' <span class="pill pill-blue" style="font-size:0.67rem;">' + hits + " lượt</span>" : "") +
         "</td>" +
         "<td><strong>" + escapeHtml(p.title) + "</strong><br/><span class='muted-text' style='font-size:0.74rem;'>Từ khóa: " + escapeHtml(p.keywords) + "</span>" + thumbsHtml + "</td>" +
@@ -590,7 +591,7 @@
       div.innerHTML =
         "<strong>" + escapeHtml(p.description || p.persona_id) + "</strong><br/>" +
         "<span class='muted-text'>Cụm nhận diện:</span> " + escapeHtml((p.triggers || []).join(", ")) + "<br/>" +
-        "<span style='color:#075b3d;font-weight:600;'>Nhóm sản phẩm:</span> " + escapeHtml(p.mapped_keywords || "");
+        "<span style='color:#00522b;font-weight:600;'>Nhóm sản phẩm:</span> " + escapeHtml(p.mapped_keywords || "");
       pBox.appendChild(div);
     });
   }
@@ -898,7 +899,7 @@
       const evidenceBadgeHtml = uploadMatch
         ? '<div style="margin-top:5px;"><a href="' +
           escapeHtml(uploadMatch[0]) +
-          '" target="_blank" rel="noopener" class="pill pill-green" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">📷 Xem ảnh đối chứng</a></div>'
+          '" target="_blank" rel="noopener" class="pill pill-green" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">Xem ảnh đối chứng</a></div>'
         : "";
       const tr = document.createElement("tr");
       tr.innerHTML =
@@ -1052,7 +1053,7 @@
         "</td>" +
         "<td>" +
           "<strong>" + escapeHtml(p.title) + "</strong><br/>" +
-          "<code style='font-size:0.71rem;color:#64748b;'>" + escapeHtml(p.promo_id) + "</code><br/>" +
+          "<code style='font-size:0.71rem;color:#5f7066;'>" + escapeHtml(p.promo_id) + "</code><br/>" +
           "<span class='muted-text' style='font-size:0.76rem;'>Chatbot báo: " + escapeHtml(p.public_summary) + "</span>" +
         "</td>" +
         "<td>" +

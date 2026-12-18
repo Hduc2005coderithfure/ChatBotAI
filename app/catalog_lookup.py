@@ -3184,7 +3184,7 @@ def build_contextual_quick_replies(
 
     if "bo sung giup em dia chi" in norm_rep or "tinh thanh nhan hang de em" in norm_rep:
         return [
-            {"label": "Nội thành Nha Trang (<= 5km)", "message": "Mình nhận hàng ở nội thành Nha Trang"},
+            {"label": "Nội thành Nha Trang", "message": "Mình nhận hàng ở nội thành Nha Trang"},
             {"label": "Khách sạn / Resort tại Nha Trang", "message": "Mình nhận hàng tại Khách sạn / Resort ở Nha Trang"},
             {"label": "Giao về TP. Hồ Chí Minh", "message": "Mình muốn giao hàng về TP. Hồ Chí Minh"},
             {"label": "Giao về Hà Nội", "message": "Mình muốn giao hàng về Hà Nội"},

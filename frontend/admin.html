@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#075b3d" />
+  <meta name="theme-color" content="#00522b" />
+  <link rel="icon" href="/static/media/brand/dt-group-logo.png" />
   <title>Quản trị Hội thoại &amp; Huấn luyện AI | Siêu thị DT</title>
-  <link rel="stylesheet" href="/static/css/admin.css?v=20261211_5" />
+  <link rel="stylesheet" href="/static/css/admin.css?v=20261218_1" />
 </head>
 <body>
   <div class="admin-app">
@@ -13,7 +14,6 @@
       <div class="admin-brand">
         <img src="/static/media/brand/dt-group-logo.png" alt="Logo D&T Group" class="admin-logo" />
         <div>
-          <div class="admin-eyebrow">D&amp;T GROUP · HỆ THỐNG QUẢN TRỊ TRỢ LÝ AI</div>
           <h1>Trung tâm Quản lý Câu hỏi Khách hàng &amp; Huấn luyện AI</h1>
         </div>
       </div>
@@ -43,7 +43,7 @@
       <div class="kpi-card kpi-warn">
         <span class="kpi-label">Chờ bổ sung tri thức</span>
         <strong class="kpi-value" id="kpi-unanswered">0</strong>
-        <span class="kpi-sub">Câu hỏi thiếu dữ liệu / ngoài phạm vi</span>
+        <span class="kpi-sub">Câu bot chưa trả lời được</span>
       </div>
       <div class="kpi-card kpi-success">
         <span class="kpi-label">Đơn hàng xác nhận</span>
@@ -103,7 +103,7 @@
               <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h8M8 14h5m-9 6l3.2-2.4A2 2 0 018.4 17H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v14z" />
             </svg>
             <h3>Chọn một phiên hội thoại ở danh sách bên trái</h3>
-            <p>Theo dõi nội dung trao đổi theo thời gian thực, tiếp quản trả lời trực tiếp hoặc bổ sung câu hỏi mới vào kho tri thức.</p>
+            <p>Xem tin nhắn, trả lời thay bot hoặc thêm câu mới vào kho tri thức.</p>
           </div>
 
           <div class="conv-active hidden" id="conv-active">
@@ -161,19 +161,19 @@
       <div class="training-layout">
         <div class="kpi-strip kpi-strip-3">
           <div class="kpi-card kpi-success">
-            <span class="kpi-label">Cấp 1 · Phản xạ tức thì</span>
+            <span class="kpi-label">Trả lời tức thì (cấp 1)</span>
             <strong class="kpi-value" id="tier1-count-val">0 câu</strong>
-            <span class="kpi-sub">Trả lời &lt; 0.03s · Không tiêu hao Token LLM</span>
+            <span class="kpi-sub">Không tốn phí AI</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-label">Cấp 2 · Tư vấn ngữ cảnh</span>
+            <span class="kpi-label">Tư vấn theo ngữ cảnh (cấp 2)</span>
             <strong class="kpi-value" id="tier2-count-val">0 câu</strong>
-            <span class="kpi-sub">Xử lý đa tiêu chí, nhớ phiên và đơn nháp qua Gemini</span>
+            <span class="kpi-sub">Gemini trả lời, có nhớ phiên và đơn</span>
           </div>
           <div class="kpi-card kpi-warn">
-            <span class="kpi-label">Cấp 3 · Ngoại lệ &amp; Ít gặp</span>
+            <span class="kpi-label">Ít gặp (cấp 3)</span>
             <strong class="kpi-value" id="tier3-count-val">0 câu</strong>
-            <span class="kpi-sub">Tra cứu thứ cấp, rào chắn y tế và thu thập câu hỏi mới</span>
+            <span class="kpi-sub">Câu hiếm và câu về sức khỏe</span>
           </div>
         </div>
 
@@ -181,7 +181,7 @@
           <div class="card-header">
             <div>
               <h2>Câu hỏi thực tế chờ bổ sung dữ liệu</h2>
-              <p class="card-desc">Tự động tổng hợp các câu hỏi thiếu trường dữ liệu hoặc nằm ngoài phạm vi chính sách hiện có để quản trị viên cập nhật trực tiếp vào PostgreSQL và CSV.</p>
+              <p class="card-desc">Những câu bot chưa có dữ liệu để trả lời. Bổ sung câu trả lời tại đây, bot dùng được ngay.</p>
             </div>
           </div>
           <div class="table-wrap">
@@ -205,7 +205,7 @@
             <div class="card-header">
               <div>
                 <h2>Kho Chính sách &amp; Câu hỏi thường gặp (3 cấp ưu tiên)</h2>
-                <p class="card-desc">Phân bổ câu hỏi phổ biến vào Cấp 1 để phản hồi tức thì, Cấp 2 cho tư vấn linh hoạt và Cấp 3 cho tình huống ít gặp.</p>
+                <p class="card-desc">Cấp 1 trả lời tức thì, cấp 2 tư vấn linh hoạt, cấp 3 cho câu ít gặp.</p>
                 <div class="filter-pills" id="tier-filters" style="margin-top:10px;">
                   <button type="button" class="filter-pill active" data-tier="all">Tất cả</button>
                   <button type="button" class="filter-pill" data-tier="1">Cấp 1 · Hàng đầu</button>
@@ -287,7 +287,7 @@
         <div class="card-header">
           <div>
             <h2>Danh mục Sản phẩm Siêu thị DT</h2>
-            <p class="card-desc">Cập nhật giá bán lẻ, trạng thái tồn kho, thành phần và công dụng đã công bố. Tự động đồng bộ cho cả bộ điều phối cục bộ và PostgreSQL.</p>
+            <p class="card-desc">Sửa giá, tình trạng hàng và mô tả. Bot dùng số mới ngay khi lưu.</p>
           </div>
           <div class="toolbar-inline">
             <input type="search" id="product-search" placeholder="Tìm theo mã, tên sản phẩm, từ khóa..." />
@@ -320,7 +320,7 @@
           <div class="card-header">
             <div>
               <h2>Danh sách Đơn đặt hàng đã xác nhận</h2>
-              <p class="card-desc">Tổng hợp các đơn hàng khách đã xác nhận qua giao diện trực tuyến và luồng xử lý n8n.</p>
+              <p class="card-desc">Đơn khách đã bấm hoặc nhắn xác nhận.</p>
             </div>
           </div>
           <div class="table-wrap">
@@ -345,7 +345,7 @@
           <div class="card-header">
             <div>
               <h2>Hàng đợi Yêu cầu Nhân viên Hỗ trợ</h2>
-              <p class="card-desc">Danh sách các yêu cầu tư vấn trực tiếp, báo giá đơn sỉ, hóa đơn doanh nghiệp hoặc khiếu nại từ khách hàng.</p>
+              <p class="card-desc">Khách cần gặp nhân viên, báo giá sỉ, xuất hóa đơn hoặc khiếu nại.</p>
             </div>
           </div>
           <div class="table-wrap">
@@ -393,7 +393,7 @@
           <div class="card-header">
             <div>
               <h2>Quản lý Chính sách Giảm giá, Combo Quà tặng &amp; Mã Voucher</h2>
-              <p class="card-desc">Thiết kế để thay đổi liên tục không cần sửa code: bật/tắt tức thì, chọn nhiều sản phẩm/danh mục bằng hộp kiểm, hỗ trợ cộng dồn có kiểm soát và tự động đồng bộ sang CSV + PostgreSQL.</p>
+              <p class="card-desc">Bật, tắt hoặc sửa chương trình. Bot áp dụng ngay khi lưu.</p>
               <div class="filter-pills" id="promo-filters" style="margin-top:10px;">
                 <button type="button" class="filter-pill active" data-pfilter="all">Tất cả</button>
                 <button type="button" class="filter-pill" data-pfilter="live">Đang áp dụng</button>
@@ -692,6 +692,6 @@
     </div>
   </div>
 
-  <script src="/static/js/admin.js?v=20261211_5"></script>
+  <script src="/static/js/admin.js?v=20261218_1"></script>
 </body>
 </html>

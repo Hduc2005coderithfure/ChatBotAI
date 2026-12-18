@@ -342,6 +342,8 @@ def _r_rong_nho_prep(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer |
     )
     if _has(n, "bao nhieu gam", "bao nhieu g", "no ra", "duoc bao nhieu", "no duoc"):
         reply = "Dạ, 1 gói 100g ngâm nở ra khoảng 250–300g rong tươi. " + reply[4].upper() + reply[5:]
+        if re.search(r" gia | bao nhieu tien ", n) and (price := _price(catalog, "DT-RT100")):
+            reply = f"Dạ, gói rong nho 100g giá {price}, ngâm nở ra khoảng 250–300g rong tươi ạ."
     return CuratedAnswer("rong_nho_prep", reply, product_codes=_in_stock(catalog, ["DT-RT100"]))
 
 
@@ -1630,7 +1632,7 @@ def strip_in_stock_mentions(text: str, user_message: str = "") -> str:
     if not text or "còn hàng" not in text.lower():
         return text
     asked = f" {normalize_vn(user_message)} "
-    if any(f" {k} " in asked for k in ("con hang", "het hang", "con khong", "con ko", "con k", "co san hang", "co san khong", "con san", "ton kho")):
+    if any(f" {k} " in asked for k in ("con hang", "het hang", "con khong", "con ko", "con k", "co san hang", "co san khong", "con san", "ton kho")) and " con san pham " not in asked:
         return text
     out = text
     for pat, rep in _CON_HANG_RE:
@@ -1914,6 +1916,8 @@ def match_health_answer(
     if re.search(r"\b(?:chat (?:tao )?ngot|ngot bang|duong) (?:gi|nao)\b", n) and ("khong duong" in n or "khong duong" in active_name):
         return ans("isomalt", "Dạ dùng Isomalt, chất tạo ngọt ăn kiêng, không dùng đường kính ạ.", ["DT-YKD70"], "CONSULTING")
     if re.search(r"\b(?:kieng duong|kieng ngot|han che duong)\b", n) and "hop" in n.split() and "duong phen" not in n:
+        if re.search(r"\b(?:khong|dung|chang) (?:\w+ )?(?:thich|lay|can|muon|mua) (?:\w+ )?hop\b|\bhu le\b", n):
+            return ans("sugar_free_jar", f"Dạ có hũ lẻ yến không đường DTNest 70ml, giá {p('DT-YKD70')}, dùng Isomalt ạ. Anh/chị lấy mấy hũ ạ?", ["DT-YKD70"], "CONSULTING")
         return ans("sugar_free_box", f"Dạ có hộp quà yến không đường DTNest 6 hũ, giá {p('DT-YKD70HQ')}, dùng Isomalt ạ. Anh/chị lấy mấy hộp ạ?", ["DT-YKD70HQ"], "CONSULTING")
     cap = int(care.get("jar_budget") or 0)
     if cap and re.search(r"\b(?:loai nao|co gi|loai gi|co khong)\b", n) and "child" not in care:
@@ -2104,6 +2108,11 @@ def match_policy_answer(
             return None
         return CuratedAnswer(f"policy_{group}", reply, policy_ids=[pid], business_state=state, image_mode="none")
 
+    if not complaint and re.fullmatch(
+        r"(?:(?:shop|ben (?:minh|shop|em)|minh|chinh sach|cho (?:minh|em) hoi) )*(?:doi tra|doi hang|tra hang)(?: hang)?"
+        r"(?: ben (?:minh|shop|em))?(?: (?:the nao|ra sao|sao|nhu the nao|lam sao))(?: (?:a|vay|shop|em|nhi))*", n,
+    ):
+        return ans("return", "Dạ hàng giao sai, thiếu hoặc bể vỡ thì bên em đổi 1-1 ạ. Anh/chị báo trong 48 giờ, gửi lại trong 14 ngày từ lúc nhận và giữ nguyên bao bì. Trường hợp hoàn tiền xử lý trong 07 ngày làm việc ạ.")
     asks = "?" in message or has("khong|chua|chu|nao|gi|sao|dau|lau|may|bao nhieu|bao gio|the nao|xin|cho biet|duoc|a|ak|nhe|ai")
     if has("chinh sach") or re.search(r"(?<!\d)0\d{8,10}(?!\d)", re.sub(r"[ .]", "", message)):
         return None

@@ -570,7 +570,7 @@ def match_followup(
         return None
     n = f" {normalize_vn(message)} "
     words = n.split()
-    if len(words) > 12:
+    if len(words) > 12 or " mua nhieu " in n or " lay nhieu " in n:
         return None
     if " ".join(words) in ("ca 2", "ca hai", "ca 2 loai", "ca hai loai", "ca 2 a", "ca hai a"):
         return _both(ctx, catalog)

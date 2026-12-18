@@ -4,8 +4,7 @@
   const els = {
     statusDot: document.getElementById("status-dot"),
     connectionLabel: document.getElementById("connection-label"),
-    sessionBadge: document.getElementById("session-badge"),
-    modeIndicatorBadge: document.getElementById("mode-indicator-badge"),
+    shelf: document.getElementById("shelf"),
     takeoverBanner: document.getElementById("takeover-banner"),
     btnNewSession: document.getElementById("btn-new-session"),
     btnHandoff: document.getElementById("btn-handoff"),
@@ -18,7 +17,6 @@
     typingIndicator: document.getElementById("typing-indicator"),
     typingLabel: document.getElementById("typing-label"),
     draftCard: document.getElementById("draft-order-card"),
-    draftVersion: document.getElementById("draft-version"),
     draftStatusBadge: document.getElementById("draft-status-badge"),
     draftBody: document.getElementById("draft-body"),
     btnConfirmOrder: document.getElementById("btn-confirm-order"),
@@ -95,12 +93,7 @@
     if (els.takeoverBanner) {
       els.takeoverBanner.classList.toggle("hidden", !state.humanTakeover);
     }
-    if (els.modeIndicatorBadge) {
-      els.modeIndicatorBadge.classList.toggle("is-human", state.humanTakeover);
-      els.modeIndicatorBadge.innerHTML = state.humanTakeover
-        ? '<span class="mode-dot"></span><span>Chuyên viên đang hỗ trợ</span>'
-        : '<span class="mode-dot"></span><span>Trợ lý trực tuyến</span>';
-    }
+    els.connectionLabel.textContent = state.humanTakeover ? "Nhân viên đang trả lời" : "Trả lời ngay";
   }
 
   function setBusy(busy, labelText) {
@@ -112,7 +105,7 @@
       els.btnAttachImage.disabled = busy;
     }
     if (els.typingLabel) {
-      els.typingLabel.textContent = labelText || "Đang soạn phản hồi";
+      els.typingLabel.textContent = labelText || "Em đang trả lời";
     }
     if (busy) {
       els.typingIndicator.classList.remove("hidden");
@@ -120,6 +113,45 @@
       els.typingIndicator.classList.add("hidden");
     }
     scrollToBottom();
+  }
+
+  // Ô nhập tự cao theo nội dung; bộ đếm chỉ hiện khi sắp hết chỗ
+  function syncComposer() {
+    const len = els.messageInput.value.length;
+    els.messageInput.style.height = "auto";
+    els.messageInput.style.height = Math.min(els.messageInput.scrollHeight, 140) + "px";
+    els.charCounter.textContent = len + "/1000";
+    els.charCounter.classList.toggle("hidden", len < 800);
+  }
+
+  async function loadShelf() {
+    if (!els.shelf) return;
+    try {
+      const data = await apiFetch("/api/v1/shelf");
+      (data.items || []).forEach(function (item) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "shelf-item tone-" + item.tone;
+        const img = document.createElement("img");
+        img.src = item.image_url;
+        img.alt = "";
+        img.onerror = function () { img.remove(); };
+        const text = document.createElement("span");
+        text.className = "shelf-text";
+        const name = document.createElement("span");
+        name.className = "shelf-name";
+        name.textContent = item.name;
+        const price = document.createElement("span");
+        price.className = "shelf-price";
+        price.textContent = "từ " + formatVnd(item.price_from_vnd);
+        text.append(name, price);
+        btn.append(img, text);
+        btn.addEventListener("click", function () { sendChatMessage(item.prompt); });
+        els.shelf.appendChild(btn);
+      });
+    } catch (_) {
+      // Không có kệ hàng thì khách vẫn chat bình thường
+    }
   }
 
   function clearPendingImage() {
@@ -204,8 +236,20 @@
     }
   }
 
+  // Nút gợi ý trên web chỉ để chữ, bỏ biểu tượng ở đầu nhãn
+  function plainLabel(label) {
+    return String(label || "").replace(/^[^\p{L}\p{N}]+/u, "");
+  }
+
   function scrollToBottom() {
-    els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+    const box = els.chatMessages;
+    const last = box.lastElementChild;
+    box.scrollTop = box.scrollHeight;
+    // Câu trả lời cao hơn khung nhìn thì đưa đầu câu lên trên, khách khỏi phải kéo ngược
+    if (last && last.classList.contains("assistant")) {
+      const gap = last.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      if (gap < 0) box.scrollTop += gap - 12;
+    }
   }
 
   function openLightbox(items, startIndex) {
@@ -235,11 +279,11 @@
   }
 
   const WELCOME_QUICK_REPLIES = [
-    { label: "Tìm hiểu Yến chưng đường phèn", message: "Tôi muốn tìm hiểu sản phẩm yến chưng đường phèn" },
-    { label: "Yến ít ngọt cho ông bà, người lớn tuổi", message: "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi" },
-    { label: "Yến dinh dưỡng và Sữa yến cho bé", message: "Tôi muốn tìm hiểu sản phẩm yến chưng cho bé" },
-    { label: "Rong nho tách nước Okinawa", message: "Tôi muốn tìm hiểu sản phẩm rong nho tách nước" },
-    { label: "Tư vấn Hộp quà biếu sức khỏe", message: "Mình muốn mua làm hộp quà đi biếu tặng lịch sự" },
+    { label: "Yến uống hằng ngày", message: "Yến đường phèn có mấy loại?" },
+    { label: "Cho ông bà kiêng ngọt", message: "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi" },
+    { label: "Cho bé", message: "Cho mình xem yến cho bé" },
+    { label: "Rong nho", message: "Cho mình xem rong nho" },
+    { label: "Quà biếu", message: "Cho mình xem hộp quà yến" },
   ];
 
   function handleQuickReplyClick(item) {
@@ -252,7 +296,7 @@
     }
     if (item.prefill) {
       els.messageInput.value = item.prefill;
-      els.charCounter.textContent = item.prefill.length + "/1000";
+      syncComposer();
       els.messageInput.focus();
       const commaIdx = item.prefill.indexOf(",");
       if (commaIdx > 0 && els.messageInput.setSelectionRange) {
@@ -294,7 +338,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "smart-chip";
-      btn.textContent = item.label;
+      btn.textContent = plainLabel(item.label);
       btn.addEventListener("click", function () {
         handleQuickReplyClick(item);
       });
@@ -303,8 +347,26 @@
     els.smartSuggestions.classList.remove("hidden");
   }
 
+  // Dòng bắt đầu bằng "- " hiện thành mục danh sách cho dễ đọc; luôn dùng textContent nên không chèn được HTML
+  function fillBubble(bubble, content, role) {
+    const text = String(content || "");
+    if (role !== "assistant" && role !== "staff") {
+      bubble.textContent = text;
+      return;
+    }
+    text.split("\n").forEach(function (line) {
+      if (!line.trim()) return;
+      const el = document.createElement("span");
+      const isItem = /^\s*[-•]\s+/.test(line);
+      el.className = isItem ? "msg-line is-item" : "msg-line";
+      el.textContent = isItem ? line.replace(/^\s*[-•]\s+/, "") : line;
+      bubble.appendChild(el);
+    });
+  }
+
   function appendMessageBubble(role, content, meta = {}) {
     if (role === "user") {
+      document.body.classList.add("in-chat");
       clearOldInlineQuickReplies();
     }
     const row = document.createElement("div");
@@ -317,13 +379,13 @@
     if (role === "staff") {
       const senderLabel = document.createElement("div");
       senderLabel.className = "msg-sender-label";
-      senderLabel.textContent = "Chuyên viên tư vấn Siêu thị DT";
+      senderLabel.textContent = "Nhân viên Siêu thị DT";
       row.appendChild(senderLabel);
     }
 
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
-    bubble.textContent = content;
+    fillBubble(bubble, content, role);
     row.appendChild(bubble);
 
     if (role === "system_notice") {
@@ -336,7 +398,8 @@
       const gallery = document.createElement("div");
       gallery.className = "msg-gallery";
       meta.images.forEach(function (imgItem, idx) {
-        const card = document.createElement("div");
+        const card = document.createElement("button");
+        card.type = "button";
         card.className = "gallery-card";
         card.title = "Bấm để xem ảnh lớn";
 
@@ -347,15 +410,15 @@
         imgEl.onload = scrollToBottom;
         card.appendChild(imgEl);
 
-        const info = document.createElement("div");
+        const info = document.createElement("span");
         info.className = "gallery-info";
-        const titleEl = document.createElement("div");
+        const titleEl = document.createElement("span");
         titleEl.className = "gallery-title";
         titleEl.textContent = imgItem.title || "";
         info.appendChild(titleEl);
 
         if (imgItem.caption) {
-          const capEl = document.createElement("div");
+          const capEl = document.createElement("span");
           capEl.className = "gallery-caption";
           capEl.textContent = imgItem.caption;
           info.appendChild(capEl);
@@ -374,18 +437,13 @@
       clearOldInlineQuickReplies();
       const qrBox = document.createElement("div");
       qrBox.className = "msg-quick-replies";
-      const hint = document.createElement("div");
-      hint.className = "msg-qr-hint";
-      hint.textContent = "Gợi ý chọn nhanh:";
-      qrBox.appendChild(hint);
-
       const listEl = document.createElement("div");
       listEl.className = "msg-qr-list";
       meta.quickReplies.forEach(function (opt) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "msg-qr-btn";
-        b.textContent = opt.label;
+        b.textContent = plainLabel(opt.label);
         b.addEventListener("click", function () {
           handleQuickReplyClick(opt);
         });
@@ -415,10 +473,8 @@
       const hSpan = document.createElement("span");
       hSpan.className = "ref-tag";
       hSpan.textContent = meta.handoff.staff_notified
-        ? "Đã chuyển bộ phận hỗ trợ"
-        : meta.handoff.saved_to_queue
-        ? "Đã lưu hàng đợi hỗ trợ"
-        : "Đã tiếp nhận yêu cầu";
+        ? "Đã báo nhân viên"
+        : "Đã ghi nhận yêu cầu";
       metaRow.appendChild(hSpan);
     }
 
@@ -431,7 +487,7 @@
     if (els.chatMessages.children.length === 0) {
       appendMessageBubble(
         "assistant",
-        "Dạ Siêu thị DT chào anh/chị ạ. Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng Nhà máy D&T Khánh Hòa. Anh/chị đang tìm sản phẩm dùng cho gia đình, cho bé hay làm quà biếu để em tư vấn nhanh ạ?",
+        "Dạ Siêu thị DT chào anh/chị ạ. Anh/chị tìm món cho gia đình, cho bé hay làm quà biếu ạ?",
         { quickReplies: WELCOME_QUICK_REPLIES }
       );
       renderSmartSuggestions("", "CONSULTING", [], WELCOME_QUICK_REPLIES);
@@ -447,6 +503,7 @@
 
   function renderFullHistory(messages) {
     els.chatMessages.innerHTML = "";
+    document.body.classList.remove("in-chat");
     if (Array.isArray(messages) && messages.length > 0) {
       messages.forEach(function (m) {
         appendMessageBubble(m.role, m.content, {
@@ -472,9 +529,15 @@
     state.lastRenderedSignature = computeHistorySignature(messages);
   }
 
+  function draftField(label, value) {
+    return (
+      "<div><span class='draft-field-label'>" + label + "</span><span class='draft-field-val" + (value ? "'>" + escapeHtml(value) : " is-empty'>Chưa có") + "</span></div>"
+    );
+  }
+
   function renderDraftOrder(draft, businessState) {
     state.currentDraft = draft || null;
-    if (!draft || draft.status === "CONFIRMED" || draft.status === "CANCELLED") {
+    if (!draft || !(draft.items || []).length || draft.status === "CONFIRMED" || draft.status === "CANCELLED") {
       els.draftCard.classList.add("hidden");
       els.draftCard.classList.remove("price-warning");
       return;
@@ -486,24 +549,22 @@
     } else {
       els.draftCard.classList.remove("price-warning");
     }
-    els.draftVersion.textContent = "v" + (draft.version || 1);
-
     const statusLabels = {
       COLLECTING: draft.awaiting_profile_confirmation
-        ? "Chờ xác nhận thông tin nhận hàng"
-        : "Đang bổ sung thông tin",
+        ? "Chờ anh/chị xác nhận thông tin"
+        : "Cần thêm thông tin",
       READY_TO_CONFIRM:
-        businessState === "PRICE_CHANGED" ? "Giá vừa cập nhật – Cần xác nhận lại" : "Đủ thông tin – Chờ xác nhận",
-      CONFIRMING: "Đang xử lý xác nhận",
-      PENDING_VERIFY: "Đang đối chiếu mã đơn",
+        businessState === "PRICE_CHANGED" ? "Giá vừa đổi, xem lại giúp em" : "Đủ thông tin, chờ xác nhận",
+      CONFIRMING: "Đang đặt hàng",
+      PENDING_VERIFY: "Đang kiểm tra đơn",
     };
     els.draftStatusBadge.textContent = statusLabels[draft.status] || draft.status;
 
     const custGridHtml =
       '<div class="draft-customer-grid">' +
-        "<div><span class='draft-field-label'>Người nhận</span><span class='draft-field-val'>" + escapeHtml(draft.customer_name || "Chưa bổ sung") + "</span></div>" +
-        "<div><span class='draft-field-label'>Số điện thoại</span><span class='draft-field-val'>" + escapeHtml(draft.customer_phone || "Chưa bổ sung") + "</span></div>" +
-        "<div><span class='draft-field-label'>Địa chỉ giao hàng</span><span class='draft-field-val'>" + escapeHtml(draft.shipping_address || "Chưa bổ sung") + "</span></div>" +
+        draftField("Người nhận", draft.customer_name) +
+        draftField("Số điện thoại", draft.customer_phone) +
+        draftField("Địa chỉ", draft.shipping_address) +
       "</div>";
 
     const itemsHtml = (Array.isArray(draft.items) ? draft.items : [])
@@ -546,16 +607,16 @@
       promoHtml =
         '<div class="draft-promo-box">' +
           '<div class="draft-promo-row">' +
-            "<span>Tạm tính gốc:</span>" +
+            "<span>Tiền hàng</span>" +
             "<span>" + formatVnd(subtotalVnd) + "</span>" +
           "</div>" +
           (discountVnd > 0
             ? '<div class="draft-promo-row">' +
-                "<span>Ưu đãi giảm giá" + voucherTag + ":</span>" +
+                "<span>Giảm giá" + voucherTag + "</span>" +
                 "<strong>-" + formatVnd(discountVnd) + "</strong>" +
               "</div>"
             : '<div class="draft-promo-row">' +
-                "<span>Ưu đãi áp dụng:</span>" +
+                "<span>Ưu đãi</span>" +
                 "<strong>" + escapeHtml(draft.promotion_summary) + "</strong>" +
               "</div>") +
         "</div>";
@@ -572,11 +633,11 @@
 
     const summaryHtml =
       '<div class="draft-summary-bar">' +
-        "<span>Phí giao hàng: " + escapeHtml(shipTxt) + "</span>" +
-        "<strong>" + (discountVnd > 0 ? "Thành tiền: " : "Tạm tính: ") + formatVnd(totalVnd) + "</strong>" +
+        "<div class='draft-total'><span>" + (discountVnd > 0 ? "Còn lại" : "Tạm tính") + "</span><strong>" + formatVnd(totalVnd) + "</strong></div>" +
+        "<p class='draft-ship'>Phí giao: " + escapeHtml(shipTxt) + "</p>" +
       "</div>";
 
-    els.draftBody.innerHTML = custGridHtml + itemsHtml + giftsHtml + promoHtml + upsellHtml + summaryHtml;
+    els.draftBody.innerHTML = itemsHtml + giftsHtml + promoHtml + summaryHtml + upsellHtml + custGridHtml;
 
     if (
       !draft.awaiting_profile_confirmation &&
@@ -584,7 +645,7 @@
     ) {
       els.btnConfirmOrder.classList.remove("hidden");
       els.btnConfirmOrder.textContent =
-        draft.status === "PENDING_VERIFY" ? "Kiểm tra lại trạng thái đơn" : "Xác nhận đặt hàng";
+        draft.status === "PENDING_VERIFY" ? "Kiểm tra lại đơn" : "Xác nhận đặt hàng";
     } else {
       els.btnConfirmOrder.classList.add("hidden");
     }
@@ -631,15 +692,13 @@
       });
       state.sessionId = data.session_id;
       els.statusDot.className = "status-dot online";
-      els.connectionLabel.textContent = "Trực tuyến";
-      els.sessionBadge.textContent = "Phiên: " + data.session_id.slice(0, 8);
       updateTakeoverUI(data.human_takeover);
       renderFullHistory(data.messages || []);
       renderDraftOrder(data.draft_order);
     } catch (err) {
       els.statusDot.className = "status-dot offline";
       els.connectionLabel.textContent = "Mất kết nối";
-      showError("Không thể khởi tạo phiên làm việc: " + err.message);
+      showError("Chưa kết nối được với shop. Anh/chị tải lại trang, hoặc gọi 0833.41.6868.");
     }
   }
 
@@ -693,9 +752,9 @@
       : [];
     appendMessageBubble("user", displayUserText, { images: localUserImages });
     els.messageInput.value = "";
-    els.charCounter.textContent = "0/1000";
+    syncComposer();
     clearPendingImage();
-    setBusy(true, attachedImage ? "Đang nhận diện hình ảnh & hạn sử dụng" : "Đang soạn phản hồi");
+    setBusy(true, attachedImage ? "Em đang xem ảnh" : "Em đang trả lời");
 
     try {
       const reqPayload = {
@@ -834,7 +893,7 @@
   });
 
   els.messageInput.addEventListener("input", function () {
-    els.charCounter.textContent = els.messageInput.value.length + "/1000";
+    syncComposer();
   });
 
   els.messageInput.addEventListener("keydown", function (e) {
@@ -845,6 +904,8 @@
   });
 
   els.btnNewSession.addEventListener("click", function () {
+    const hasDraft = state.currentDraft && !els.draftCard.classList.contains("hidden");
+    if (hasDraft && !window.confirm("Đơn đang đặt dở sẽ bị xóa. Anh/chị vẫn muốn bắt đầu lại?")) return;
     initOrResetSession(true);
   });
 
@@ -862,6 +923,9 @@
   els.btnHandoff.addEventListener("click", function () {
     els.handoffModal.classList.remove("hidden");
     els.handoffReason.focus();
+  });
+  els.handoffModal.addEventListener("click", function (e) {
+    if (e.target === els.handoffModal) els.handoffModal.classList.add("hidden");
   });
 
   els.btnCancelHandoff.addEventListener("click", function () {
@@ -885,12 +949,14 @@
     updateLightboxSlide();
   });
   document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") els.handoffModal.classList.add("hidden");
     if (els.lightbox.classList.contains("hidden")) return;
     if (e.key === "Escape") closeLightbox();
     if (e.key === "ArrowLeft") els.btnPrevImg.click();
     if (e.key === "ArrowRight") els.btnNextImg.click();
   });
 
+  loadShelf();
   initOrResetSession(false);
   setInterval(pollLiveSessionUpdates, 3500);
 })();
