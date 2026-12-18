@@ -549,7 +549,13 @@ async def test_single_word_customer_name(local_app, turns, name, address):
     [
         ("tết có mở cửa không", ["kiểm tra lại"]),
         ("mai mình ghé cửa hàng mua được không", ["Vĩnh Lương"]),
-        ("Yến tươi thố 800g mở ra để được mấy ngày", ["4–8°C", "kiểm tra lại"]),
+        ("Yến tươi thố 800g mở ra để được mấy ngày", ["4–8°C", "24–48 giờ"]),
+        ("Thố yến 800g mở ra dùng được mấy ngày?", ["24 giờ", "24–48 giờ"]),
+        ("Thố yến tươi 800g để ngoài được bao lâu?", ["2–5 tiếng", "không để qua đêm"]),
+        ("Yến hũ mở nắp để qua đêm bên ngoài được không?", ["không nên", "4–8°C"]),
+        ("Yến hũ mở nắp để qua đêm trong tủ lạnh được không?", ["Dạ được", "24–48 giờ"]),
+        ("Đặt hàng Tết trước mấy ngày?", ["trước Tết 10 ngày"]),
+        ("mua quà tết giao kịp không", ["trước Tết 10 ngày"]),
     ],
 )
 @pytest.mark.asyncio

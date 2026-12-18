@@ -503,7 +503,7 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
                 )
 
     # "dùng được mấy lần?" khi đang xem thố yến tươi 800g
-    if active == ["DT-YT800"] and _has(n, "may lan", "bao nhieu lan", "dung duoc bao lau", "may khau phan"):
+    if active == ["DT-YT800"] and _has(n, "may lan", "bao nhieu lan", "may khau phan"):
         return CuratedAnswer("line_tho_servings", "Dạ khoảng 8–11 lần ạ, mỗi lần 70–100g.", product_codes=["DT-YT800"])
 
     # "cho xem tất cả luôn đi" khi vừa xem nhiều nhóm hàng: gửi toàn bộ nhóm hàng của shop

@@ -328,7 +328,7 @@ def _r_tho_800(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
         return CuratedAnswer("tho_800", "Dạ, thố yến tươi 800g đang hết hàng ạ.", image_mode="none")
     reply = (
         f"Dạ, thố yến tươi 800g giá {fmt_vnd(p['price_vnd'])}. Mỗi lần dùng khoảng 70–100g, nên 1 thố được khoảng 8–11 lần dùng. "
-        "Sau khi mở, đậy kín và để ngăn mát 4–8°C ạ."
+        "Sau khi mở, đậy kín, để ngăn mát 4–8°C và dùng hết trong 24–48 giờ ạ."
     )
     return CuratedAnswer("tho_800", reply, product_codes=["DT-YT800"])
 
@@ -1412,7 +1412,7 @@ def _r_product_knowledge(
         return CuratedAnswer(
             "what_is_tho",
             f"Dạ là yến tươi chưng sẵn trong thố lớn 800g, giá {_price(catalog, 'DT-YT800')}{_promo_pct(promotions, 'DT-YT800')} ạ. "
-            "Mỗi ngày múc 70–100g dùng trực tiếp, hợp cả nhà hoặc biếu. Mở nắp rồi mình để ngăn mát giúp em ạ.",
+            "Mỗi lần múc 70–100g dùng trực tiếp, hợp cả nhà hoặc biếu. Mở nắp rồi mình để ngăn mát, dùng hết trong 24–48 giờ ạ.",
             product_codes=["DT-YT800"],
         )
     if _has(n, "sua yen") and _has(n, "la gi", "la sao", "nhu the nao", "nhu nao") and stocked("DT-STK70", "DT-STK70C4"):
@@ -2040,6 +2040,8 @@ def update_policy_facts(care: dict[str, Any], message: str) -> set[str]:
         care["p_food"] = "kid"
     elif "rong nho" in n and not re.search(r"\b(?:thach|che|baby joy)\b", n):
         care["p_food"] = "rong"
+    elif re.search(r"\btho (?:yen|800)|\byen tuoi\b|\b800 ?g\b", n):
+        care["p_food"] = "tho"
     elif re.search(r"\b(?:yen|dtnest|che yen|che to yen)\b", n):
         care["p_food"] = "yen"
     if re.search(r"\bviet quat\b", n):
@@ -2108,6 +2110,25 @@ def match_policy_answer(
             return None
         return CuratedAnswer(f"policy_{group}", reply, policy_ids=[pid], business_state=state, image_mode="none")
 
+    # duc chốt 18/12/2026: hàng Tết đặt trước Tết 10 ngày; thố yến 800g mở nắp dùng trong 24 giờ, tối đa 24–48 giờ
+    if not complaint and has("tet") and not _ORDER_QTY_RE.search(n) and not has("nghi|mo cua|dong cua|lam viec|mung") and has(
+        "truoc (?:may|bao)|may ngay|bao lau|khi nao|bao gio|luc nao|chung nao|kip|han dat|han chot|som"
+    ):
+        return CuratedAnswer("policy_tet", "Dạ hàng Tết thì anh/chị đặt trước Tết 10 ngày giúp em nhé.", policy_ids=["POL_TET_ORDER"], image_mode="none")
+    fridge = has("tu lanh|ngan mat|tu mat")
+    outside = has("qua dem|(?:de|ben) ngoai|nhiet do (?:phong|thuong)") and not fridge or has("khong (?:co |can |de |bo )?(?:trong )?tu lanh")
+    if (
+        not complaint and care.get("p_food") == "tho" and not has("hu|chua (?:mo|khui)|may nguoi|may lan|khau phan|gia|giao|ship|rong nho")
+        and not _ORDER_QTY_RE.search(n)
+        and (outside or has("bao lau|b lau|may (?:ngay|gio|tieng|hom)|bao quan|(?:\d|hai|ba|bon|nam|vai) (?:ngay|hom)|mot tuan|mai|hom sau|qua dem"))
+        and (care.get("p_open") or has("de|dung|bao quan|an|uong"))
+    ):
+        if outside:
+            text = "Dạ thố 800g mở nắp rồi mà để nhiệt độ phòng thì chỉ nên dùng trong 2–5 tiếng, không để qua đêm ạ. Anh/chị để ngăn mát 4–8°C giúp em nhé."
+        else:
+            lead = "Dạ không nên ạ, thố" if has("(?:3|4|5|6|7|ba|bon|nam|vai) (?:ngay|hom)|(?:mot|1) tuan") else "Dạ thố"
+            text = f"{lead} 800g mở nắp rồi thì nên ăn hết trong 24 giờ, để ngăn mát 4–8°C tối đa 24–48 giờ ạ."
+        return CuratedAnswer("policy_tub", text, policy_ids=["POL_CTX_THO_800G_SERVING"], image_mode="none")
     if not complaint and re.fullmatch(
         r"(?:(?:shop|ben (?:minh|shop|em)|minh|chinh sach|cho (?:minh|em) hoi) )*(?:doi tra|doi hang|tra hang)(?: hang)?"
         r"(?: ben (?:minh|shop|em))?(?: (?:the nao|ra sao|sao|nhu the nao|lam sao))(?: (?:a|vay|shop|em|nhi))*", n,
@@ -2296,7 +2317,7 @@ def match_policy_answer(
     )
     if care.get("p_open") and topic == "storage" and keep and not soaked and not has("giao|ship|moi ngay|mot ngay (?:uong|dung|an)"):
         days = has("hai ngay|2 ngay|hai hom|2 hom")
-        too_long = has("(?:ba|3|bon|4|nam|5|vai) (?:ngay|hom)|(?:mot|1) tuan")
+        too_long = outside and has("ngoai|nhiet do|khong (?:co |can |de |bo )?(?:trong )?tu lanh") or has("(?:ba|3|bon|4|nam|5|vai) (?:ngay|hom)|(?:mot|1) tuan")
         tomorrow = has("mai|hom sau|qua dem|de dem")
         if food == "kn":
             lead = "Dạ không nên ạ, KhaNest" if days or too_long else "Dạ KhaNest"
@@ -2304,8 +2325,6 @@ def match_policy_answer(
         if food == "kid":
             lead = "Dạ không nên ạ, yến" if days or too_long or tomorrow else "Dạ yến"
             return ans("storage", f"{lead} trẻ em mở nắp rồi thì để 4–8°C và dùng hết trong ngày thôi ạ.")
-        if has("tho|800g"):
-            return ans("storage", f"Dạ thố 800g mở rồi thì đậy kín, để ngăn mát 4–8°C, dùng muỗng sạch múc 70–100g mỗi ngày ạ. Để tối đa mấy ngày {_CHECK}", _MISSING)
         if food != "rong":
             if too_long:
                 return ans("storage", "Dạ không nên ạ, mở nắp rồi thì đậy kín, để 4–8°C và dùng hết trong 24–48 giờ thôi ạ.")
@@ -2336,7 +2355,7 @@ def match_policy_answer(
     holiday = has("ngay le|le tet|nghi tet|mung 1") or has("tet") and has("mo cua|dong cua|nghi|lam viec")
     if (holiday or has("chu nhat|thu bay|thu 7|t7|cn|cuoi tuan")) and has("mo|lam viec|nghi|dong cua") and not has("giao|ship|mo nap"):
         if holiday:
-            return ans("contact", f"Dạ bên em mở cửa 07:30–21:00 hằng ngày, kể cả Chủ nhật ạ. Riêng lịch nghỉ lễ Tết {_CHECK}", _MISSING)
+            return ans("contact", f"Dạ bên em mở cửa 07:30–21:00 hằng ngày, kể cả Chủ nhật ạ. Riêng lịch nghỉ lễ Tết {_CHECK} Hàng Tết mình đặt trước Tết 10 ngày giúp em.", _MISSING)
         day = "Chủ nhật" if has("chu nhat|cn") else "thứ 7 và Chủ nhật" if has("cuoi tuan") else "thứ 7"
         return ans("contact", f"Dạ có ạ, {day} bên em vẫn mở cửa 07:30–21:00.")
     if has("email|gmail|mail") and "@" not in message and not has("hoa don|vat|(?:mail|email) (?:cua )?(?:toi|minh)"):
