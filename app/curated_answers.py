@@ -1947,14 +1947,13 @@ def match_health_answer(
 
 _CHECK = "em xin phép kiểm tra lại rồi báo anh/chị nhé."
 _MISSING = "CONSULT_MISSING_FIELD"
-_BANK = "STK 56766666678, Vietcombank CN Khánh Hòa"
 _DAYS = "khoảng 2–4 ngày làm việc"
 # Số liệu viết sẵn trong câu trả lời; quản trị đổi chính sách thì bỏ câu viết sẵn, dùng nội dung chính sách mới
 _POLICY_FACTS = {
     "ship": ("POL_SHIP_01", ("2–4 giờ", "2–4 ngày", "24h", "21:00")),
     "after_hours": ("POL_CSKH_WORK_HOURS", ("21:00",)),
     "fee": ("POL_SHIP_02", ("300.000đ", "5km")),
-    "pay": ("POL_PAY_01", ("56766666678", "Vietcombank", "Công ty Cổ phần DT Food")),
+    "pay": ("POL_PAY_01", ()),
     "inspect": ("POL_TOP_INSPECT", ("0258.222.6999",)),
     "return": ("POL_RET_01", ("48 giờ", "14 ngày", "07 ngày làm việc")),
     "storage": ("POL_TOP_SHELFLIFE", ("12–24 tháng", "24–48 giờ", "6 tháng", "12 tháng")),
@@ -2113,6 +2112,13 @@ def match_policy_answer(
             return None
         return CuratedAnswer(f"policy_{group}", reply, policy_ids=[pid], business_state=state, image_mode="none")
 
+    def bank_answer() -> CuratedAnswer | None:
+        body = contents.get("POL_PAY_01", "")
+        account = re.search(r"Chuyển khoản qua tài khoản (.+?)(?:\. |$)", body)
+        if account:
+            return ans("pay", f"Dạ anh/chị có thể chuyển khoản trước qua tài khoản {account.group(1)} ạ.")
+        return ans("pay", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", _MISSING)
+
     # duc chốt 18/12/2026: set quà Tết có sẵn ngay từ bây giờ, shop không nghỉ Tết.
     # Thố yến 800g mở nắp dùng trong 24 giờ, tối đa 24–48 giờ (duc sẽ cập nhật sau).
     if not complaint and has("tet") and not _ORDER_QTY_RE.search(n) and not has("nghi|mo cua|dong cua|lam viec|logo|vat|chiet khau"):
@@ -2181,7 +2187,7 @@ def match_policy_answer(
             if food == "yen":
                 return ans("storage", "Dạ anh/chị đậy kín, để 4–8°C và dùng hết trong 24–48 giờ ạ.")
         if has("muon tra truoc|muon chuyen khoan") and not draft:
-            return ans("pay", f"Dạ anh/chị có thể chuyển khoản trước qua {_BANK}, chủ tài khoản Công ty Cổ phần DT Food ạ.")
+            return bank_answer()
         if not draft and "ret" in seen and care.get("p_ret") == "self":
             return ans("return", "Dạ trường hợp tự làm rơi vỡ thì bên em không bảo hành được ạ.")
         if not draft and re.fullmatch(r"(?:da |hom qua )?nhan hang(?: dung mau)?", n):
@@ -2291,11 +2297,7 @@ def match_policy_answer(
     if has(r"stk|so tai khoan|chu tai khoan|ten (?:\w+ )?tai khoan|tai khoan nao|ngan hang (?:nao|gi)|chuyen (?:khoan )?(?:vao|qua) dau") and not has(
         "tai khoan (?:cua )?(?:toi|minh)"
     ):
-        if has(r"chu tai khoan|ten (?:\w+ )?tai khoan"):
-            return ans("pay", f"Dạ chủ tài khoản là Công ty Cổ phần DT Food, {_BANK} ạ.")
-        if has("ngan hang (?:nao|gi)"):
-            return ans("pay", "Dạ Vietcombank CN Khánh Hòa, STK 56766666678, chủ tài khoản Công ty Cổ phần DT Food ạ.")
-        return ans("pay", f"Dạ tài khoản bên em: Công ty Cổ phần DT Food, {_BANK}. Nội dung anh/chị ghi số điện thoại hoặc mã đơn ạ.")
+        return bank_answer()
     if has("(?:quet|ca) the|the (?:tin dung|visa|ngan hang|atm)|visa|mastercard|may pos") and not has("the nao"):
         head = "Dạ tại cửa hàng anh/chị trả tiền mặt hoặc chuyển khoản được ạ."
         if has("giao|ship|nhan hang"):

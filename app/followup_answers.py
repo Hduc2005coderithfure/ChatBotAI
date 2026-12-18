@@ -13,7 +13,7 @@ import re
 import unicodedata
 from typing import Any
 
-from app.catalog_lookup import CatalogStore, normalize_vn
+from app.catalog_lookup import CatalogStore, normalize_vn, product_flavor_reply
 from app.curated_answers import CuratedAnswer, _has, fmt_vnd, parse_budget
 
 # Nhóm sản phẩm theo đối tượng và quy cách, theo thứ tự hiển thị.
@@ -1772,6 +1772,11 @@ def talk_answer(
     def ans(rule: str, reply: str, codes: list[str] | None = None, state: str = "CONSULTING") -> CuratedAnswer:
         return CuratedAnswer(rule=f"talk_{rule}", reply=reply, product_codes=codes or [], business_state=state, image_mode="products" if codes else "none")
 
+    if len(refs) == 1 and re.fullmatch(r"(?:(?:con|co|cho xem) )?vi (?:nao )?khac(?: nua)?(?: khong)?", n):
+        product = catalog.get_by_code(refs[0])
+        if product and "baby joy" not in product["_norm_name"]:
+            return ans("flavor", product_flavor_reply(product), refs, "CONSULT_MISSING_FIELD")
+
     # ----- Đơn đã tới đâu -----
     if items and has(r"(?:don|hang) (?:\w+ ){0,5}?(?:toi dau|den dau|o dau|chot chua|xong chua|giao chua|tinh trang)|tinh trang don|chot chua|da chot|co giao chua|giao chua|dat duoc chua"):
         step = "Anh/chị nhắn địa chỉ mới giúp em nhé." if has(r"(?:doi|sua) dia chi") else draft_next_step(draft)
@@ -2046,6 +2051,8 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
     attrs = phrase_attrs(n, set())
     if attrs.get("lines") and "che" in attrs["lines"] and re.search(r"\b(?:thich|an|me) che\b", n):
         attrs["lines"] = [x for x in attrs["lines"] if x != "che"] + (["khong duong"] if "khong duong" in n else [])
+    if re.search(r"\b(?:tai khoan|stk|ngan hang|chuyen khoan)\b", n):
+        return None
     if len(words) > 45 or attrs.get("brand") or attrs.get("size") or attrs.get("kind") or set(attrs.get("lines") or []) - {"tre em", "khong duong", "duong phen"}:
         return None
     low = unicodedata.normalize("NFC", message or "").lower()
@@ -2064,7 +2071,8 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
     elder_pat = r"già|lớn tuổi|cao tuổi|ông bà|bà cụ|ông cụ|cụ|mẹ|má|bố|ba má|ba mẹ|cha mẹ|bà nội|bà ngoại|ông nội|ông ngoại|bà|mệ" if marks else r"gia|lon tuoi|cao tuoi|ong ba|ba cu|me|bo|ba me|cha me|ba noi|ba ngoai"
     elder = bool(re.search(rf"\b(?:{elder_pat})\b", low)) or bool(re.fullmatch(r"(?:cho )?(?:ong|ba|cu) (?:uong|dung|an)(?: (?:nha|nhe|a|do))?", n)) or bool(age and int(age.group(1)) >= 55)
     gift = bool(re.search(r"\b(?:bieu|lam qua|qua (?:tang|bieu|tet)|di qua|tang (?:sep|ban|doi tac|khach)|sep|doi tac)\b", n)) or n in ("qua", "qua a", "tang")
-    home = bool(re.search(r"\b(?:nha (?:\w+ )?dung|nguoi lon|gia dinh|ca nha|vo chong|ong xa|ba xa|chong|vo|cho (?:minh|toi)|tu dung|dung o nha|(?:an|uong) (?:o )?nha)\b", n))
+    adult_age = bool(age and int(age.group(1)) >= 18) and not kid  # "chị 30 tuổi mua cho bé": người dùng vẫn là bé
+    home = adult_age or bool(re.search(r"\b(?:nha (?:\w+ )?dung|nguoi lon|gia dinh|ca nha|vo chong|ong xa|ba xa|chong|vo|cho (?:minh|toi)|tu dung|dung o nha|(?:an|uong) (?:o )?nha)\b", n))
     no_sweet = bool(re.search(r"\b(?:khong (?:an |thich |uong |dung )?(?:\w+ )?(?:ngot|duong)|kieng (?:ngot|duong)|it ngot|chang thich ngot|khong ua ngot)\b", n)) and not re.search(r"\bkhong (?:can )?kieng\b", n)
     if re.search(r"\bchau (?:noi|ngoai)\b|\bthang chau\b", n) and not re.search(r"\b(?:cho|bieu|tang) (?:\w+ )?(?:ong|ba|me|bo|cu)\b", n):
         elder = False  # "bà mua cho thằng cháu nội": người dùng là cháu

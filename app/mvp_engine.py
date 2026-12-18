@@ -6190,7 +6190,15 @@ class MvpBusinessEngine:
         for_kids = bool(re.search(r"\b(?:cho be|tre em|tre nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang)|chau \d+\s*(?:tuoi|thang))\b", norm_msg))
         # Keep a previously established recipient when the customer gives a
         # short follow-up such as "age 5" or asks for a budget without repeating it.
-        for_kids = for_kids or known_needs.get("recipient") == "be"
+        non_child_focus = bool(
+            (mentions_product_anchor or is_context_locked_fmt)
+            and matched_products
+            and all(p.get("category") != "Sản phẩm Trẻ em" for p in matched_products)
+        ) or bool(
+            active_codes and not mentions_product_anchor
+            and all((p := catalog.get_by_code(c)) and p.get("category") == "Rong nho & Thạch Okinawa" for c in active_codes)
+        )
+        for_kids = for_kids or (known_needs.get("recipient") == "be" and not non_child_focus)
         if for_kids:
             for_elderly = False
         for_recovery = bool(re.search(r"\b(?:tham benh|tham nguoi om|nguoi om|moi om day|phau thuat)\b", norm_msg))

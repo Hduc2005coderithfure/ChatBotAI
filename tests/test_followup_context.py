@@ -242,3 +242,62 @@ def test_closing_question_matches_shown_products():
     sugar_free = [rows["DT-YKD70"], rows["DT-YKD70HQ"]]
     out = q(sugar_free, "có", {"recipient": "be", "dietary": "khong_duong"})
     assert "bé" not in out and "Lốc" not in out
+
+
+def test_adult_age_replaces_child_need():
+    from app.catalog_lookup import empty_known_needs, extract_needs_from_message
+    needs = extract_needs_from_message("trên 20 tuổi", {**empty_known_needs(), "recipient": "be"})
+    assert (needs["recipient"], needs["child_age"]) == ("nguoi_lon", None)
+
+
+@pytest.mark.asyncio
+async def test_adult_age_leaves_kids_line(appf):
+    r = await _talk(appf, ["sản phẩm cho trẻ em", "trên 20 tuổi", "anh muốn lốc"])
+    assert all("trẻ em" not in b["reply"] for b in r[1:]), r
+    assert "lốc" in r[2]["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_zip_bag_follows_current_line(appf):
+    from app.catalog_lookup import detect_short_format_reply
+    assert detect_short_format_reply("túi zip đi") == "goi"
+    r = await _talk(appf, ["sản phẩm cho trẻ em", "rong nho ngon k", "túi zip đi"])
+    assert "Gói zip 100g" in r[2]["reply"] and "Yến chưng" not in r[2]["reply"], r
+
+
+@pytest.mark.asyncio
+async def test_other_flavor_uses_current_product(appf):
+    r = await _talk(appf, ["thạch rong nho có loại nào", "cho anh hộp lớn nhất", "có vị khác không"])
+    assert "thạch mềm" in r[2]["reply"].lower() and "sản phẩm nào" not in r[2]["reply"], r
+    assert r[2]["business_state"] == "CONSULT_MISSING_FIELD"
+
+
+@pytest.mark.asyncio
+async def test_bank_account_comes_from_policy(appf):
+    import re
+    pay = next(p for p in appf.state.sheets_store.load_catalog().policies if p["policy_id"] == "POL_PAY_01")
+    stk = re.search(r"STK: (\d+)", pay["content"]).group(1)
+    r = await _talk(appf, ["cho mình số tài khoản"])
+    assert stk in r[0]["reply"]
+
+
+@pytest.mark.parametrize(
+    ("message", "recipient", "child_age"),
+    [
+        ("chị 30 tuổi mua cho bé 3 tuổi", "be", "3 tuoi"),
+        ("mua cho mẹ 70 tuổi", "ong_ba", None),
+        ("vợ em bầu 28 tuổi", "ba_bau", None),
+        ("người ốm 45 tuổi", "nguoi_om", None),
+        ("bé 18 tháng tuổi", "be", "18 thang"),
+    ],
+)
+def test_age_does_not_hide_who_it_is_for(message, recipient, child_age):
+    from app.catalog_lookup import extract_needs_from_message
+    needs = extract_needs_from_message(message, None)
+    assert (needs["recipient"], needs["child_age"]) == (recipient, child_age)
+
+
+@pytest.mark.asyncio
+async def test_parent_age_still_gets_kids_products(appf):
+    r = await _talk(appf, ["chị 30 tuổi mua cho bé 3 tuổi"])
+    assert "trẻ em" in r[0]["reply"]

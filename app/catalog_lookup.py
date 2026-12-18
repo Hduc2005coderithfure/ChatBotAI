@@ -1832,6 +1832,8 @@ def detect_short_format_reply(query: str) -> str | None:
         return "hop_qua"
     if re.search(r"\b(?:hop|hop di|lay hop|chon hop|dang hop)\b", raw):
         return "hop"
+    if re.search(r"\b(?:tui zip|goi zip)\b", raw):
+        return "goi"
     if re.search(r"\b(?:tui|tui luoi|tui di|lay tui|chon tui|dang tui)\b", raw):
         return "tui"
     if re.search(r"\b(?:loc|loc 6 hu|loc di|lay loc)\b", raw):
@@ -2304,8 +2306,19 @@ def extract_needs_from_message(
     elif re.search(r"\b(?:gia dinh|ca nha|nha minh)\b", combined) and not needs.get("recipient"):
         needs["recipient"] = "gia_dinh"
 
-    age_match = re.search(r"\b(\d+)\s*(tuoi|thang)\b", combined)
-    if age_match:
+    ages = list(re.finditer(r"\b(\d+)\s*(tuoi|thang)\b", combined))
+    # "chị 30 tuổi mua cho bé 3 tuổi": tuổi của bé mới là tuổi người dùng
+    age_match = next((a for a in ages if a.group(2) == "thang" or int(a.group(1)) < 18), None)
+    if ages and not age_match:
+        says_child = re.search(r"\b(?:be|tre em|tre nho|con nho)\b", combined)
+        if needs.get("recipient") in (None, "be") and not says_child:
+            needs["recipient"] = (
+                "ba_bau" if re.search(r"\bbau\b", combined)
+                else "ong_ba" if int(ages[0].group(1)) >= 55
+                else "nguoi_lon"
+            )
+        needs["child_age"] = None
+    elif age_match:
         needs["child_age"] = f"{age_match.group(1)} {age_match.group(2)}"
         if re.search(r"\b(?:be|chau|con nho)\b", combined):
             # In phrases such as "đổi sang cho cháu 5 tuổi", the new recipient
@@ -3373,6 +3386,12 @@ def _browse_buttons(rows):
 def _browse_detail_buttons():
     return [{'label': label, 'message': label + ' sản phẩm này'} for label in ('Thành phần', 'Cách dùng')] + [_browse_buttons([])[0]]
 
+def product_flavor_reply(product: dict) -> str:
+    if product["product_code"] == "TM4V":
+        return "Dạ thạch mềm rong nho là hộp 12 gói gồm sẵn 4 vị trái cây ạ. Tên từng vị em xin phép kiểm tra lại với bộ phận kho rồi báo anh/chị ngay ạ."
+    return f"Dạ về vị của {product['product_name']}, em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."
+
+
 def browse_products(message, catalog, ctx, session_id):
     """Return a grounded answer, cards, buttons and references, or delegate."""
     from hashlib import blake2s
@@ -3454,6 +3473,9 @@ def browse_products(message, catalog, ctx, session_id):
         (item := catalog.get_by_code(code)) and "baby joy" in item["_norm_name"]
         for code in current
     )):
+        last_codes = ctx.get("last_product_codes") or current
+        if len(last_codes) == 1 and (product := catalog.get_by_code(last_codes[0])):
+            return (product_flavor_reply(product), [], [], last_codes)
         return ('Anh/chị muốn xem các vị của sản phẩm nào ạ?', [], [], [])
     discard = re.fullmatch('(?:khong thich|bo qua|khong lay|doi) (?:mon|loai|san pham|cai) (?:nay|do|nay di|khac di)', s)
     more = bool(discard or flavor or re.fullmatch(_BROWSE_MORE, s))
