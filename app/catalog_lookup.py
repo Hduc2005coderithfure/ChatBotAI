@@ -27,7 +27,7 @@ DEFAULT_SLANG_MAP: dict[str, str] = {
     "bn": "bao nhieu tien",
     "bnhiu": "bao nhieu tien",
     "bnhieu": "bao nhieu tien",
-    "nhiu": "bao nhieu tien",
+    "nhiu": "nhieu",
     "ko": "khong",
     "hok": "khong",
     "khum": "khong",
@@ -247,7 +247,26 @@ def normalize_messenger_slang(query: str) -> str:
             out_tokens.append(normalize_vn(slang_map[tok]))
         else:
             out_tokens.append(tok)
-    return " ".join(out_tokens)
+    normalized = " ".join(out_tokens)
+    # Từ lóng thường gặp khi đặt hàng. Dùng ranh giới token để không làm
+    # thay đổi mã hàng hay các từ dài có chứa cùng ký tự.
+    token_aliases = {
+        "lot": "loc", "thang": "thanh",
+        "k": "khong", "hq": "hop qua", "dp": "duong phen",
+        "kn": "khanest", "dt": "dtnest",
+        "nhiu": "nhieu", "ko": "khong", "hok": "khong",
+        "khum": "khong", "hong": "khong", "dc": "duoc", "dk": "duoc",
+        "mik": "minh",
+    }
+    for alias, replacement in token_aliases.items():
+        if alias == "k":
+            normalized = re.sub(r"(?<!\d)\bk\b(?!\d)", replacement, normalized)
+        else:
+            normalized = re.sub(rf"\b{alias}\b", replacement, normalized)
+    normalized = re.sub(r"\bsh\s*$", "", normalized).strip()
+    normalized = re.sub(r"\bdong chung\b", "dong trung", normalized)
+    normalized = re.sub(r"\byen tui(?=\s+800\s*(?:g|gr|gram)\b)", "yen tuoi", normalized)
+    return normalized
 
 
 def expand_query_synonyms(query: str) -> str:
