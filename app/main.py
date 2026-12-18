@@ -1573,7 +1573,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         if (
                             active_draft
                             and active_draft.get("status") == "READY_TO_CONFIRM"
-                            and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc")
+                            and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
                         ):
                             user_log_msg = None
                             result = await dispatch_action(
@@ -1813,7 +1813,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 raw_msg
                 and active_draft
                 and active_draft.get("status") == "READY_TO_CONFIRM"
-                and normalize_vn(raw_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "xac nhan")
+                and normalize_vn(raw_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
             ):
                 user_log_msg = None
                 result = await dispatch_action(

@@ -620,10 +620,12 @@ def _extract_phone_candidate(message: str) -> tuple[str | None, str | None]:
             return (digits_only, None)
         return (None, raw_attempt)
 
-    # 3. Chuỗi chữ số đứng riêng bắt đầu bằng 0 có độ dài khác 10 (ví dụ 090123 hoặc 09012345678)
-    wrong_zero = re.search(r"(?<!\d)(0\d{4,8}|0\d{10,13})(?!\d)", message)
-    if wrong_zero:
-        return (None, wrong_zero.group(1))
+    # 3. Chuỗi chỉ có chữ số dài 4–13 được xem là lần nhập SĐT, kể cả không bắt đầu bằng 0.
+    # Chỉ xét một cụm số độc lập để không lấy số nhà/số lượng dính với chữ.
+    for segment in re.split(r"[,\n;]+", message):
+        wrong_number = re.fullmatch(r"\s*(\d{4,13})\s*", segment)
+        if wrong_number:
+            return (None, wrong_number.group(1))
 
     return (None, None)
 
@@ -679,16 +681,70 @@ def _extract_unlabeled_contact(message: str) -> tuple[str | None, str | None]:
         return (None, None)
     if _looks_like_person_name(text):
         return (_BARE_NAME_RE.match(text).group(1).strip(), None)
-    segments = [s.strip() for s in re.split(r"[,\n;]+", text) if s.strip()]
-    phone_idx = next((i for i, s in enumerate(segments) if _PHONE_SEGMENT_RE.match(s)), None)
-    if phone_idx is None:
+    phone_match = re.search(r"(?<!\d)(?:\+?84|0)\d{9}(?!\d)", text)
+    if phone_match is None:
+        phone_match = next(
+            (
+                m for m in re.finditer(r"[^,\n;]+", text)
+                if re.fullmatch(r"\s*\d{4,13}\s*", m.group(0))
+            ),
+            None,
+        )
+    if phone_match is None:
         return (None, None)
+
+    before_text = text[:phone_match.start()].strip(" ,;\n.-")
+    after_text = text[phone_match.end():].strip(" ,;\n.-")
+    before_text = re.sub(
+        r"\b(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|phone)\s*[:\-]?\s*$",
+        "", before_text, flags=re.IGNORECASE,
+    ).strip(" ,;\n.-")
+    # Tên có thể viết thường; trong các log luồng 4, đoạn ngay trước SĐT
+    # cũng có thể chứa chữ số (ví dụ tên kiểm thử "Test Luong4 Quet").
     name = None
-    before = segments[:phone_idx]
-    if len(before) == 1 and _looks_like_person_name(before[0]):
-        name = before[0].strip()
-    after = segments[phone_idx + 1:]
-    addr = ", ".join(after) if after and re.search(r"\d|[A-Za-zÀ-ỹ]{3,}", " ".join(after)) else None
+    name_match = re.search(
+        r"(?:^|[,;\n])\s*(?:(?:anh|chị|chi|cô|co|chú|chu|bác|bac|em)\s+)?([^,;\n]+?)\s*$",
+        before_text,
+        re.IGNORECASE,
+    )
+    if name_match:
+        candidate = name_match.group(1).strip(" ,.-:")
+        candidate = re.sub(
+            r"^(?:mình tên(?: là)?|tên(?: là)?|họ và tên|họ tên|người nhận)\s*[:\-]?\s*",
+            "", candidate, flags=re.IGNORECASE,
+        ).strip()
+        words = normalize_vn(candidate).split()
+        allowed_digits = bool(re.search(r"\d", candidate))
+        looks_name = (
+            2 <= len(words) <= 5
+            and (allowed_digits or _looks_like_person_name(candidate) or all(re.fullmatch(r"[a-z]+", w) for w in words))
+            and not any(w in _NOT_NAME_WORDS for w in words)
+        )
+        if looks_name:
+            name = candidate
+
+    # Nhận dạng lời giới thiệu "anh Tuấn" / "chị Lan" trước hoặc sau SĐT.
+    titled_name = re.search(r"\b(?:anh|chị|chi|cô|co|chú|chu|bác|bac|em)\s+([A-Za-zÀ-ỹ]+)\b", text, re.IGNORECASE)
+    if titled_name and not name:
+        name = titled_name.group(1).strip()
+
+    address_source = after_text
+    if not address_source and before_text:
+        address_source = before_text
+        if name:
+            address_source = re.sub(re.escape(name), " ", address_source, flags=re.IGNORECASE)
+            address_source = re.sub(
+                r"^\s*(?:mình tên(?: là)?|tên(?: là)?|họ và tên|họ tên|người nhận)\s*[:\-]?\s*",
+                "", address_source, flags=re.IGNORECASE,
+            )
+    if name and address_source:
+        address_source = re.sub(
+            r"\b(?:anh|chị|chi|cô|co|chú|chu|bác|bac|em)\s+" + re.escape(name) + r"\b",
+            " ", address_source, flags=re.IGNORECASE,
+        )
+        address_source = re.sub(r"\b(?:anh|chị|chi|cô|co|chú|chu|bác|bac|em)\s*$", "", address_source, flags=re.IGNORECASE)
+    address_source = re.sub(r"^\s*(?:ở|o|tại|tai|giao|giao đến|giao toi|giao ve)\s+", "", address_source, flags=re.IGNORECASE)
+    addr = address_source.strip(" ,.-:") if address_source and re.search(r"\d|[A-Za-zÀ-ỹ]{3,}", address_source) else None
     if addr is not None and len(addr) < 5:
         addr = None
     return (name, addr)
@@ -1023,6 +1079,7 @@ class MvpBusinessEngine:
             ctx.setdefault("active_format", None)
             ctx.setdefault("last_product_codes", [])
             ctx.setdefault("pending_handoff_reason", None)
+            ctx.setdefault("pending_contact", None)
             ctx.setdefault("awaiting_expiry_photo", False)
             ctx.setdefault("awaiting_shipping_location", False)
             ctx.setdefault("pending_support_id", None)
@@ -1063,6 +1120,7 @@ class MvpBusinessEngine:
             or loaded.get("awaiting_expiry_photo")
             or loaded.get("awaiting_shipping_location")
             or loaded.get("pending_support_id")
+            or loaded.get("pending_contact")
             or any(v is not None for v in (loaded.get("known_needs") or {}).values())
         )
         if not has_db_state and hasattr(self.storage, "get_session_history"):
@@ -2338,12 +2396,12 @@ class MvpBusinessEngine:
         valid_phone, invalid_phone = _extract_phone_candidate(message)
         extracted_name = _extract_customer_name(message)
         extracted_addr = _extract_shipping_address(message)
-        if active_draft is not None and not extracted_name:
-            # Khách trả lời không kèm nhãn: "Nguyễn Văn An" / "Nguyễn Văn An, 09xxxxxxxx, 12 Lê Lợi"
+        if not extracted_name or valid_phone or invalid_phone:
+            # Khách gửi thông tin nhận hàng không kèm nhãn, trước hoặc trong đơn nháp.
             un_name, un_addr = _extract_unlabeled_contact(message)
-            if un_name:
+            if un_name and (not extracted_name or re.search(r"\d", un_name)):
                 extracted_name = un_name
-            if un_addr and (not extracted_addr or (valid_phone and valid_phone in extracted_addr)):
+            if un_addr and (not extracted_addr or ((valid_phone or invalid_phone) and (valid_phone or invalid_phone) in extracted_addr)):
                 extracted_addr = un_addr
         extracted_items, item_err = _extract_item_requests(
             message=message,
@@ -2352,6 +2410,12 @@ class MvpBusinessEngine:
             has_active_draft=active_draft is not None,
             active_product_line=ctx.get("active_product_line"),
         )
+        pending_contact = ctx.get("pending_contact") if isinstance(ctx.get("pending_contact"), dict) else {}
+        if active_draft is None and extracted_items and pending_contact:
+            extracted_name = extracted_name or pending_contact.get("customer_name")
+            valid_phone = valid_phone or pending_contact.get("customer_phone")
+            invalid_phone = invalid_phone or pending_contact.get("invalid_phone")
+            extracted_addr = extracted_addr or pending_contact.get("shipping_address")
         promotions = (
             self.sheets_store.load_promotions()
             if hasattr(self.sheets_store, "load_promotions")
@@ -2365,9 +2429,11 @@ class MvpBusinessEngine:
             ctx["pending_voucher_code"] = turn_voucher_code
             await self._save_ctx(session_id, ctx)
 
-        is_confirm_phrase_in_chat = any(
-            p in norm_msg for p in ("xac nhan dat hang", "chot don luon", "ok chot don")
-        )
+        is_confirm_phrase_in_chat = norm_msg.strip() in {
+            "chot don", "chot", "chot luon", "xac nhan", "ok chot", "dat luon", "len don",
+            "xac nhan dat hang", "xac nhan don hang", "chot don luon",
+            "ok chot don", "ok chot don luon", "chot don chinh thuc",
+        }
         if is_confirm_phrase_in_chat and active_draft and active_draft["status"] == "READY_TO_CONFIRM" and not (
             extracted_items or valid_phone or invalid_phone or extracted_name or extracted_addr or turn_voucher_code or turn_clear_voucher
         ):
@@ -2414,6 +2480,36 @@ class MvpBusinessEngine:
                 and (valid_phone or invalid_phone or extracted_name or extracted_addr)
             )
         )
+
+        has_contact_payload = bool(valid_phone or invalid_phone or (extracted_name and extracted_addr))
+        if active_draft is None and not extracted_items and has_contact_payload:
+            ctx["pending_contact"] = {
+                "customer_name": extracted_name,
+                "customer_phone": valid_phone,
+                "invalid_phone": invalid_phone,
+                "shipping_address": extracted_addr,
+            }
+            await self._save_ctx(session_id, ctx)
+            recorded = []
+            if extracted_name:
+                recorded.append(f"tên {extracted_name}")
+            if valid_phone:
+                recorded.append(f"SĐT {valid_phone}")
+            elif invalid_phone:
+                recorded.append(f"SĐT {invalid_phone} chưa hợp lệ")
+            if extracted_addr:
+                recorded.append(f"địa chỉ {extracted_addr}")
+            return {
+                "status": "ok",
+                "reply": "Dạ em đã ghi nhận thông tin nhận hàng" + (": " + ", ".join(recorded) if recorded else "") + " ạ. Anh/chị muốn đặt sản phẩm nào, số lượng bao nhiêu ạ?",
+                "business_state": "CONSULTING",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": None,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
 
         if has_order_signal:
             replace_existing = any(
@@ -2494,6 +2590,25 @@ class MvpBusinessEngine:
         draft = await self.storage.get_active_draft(session_id)
         if draft and draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
             return None
+        confirm_phrases = {
+            "chot don", "chot", "chot luon", "xac nhan", "ok chot", "dat luon", "len don",
+            "xac nhan dat hang", "xac nhan don hang", "chot don luon", "ok chot don", "ok chot don luon", "chot don chinh thuc",
+        }
+        if draft and draft.get("status") == "READY_TO_CONFIRM" and norm.strip() in confirm_phrases:
+            return {
+                "status": "ok",
+                "reply": (
+                    "Dạ bản tóm tắt đơn nháp của anh/chị đã sẵn sàng bên dưới ạ. "
+                    "Để đảm bảo an toàn và chốt đơn chính thức, anh/chị vui lòng bấm nút 'Xác nhận đặt hàng' màu xanh ngay trên thẻ đơn nháp giúp em nhé ạ!"
+                ),
+                "business_state": "DRAFT_READY",
+                "reference_id": draft.get("order_id"),
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": draft,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
         items = {i["product_code"]: i for i in (draft or {}).get("items", [])}
 
         def stocked(codes):
@@ -2746,6 +2861,12 @@ class MvpBusinessEngine:
         raw_message: str = "",
     ) -> dict[str, Any]:
         ctx = await self._load_ctx(session_id, catalog)
+        if existing_draft is None and extracted_items and isinstance(ctx.get("pending_contact"), dict):
+            pending_contact = ctx["pending_contact"]
+            extracted_name = extracted_name or pending_contact.get("customer_name")
+            valid_phone = valid_phone or pending_contact.get("customer_phone")
+            invalid_phone = invalid_phone or pending_contact.get("invalid_phone")
+            extracted_addr = extracted_addr or pending_contact.get("shipping_address")
         if existing_draft is None:
             # Bắt đầu một đơn nháp mới -> xóa cờ từ chối hồ sơ của đơn cũ (nếu có)
             ctx["profile_declined_in_draft"] = False
@@ -2954,6 +3075,7 @@ class MvpBusinessEngine:
         )
 
         if merged_items:
+            ctx["pending_contact"] = None
             codes = [it["product_code"] for it in merged_items]
             ctx["active_product_codes"] = codes[:3]
             ctx["last_product_codes"] = codes[:3]
@@ -3061,7 +3183,7 @@ class MvpBusinessEngine:
             extra_notes = f"{promo_line}{upsell_line}{freeship_note}"
             decline_prefix = "Dạ vâng, em đã xóa thông tin gợi ý trước đó ạ. " if profile_declined_notice else ""
             base_head = items_brief and f"Dạ em đã ghi nhận: {items_brief}" if profile_declined_notice else summary_txt
-            if merged_items:
+            if merged_items and (extracted_items or not (extracted_name or valid_phone or invalid_phone or extracted_addr)):
                 # Gọn: tên món + tổng tiền (+ ưu đãi) trên 1 dòng; gợi ý mua thêm đã hiện trên thẻ đơn nháp
                 price_txt = (
                     f"{format_vnd(subtotal_vnd)}, ưu đãi giảm {format_vnd(discount_vnd)}, còn {format_vnd(subtotal_after_discount)}"
@@ -3070,11 +3192,25 @@ class MvpBusinessEngine:
                 )
                 extra_notes = freeship_note
                 base_head = f"{base_head}: {price_txt} (chưa gồm phí giao)"
-            reply_parts.append(
+            if merged_items and not extracted_items and (extracted_name or valid_phone or invalid_phone or extracted_addr):
+                recorded = []
+                if extracted_name:
+                    recorded.append(f"tên {extracted_name}")
+                if valid_phone:
+                    recorded.append(f"SĐT {valid_phone}")
+                elif invalid_phone:
+                    recorded.append(f"SĐT {invalid_phone} chưa hợp lệ")
+                if extracted_addr:
+                    recorded.append(f"địa chỉ {extracted_addr}")
+                reply_parts.append(
+                    f"{ship_loc_prefix}Dạ em đã ghi nhận {', '.join(recorded)} ạ. Anh/chị cho em xin {next_missing} ạ."
+                )
+            else:
+                reply_parts.append(
                 f"{decline_prefix}{ship_loc_prefix}{base_head}.{extra_notes}\nAnh/chị cho em xin {next_missing} ạ."
                 if extra_notes
                 else f"{decline_prefix}{ship_loc_prefix}{base_head}. Anh/chị cho em xin {next_missing} ạ."
-            )
+                )
             b_state = "DRAFT_COLLECTING"
 
         draft_images: list[dict[str, str]] = []
