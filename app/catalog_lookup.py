@@ -224,6 +224,51 @@ def load_context_rules() -> dict[str, Any]:
     }
 
 
+_NUM_TENS = {"hai": 20, "ba": 30, "bốn": 40, "năm": 50, "sáu": 60, "bảy": 70, "tám": 80, "chín": 90}
+_YEN_LINE_WORDS = r"(?:yến\s+)?(?:đường|tứ|đông|không|trẻ|canxi|taurine)"
+_ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(p, re.IGNORECASE), r)
+    for p, r in (
+        # Sai chính tả / giọng nói thường gặp khi nhắn đặt hàng
+        (r"\bđặc(?=\s+(?:cho\s+\w+\s+)?\d)", "đặt"), (r"\bhôp\b", "hộp"), (r"\bhủ\b(?!\s+tiếu)", "hũ"),
+        (r"(?<=\d )lốt\b", "lốc"), (r"\bphèng\b", "phèn"), (r"\byếng\b", "yến"), (r"\bkhôg\b", "không"),
+        (r"\bcan\s+xi\b", "canxi"), (r"\bđông\s+(?:chùng|trùn|chùn)\b", "đông trùng"), (r"\bđtht\b", "đông trùng hạ thảo"),
+        (r"\buốn\b(?=\s+(?:yến|sao|lúc|khi|mấy|thế|như|được))", "uống"), (r"\bchẻ\s+em\b", "trẻ em"),
+        (r"\bnhứt\b", "nhất"), (r"\bthàng\b(?=\s+\d)", "thành"), (r"\bxang\b", "sang"), (r"\btặn\b", "tặng"),
+        (r"\bchốc(?=\s+(?:đơn|luôn))", "chốt"), (r"\bchụt\b", "chục"), (r"\bbõ\b", "bỏ"), (r"\brông\s+nho\b", "rong nho"),
+        (r"(?<=\d )tủi\b", "tuổi"), (r"\bmả(?=\s+[A-Z]+\d)", "mã"),
+        # Viết tắt
+        (r"\bđp\b", "đường phèn"), (r"\bntn\b", "như thế nào"), (r"\bsl\b", "số lượng"), (r"\bmik\b", "mình"),
+        (r"\bnhiu\b", "nhiêu"), (r"\bgiá\s+(?:nhiêu|bn)\b", "giá bao nhiêu"), (r"\b(gì|có|tặng)\s+j\b", r"\1 gì"), (r"(?<=\d )hq\b", "hộp quà"),
+        (r"\brn(?=\s+\d{3}\s*g)", "rong nho"), (r"\bKN\b(?!-)", "KhaNest"),
+        (rf"(?<!siêu thị )(?<!-)\bDT\b(?!-)(?=\s+{_YEN_LINE_WORDS})", "DTNest"),
+        (r"(?<=đường )DT\b(?!-)|(?<=đường phèn )DT\b(?!-)|(?<=tứ vị )DT\b(?!-)", "DTNest"),
+        # Nối nhiều món trong một câu
+        (r"\s+(?:với|vs|\+)\s+(?=\d+\s+(?:hộp|hũ|lốc|khay|thạch|túi|gói|chén|thố))", " và "),
+        (r"\b(\d+)\s+thạch(?:\s+rong\s+nho)?\s+3\s+vị\b", r"\1 hộp thạch rong nho 3 vị"),
+        (r"\bhộp\s+thạch\s+3\s+vị\b", "hộp thạch rong nho 3 vị"),
+    )
+)
+
+
+def fix_order_typos(message: str) -> str:
+    """Sửa lỗi gõ và viết tắt phổ biến trong câu đặt hàng trước khi mọi tầng xử lý đọc câu.
+
+    Câu có SĐT, đường dẫn hoặc mã hàng thì giữ nguyên để không làm sai tên, địa chỉ, mã sản phẩm.
+    """
+    text = unicodedata.normalize("NFC", message or "")
+    if not text or re.search(r"\d{8,}|https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
+        return message
+    out = text
+    for pattern, repl in _ORDER_TYPO_RULES:
+        out = pattern.sub(repl, out)
+    out = re.sub(
+        r"\b(hai|ba|bốn|năm|sáu|bảy|tám|chín)\s+(?:chục|mươi)(?=\s+(?:hũ|hộp|lốc|khay|gói|túi|chén))",
+        lambda m: str(_NUM_TENS[m.group(1).lower()]), out, flags=re.IGNORECASE,
+    )
+    return out if out != text else message
+
+
 def normalize_messenger_slang(query: str) -> str:
     """Chuẩn hóa từ viết tắt / tiếng lóng thường gặp trên Facebook Messenger mà không làm hỏng mã SP hay số tiền."""
     if not query:

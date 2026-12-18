@@ -380,6 +380,12 @@ def _parse_post_order_items_modification(
         message,
         re.IGNORECASE,
     )
+    # "đổi thành 2 hũ được không": chỉ đổi số lượng, cùng quy cách đang có trong đơn
+    qty_only = re.search(r"\b(?:doi|sua|chuyen)(?: (?:thanh|sang|lai|qua))* (\d{1,3}) ?(hu|hop|loc|khay|goi|tui|chen|tho|cai|phan)?(?: (?:duoc|dc|khong|ko|k|nhe|nha|a|di|giup|minh|em|shop|voi|cho))*$", norm.strip(" .!?"))
+    if qty_only and len(current_items) == 1:
+        unit_word = normalize_vn(str((catalog.get_by_code(current_items[0]["product_code"]) or {}).get("unit") or "")).split()
+        if qty_only.group(2) in (None, "cai", "phan") or (unit_word and unit_word[0] == qty_only.group(2)):
+            swap_m = None
     if swap_m:
         src_seg = swap_m.group(1).strip()
         dst_seg = swap_m.group(2).strip()
@@ -425,7 +431,7 @@ def _parse_post_order_items_modification(
         return (new_items, None)
 
     # 2. Tăng / Giảm / Đổi số lượng ('tăng lên 4 hộp', 'giảm còn 1 hộp', 'sửa số lượng thành 3', 'bớt đi 1 hộp')
-    qty_set_m = re.search(r"\b(?:tang len|giam xuong|giam con|doi thanh|sua thanh|sua so luong(?: thanh| la)?|lay)\s+(\d+)\b", norm)
+    qty_set_m = re.search(r"\b(?:tang len|giam xuong|giam con|doi thanh|doi sang|doi lai|sua thanh|sua so luong(?: thanh| la)?|lay)\s+(\d+)\b", norm)
     qty_delta_sub_m = re.search(r"\b(?:bot(?: di)?|giam(?: di)?)\s+(\d+)\b", norm)
     qty_delta_add_m = re.search(r"\b(?:tang(?: them)?)\s+(\d+)\b", norm)
     if qty_set_m or qty_delta_sub_m or qty_delta_add_m:
