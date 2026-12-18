@@ -1,0 +1,311 @@
+[
+ {
+  "id": "S01",
+  "title": "Hỏi giá rồi đặt 1 hũ",
+  "turns": [
+   "yến chưng đường phèn DTNest giá bao nhiêu",
+   "lấy cho mình 2 hũ"
+  ]
+ },
+ {
+  "id": "S02",
+  "title": "Đặt thiếu số lượng",
+  "turns": [
+   "mình muốn đặt yến tứ vị",
+   "ok"
+  ]
+ },
+ {
+  "id": "S03",
+  "title": "Đặt thiếu đơn vị (hũ hay lốc)",
+  "turns": [
+   "cho mình 3 yến đông trùng hạ thảo"
+  ]
+ },
+ {
+  "id": "S04",
+  "title": "Đặt thiếu sản phẩm",
+  "turns": [
+   "mình muốn đặt hàng",
+   "2 hộp"
+  ]
+ },
+ {
+  "id": "S05",
+  "title": "Đổi số lượng giữa chừng",
+  "turns": [
+   "đặt 2 hũ yến không đường DTNest",
+   "à thôi đổi thành 5 hũ",
+   "đơn mình giờ bao nhiêu tiền"
+  ]
+ },
+ {
+  "id": "S06",
+  "title": "Thêm món",
+  "turns": [
+   "lấy 1 hộp quà yến tứ vị",
+   "thêm 1 gói rong nho zip 100g nữa",
+   "tổng bao nhiêu"
+  ]
+ },
+ {
+  "id": "S07",
+  "title": "Bớt món",
+  "turns": [
+   "đặt 1 lốc yến đường phèn KhaNest và 1 hộp thạch rong nho 3 vị",
+   "bỏ thạch đi",
+   "giờ đơn còn gì"
+  ]
+ },
+ {
+  "id": "S08",
+  "title": "Đặt nhiều món một câu",
+  "turns": [
+   "cho mình 2 hộp quà yến đông trùng, 1 thố yến tươi 800g và 3 hũ yến trẻ em DTNest"
+  ]
+ },
+ {
+  "id": "S09",
+  "title": "Hỏi tổng tiền + phí ship",
+  "turns": [
+   "đặt 2 lốc yến đường phèn DTNest",
+   "phí ship bao nhiêu",
+   "tổng cộng hết bao nhiêu"
+  ]
+ },
+ {
+  "id": "S10",
+  "title": "Hỏi khuyến mãi khi có đơn nháp",
+  "turns": [
+   "lấy 2 hộp quà yến đường phèn DTNest",
+   "có khuyến mãi gì không",
+   "mua thêm 1 hộp nữa thì sao"
+  ]
+ },
+ {
+  "id": "S11",
+  "title": "Đạt ngưỡng combo 3 hộp quà",
+  "turns": [
+   "đặt 3 hộp quà yến tứ vị",
+   "được giảm bao nhiêu, có tặng gì không"
+  ]
+ },
+ {
+  "id": "S12",
+  "title": "Voucher DTFOOD10",
+  "turns": [
+   "đặt 1 hộp chè yến 4 chén",
+   "mình có mã DTFOOD10"
+  ]
+ },
+ {
+  "id": "S13",
+  "title": "Voucher KHACHMOI20 dưới ngưỡng",
+  "turns": [
+   "mua 2 hũ yến đường phèn KhaNest",
+   "áp mã KHACHMOI20 giúp mình"
+  ]
+ },
+ {
+  "id": "S14",
+  "title": "Hủy đơn nháp",
+  "turns": [
+   "đặt 2 hũ yến tứ vị",
+   "thôi hủy đơn giúp mình"
+  ]
+ },
+ {
+  "id": "S15",
+  "title": "Tư vấn người già rồi đặt",
+  "turns": [
+   "mua yến cho ông bà bị tiểu đường thì nên dùng loại nào",
+   "giá sao",
+   "ok lấy 1 hộp quà"
+  ]
+ },
+ {
+  "id": "S16",
+  "title": "Tư vấn trẻ em rồi đặt",
+  "turns": [
+   "bé nhà mình 5 tuổi uống yến loại nào",
+   "loại canxi có không",
+   "lấy 1 lốc"
+  ]
+ },
+ {
+  "id": "S17",
+  "title": "Sai chính tả/viết tắt 'mua nhìu, 2 hôp'",
+  "turns": [
+   "mua nhìu có giảm hok",
+   "lay 2 hôp qua yen dong trung"
+  ]
+ },
+ {
+  "id": "S18",
+  "title": "Viết tắt không dấu",
+  "turns": [
+   "sp yen tre em gia bn",
+   "dat 1 loc nha sh"
+  ]
+ },
+ {
+  "id": "S19",
+  "title": "Đặt món hết hàng BJVVQ",
+  "turns": [
+   "cho mình 2 hộp Baby Joy vị việt quất"
+  ]
+ },
+ {
+  "id": "S20",
+  "title": "Hết hàng rồi chọn thay thế",
+  "turns": [
+   "baby joy việt quất còn không",
+   "vậy lấy vị dâu 2 hộp"
+  ]
+ },
+ {
+  "id": "S21",
+  "title": "Sản phẩm chưa kinh doanh",
+  "turns": [
+   "shop có bán yến thô nguyên tổ không, mình muốn mua 100g"
+  ]
+ },
+ {
+  "id": "S22",
+  "title": "Chốt đơn 2 bước đầy đủ",
+  "turns": [
+   "đặt 1 hũ yến đường phèn DTNest",
+   "Test Luong4 Quet, 0900000004, So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)",
+   "CONFIRM"
+  ]
+ },
+ {
+  "id": "S23",
+  "title": "Khách nói 'chốt' trước khi có thông tin",
+  "turns": [
+   "lấy 1 lốc rong nho... à 1 hộp rong nho 240gr",
+   "chốt đơn"
+  ]
+ },
+ {
+  "id": "S24",
+  "title": "Đổi ý sau khi chốt",
+  "turns": [
+   "đặt 1 hũ yến không đường DTNest",
+   "tên Test Luong4 Quet, sđt 0900000004, địa chỉ So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)",
+   "CONFIRM",
+   "ơ mình muốn đổi thành 2 hũ được không"
+  ]
+ },
+ {
+  "id": "S25",
+  "title": "Hỏi lại đơn",
+  "turns": [
+   "đặt 2 hũ yến đường phèn KhaNest",
+   "đơn của mình gồm những gì vậy"
+  ]
+ },
+ {
+  "id": "S26",
+  "title": "Đơn ≥500k giảm 30k",
+  "turns": [
+   "lấy 2 hộp quà yến đông trùng hạ thảo",
+   "tổng tiền sau giảm là bao nhiêu"
+  ]
+ },
+ {
+  "id": "S27",
+  "title": "Đơn ≥1tr giảm 8%",
+  "turns": [
+   "đặt 1 thố yến tươi 800g",
+   "giảm được bao nhiêu"
+  ]
+ },
+ {
+  "id": "S28",
+  "title": "Rong nho mua 4 tặng 1",
+  "turns": [
+   "lấy 4 hộp rong nho 100gr hộp 5 gói",
+   "có tặng gì không"
+  ]
+ },
+ {
+  "id": "S29",
+  "title": "Số lượng bằng chữ",
+  "turns": [
+   "cho em hai chục hũ yến đường phèn KhaNest"
+  ]
+ },
+ {
+  "id": "S30",
+  "title": "Số lượng 0/âm/vô lý",
+  "turns": [
+   "đặt 0 hũ yến tứ vị",
+   "vậy -2 hũ"
+  ]
+ },
+ {
+  "id": "S31",
+  "title": "Số lượng rất lớn",
+  "turns": [
+   "mình lấy 500 hũ yến đường phèn DTNest được không"
+  ]
+ },
+ {
+  "id": "S32",
+  "title": "Đặt bằng tên ngắn 'yến hũ lẻ'",
+  "turns": [
+   "mua 1 hũ lẻ rẻ nhất"
+  ]
+ },
+ {
+  "id": "S33",
+  "title": "Đặt theo ngân sách",
+  "turns": [
+   "có 300k mua quà biếu sếp nên lấy gì",
+   "ok lấy cái đó"
+  ]
+ },
+ {
+  "id": "S34",
+  "title": "Giữ active_product qua nhiều lượt",
+  "turns": [
+   "yến đông trùng hạ thảo dùng sao",
+   "giá bao nhiêu",
+   "biếu được không",
+   "lấy 2 cái"
+  ]
+ },
+ {
+  "id": "S35",
+  "title": "Đổi dòng giữa chừng",
+  "turns": [
+   "đặt 2 hũ yến đường phèn DTNest",
+   "à không, đổi sang yến tứ vị"
+  ]
+ },
+ {
+  "id": "S36",
+  "title": "Thông tin giao hàng thiếu SĐT",
+  "turns": [
+   "đặt 1 hộp quà yến không đường",
+   "giao cho Test Luong4 Quet ở So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)"
+  ]
+ },
+ {
+  "id": "S37",
+  "title": "SĐT sai định dạng",
+  "turns": [
+   "đặt 1 hộp chè yến 2 chén",
+   "Test Luong4 Quet, 12345, So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)"
+  ]
+ },
+ {
+  "id": "S38",
+  "title": "Giao gấp / giao hỏa tốc (chưa niêm yết)",
+  "turns": [
+   "đặt 1 hộp quà yến đường phèn KhaNest",
+   "giao trong 1 tiếng được không"
+  ]
+ }
+]

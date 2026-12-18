@@ -210,7 +210,7 @@ def match_promo_answer(
         ctx["pending_voucher_code"] = typed["voucher_code"].upper()
         cond = f" cho đơn từ {_vnd(typed['min_subtotal_vnd'])}" if typed.get("min_subtotal_vnd") else ""
         return reply(
-            f"Dạ mã {typed['voucher_code'].upper()} dùng được ạ: {_discount_text(typed)}{cond}. Em sẽ áp mã khi lên đơn cho mình ạ.",
+            f"Dạ mã mình gửi dùng được ạ: {_discount_text(typed)}{cond}. Em sẽ áp mã khi lên đơn cho mình ạ.",
             "promo_typed_voucher",
         )
 

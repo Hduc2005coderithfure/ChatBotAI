@@ -48,3 +48,11 @@
 - **Codex**: sửa code theo việc nhỏ, rõ ràng, có tiêu chí hoàn thành.
 - **Gemini**: đọc khối lượng lớn (CSV, log phiên chat), rà soát, tìm lỗi, viết thêm test. Dùng ít để tiết kiệm hạn mức chung với bot.
 - Mỗi agent làm trên **một nhánh/worktree riêng** (xem `scripts/giao_viec.ps1`), không sửa cùng một file cùng lúc.
+
+## 6. Trạng thái hiện tại (cập nhật 18/12, sửa mục này khi tiến độ đổi)
+- Đã merge: PR 29 (cảnh báo AI bận), PR 31 (luồng 4 GĐ1–4), PR 32 (quy tắc 12). PR 33 (sửa tiếp luồng 4 ở chế độ local, không AI) đang mở, duc tự merge.
+- Đo local luồng 4 sau PR 33: kịch bản 33/38 Đạt, biến thể 109/176 Đạt, nghiệm thu 33/33, pytest đạt hết. Còn lỗi: câu hỏi về đơn đã có, quên hãng/loại, câu viết tắt, lỗi chính tả.
+- Việc tiếp theo: duc merge PR 33, kéo `main` về, khởi động lại server rồi đo lại. Báo cáo duy nhất là file Word luồng 4 ở `docs/kiem_thu/` (nhánh `claude/luong4-bao-cao-word`), cập nhật chính file đó.
+- Chờ duc quyết: mua 3 hộp quà có giảm không (bảng khuyến mãi nói giảm 5% và tặng 1 hũ, bảng chính sách nói không giảm).
+- Server máy duc cổng 8000 đang để `ORCHESTRATOR_MODE=local` để test. Trước khi cho khách Fanpage dùng phải đổi về `n8n` (n8n ghi đơn vào Google Sheet).
+- Chỉ giao sửa code ở một nơi tại một thời điểm để không đè file nhau. Vẫn áp dụng quy tắc 12 và không tạo/dời file khi sửa.

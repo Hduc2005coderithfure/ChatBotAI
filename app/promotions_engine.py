@@ -389,7 +389,7 @@ def evaluate_cart_promotions(
             is_live, v_status = evaluate_promotion_status(v_pol, today_str=today_str)
             if not is_live:
                 reason_vi = "đã hết hạn" if v_status == "EXPIRED" else ("chưa tới ngày mở" if v_status == "SCHEDULED" else "đang tạm dừng")
-                voucher_notice = f"Mã giảm giá '{req_voucher}' hiện {reason_vi} nên chưa áp dụng được ạ."
+                voucher_notice = f"Mã giảm giá này hiện {reason_vi} nên chưa áp dụng được ạ."
 
     candidates: list[dict[str, Any]] = []
     for promo in live_promos:
@@ -408,12 +408,12 @@ def evaluate_cart_promotions(
 
         if eligible_qty <= 0 or eligible_sub <= 0:
             if is_voucher_promo:
-                voucher_notice = f"Mã '{req_voucher}' không áp dụng cho nhóm sản phẩm hiện tại trong giỏ ạ."
+                voucher_notice = f"Mã này không áp dụng cho nhóm sản phẩm hiện tại trong giỏ ạ."
             continue
 
         if eligible_qty < promo["min_qty"]:
             if is_voucher_promo:
-                voucher_notice = f"Mã '{req_voucher}' yêu cầu mua tối thiểu từ {promo['min_qty']} sản phẩm áp dụng ạ."
+                voucher_notice = f"Mã này yêu cầu mua tối thiểu từ {promo['min_qty']} sản phẩm áp dụng ạ."
             continue
 
         threshold_base = (
@@ -425,7 +425,7 @@ def evaluate_cart_promotions(
             if is_voucher_promo:
                 need_more = promo["min_subtotal_vnd"] - threshold_base
                 voucher_notice = (
-                    f"Mã '{req_voucher}' áp dụng cho đơn từ {_fmt_vnd(promo['min_subtotal_vnd'])} "
+                    f"Mã này áp dụng cho đơn từ {_fmt_vnd(promo['min_subtotal_vnd'])} "
                     f"(cần thêm {_fmt_vnd(need_more)} nữa để kích hoạt mã ạ)."
                 )
             continue
@@ -471,7 +471,7 @@ def evaluate_cart_promotions(
             )
             if skipped_v:
                 voucher_notice = (
-                    f"Hệ thống tự động chọn ưu đãi '{winner['promo']['title']}' có lợi hơn so với mã '{req_voucher}' (do mã này không áp dụng cộng dồn) ạ."
+                    f"Hệ thống tự động chọn ưu đãi '{winner['promo']['title']}' có lợi hơn so với mã mình nhập (do mã này không áp dụng cộng dồn) ạ."
                 )
 
     selected.extend(stackable_list)

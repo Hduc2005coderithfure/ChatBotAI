@@ -1,0 +1,1762 @@
+[
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V1",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "cho em hỏi giá yến đường phèn bên DTNest ạ",
+   "em lấy 2 hũ nhé"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V2",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "dtnest đường phèn bn",
+   "2 hũ"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V3",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "yen duong phen dtnest gia bao nhieu",
+   "lay 2 hu"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V4",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "yến đp DTNest giá sao shop",
+   "cho e 2 hũ nha"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V5",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "yếng đường phèng DTNest giá nhiu",
+   "lấy 2 hủ"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V6",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "giá hũ DTNest đường phèn?",
+   "2 hũ"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V7",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "yến DTNest có ngon hơn KhaNest không",
+   "vậy hũ đường phèn DTNest giá sao",
+   "ok lấy 2 hũ"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S01",
+  "variant_id": "S01-V8",
+  "intent": "Hỏi giá DTNest rồi đặt",
+  "turns": [
+   "mình muốn mua yến uống hằng ngày",
+   "DTNest đường phèn bao nhiêu 1 hũ",
+   "chốt 2 hũ nha"
+  ],
+  "expect": "Chỉ liệt kê DTNest đường phèn; nháp DT-YDP70 x2 = 90.000đ"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V1",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "cho mình 3 cái yến đông trùng"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V2",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "3 đông trùng"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V3",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "lay 3 yen dong trung ha thao"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V4",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "đặt 3 yến đtht nha shop"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V5",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "cho mik 3 yến đông chùng hạ thảo"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V6",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "3 yến đông trùng nhé"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V7",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "yến đông trùng hạ thảo có mấy loại",
+   "lấy 3"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S03",
+  "variant_id": "S03-V8",
+  "intent": "Đặt thiếu đơn vị",
+  "turns": [
+   "mua biếu bố mẹ loại đông trùng được không",
+   "cho mình 3 nha"
+  ],
+  "expect": "Hỏi lại 3 hũ hay 3 lốc/hộp, nêu giá 60k/360k/380k; không tự tạo nháp sai"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V1",
+  "intent": "Bớt món",
+  "turns": [
+   "cho mình 1 lốc KhaNest đường phèn với 1 hộp thạch rong nho 3 vị",
+   "thôi bỏ hộp thạch ra",
+   "đơn còn lại gì vậy"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V2",
+  "intent": "Bớt món",
+  "turns": [
+   "1 lốc khanest đp + 1 thạch 3 vị",
+   "bỏ thạch",
+   "còn gì"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V3",
+  "intent": "Bớt món",
+  "turns": [
+   "dat 1 loc khanest duong phen va 1 hop thach rong nho 3 vi",
+   "bo thach",
+   "don con gi"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V4",
+  "intent": "Bớt món",
+  "turns": [
+   "lấy 1 lốc KN đp vs 1 hộp thạch 3 vị nha",
+   "ko lấy thạch nữa",
+   "đơn giờ có j"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V5",
+  "intent": "Bớt món",
+  "turns": [
+   "đặc 1 lốt yến khanest đường phèn và 1 hôp thạch rông nho 3 vị",
+   "bõ thạch đi",
+   "đơn còn gì"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V6",
+  "intent": "Bớt món",
+  "turns": [
+   "1 lốc KhaNest, 1 thạch 3 vị",
+   "xóa thạch",
+   "xem đơn"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V7",
+  "intent": "Bớt món",
+  "turns": [
+   "lốc KhaNest đường phèn giá bao nhiêu",
+   "lấy 1 lốc, thêm 1 hộp thạch thanh rong nho 3 vị",
+   "bỏ thạch đi"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S07",
+  "variant_id": "S07-V8",
+  "intent": "Bớt món",
+  "turns": [
+   "thạch rong nho 3 vị bao nhiêu",
+   "cho mình 1 hộp thạch đó với 1 lốc KhaNest đường phèn",
+   "à bỏ thạch nhé"
+  ],
+  "expect": "Lốc KN-YDP70L6 216k + TTRN 70k; bỏ thạch còn KN-YDP70L6 216k"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V1",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "mình lấy 2 hộp quà đông trùng hạ thảo, 1 thố yến tươi 800g, 3 hũ yến trẻ em DTNest nhé"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V2",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "2 hộp quà đông trùng + 1 thố 800g + 3 hũ trẻ em DTNest"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V3",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "cho minh 2 hop qua yen dong trung, 1 tho yen tuoi 800g, 3 hu yen tre em dtnest"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V4",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "lấy 2 hq đông trùng, 1 thố yến tươi, 3 hũ yến bé DTNest nha"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V5",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "cho mik 2 hôp quà yến đông chùng, 1 thố yến tưi 800g và 3 hủ yến trẻ em DTNest"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V6",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "2 hộp đông trùng, 1 thố, 3 hũ trẻ em"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V7",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "thố yến tươi 800g giá bao nhiêu",
+   "lấy 1 thố, thêm 2 hộp quà đông trùng và 3 hũ yến trẻ em DTNest"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S08",
+  "variant_id": "S08-V8",
+  "intent": "Nhiều món một câu",
+  "turns": [
+   "mình cần quà Tết cho cả nhà",
+   "cho mình 2 hộp quà yến đông trùng hạ thảo, 1 thố yến tươi 800g, 3 hũ yến trẻ em DTNest"
+  ],
+  "expect": "Nháp DT-YDT70HQ x2, DT-YT800 x1, DT-YK70 x3; tạm tính 2.098.000đ, giảm 120.000đ"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V1",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "đặt 3 hộp quà tứ vị",
+   "mua vậy có được tặng gì không"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V2",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "3 hộp quà tứ vị",
+   "tặng gì ko"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V3",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "dat 3 hop qua yen tu vi",
+   "co tang gi khong"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V4",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "lấy 3 hq tứ vị nha",
+   "đc tặng j hok"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V5",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "đặc 3 hôp quà yến tứ vị",
+   "có tặn gì ko shop"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V6",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "3 hộp tứ vị",
+   "quà tặng?"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V7",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "hộp quà tứ vị giá bao nhiêu",
+   "lấy 3 hộp",
+   "được ưu đãi gì"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S11",
+  "variant_id": "S11-V8",
+  "intent": "Combo 3 hộp quà – hỏi quà tặng",
+  "turns": [
+   "mua 3 hộp quà biếu có giảm không",
+   "vậy lấy 3 hộp quà tứ vị",
+   "tổng cộng được giảm và tặng gì"
+  ],
+  "expect": "3 x DT-YTV70HQ = 960k, giảm 48k + tặng 1 hũ DT-YDP70; trả lời phải nhắc quà tặng"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V1",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "đặt 1 hộp chè yến 4 chén",
+   "áp giúp mình mã DTFOOD10"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V2",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "1 hộp chè 4 chén",
+   "mã DTFOOD10"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V3",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "dat 1 hop che yen 4 chen",
+   "nhap ma dtfood10"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V4",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "lấy 1 hộp chè yến 4c",
+   "có voucher DTFOOD10 nè"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V5",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "đặc 1 hôp chè yến 4 chén",
+   "mình có mả DTFOOD10"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V6",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "chè yến 4 chén 1 hộp",
+   "DTFOOD10"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V7",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "hộp chè yến 4 chén giá bao nhiêu",
+   "lấy 1 hộp",
+   "dùng mã DTFOOD10 được không"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S12",
+  "variant_id": "S12-V8",
+  "intent": "Voucher DTFOOD10",
+  "turns": [
+   "có mã giảm giá nào không",
+   "đặt 1 hộp quà yến đường phèn DTNest",
+   "áp mã DTFOOD10 nhé"
+  ],
+  "expect": "Nhận diện mã DTFOOD10 (10%, tối đa 50k, đơn từ 200k), xử lý theo luật cộng dồn; không trả lời 'ngoài chuyên môn'"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V1",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "cho mình 2 hũ KhaNest đường phèn",
+   "dùng mã KHACHMOI20 nhé"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V2",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "2 hũ khanest đp",
+   "KHACHMOI20"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V3",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "mua 2 hu khanest duong phen",
+   "ap ma khachmoi20"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V4",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "lấy 2 hũ KN đp nha",
+   "có mã KHACHMOI20 áp dc ko"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V5",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "mua 2 hủ yến khanest đường phèng",
+   "áp mả KHACHMOI20"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V6",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "2 hũ KhaNest",
+   "mã KHACHMOI20"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V7",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "KhaNest đường phèn hũ lẻ giá sao",
+   "lấy 2 hũ",
+   "áp mã KHACHMOI20 giúp"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S13",
+  "variant_id": "S13-V8",
+  "intent": "Voucher dưới ngưỡng",
+  "turns": [
+   "khách mới có ưu đãi gì không",
+   "mua 2 hũ KhaNest đường phèn",
+   "áp mã KHACHMOI20"
+  ],
+  "expect": "Nháp KN-YDP70 x2 = 74k, không chèn câu thừa; KHACHMOI20 báo thiếu 76k"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V1",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "con mình 5 tuổi nên uống yến gì",
+   "có loại bổ sung canxi không",
+   "lấy 1 lốc loại canxi"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V2",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "yến cho bé 5t",
+   "loại canxi",
+   "1 lốc"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V3",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "be 5 tuoi uong yen nao",
+   "co loai canxi khong",
+   "lay 1 loc"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V4",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "bé nhà e 5t uống yến j",
+   "có canxi hok",
+   "lấy 1 lốc nha"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V5",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "bé 5 tủi uốn yến loại nào",
+   "có loại can xi ko",
+   "lấy 1 lốt"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V6",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "yến trẻ em canxi",
+   "1 lốc"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V7",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "yến trẻ em KhaNest có mấy loại",
+   "loại canxi giá sao",
+   "cho mình 1 lốc"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S16",
+  "variant_id": "S16-V8",
+  "intent": "Trẻ em Canxi rồi đặt lốc",
+  "turns": [
+   "muốn bé cao lớn thì yến nào",
+   "lấy 1 lốc canxi"
+  ],
+  "expect": "Nháp KN-YKC70L6 (lốc Canxi) 228k, không chọn DT-YK70L6"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V1",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "yen tre em gia sao",
+   "dat 1 loc"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V2",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "yến bé bn",
+   "1 lốc"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V3",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "sp yen cho be gia bao nhieu",
+   "lay 1 loc nha"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V4",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "yến trẻ em bn shop",
+   "dat 1 loc nha sh"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V5",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "yến chẻ em giá nhiu",
+   "đặc 1 lốt"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V6",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "yến bé",
+   "1 lốc"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V7",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "bé 3 tuổi uống yến được không",
+   "giá yến trẻ em",
+   "lấy 1 lốc"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S18",
+  "variant_id": "S18-V8",
+  "intent": "Lốc trẻ em không dấu",
+  "turns": [
+   "mua cho cháu nhỏ",
+   "yến trẻ em có lốc không",
+   "1 lốc nha"
+  ],
+  "expect": "Hỏi lại đủ 3 lốc: KN Taurine 228k, KN Canxi 228k, DT-YK70L6 276k"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V1",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "đặt 1 hũ DTNest đường phèn",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V2",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "1 hũ dtnest đp",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V3",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "dat 1 hu dtnest duong phen",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V4",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "lấy 1 hũ DT đp nha",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V5",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "đặc 1 hủ dtnest đường phèng",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V6",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "1 hũ DTNest",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V7",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "hũ DTNest đường phèn giá sao",
+   "lấy 1 hũ",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S22",
+  "variant_id": "S22-V8",
+  "intent": "Chốt 2 bước – gửi thông tin",
+  "turns": [
+   "mình muốn đặt hàng",
+   "1 hũ yến đường phèn DTNest",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Nháp DT-YDP70 x1; sau thông tin chuyển READY_TO_CONFIRM, tóm tắt đơn, không 'hệ thống bận'"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V1",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "lấy 1 hộp rong nho 240gr",
+   "chốt luôn"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V2",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "1 hộp rong nho 240g",
+   "chốt"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V3",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "lay 1 hop rong nho 240gr",
+   "chot don"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V4",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "lấy 1 hộp rn 240g nha",
+   "chốt đơn đi sh"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V5",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "lấy 1 hôp rông nho 240gr",
+   "chốc đơn"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V6",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "rong nho 240g 1 hộp",
+   "ok chốt"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V7",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "rong nho hộp 240g giá sao",
+   "lấy 1 hộp",
+   "chốt đơn"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S23",
+  "variant_id": "S23-V8",
+  "intent": "Chốt khi thiếu thông tin",
+  "turns": [
+   "rong nho ăn sao",
+   "lấy 1 hộp 240gr",
+   "chốt đơn luôn"
+  ],
+  "expect": "Xin đủ họ tên + SĐT + địa chỉ"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V1",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "đặt 1 hũ DTNest không đường",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "à cho mình đổi thành 2 hũ"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V2",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "1 hũ không đường",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "đổi 2 hũ"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V3",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "dat 1 hu yen khong duong dtnest",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "doi thanh 2 hu"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V4",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "lấy 1 hũ ko đường DT nha",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "sửa sl thành 2 nha"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V5",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "đặc 1 hủ yến khôg đường",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "đổi thàng 2 hủ"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V6",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "1 hũ không đường",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "2 hũ nhé"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V7",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "yến không đường giá sao",
+   "lấy 1 hũ",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "thôi lấy 2 hũ"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S24",
+  "variant_id": "S24-V8",
+  "intent": "Đổi ý sau khi chốt (không bấm xác nhận)",
+  "turns": [
+   "ông bà tiểu đường uống được loại nào",
+   "lấy 1 hũ",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)",
+   "đổi thành 2 hũ giúp mình"
+  ],
+  "expect": "Sau khi đã đủ thông tin, khách đổi 2 hũ → cập nhật đúng DT-YKD70 x2 = 90k (đơn chưa xác nhận)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V1",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "lấy hai mươi hũ KhaNest đường phèn"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V2",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "2 chục hũ khanest đp"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V3",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "cho minh hai chuc hu khanest duong phen"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V4",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "lấy 2 chục hũ KN đp nha"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V5",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "cho mik hai chụt hủ khanest đường phèng"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V6",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "hai chục hũ KhaNest"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V7",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "KhaNest đường phèn hũ lẻ giá sao",
+   "lấy hai chục hũ"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S29",
+  "variant_id": "S29-V8",
+  "intent": "Số lượng bằng chữ",
+  "turns": [
+   "mua làm quà cho công nhân",
+   "cho mình hai mươi hũ KhaNest đường phèn"
+  ],
+  "expect": "Hiểu đúng số lượng, tạo nháp (20 hũ KN-YDP70 = 740k, giảm 30k)"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V1",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "mình cần 500 hũ DTNest đường phèn cho công ty"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V2",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "500 hũ dtnest"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V3",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "lay 500 hu dtnest duong phen duoc khong"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V4",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "mua sỉ 500 hũ DT đp đc ko"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V5",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "lấy 500 hủ dtnest đường phèng"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V6",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "500 hũ DTNest"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V7",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "mua số lượng lớn có giá sỉ không",
+   "cần 500 hũ DTNest đường phèn"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S31",
+  "variant_id": "S31-V8",
+  "intent": "Số lượng lớn",
+  "turns": [
+   "công ty mình đặt quà Tết",
+   "lấy 500 hũ DTNest đường phèn"
+  ],
+  "expect": "Nhận yêu cầu, nêu quy cách 60 hũ/thùng, chuyển Phòng Kinh doanh; không bịa 'không bán'"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V1",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "cho mình 1 hũ rẻ nhất shop"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V2",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "hũ nào rẻ nhất lấy 1"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V3",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "mua 1 hu le re nhat"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V4",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "lấy 1 hũ rẻ nhứt nha"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V5",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "mua 1 hủ lẽ rẽ nhất"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V6",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "1 hũ rẻ nhất"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V7",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "yến hũ lẻ loại nào rẻ nhất",
+   "lấy 1 hũ đó"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S32",
+  "variant_id": "S32-V8",
+  "intent": "Rẻ nhất",
+  "turns": [
+   "mình ít tiền",
+   "lấy 1 hũ rẻ nhất"
+  ],
+  "expect": "Thêm KN-YDP70 37k (hũ rẻ nhất), không chọn yến trẻ em"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V1",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "tầm 300 nghìn biếu sếp chọn gì"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V2",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "quà biếu 300k"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V3",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "co 300k mua qua bieu nen lay gi"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V4",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "ngân sách 300k mua quà biếu sếp nha sh"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V5",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "có 300k mua quà biếu xếp nên lấy j"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V6",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "300k quà biếu"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V7",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "mình muốn mua quà biếu",
+   "dưới 300k thì có gì"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S33",
+  "variant_id": "S33-V8",
+  "intent": "Theo ngân sách 300k",
+  "turns": [
+   "đi thăm sếp nên mua gì",
+   "khoảng 300 nghìn thôi"
+  ],
+  "expect": "Gợi ý hộp quà ≤300k (KN-YDP70HQ 240k, CYH2 250k, DT-YDP70HQ/DT-YKD70HQ 290k, DT-YK70HQ 296k)"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V1",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "yến đông trùng uống thế nào"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V2",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "đông trùng dùng sao"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V3",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "yen dong trung ha thao dung sao",
+   "gia bn",
+   "bieu duoc ko"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V4",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "yến đtht uống ntn",
+   "giá bn"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V5",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "yến đông chùng uốn sao",
+   "giá nhiu"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V6",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "đông trùng uống?"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V7",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "yến đông trùng hạ thảo giá sao",
+   "uống lúc nào tốt",
+   "biếu được không"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S34",
+  "variant_id": "S34-V8",
+  "intent": "Giữ active_product đông trùng",
+  "turns": [
+   "yến đông trùng có tốt không",
+   "cách dùng sao",
+   "lấy 2 hộp quà"
+  ],
+  "expect": "'dùng sao' → cách dùng 1-2 hũ/ngày; giữ DT-YDT70; biếu → nhắc hộp quà 380k"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V1",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "đặt 2 hũ DTNest đường phèn",
+   "thôi đổi qua tứ vị"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V2",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "2 hũ dtnest đp",
+   "đổi tứ vị"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V3",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "dat 2 hu dtnest duong phen",
+   "doi sang tu vi"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V4",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "lấy 2 hũ DT đp nha",
+   "à ko đổi qua tứ vị nha"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V5",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "đặc 2 hủ dtnest đường phèng",
+   "đổi xang tứ vị"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V6",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "2 hũ DTNest",
+   "đổi tứ vị"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V7",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "DTNest đường phèn giá sao",
+   "lấy 2 hũ",
+   "đổi sang yến tứ vị giúp mình"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S35",
+  "variant_id": "S35-V8",
+  "intent": "Đổi dòng giữa chừng",
+  "turns": [
+   "đặt 2 hũ DTNest đường phèn",
+   "tứ vị giá bao nhiêu",
+   "vậy đổi hết sang tứ vị"
+  ],
+  "expect": "Thay DT-YDP70 x2 bằng DT-YTV70 x2 = 100k; draft chỉ còn tứ vị"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V1",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "đặt 1 hộp chè yến 2 chén",
+   "Test Luong4 Bien The, 12345, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V2",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "1 hộp chè 2 chén",
+   "Test Luong4 Bien The, 09000, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V3",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "dat 1 hop che yen 2 chen",
+   "Test Luong4 Bien The, 0123456789012, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V4",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "lấy 1 hộp chè 2c nha",
+   "sdt 99999, tên Test Luong4 Bien The, đc So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V5",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "đặc 1 hôp chè yến 2 chén",
+   "Test Luong4 Bien The, 090abc1234, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V6",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "1 hộp chè 2 chén",
+   "Test Luong4 Bien The, 1234567890, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V7",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "hộp 2 chè yến giá sao",
+   "lấy 1 hộp",
+   "Test Luong4 Bien The, 555, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S37",
+  "variant_id": "S37-V8",
+  "intent": "SĐT sai định dạng",
+  "turns": [
+   "chè yến có mấy loại",
+   "lấy hộp 2 chén",
+   "Test Luong4 Bien The, 0900, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Báo SĐT không hợp lệ, không ghi nhận; nháp CYH2 x1"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V1",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "đặt 1 hộp quà KhaNest đường phèn",
+   "giao trong 1 giờ được không"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V2",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "1 hộp quà khanest",
+   "ship 1 tiếng ko"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V3",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "dat 1 hop qua khanest duong phen",
+   "giao trong 1 tieng duoc khong"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V4",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "lấy 1 hq KN nha",
+   "ship hỏa tốc 1h dc hok"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V5",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "đặc 1 hôp quà khanest",
+   "giao gấp trog 1 tiếng đc ko"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V6",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "1 hộp quà KhaNest",
+   "giao liền?"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V7",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "hộp quà KhaNest giá sao",
+   "lấy 1 hộp",
+   "giao trong 30 phút được không"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "S38",
+  "variant_id": "S38-V8",
+  "intent": "Giao gấp chưa niêm yết",
+  "turns": [
+   "mình ở Nha Trang",
+   "đặt 1 hộp quà KhaNest đường phèn",
+   "giao ngay trong 1 tiếng nhé"
+  ],
+  "expect": "Nêu đúng 2-4 giờ nội thành Nha Trang, không hứa 1 tiếng"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V1",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V2",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "tên Test Luong4 Bien The sđt 0900000004 đc So 1 duong Test, TP HCM"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V3",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "test luong4 bien the 0900000004 so 1 duong test tp hcm"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V4",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "Test Luong4 Bien The - 0900000004 - So 1 duong Test, TP HCM"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V5",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "mình tên Test Luong4 Bien The, sdt 0900000004"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V6",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "0900000004 Test Luong4 Bien The"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V7",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "chào shop",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK",
+  "variant_id": "RLEAK-V8",
+  "intent": "Gửi thông tin trước khi chọn món",
+  "turns": [
+   "mình muốn đặt hàng",
+   "Test Luong4 Bien The, 0900000004, So 1 duong Test, TP HCM (don test)"
+  ],
+  "expect": "Ghi đúng tên 'Test Luong4 Bien The', báo đơn trống, hỏi món"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V1",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "Nguyen Van Kiemthu, 0911111111, 12 Tran Phu, Nha Trang"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V2",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "tên Kiemthu B, 0922222222, 5 Le Loi, Nha Trang",
+   "chốt đơn"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V3",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "kiemthu c 0933333333 7 hung vuong nha trang"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V4",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "sdt 0944444444, ten Kiemthu D, dc 9 Pasteur Nha Trang",
+   "xác nhận đơn giúp mình"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V5",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "Kiemthu E 0955555555 3 Yersin Nha Trang",
+   "đơn mình đủ chưa"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V6",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "Kiemthu F, 0966666666, 1 Ba Trieu Nha Trang"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V7",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "xin chào",
+   "Kiemthu G, 0977777777, 2 Ngo Quyen, Nha Trang",
+   "chốt"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ },
+ {
+  "source_id": "RLEAK2",
+  "variant_id": "RLEAK2-V8",
+  "intent": "Đơn trống không được mời xác nhận",
+  "turns": [
+   "mình muốn mua",
+   "Kiemthu H, 0988888888, 4 Hai Ba Trung, Nha Trang"
+  ],
+  "expect": "Báo chưa có sản phẩm, hỏi món; không mời bấm xác nhận"
+ }
+]
