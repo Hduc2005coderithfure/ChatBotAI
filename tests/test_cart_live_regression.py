@@ -362,3 +362,62 @@ async def test_luong4_add_quantity_budget_box_and_names_with_anh(shop):
     await say(shop, "đặt 2 hũ yến không đường DTNest")
     a = await say(shop, "Lan Anh")
     assert a["draft_order"]["customer_name"] == "Lan Anh"
+
+
+@pytest.mark.asyncio
+async def test_boxed_orders_never_downgrade_to_single_jar_or_bag(shop):
+    """Khách nói hộp/lốc/khay thì đơn phải đúng hộp/lốc/khay, không hạ xuống hũ lẻ hay gói zip."""
+    cases = [
+        ("yến đường phèn KhaNest loại hộp, mình đặt 3 hộp", {"KN-YDP70HQ": 3}),
+        ("đặt 2 hộp yến đường phèn dtnest", {"DT-YDP70HQ": 2}),
+        ("đặt 2 hộp yến đông trùng", {"DT-YDT70HQ": 2}),
+        ("đặt 1 hộp yến tứ vị", {"DT-YTV70HQ": 1}),
+        ("đặt 2 hộp 6 hũ yến không đường", {"DT-YKD70HQ": 2}),
+        ("đặt 2 hộp yến trẻ em", {"DT-YK70HQ": 2}),
+        ("đặt 2 lốc yến trẻ em dtnest", {"DT-YK70L6": 2}),
+        ("đặt 2 khay yến trẻ em dtnest", {"DT-YK70C": 2}),
+        ("đặt 2 khay yến đường phèn dtnest", {"DT-YDP70C": 2}),
+        ("đặt 2 hộp 12 gói rong nho", {"DT-RH240": 2}),
+        ("đặt 2 hộp rong nho 5 gói", {"DT-RH100": 2}),
+        ("đặt 3 hộp rong nho khasea", {"KS-RN100": 3}),
+        ("đặt 2 hộp yến đường phèn khanest và 1 hộp 12 gói rong nho", {"KN-YDP70HQ": 2, "DT-RH240": 1}),
+        # Hũ lẻ, gói lẻ vẫn như cũ
+        ("đặt 5 hũ yến không đường", {"DT-YKD70": 5}),
+        ("đặt 12 gói rong nho", {"DT-RT100": 12}),
+        ("đặt 6 hũ yến không đường đóng hộp", {"DT-YKD70": 6}),
+    ]
+    for message, expected in cases:
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        result = await say(shop, message)
+        assert items(result) == expected, (message, result["reply"])
+
+
+@pytest.mark.asyncio
+async def test_boxed_order_asks_when_unclear_then_keeps_quantity(shop):
+    cases = [
+        ("đặt 2 hộp yến đường phèn", "khanest", {"KN-YDP70HQ": 2}),
+        ("đặt 2 hũ yến đường phèn", "loại dtnest đi", {"DT-YDP70": 2}),
+        ("đặt 2 lốc yến trẻ em", "canxi", {"KN-YKC70L6": 2}),
+        ("đặt 2 hộp rong nho", "loại 12 gói", {"DT-RH240": 2}),
+        ("đặt 2 hộp rong nho", "240g nhé", {"DT-RH240": 2}),
+    ]
+    for order, choice, expected in cases:
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        asked = await say(shop, order)
+        assert items(asked) == {} and "muốn chọn" in asked["reply"], (order, asked["reply"])
+        assert items(await say(shop, choice)) == expected, (order, choice)
+
+    # Khách hỏi sang chuyện khác thì lệnh đặt chờ bị bỏ, không tự lên đơn về sau
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "đặt 2 hộp yến đường phèn")
+    await say(shop, "giá sao")
+    assert items(await say(shop, "khanest")) == {}
+
+
+@pytest.mark.asyncio
+async def test_missing_pack_is_told_and_rong_nho_context_box(shop):
+    r = await say(shop, "đặt 2 lốc yến không đường")
+    assert items(r) == {} and "chưa có loại lốc" in r["reply"] and "290.000đ" in r["reply"]
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    await say(shop, "rong nho giá sao")
+    assert items(await say(shop, "đặt 2 hộp 12 gói")) == {"DT-RH240": 2}

@@ -1009,6 +1009,95 @@ def _pick_context_product_by_format(
     return picked[0] if len(picked) == 1 else None
 
 
+# Mã từng quy cách của mỗi dòng yến hũ 70ml: (dòng, hãng) -> {quy cách: mã}
+_YEN_PACKS: dict[tuple[str, str], dict[str, str]] = {
+    ("duong phen", "khanest"): {"hu": "KN-YDP70", "loc": "KN-YDP70L6", "hop": "KN-YDP70HQ"},
+    ("duong phen", "dtnest"): {"hu": "DT-YDP70", "khay": "DT-YDP70C", "loc": "DT-YDP70L6", "hop": "DT-YDP70HQ"},
+    ("khong duong", "dtnest"): {"hu": "DT-YKD70", "hop": "DT-YKD70HQ"},
+    ("tu vi", "dtnest"): {"hu": "DT-YTV70", "loc": "DT-YTV70L6", "hop": "DT-YTV70HQ"},
+    ("dong trung", "dtnest"): {"hu": "DT-YDT70", "loc": "DT-YDT70L6", "hop": "DT-YDT70HQ"},
+    ("taurine", "khanest"): {"hu": "KN-YKT70", "loc": "KN-YKT70L6"},
+    ("canxi", "khanest"): {"hu": "KN-YKC70", "loc": "KN-YKC70L6"},
+    ("tre em", "dtnest"): {"hu": "DT-YK70", "khay": "DT-YK70C", "loc": "DT-YK70L6", "hop": "DT-YK70HQ"},
+}
+_PACK_LABELS = {"hop": "hộp", "loc": "lốc", "khay": "khay"}
+
+
+def _resolve_boxed_codes(norm_msg: str, last_codes: list[str]) -> tuple[list[str], str | None]:
+    """
+    Khách đặt theo hộp/lốc/khay: trả (các mã đúng quy cách, quy cách dòng đó không có).
+    Không bao giờ hạ xuống hũ lẻ hay gói lẻ khi khách đã nói hộp/lốc/khay. ([], None) = không thuộc phần này.
+    """
+    counted = re.search(r"\b\d+\s*(hop|loc|khay|hu|ho|goi|tui|chen|tho)\b", norm_msg)
+    unit_m = re.search(r"\b(hop|loc|khay)\b", norm_msg)
+    if not unit_m or (counted and counted.group(1) not in _PACK_LABELS and counted.start() < unit_m.start()):
+        return [], None
+    unit = counted.group(1) if counted and counted.group(1) in _PACK_LABELS else unit_m.group(1)
+
+    def narrow(codes: list[str]) -> list[str]:
+        seen = [c for c in codes if c in last_codes]
+        return seen if len(seen) == 1 else codes
+
+    if re.search(r"\brong nho\b", norm_msg) and not re.search(r"\b(?:thach|che|yen|nuoc|baby joy)\b", norm_msg):
+        if unit != "hop":
+            return [], None
+        if "khasea" in norm_msg:
+            return ["KS-RN100"], None
+        if re.search(r"\b(?:12 goi|240\s*(?:g|gr|gram)?)\b", norm_msg):
+            return ["DT-RH240"], None
+        if re.search(r"\b(?:5 goi|100\s*(?:g|gr|gram))\b", norm_msg):
+            return ["DT-RH100"], None
+        return narrow(["DT-RH100", "DT-RH240", "KS-RN100"]), None
+
+    if re.search(r"\b(?:sua yen|yen sua|che yen|yen tuoi|baby joy|nuoc trai cay|thach|rong nho)\b", norm_msg):
+        return [], None
+    if re.search(r"\b(?:tu vi|bon vi|4 vi)\b", norm_msg):
+        lines = ["tu vi"]
+    elif "dong trung" in norm_msg:
+        lines = ["dong trung"]
+    elif re.search(r"\bkhong duong\b", norm_msg):
+        lines = ["khong duong"]
+    elif re.search(r"\bcanxi\b", norm_msg) and "dtnest" not in norm_msg:
+        lines = ["canxi"]
+    elif re.search(r"\b(?:taurine|lysine)\b", norm_msg) and "dtnest" not in norm_msg:
+        lines = ["taurine"]
+    elif re.search(r"\b(?:tre em|yen kids|cho be)\b", norm_msg):
+        lines = ["taurine", "canxi", "tre em"]
+    elif re.search(r"\b(?:duong phen|nguyen ban)\b", norm_msg):
+        lines = ["duong phen"]
+    else:
+        return [], None
+    brand = next((b for b, pat in (("khanest", r"\bkha ?nest\b"), ("dtnest", r"\bdt ?nest\b")) if re.search(pat, norm_msg)), None)
+    packs = [v for (line, b), v in _YEN_PACKS.items() if line in lines and brand in (None, b)]
+    if not packs:
+        return [], None
+    codes = [p[unit] for p in packs if unit in p]
+    if not codes and unit == "khay":
+        # Khách hay gọi lốc 6 hũ là khay
+        codes = [p["loc"] for p in packs if "loc" in p]
+    if not codes:
+        return [c for p in packs for c in p.values()], unit
+    return narrow(codes), None
+
+
+_CHOICE_WORD_RE = re.compile(
+    r"\b(?:kha ?nest|dt ?nest|canxi|taurine|lysine|khasea|12 goi|5 goi|240 ?(?:g|gr)?|100 ?(?:g|gr))\b"
+)
+
+
+def is_pending_choice_answer(message: str, ctx: dict[str, Any]) -> bool:
+    """Bot vừa hỏi "muốn chọn hãng/loại nào" và khách chỉ đáp tên hãng/loại ("khanest", "canxi đi", "loại 12 gói")."""
+    if not ctx.get("pending_choice_order") or "?" in message:
+        return False
+    norm = _normalize_order_terms(message)
+    return (
+        len(norm.split()) <= 6
+        and bool(_CHOICE_WORD_RE.search(norm))
+        and not re.search(r"\b(?:gia|bao nhieu|khong|ko|sao|nao|thoi|huy|bo)\b", norm)
+        and not _has_order_verb_signal(message, norm)
+    )
+
+
 def _extract_item_requests(
     message: str,
     catalog: CatalogStore,
@@ -1106,6 +1195,8 @@ def _extract_item_requests(
     # Đặt theo tên sản phẩm tự nhiên hoặc đại từ ("đặt 2 hũ yến đông trùng", "đặt 2 KhaNest - Hộp quà yến chưng đường phèn (6 hũ)", "lấy 2 hộp loại đầu tiên")
     if not found and has_order_verb:
         cleaned_for_qty = re.sub(r"\([^)]*\)", " ", norm_msg)
+        # "hộp 12 gói", "lốc 6 hũ": số đứng sau hộp/lốc/khay là quy cách, không phải số lượng đặt
+        cleaned_for_qty = re.sub(r"\b(hop qua|hop|loc|khay)\s+\d+\s*(?:goi|hu|chen|cay)\b", r"\1", cleaned_for_qty)
         verb_qty_m = re.search(
             r"(?:đặt|mua|lấy|dat|lay)\s+(?:cho\s+(?:mình|em|anh|chị|minh|chi)\s+|giúp\s+(?:mình|em|anh|chị|minh|chi)\s+)?(\d+)\b",
             cleaned_for_qty,
@@ -1184,6 +1275,16 @@ def _extract_item_requests(
                 structured_codes = ["DT-YT800"]
             elif re.search(r"\btu vi\b", norm_msg):
                 structured_codes = ["DT-YTV70HQ" if fmt == "hop_qua" else "DT-YTV70L6" if fmt in ("loc", "khay") else "DT-YTV70"]
+        boxed_codes, missing_unit = _resolve_boxed_codes(norm_msg, last_codes)
+        if boxed_codes:
+            boxed = [p for code in boxed_codes if (p := catalog.get_by_code(code)) and p.get("in_stock")]
+            choices = " hoặc ".join(f"{p['product_name']} ({format_vnd(p['price_vnd'])}/{p['unit']})" for p in boxed)
+            if missing_unit and boxed:
+                return ([], f"Dạ dòng này bên em chưa có loại {_PACK_LABELS[missing_unit]}, hiện có {choices}. Anh/chị chọn loại nào ạ?")
+            if len(boxed) > 1:
+                pick = "hãng" if "duong phen" in norm_msg else "loại"
+                return ([], f"Dạ các lựa chọn phù hợp là {choices}. Anh/chị muốn chọn {pick} nào ạ?")
+            structured_codes = boxed_codes
         if len(structured_codes) > 1 and not (brand_dt or brand_kn):
             options = [catalog.get_by_code(code) for code in structured_codes]
             options = [p for p in options if p and p.get("in_stock")]
@@ -2247,6 +2348,34 @@ class MvpBusinessEngine:
         if is_cancel_order_or_shipping_request(message):
             return await self.handle_cancel_draft(session_id, message)
 
+        # Bot vừa hỏi chọn hãng/loại: ghép câu đáp ngắn với lệnh đặt trước đó để giữ đúng số lượng
+        pending_choice = ctx.get("pending_choice_order")
+        if pending_choice:
+            is_choice = is_pending_choice_answer(message, ctx)
+            ctx.pop("pending_choice_order", None)
+            await self._save_ctx(session_id, ctx)
+            if is_choice:
+                chosen, _ = _extract_item_requests(
+                    f"{pending_choice} {message}", catalog, last_codes, active_draft is not None, ctx.get("active_product_line")
+                )
+                if chosen:
+                    return await self._update_order_draft_from_chat(
+                        session_id=session_id, catalog=catalog, existing_draft=active_draft,
+                        extracted_items=chosen, item_error=None, extracted_name=None,
+                        valid_phone=None, invalid_phone=None, extracted_addr=None, raw_message=message,
+                    )
+
+        # Đang xem rong nho mà khách nói "đặt 2 hộp 12 gói" / "lấy 2 hộp 240g" -> hiểu là hộp rong nho
+        if (
+            ctx.get("active_product_line") == "rong_nho_tach_nuoc"
+            and re.fullmatch(
+                r"(?:(?:dat|lay|mua|cho minh|cho em) )+\d{1,3} hop (?:loai )?(?:12 goi|5 goi|240 ?(?:g|gr)|100 ?(?:g|gr))(?: (?:di|nhe|nha|a))*",
+                _normalize_order_terms(message).strip(" .!"),
+            )
+        ):
+            message = f"{message} rong nho"
+            norm_msg = normalize_vn(message)
+
         is_awaiting_profile_ans = bool(active_draft is not None and ctx.get("awaiting_profile_confirmation"))
         domain_kind = classify_message_domain(message, catalog=catalog, ctx=ctx)
         # Khách đang có đơn/đang xem sản phẩm mà hỏi tiếp về mã, giao hàng, thêm/đổi số lượng, biếu tặng
@@ -2924,6 +3053,9 @@ class MvpBusinessEngine:
             has_active_draft=active_draft is not None,
             active_product_line=ctx.get("active_product_line"),
         )
+        if item_err and "muốn chọn" in item_err:
+            ctx["pending_choice_order"] = message
+            await self._save_ctx(session_id, ctx)
         pending_contact = ctx.get("pending_contact") if isinstance(ctx.get("pending_contact"), dict) else {}
         if active_draft is None and extracted_items and pending_contact:
             extracted_name = extracted_name or pending_contact.get("customer_name")
@@ -3348,6 +3480,9 @@ class MvpBusinessEngine:
             has_active_draft=bool(draft),
             active_product_line=ctx.get("active_product_line"),
         )
+        if parsed_error and "muốn chọn" in parsed_error:
+            ctx["pending_choice_order"] = message
+            await self._save_ctx(session_id, ctx)
         order_norm = _normalize_order_terms(message)
         raw_norm = normalize_vn(message)
         raw_clauses = [part.strip() for part in re.split(r"[,;]|\bvà\b|\bva\b|\+", message, flags=re.IGNORECASE) if part.strip()]
