@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     GEMINI_CHAT_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_CHAT_TIMEOUT_SECONDS: float = 15.0
     GEMINI_DIRECT_FALLBACK_ENABLED: bool = True
+    TURN_READER_ENABLED: bool = False
+    TURN_READER_TIMEOUT_SECONDS: float = 4.0
 
     N8N_WEBHOOK_URL: str = Field(
         default="http://127.0.0.1:5678/webhook/website-mvp",
