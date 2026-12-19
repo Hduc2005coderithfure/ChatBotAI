@@ -3577,11 +3577,15 @@ class MvpBusinessEngine:
             return None
         ev = evaluate_cart_promotions(rows, catalog, self.sheets_store.load_promotions(), voucher_code=(draft or {}).get("voucher_code"))
         cut = f", ưu đãi giảm {format_vnd(ev['discount_vnd'])}, còn {format_vnd(ev['subtotal_after_discount_vnd'])}" if ev["discount_vnd"] else ""
+        gifts = ", ".join(f"{g.get('product_name')} x{g.get('qty', 1)}" for g in ev.get("free_gifts") or [] if g.get("product_name"))
+        cut += f", tặng kèm {gifts}" if gifts else ""
         names = ", ".join(f"{row['product_name']} x{row['qty']}" for row in rows)
         ctx["talk_if"] = [[op.op, op.code, op.qty] for op in reading.cart_ops]
         await self._save_ctx(session_id, ctx)
         if empty:
-            return self._plain_talk(session_id, f"Dạ {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). Anh/chị muốn em lên đơn vậy không ạ?", draft)
+            return self._plain_talk(session_id, f"Dạ {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). " + (
+                "Số lượng này bên em có báo giá sỉ riêng, anh/chị cho em số điện thoại để Phòng Kinh doanh gọi lại nhé." if max(row["qty"] for row in rows) >= 20
+                else "Anh/chị muốn em lên đơn vậy không ạ?"), draft)
         return self._plain_talk(session_id, f"Dạ nếu vậy thì đơn là {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao) ạ. Anh/chị muốn em sửa đơn vậy không ạ?", draft)
 
     async def answer_total(self, session_id: str) -> dict[str, Any] | None:

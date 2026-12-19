@@ -1933,7 +1933,7 @@ def match_health_answer(
             )
     if price_q and "khanest" in n and re.search(r"\b(?:tre em|cho be|be)\b", n) and not re.search(r"\b(?:canxi|taurine|lysine|hop qua|loc)\b", n):
         return ans("khanest_kids", f"Dạ KhaNest trẻ em có loại Taurine + Lysine và loại Canxi, đều {p('KN-YKC70')}/hũ, lốc 6 hũ {p('KN-YKC70L6')} ạ. Anh/chị lấy loại nào ạ?", ["KN-YKT70", "KN-YKC70"], "CONSULTING")
-    if rong and (dose_q or re.search(r"\bngay (?:\w+ )?(?:may|bao nhieu)\b", n)):
+    if rong and "baby joy" not in " ".join(normalize_vn(str((catalog.get_by_code(c) or {}).get("product_name"))) for c in active_codes) and (dose_q or re.search(r"\bngay (?:\w+ )?(?:may|bao nhieu)\b", n)):
         return ans("dose", "Dạ lượng dùng rong nho mỗi ngày em xin phép kiểm tra lại rồi báo anh/chị nhé. Cách dùng: ngâm nước sạch 3–5 phút, ngâm nước đá 2 phút rồi ăn ạ.", state="CONSULT_MISSING_FIELD")
     if re.search(r"\b(?:mot|1|moi) ngay (?:\w+ ){0,3}?(?:may|bao nhieu) hu\b|\bngay (?:may|bao nhieu) hu\b", n) and not rong and (says_yen or "yen" in active_name.split()) and "tre em" not in active_name:
         tail = ""

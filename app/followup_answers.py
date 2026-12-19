@@ -1293,6 +1293,9 @@ _PRODUCTISH_RE = re.compile(
 )
 
 
+_PLACE_NAME_RE = re.compile(r"\b(?:cam (?:lam|ranh|duc|hai)|dien khanh|ninh hoa|van ninh|van gia|khanh (?:vinh|son|hoa)|nha trang|vinh (?:hai|phuoc|nguyen|truong|hoa|phuong|thai|luong|ngoc|hiep|trung|thanh)|phuoc (?:hai|long|tien|hoa|tan|dong)|da (?:lat|nang)|ha noi|sai gon|hcm|binh (?:duong|dinh|thuan)|ninh thuan|phu yen|dak lak|hue|can tho|vung tau|dong nai|lam dong|gia lai|quang (?:nam|ngai))\b")
+
+
 def clean_person_name(raw: str | None) -> str | None:
     """Giữ đúng phần tên: "là Nguyễn Thị Yến em ơi" -> "Nguyễn Thị Yến"; câu nói thường -> None."""
     s = unicodedata.normalize("NFC", str(raw or "")).strip()
@@ -1301,6 +1304,8 @@ def clean_person_name(raw: str | None) -> str | None:
     s = re.split(r"\s+(?:sdt|sđt|đt|dt|số|so dien thoai)\b", s, flags=re.IGNORECASE)[0]
     s = re.sub(r"\s+(?:đầy đủ|thôi nghen|nghen|hỉ|hí)\b.*$", "", s)
     s = re.sub(r"^(?:giao|gửi|ship)(?:\s+(?:hàng|cho|tới))*\s+(?=[A-ZĐÀ-Ỹ]|(?:chị|anh|cô|chú|bác|bà|ông)\s)(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?", "", s)  # "giao Phương"
+    if s != str(raw or "").strip() and re.match(r"(?:giao|gửi|ship)\b", str(raw).strip()) and _PLACE_NAME_RE.search(normalize_vn(s)):
+        return None  # "ship Cam Lâm" là nơi giao
     s = re.sub(r"^(?:chị|anh|cô|chú|bác|bà|ông)\s+(?=[A-ZĐÀ-Ỹ])", "", s)  # câu đáp đã có "anh/chị"
     words = s.split()
     if len(words) > 1 and words[0] in ("tên", "ten", "Tên", "Ten"):
@@ -1367,7 +1372,7 @@ def clean_address(raw: str | None) -> str | None:
         return None
     if re.search(r"(?<![^\W_])(?:hỏi|nhầm|chốt|đuôi|mua|ngâm|giảm|kiêng|ăn|uống)(?![^\W_])", s, re.IGNORECASE) or re.match(r"(?:ông|bà|cô|chú|bác|chị|anh|mệ|tui|tôi) ở ", s, re.IGNORECASE) and not re.search(r"\d", s):
         return None
-    if re.search(r"\b(?:duoc khong|co giao|co ship|bao nhieu|may gio)\b", talk_norm(s)):
+    if re.search(r"\b(?:duoc khong|co giao|co ship|bao nhieu|may gio)\b", talk_norm(s)) or re.search(r"\bpremium\b|\d (?:thuong|loai|mon|cai)\b", n):
         return None
     if not re.search(r"\d", s) and (len(n.split()) < 2 or not _ADDR_PLACE_RE.search(n) and re.search(r"\b(?:noi|thay|nay gio|vua|hoi|dau|sao|khong|nghe|doc|ghi|goi|lay|can|muon|cam on|ba|me|con|chau)\b", n)):
         return None

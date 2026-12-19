@@ -629,6 +629,16 @@ async def test_local_api_pack_confirmation_keeps_draft(app_reader):
 # ===== Hội thoại nhiều lượt: giữ đúng món đang nói, sửa giỏ đúng (19/12) =====
 
 TALKS = [
+    ("1 thường 1 premium không thành địa chỉ", ["chè yến hộp 4 chén giá nhiêu", "cho 2 hộp, 1 thường 1 premium"], {"CYH4": 1, "HCYTT": 1}),
+    ("đổi hết về hộp thường", ["chè yến hộp 4 chén giá nhiêu", "cho 2 hộp, 1 thường 1 premium", "thôi 2 hộp thường hết đi"], {"CYH4": 2}),
+    ("nhầm vị giữ số hộp", ["3 hộp baby joy vải", "ý nhầm là dâu", "bớt 1"], {"BJVD": 2}),
+    ("đổi một hộp sang vị khác", ["3 hộp baby joy vải", "đổi 1 hộp sang dâu"], {"BJVV": 2, "BJVD": 1}),
+    ("tăng hũ thành lốc", ["1 hũ khanest taurine", "tăng thành lốc luôn"], {"KN-YKT70L6": 1}),
+    ("mỗi loại thêm 1", ["6 hũ đường phèn dtnest", "1 hộp baby joy dâu", "mỗi loại thêm 1"], {"DT-YDP70": 7, "BJVD": 2}),
+    ("nói số lượng trước tên món", ["lấy cho anh 2 hộp", "yến", "tứ vị"], {"DT-YTV70HQ": 2}),
+    ("nửa tá, số bằng chữ", ["cho chị nửa tá hũ đường phèn dtnest", "thêm hai hũ không đường", "đường phèn lấy bốn thôi"], {"DT-YDP70": 4, "DT-YKD70": 2}),
+    ("món hồi nãy", ["baby joy xoài bao nhiêu 1 hộp", "lấy 1 lốc canxi khanest", "với 1 hộp nước xoài hồi nãy"], {"KN-YKC70L6": 1, "BJVX": 1}),
+    ("chẵn số", ["thử 10 hũ không đường dtnest", "lấy 12 cho chẵn"], {"DT-YKD70": 12}),
     ("giữ dòng khi đổi hãng", ["đường phèn dtnest hũ nhiêu", "khanest thì sao", "lấy khanest 4 hũ"], {"KN-YDP70": 4}),
     ("chọn trong danh sách vừa xem", ["mua cho bé gái 4 tuổi", "loại taurine hũ lẻ 3"], {"KN-YKT70": 3}),
     ("giữ vị đã nói", ["shop có chè yến ngũ vị ko", "chén nhiêu tiền", "lấy 4 chén đi"], {"CYNV": 4}),
@@ -688,6 +698,12 @@ TALKS = [
     ("hỏi tiền nhiều món rồi lấy", ["5 hũ khanest đường phèn 3 hũ taurine hết bao nhiêu", "ok lấy vậy", "taurine thêm 3 cho chẵn lốc"], {"KN-YDP70": 5, "KN-YKT70": 6}),
     ("hỏi phí giao rồi lấy", ["thế 1 hộp chè 4 chén có freeship ko", "ok lấy"], {"CYH4": 1}),
     ("hỏi tiền chưa phải đặt", ["5 hũ khanest đường phèn 3 hũ taurine hết bao nhiêu"], {}),
+    ("báo tổng tiền rồi ok", ["5 hộp chè 2 chén hết bao nhiêu", "ok lấy nha"], {"CYH2": 5}),
+    ("bỏ hộp theo cỡ", ["2 hộp chè 2 chén", "1 lốc tứ vị", "bỏ chè 2 chén đi"], {"DT-YTV70L6": 1}),
+    ("bớt hộp theo cỡ", ["3 hộp rong nho 5 gói", "1 lốc tứ vị", "rong nho 5 gói bớt 1"], {"DT-RH100": 2, "DT-YTV70L6": 1}),
+    ("còn lại theo cỡ", ["4 hộp rong nho 12 gói", "1 lốc tứ vị", "rong nho 12 gói còn 1 thôi"], {"DT-RH240": 1, "DT-YTV70L6": 1}),
+    ("khay yến trẻ em không phải sữa yến", ["khay yến trẻ em dtnest bao nhiêu", "lấy 3"], {"DT-YK70C": 3}),
+    ("hỏi thử món ngọt rồi đồng ý", ["2 hũ không đường", "nếu thêm 1 lốc tứ vị thì hết bao nhiêu", "ok thêm đi"], {"DT-YKD70": 2, "DT-YTV70L6": 1}),
 ]
 
 
@@ -713,6 +729,21 @@ async def test_talk_reads_receiver(tmp_path, message, name, phone):
     draft = body["draft_order"]
     assert (draft["customer_name"], draft["customer_phone"]) == (name, phone)
     assert {i["product_code"]: i["qty"] for i in draft["items"]} == {"DT-YTV70HQ": 2}
+
+
+@pytest.mark.asyncio
+async def test_talk_place_is_not_name_and_phone_is_kept(tmp_path):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        drafts = []
+        for turn in ("1 hộp quà đông trùng", "ship Cam Lâm", "người nhận là má chị tên Nguyễn Thị Bông", "số má 0387654321"):
+            drafts.append((await client.post("/api/v1/chat/messages", json={"message": turn})).json()["draft_order"])
+    assert drafts[1]["customer_name"] != "Cam Lâm"
+    assert (drafts[-1]["customer_name"], drafts[-1]["customer_phone"]) == ("Nguyễn Thị Bông", "0387654321")
 
 
 @pytest.mark.asyncio

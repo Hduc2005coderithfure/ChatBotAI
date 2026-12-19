@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 import logging
 import re
 import secrets
@@ -53,7 +54,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, join_phone, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -594,6 +595,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["talk_person"] = person
         cart_now = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items") or []}
         fresh = [c for c in cart_now if c not in (ctx.get("talk_cart") or {})]
+        if (want := None if cart_now else wanted_amount(message)) or ctx.get("talk_want") and (cart_now or code):
+            ctx["talk_want"] = want
+            await engine._save_ctx(session_id, ctx)
         if (asked := None if fresh else asked_item(message, code)) or ctx.get("talk_asked"):
             ctx["talk_asked"] = asked
             await engine._save_ctx(session_id, ctx)
@@ -703,7 +707,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if result is not None:
                     result["integration_mode"] = "local_mvp_engine"
                     return result, None
-            if not state.settings.TURN_READER_ENABLED and not ctx.get("talk_if") and (short := rewrite_short(message, draft)):
+            if not state.settings.TURN_READER_ENABLED and (short := rewrite_short(message, draft)) and (not ctx.get("talk_if") or short.startswith("Để mình suy nghĩ")):
                 reason = "rewrite"
                 return None, short
             if not state.settings.TURN_READER_ENABLED and (fuller := rewrite_in_context(message, ctx, draft, catalog)):
@@ -752,8 +756,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     await engine._save_ctx(session_id, ctx)
                 if trial and confirms_hypothetical(message):
                     ops = tuple(CartOp(*op) for op in trial)
-                    reading = TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), message)
-                    message = "sửa đơn"
+                    reading = TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn " + " ".join(" ".join(spoken_lines(str((catalog.get_by_code(op.code) or {}).get("product_name")))) for op in ops if op.op != "remove"))
+                    message = reading.rewritten
                 elif choice:
                     reading = choice
                 elif pointed := read_listed(message, ctx, draft, catalog):
@@ -799,6 +803,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if reading is None:
                 return None, None
             act = reading.act
+            if (
+                act == "hoi_gia" and not state.settings.TURN_READER_ENABLED and len(reading.codes) == 1 and not (draft or {}).get("items")
+                and re.search(r"\b(?:bao nhieu|het|nhieu|tong)\b", n) and (asked := asked_item(message, reading.codes[0])) and asked[1] > 1
+            ):
+                quote = replace(reading, cart_ops=(CartOp("set", *asked),))  # "5 hộp tứ vị hết bao nhiêu": báo luôn tổng tiền
+                if (result := await engine.quote_hypothetical(session_id, quote)) is not None:
+                    reason = "answered"
+                    return result, None
             if act == "cho_thong_tin":
                 return None, None
             reason = "answered"
@@ -839,7 +851,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         cfg: Settings = request.app.state.settings
         user_msg = str(payload.get("message") or "")
         has_uploaded_image = bool(payload.get("uploaded_image"))
-        if action == "chat" and not has_uploaded_image and (phone_fixed := join_phone(user_msg)) != user_msg:
+        if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_message(user_msg)) != user_msg:
             user_msg = phone_fixed
             payload = {**payload, "message": phone_fixed}
         original_message = user_msg
