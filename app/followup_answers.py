@@ -1353,6 +1353,8 @@ def clean_address(raw: str | None) -> str | None:
     s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", str(raw or ""))).strip(" ,.-:")[:200]
     if re.fullmatch(r"\d+\s*(?:đứa|con|bé|người|bạn|cháu|em)\b.*", s, re.IGNORECASE):
         return None  # "nhà 3 đứa" là số người, không phải địa chỉ
+    if re.search(r"[,;]\s*(?:người nhận|nguoi nhan)\b", s, re.IGNORECASE):
+        s = re.split(r"[,;]\s*(?:người nhận|nguoi nhan)\b", s, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-:")  # "Kon Tum, người nhận Hạnh": phần sau là tên
     labels = list(re.finditer(
         r"\b(?:địa chỉ|dia chi|đ/c)\b\s*(?:(?:mới|nhận hàng|giao hàng|nhận|giao|là|ở|thành|sang|của (?:mình|chị|anh|cô|bà|em))\s+)*[:\-]?\s*", s, flags=re.IGNORECASE
     ))

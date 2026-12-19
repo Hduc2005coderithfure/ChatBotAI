@@ -3674,6 +3674,41 @@ class MvpBusinessEngine:
                 result.update(reply=f"Dạ em đã sửa địa chỉ thành {addr1} ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING", draft_order=fresh)
                 result.pop("quick_replies", None)
                 return
+        if "ngoài chuyên môn" in reply or "chưa hiểu rõ ý" in reply or "không có bán rồi" in reply:
+            from .curated_answers import _policy_place
+            mloc = re.fullmatch(r"(?:(?:em|minh|anh|chi|toi|nha|con|cho|vay) )*(?:o|tai|ve|gui ve|ship ve|giao ve|nha o)(?: (?:\w+)){1,4}?(?: (?:a|ak|nhe|nha|ne|day|luon))*", n)
+            kind, where = _policy_place(message, n) if mloc else ("", "")
+            if mloc and kind == "city" and where:
+                result.update(reply=f"Dạ được ạ, bên em giao toàn quốc, về {where} khoảng 2 đến 4 ngày làm việc. Phí ship nhân viên báo trước khi gửi ạ.", images=[], integration_mode="curated_answer:policy_ship", business_state="CONSULTING")
+                result.pop("quick_replies", None)
+                return
+            dsoft = await self.storage.get_active_draft(session_id)
+            if dsoft and re.search(r"\bgiu (?:dung|nguyen)\b.*\b(?:nhu|theo) (?:em|minh|anh|chi|toi|cu) (?:ghi|noi|gui)\b|\bvan (?:la|o|giu) .*\b(?:nhu|theo) (?:em|minh|anh|chi|toi) (?:ghi|noi|gui)\b", n) and dsoft.get("shipping_address"):
+                result.update(reply=f"Dạ em giữ nguyên địa chỉ đã ghi: {dsoft.get('shipping_address')} ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+                result.pop("quick_replies", None)
+                return
+            mname = re.search(r"\b(?:ghi|de|dat)\s+(?:nguoi nhan|ten(?: nguoi nhan)?)\s+(?:van\s+)?(?:la\s+)?([A-Za-zÀ-ỹ ]{2,30}?)(?:\s+(?:cho|nhe|nha|a|ạ)\b.*)?$", message.strip(), re.IGNORECASE)
+            if dsoft and mname and (dsoft.get("items") or []):
+                from .followup_answers import clean_person_name
+                nm = clean_person_name(mname.group(1))
+                if nm:
+                    fresh = await self.storage.save_or_update_draft(
+                        session_id=session_id, customer_name=nm, customer_phone=dsoft.get("customer_phone"), shipping_address=dsoft.get("shipping_address"),
+                        items=dsoft.get("items") or [], subtotal_vnd=int(dsoft.get("subtotal_vnd") or 0), shipping_fee_vnd=dsoft.get("shipping_fee_vnd"), shipping_fee_note=dsoft.get("shipping_fee_note") or "",
+                        total_vnd=int(dsoft.get("total_vnd") or 0), is_ready=False, discount_vnd=int(dsoft.get("discount_vnd") or 0), voucher_code=dsoft.get("voucher_code"),
+                        promotion_meta={k: dsoft.get(k) for k in ("subtotal_after_discount_vnd", "promotion_summary", "upsell_hint", "applied_promotions", "free_gifts")},
+                    )
+                    result.update(reply=f"Dạ em ghi người nhận là {nm} ạ. {draft_next_step(fresh)}", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING", draft_order=fresh)
+                    result.pop("quick_replies", None)
+                    return
+            if re.search(r"\bngay giao\b.*\b\d{1,2} thang \d{1,2}\b|\bgiao (?:vao )?(?:ngay )?\d{1,2} thang \d{1,2}\b", n):
+                result.update(reply="Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", images=[], integration_mode="curated_answer:missing_field", business_state="CONSULT_MISSING_FIELD")
+                result.pop("quick_replies", None)
+                return
+            if re.search(r"\bchuyen (?:qua|sang) giao\b", n):
+                result.update(reply="Dạ vâng ạ, em chuyển sang giao tận nơi. Mình cho em xin địa chỉ nhận hàng nhé.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+                result.pop("quick_replies", None)
+                return
         if re.fullmatch(r"(?:sang|chieu|toi|trua|buoi sang|buoi chieu|buoi toi)(?: (?:di|nhe|nha|a|ak|em|shop|nhi|duoc))*", n) and ("ngoài chuyên môn" in reply or "chưa hiểu" in reply) and any("ngày làm việc" in b or "giao" in b.lower() for b in [str((await self.storage.get_session_history(session_id))[-1:] and (await self.storage.get_session_history(session_id))[-1].get("content") or "")]):
             result.update(reply="Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", images=[], integration_mode="curated_answer:missing_field", business_state="CONSULT_MISSING_FIELD")
             result.pop("quick_replies", None)

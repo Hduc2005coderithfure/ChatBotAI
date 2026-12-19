@@ -898,6 +898,9 @@ SPAM_TURNS = [
     (["lấy 1 hộp quà yến không đường", "Em trả tại quầy được phải không?"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
     (["Chị mua yến cho bà", "Tiền hàng chị chuyển trước hay bà trả lúc nhận cũng được?"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
     (["Chị mua yến cho bà", "Giá niêm yết đã gồm giảm chưa vậy?"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
+    (["Chị mua yến cho bà", "Em o Kon Tum a"], "Kon Tum khoảng 2 đến 4", "ngoài chuyên môn"),
+    (["Chị mua yến cho bà", "Ngày giao vẫn là 26 tháng 1 năm 2027"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
+    (["Chị mua yến cho bà", "Mưa lại rồi, chuyển qua giao nha cháu"], "địa chỉ nhận hàng", "không có bán"),
     (["giao hà nội được không", "mấy giờ giao được vậy", "chiều đi"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
 ]
 
@@ -915,3 +918,8 @@ async def test_spam_and_odd_inputs(tmp_path, turns, has, hasnt):
             body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
     assert has in body["reply"], body["reply"]
     assert hasnt not in body["reply"], body["reply"]
+
+
+def test_clean_address_drops_receiver_tail():
+    from app.followup_answers import clean_address
+    assert clean_address("Kon Tum, nguoi nhan Hanh nha shop") == "Kon Tum"
