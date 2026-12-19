@@ -967,7 +967,7 @@ def rewrite_short(message: str, draft: dict | None) -> str | None:
         return "chốt đơn"
     if (draft or {}).get("items") and (m := re.fullmatch(r"(?:(?:ơ|ui|ôi|à|ý|á)\s+)?(?:lộn|nhầm)(?: rồi)?(?: là)?\s+((?:số\s+)?\d+[a-z/\d]*\s+[^\W\d_]{3}.*)", message.strip(), re.IGNORECASE)) and not re.search(r"\b(?:hộp|hũ|lốc|khay|gói|túi|chén|thố)\b", m[1]) and (m[1].lower().startswith("số") or re.search(r"\d\s+(?:đường|hẻm|ngõ|phố|kiệt)\b", m[1].lower()) or re.match(r"\d+[a-z/\d]*\s+[A-ZĐÀ-Ỹ]", m[1])):
         return "đổi địa chỉ thành " + m[1]  # "lộn số 21 Bạch Đằng"
-    if (draft or {}).get("items") and (m := re.fullmatch(r"(?:thoi )?((?:\w+ ){0,3}\w+) (?:thi )?thoi(?: (?:nha|nhe|a|em|shop))*", n)) and len(m[1].split()) <= 3 and re.search(r"\b(?:tu vi|duong phen|dong trung|khong duong|baby joy|rong nho|thach|che|khanest|dtnest|canxi|taurine|hop qua|loc|khay|thanh|mem)\b", m[1]):
+    if (draft or {}).get("items") and (m := re.fullmatch(r"(?:thoi )?((?:\w+ ){0,3}\w+) (?:thi )?thoi(?: (?:nha|nhe|a|em|shop))*", n)) and len(m[1].split()) <= 3 and not re.search(r"\d|\bcon\b", m[1]) and re.search(r"\b(?:tu vi|duong phen|dong trung|khong duong|baby joy|rong nho|thach|che|khanest|dtnest|canxi|taurine|hop qua|loc|khay|thanh|mem)\b", m[1]):
         return "bỏ " + m[1]  # "tứ vị thì thôi"
     if not re.search(r"\d|\bsuy nghi\b", n) and re.match(r"(?:thoi )?de (?:\w+ ){1,3}(?:hoi|ban|suy nghi|nghi|tinh|can nhac)\b", n) and re.search(r"\b(?:da|lai|them|roi)\b", n):
         return "Để mình suy nghĩ thêm hỏi ý kiến gia đình nhé"

@@ -629,6 +629,7 @@ async def test_local_api_pack_confirmation_keeps_draft(app_reader):
 # ===== Hội thoại nhiều lượt: giữ đúng món đang nói, sửa giỏ đúng (19/12) =====
 
 TALKS = [
+    ("còn 1 thôi không phải bỏ món", ["4 hũ khanest taurine", "1 lốc tứ vị dtnest", "taurine còn 1 thôi"], {"KN-YKT70": 1, "DT-YTV70L6": 1}),
     ("mỗi đứa 1 lốc nhân số bé", ["nhà có 2 bé 3 tuổi với 6 tuổi", "loại nào tăng chiều cao", "lấy canxi đi, mỗi đứa 1 lốc", "vậy đổi 1 lốc qua taurine"], {"KN-YKC70L6": 1, "KN-YKT70L6": 1}),
     ("hộp 1 đứng sau tên món", ["túi nửa ký đó 2 túi", "với thạch mềm hộp 1", "túi lấy 1 thôi"], {"TTRN500": 1, "TM4V": 1}),
     ("lấy khay sau khi xem lốc", ["khay đường phèn dtnest bao nhiêu", "còn lốc", "khác nhau chỗ nào", "lấy khay"], {"DT-YDP70C": 1}),
