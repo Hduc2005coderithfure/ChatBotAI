@@ -3650,6 +3650,25 @@ class MvpBusinessEngine:
                 result.update(reply="Dạ đơn của mình hiện chưa có món nào ạ. Mình muốn chọn món gì, em ghi đơn cho mình nhé.", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
             result.pop("quick_replies", None)
             return
+        mfix = re.fullmatch(r"(?:(?:a|ah|anh|ua|ak) )*(?:nham|sai|sua|doi|la) (?:so|so nha) (\d{1,4}[a-z]?)(?: (?:nhe|nha|a|ak|em|shop))*", n)
+        if mfix and "ngoài chuyên môn" in reply:
+            dfix = await self.storage.get_active_draft(session_id)
+            addr0 = str((dfix or {}).get("shipping_address") or "")
+            if dfix and addr0 and re.match(r"\s*\d+[A-Za-z]?\b", addr0):
+                addr1 = re.sub(r"^\s*\d+[A-Za-z]?\b", mfix.group(1).upper(), addr0, count=1)
+                fresh = await self.storage.save_or_update_draft(
+                    session_id=session_id, customer_name=dfix.get("customer_name"), customer_phone=dfix.get("customer_phone"), shipping_address=addr1,
+                    items=dfix.get("items") or [], subtotal_vnd=int(dfix.get("subtotal_vnd") or 0), shipping_fee_vnd=dfix.get("shipping_fee_vnd"), shipping_fee_note=dfix.get("shipping_fee_note") or "",
+                    total_vnd=int(dfix.get("total_vnd") or 0), is_ready=str(dfix.get("status") or "") == "READY_TO_CONFIRM", discount_vnd=int(dfix.get("discount_vnd") or 0), voucher_code=dfix.get("voucher_code"),
+                    promotion_meta={k: dfix.get(k) for k in ("subtotal_after_discount_vnd", "promotion_summary", "upsell_hint", "applied_promotions", "free_gifts")},
+                )
+                result.update(reply=f"Dạ em đã sửa địa chỉ thành {addr1} ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING", draft_order=fresh)
+                result.pop("quick_replies", None)
+                return
+        if re.fullmatch(r"(?:sang|chieu|toi|trua|buoi sang|buoi chieu|buoi toi)(?: (?:di|nhe|nha|a|ak|em|shop|nhi|duoc))*", n) and ("ngoài chuyên môn" in reply or "chưa hiểu" in reply) and any("ngày làm việc" in b or "giao" in b.lower() for b in [str((await self.storage.get_session_history(session_id))[-1:] and (await self.storage.get_session_history(session_id))[-1].get("content") or "")]):
+            result.update(reply="Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", images=[], integration_mode="curated_answer:missing_field", business_state="CONSULT_MISSING_FIELD")
+            result.pop("quick_replies", None)
+            return
         history = (await self.storage.get_session_history(session_id))[-8:]
         bots = [str(t.get("content") or "") for t in history if t.get("role") == "assistant"]
         users = [talk_norm(str(t.get("content") or "")) for t in history if t.get("role") == "user"]
