@@ -68,7 +68,7 @@ from app.curated_answers import (
 from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
-    clause_quantity, clean_address, clean_person_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
+    clause_quantity, clean_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
     small_talk_answer, talk_answer, talk_norm, who_for_answer,
 )
 from app.n8n_client import UpstreamServiceError
@@ -1437,6 +1437,8 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
     has_contact = bool(out["name"] or out["phone"] or out["bad_phone"] or out["addr"])
     if not (has_contact or voucher_code or out["ask_status"] or out["edited"]):
         return None
+    if out["phone"] and not out["name"] and (who := cued_name(text)):
+        out["name"] = who  # "ship 8 Trần Phú cho chị Thảo 0912…"
     return out
 
 
@@ -4661,6 +4663,8 @@ class MvpBusinessEngine:
                 extracted_name = un_name
             if un_addr and (not extracted_addr or ((valid_phone or invalid_phone) and (valid_phone or invalid_phone) in extracted_addr)):
                 extracted_addr = un_addr
+        if not extracted_name and valid_phone and not (active_draft or {}).get("customer_name"):
+            extracted_name = cued_name(message)
         split_contact = _split_order_contact(message)
         if split_contact and not split_contact["items"] and (valid_phone or invalid_phone):
             extracted_name = split_contact["name"] or extracted_name

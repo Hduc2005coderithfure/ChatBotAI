@@ -747,6 +747,37 @@ async def test_talk_place_is_not_name_and_phone_is_kept(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("turns,expected", [
+    (("1 hộp tứ vị", "ship 8 Trần Phú nha trang cho chị Thảo 0912345678"), ("Thảo", "0912345678", "8 Trần Phú nha trang")),
+    (("1 hộp tứ vị", "nhà ở 7 Hùng Vương, gọi Tú 0911222333"), ("Tú", "0911222333", "7 Hùng Vương")),
+    (("1 hộp tứ vị", "ship 5 Lê Lợi Nha Trang, Lan 0900111222", "lộn số 21 Bạch Đằng"), ("Lan", "0900111222", "số 21 Bạch Đằng")),
+], ids=["ship_cho_chi_thao", "goi_tu", "lon_so_nha"])
+async def test_talk_name_after_cho_goi_and_address_fix(tmp_path, turns, expected):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            draft = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()["draft_order"]
+    assert (draft["customer_name"], draft["customer_phone"], draft["shipping_address"]) == expected
+
+
+@pytest.mark.asyncio
+async def test_talk_drop_item_with_thi_thoi(tmp_path):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in ("1 hộp tứ vị", "lấy thêm 1 hộp thạch mềm", "tứ vị thì thôi"):
+            draft = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()["draft_order"]
+    assert {i["product_code"]: i["qty"] for i in draft["items"]} == {"TM4V": 1}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("turns,expected", [t[1:] for t in TALKS], ids=[t[0] for t in TALKS])
 async def test_talk_keeps_context_and_cart(tmp_path, turns, expected):
     app = create_app(Settings(

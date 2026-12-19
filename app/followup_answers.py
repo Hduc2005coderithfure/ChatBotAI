@@ -1355,6 +1355,7 @@ def clean_address(raw: str | None) -> str | None:
         head = re.search(r"\bsố(?: nhà)?\s*$", s[: deep.start()], re.IGNORECASE)
         s = (head.group(0) if head else "") + deep.group(0)  # "chị đi làm mất, đổi giao số 8 đường ...": bỏ lời kể phía trước
     s = re.split(r"\s+(?:thay(?: cho)?|chứ không phải)\s+(?:địa chỉ|dia chi|chỗ|nhà)\b", s)[0]
+    s = re.split(r"\s+cho\s+(?:(?:chị|anh|cô|chú|bác|bà|ông|bạn)\s+)?(?=[A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,3}\s*[,:.-]?\s*(?:0\d{9}|$))", s)[0]  # "ship 8 Trần Phú cho chị Thảo"
     s = re.split(r"\s(?:con|cháu|em|shop|bạn) ơi\b|\s(?:cháu|con|em) ghi\b", s)[0]
     s = re.split(r"[,\s]+(?:đổi|sửa) (?:lại )?(?:địa chỉ|giúp|giùm|hộ)\b|\s(?:cô|chú|shop|bạn|chị|anh) ghi\b", s)[0]
     s = re.sub(r"^(?:gửi|giao|ship)(?: hàng| hết| cả \d+)?(?: về| tới| đến| qua)?\s+(?=(?:số )?\d)", "", s, flags=re.IGNORECASE)
@@ -1383,6 +1384,15 @@ def clean_address(raw: str | None) -> str | None:
     return s
 
 
+def cued_name(msg: str) -> str | None:
+    """Tên đứng ngay sau "cho/gọi/liên hệ" và trước số điện thoại: "ship 8 Trần Phú cho chị Thảo 0912…"."""
+    m = re.search(r"\b(?:cho|gọi|goi|liên hệ|lh)\s+(?:(?:chị|anh|cô|chú|bác|bà|ông|bạn)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,3})\s*[,:.-]?\s*0\d{9}\b", msg)
+    if not m:
+        return None
+    clean = clean_person_name(m.group(1)) or (m.group(1) if normalize_vn(m.group(1)) in _GIVEN_NAMES else None)
+    return clean if clean and not _PRODUCTISH_RE.search(normalize_vn(clean)) else None
+
+
 def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, str]:
     """Tên, địa chỉ khách nói trong tin. Chỉ nhận câu trả lời không nhãn khi bot đang hỏi đúng mục đó."""
     msg = unicodedata.normalize("NFC", message or "").strip()
@@ -1397,6 +1407,8 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
         name = clean_person_name(m.group(1))
         if name:
             out["name"] = name
+    if "name" not in out and ask_name and (cued := cued_name(msg)):
+        out["name"] = cued  # "giao cho chị Thảo 0912…", "gọi Tú 0911…"
     near_phone = re.search(r"(?:^|[.,;!?\n]\s*)(?:(?:giao|gửi|ship)\s+(?:cho\s+)?)?(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,4})\s*[,:.-]?\s*0\d{9}\b", msg)
     if "name" not in out and ask_name and near_phone and (clean := clean_person_name(near_phone.group(1)) or (near_phone.group(1) if normalize_vn(near_phone.group(1)) in _GIVEN_NAMES else None)) and not _PRODUCTISH_RE.search(normalize_vn(clean)):
         out["name"] = clean
