@@ -1367,6 +1367,8 @@ def clean_address(raw: str | None) -> str | None:
     s = re.sub(r"[\s,]+(?:số|sđt|sdt|đt)\s*$", "", s, flags=re.IGNORECASE)
     s = _ADDR_TAIL_RE.sub("", s).strip(" ,.-:")
     n = normalize_vn(s)
+    if re.match(r"(?:ten|ho ten|nguoi nhan)\b", n):
+        return None  # "ten linh" là tên người
     if re.match(r"(?:duong phen|khong duong|tu vi|dong trung)\b", n) or re.search(r"\b(?:khanest|dtnest|baby joy)\b", n) and not re.search(r"\d", s):
         return None  # "đường phèn khanest lốc" là tên món
     if re.search(r"\d\s*(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|phần trăm|%|ngàn|nghìn|ngan|nghin|k)(?![^\W_])", s, re.IGNORECASE) or re.search(r"\b(?:tên|coi có)\b", s, re.IGNORECASE):

@@ -54,7 +54,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -595,6 +595,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["talk_person"] = person
         cart_now = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items") or []}
         fresh = [c for c in cart_now if c not in (ctx.get("talk_cart") or {})]
+        if (kids := count_kids(message)) and kids != ctx.get("talk_kids"):
+            ctx["talk_kids"] = kids
+            await engine._save_ctx(session_id, ctx)
         if (want := None if cart_now else wanted_amount(message)) or ctx.get("talk_want") and (cart_now or code):
             ctx["talk_want"] = want
             await engine._save_ctx(session_id, ctx)
@@ -854,6 +857,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_message(user_msg)) != user_msg:
             user_msg = phone_fixed
             payload = {**payload, "message": phone_fixed}
+        if action == "chat" and not has_uploaded_image and re.search(r"\bmỗi\s+(?:đứa|bé|cháu|người)\b", user_msg, re.IGNORECASE) and (
+            kid_fixed := per_kid_total(user_msg, (await request.app.state.mvp_engine._load_ctx(session_id)).get("talk_kids"))
+        ) != user_msg:
+            user_msg = kid_fixed
+            payload = {**payload, "message": kid_fixed}
         original_message = user_msg
         n8n_http = getattr(request.app.state.n8n_client, "_client", None)
         is_mock_n8n_transport = bool(

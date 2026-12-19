@@ -308,7 +308,10 @@ def _find_products(n: str, raw: str, message: str, ctx: dict, draft: dict | None
     elif not strong and not explicit and not pack and ctx.get('talk_back'):
         hits = _in_line(ctx, hits)
     elif not strong and not explicit and not pack:
+        every = hits
         hits = [p for p in hits if p in refs] if refs else [p for p in hits if p in in_cart]
+        if not hits and a.get('kind') and not a.get('lines') and re.search(r'\b(?:lay|mua|dat|them)\b', n):
+            hits = _in_line(ctx, every)  # "lấy khay" sau khi vừa xem danh sách lốc: về dòng đang nói
         if len(hits) > 1 and len(same := _in_line(ctx, hits)) == 1:
             hits = same
     if len(hits) > 1 and strong | bool(a.get('kind')):
@@ -583,7 +586,7 @@ def _read_one(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore
         return TurnReading('sua_don', (code,), None, no_sugar, None, (), None, (CartOp('set', code, int(keep[1])),), (), message) if code in cart and 0 < int(keep[1]) <= 999 else None
     if qty is None and pack and re.search(r'\bthem\b', n) and not re.search(r'\d', qty_text):
         qty = 1
-    if qty is None and focus and code == focus['product_code'] and re.fullmatch(r'(?:(?:lay|mua|cho|em|chi|anh|minh|a) )+(?:hop|hu|loc|khay|goi|tui|toi|tho|chen)(?: (?:do|nay|nha|nhe|di|luon|a|em))*', n):
+    if qty is None and (focus and code == focus['product_code'] or code in (ctx.get('talk_seen') or [])) and re.fullmatch(r'(?:(?:lay|mua|cho|em|chi|anh|minh|a) )+(?:hop|hu|loc|khay|goi|tui|toi|tho|chen)(?: (?:do|nay|nha|nhe|di|luon|a|em))*', n):
         qty = 1  # "lấy túi" ngay sau khi xem đúng món đó
     if qty is None or not 1 <= qty <= 999 or (not strong and not a.get('kind') and re.search(r'\b(?:cai|mon|phan)\b', n)):
         return None
@@ -839,6 +842,11 @@ def tidy_message(message: str) -> str:
     text = join_phone(message)
     for pattern, value in ((r"nửa tá", "6"), (r"(?:một|1) tá", "12"), (r"hai tá|2 tá", "24"), (r"nửa chục", "5"), (r"(?:một|1) chục", "10")):
         text = re.sub(rf"\b(?:{pattern})(?= {_UNIT_WORDS}\b)", value, text, flags=re.IGNORECASE)
+    if len(re.findall(r"\d+", text)) == 1:
+        text = re.sub(r"(?<=[^\W\d_] )(hộp|hũ|lốc|khay|túi) (\d{1,2})\s*$", r"\2 \1", text, flags=re.IGNORECASE)  # "thạch mềm hộp 1"
+    for pattern, value in ((r"\bđp\b", "đường phèn"), (r"\bvs\b", "với"), (r"^dc\s*:", "địa chỉ:"), (r"\bck dc k\b", "chuyển khoản được không"), (r"\bck\b", "chuyển khoản"),
+                           (r"(?<=\d)\s?h(?= (?:đường|đp|đông|đt|không|khong|tứ|tu vi|dtnest|khanest|baby|rong|thạch|chè))", " hũ"), (r"(?<=\d hũ) đt\b", " đông trùng")):
+        text = re.sub(pattern, value, text, flags=re.IGNORECASE)
     return re.sub(r"^\s*sh?o+p+\s*[oơ]+i+\b", "shop ơi", text, flags=re.IGNORECASE)
 
 
@@ -917,6 +925,25 @@ def missing_drop(message: str, ctx: dict, draft: dict | None, catalog: CatalogSt
         return False
     hits, a, pack, strong, _, _ = _find_products(core, core, core, {}, None, catalog, False)
     return bool((a.get("lines") or a.get("brand") or pack) and hits and not {p["product_code"] for p in hits} & cart)
+
+
+_KIDS_RE = re.compile(r"\b(\d|hai|ba|bốn)\s+(?:bé|đứa|cháu|em bé|con nhỏ)\b", re.IGNORECASE)
+_EACH_KID_RE = re.compile(r"\bmỗi\s+(?:đứa|bé|cháu|người)\s+(\d{1,2}|một)\s+(hũ|hộp|lốc|khay)\b", re.IGNORECASE)
+
+
+def per_kid_total(message: str, kids: int | None) -> str:
+    """"lấy canxi đi, mỗi đứa 1 lốc" khi nhà có 2 bé -> "lấy canxi đi, 2 lốc"."""
+    m = _EACH_KID_RE.search(message)
+    if not (kids and m):
+        return message
+    each = 1 if m[1].lower() == "một" else int(m[1])
+    return _EACH_KID_RE.sub(f"{each * int(kids)} {m[2]}", message, count=1) if 0 < each * int(kids) < 100 else message
+
+
+def count_kids(message: str) -> int | None:
+    """"nhà có 2 bé 3 tuổi với 6 tuổi" -> 2, để câu sau "mỗi đứa 1 lốc" tính ra 2 lốc."""
+    m = _KIDS_RE.search(message)
+    return {"hai": 2, "ba": 3, "bốn": 4}.get(m[1].lower(), int(m[1]) if m[1].isdigit() else 0) or None if m else None
 
 
 def rewrite_in_context(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> str | None:
