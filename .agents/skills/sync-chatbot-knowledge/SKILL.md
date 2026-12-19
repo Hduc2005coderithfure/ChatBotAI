@@ -37,3 +37,4 @@ description: >-
    ```
 2. Xác nhận 100% test pass (không có hồi quy) trước khi kết thúc.
 3. Nhắc người dùng khởi động lại tiến trình `uvicorn` (để tự đồng bộ PostgreSQL) và import lại `n8n/workflow_website_mvp.json` nếu file workflow có thay đổi.
+   
