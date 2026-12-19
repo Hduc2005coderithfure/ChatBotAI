@@ -312,8 +312,8 @@ async def _check_qwen(
             "warn",
             f"Máy chủ {host} vừa quá thời gian chờ hoặc lỗi mạng nên đang tạm ngắt, còn {remaining} giây. "
             "Trong lúc này câu hỏi chuyển thẳng sang Gemini.",
-            f"Máy chủ Qwen trả lời chậm hơn {settings.QWEN_TIMEOUT_SECONDS:g} giây (QWEN_TIMEOUT_SECONDS). "
-            "Tăng thời gian chờ hoặc kiểm tra máy chủ Qwen.",
+            f"Ngân sách Qwen cho khách thật: {min(settings.QWEN_TIMEOUT_SECONDS or 12.0, settings.QWEN_INTERACTIVE_TIMEOUT_SECONDS):g} giây. "
+            "Hỏi thử Qwen để đo độ trễ độc lập; không tăng thời gian chờ khách nếu máy chủ chậm.",
         )
         item["circuit_seconds"] = remaining
         return item
