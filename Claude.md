@@ -2,6 +2,12 @@
 
 Tài liệu này là hướng dẫn làm việc cho Claude khi đọc, sửa, kiểm tra và mở rộng repo. Hãy đọc tài liệu này cùng `AGENTS.md`; khi có mâu thuẫn, quy tắc nghiệp vụ trong `AGENTS.md` được ưu tiên. Không xem tài liệu hướng dẫn cũ, mã nguồn hoặc kiến thức bên ngoài là bằng chứng để tự tạo dữ kiện kinh doanh.
 
+## 0. Cách làm việc (ưu tiên cao nhất)
+
+- Trả lời cực ngắn gọn, không tường thuật từng bước đang làm.
+- Chỉ chạy đúng lệnh test liên quan đến file vừa sửa, không quét lại toàn bộ.
+- Khi xong chỉ báo: nguyên nhân (1 câu), file đã sửa, kết quả test.
+
 ## 1. Mục tiêu và nguyên tắc ưu tiên
 
 Dự án cung cấp chatbot tư vấn bán hàng cho Siêu thị DT, gồm tra cứu sản phẩm/chính sách, ghi nhớ ngữ cảnh, tạo và xác nhận đơn, chuyển nhân viên, giao diện quản trị và các tích hợp ngoài. Mã nguồn hiện có thêm các luồng Facebook Messenger, chương trình khuyến mãi, hình ảnh và nhiều bộ não AI; trước khi sửa một luồng, hãy lần theo mã thực tế và kiểm thử liên quan.
