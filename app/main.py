@@ -55,7 +55,7 @@ from app.facebook_messenger import (
 )
 from app.gemini_chat import DirectGeminiChatClient
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
-from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
+from app.followup_answers import guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
@@ -642,6 +642,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
+            try:
+                engine_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                who = guess_address_term(str(payload.get("message") or ""))
+                if who and who != engine_ctx.get("talk_who"):
+                    engine_ctx["talk_who"] = who
+                    await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
+                result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+            except Exception as style_err:
+                logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:
                 await _remember_products_in_reply(request, session_id, result)
                 await _keep_talk_focus(request, session_id, str(payload.get("message") or ""), result, focus_before)

@@ -69,7 +69,7 @@ from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
     clause_quantity, clean_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
-    small_talk_answer, talk_answer, talk_norm, who_for_answer,
+    polish_reply, small_talk_answer, talk_answer, talk_norm, who_for_answer,
 )
 from app.n8n_client import UpstreamServiceError
 from app.promotions_engine import (
@@ -6437,20 +6437,25 @@ class MvpBusinessEngine:
             await self._save_ctx(session_id, ctx_after)
 
             promo_conf_line = (
-                f"- Ưu đãi & Quà tặng: {public_promo_summary(confirmed_draft['promotion_summary'])}\n"
+                f"Ưu đãi kèm theo gồm {str(public_promo_summary(confirmed_draft['promotion_summary']))[:1].lower()}{str(public_promo_summary(confirmed_draft['promotion_summary']))[1:]}.\n"
                 if confirmed_draft.get("promotion_summary")
                 else ""
             )
+            who_term = str(ctx_after.get("talk_who") or "")
+            call_name = f"{who_term} {confirmed_draft['customer_name']}" if who_term in ("anh", "chị") else f"bạn {confirmed_draft['customer_name']}"
+            in_city = "nha trang" in normalize_vn(str(confirmed_draft.get("shipping_address") or ""))
+            ship_when = "2 đến 4 giờ (nội thành Nha Trang)" if in_city else "2 đến 4 ngày làm việc"
             return {
                 "status": "ok",
-                "reply": (
-                    f"Dạ Siêu thị DT cảm ơn anh/chị {confirmed_draft['customer_name']} và xác nhận đơn hàng đã được ghi nhận:\n"
-                    f"- Mã đơn hàng: {order_id}\n"
-                    f"- Người nhận: {confirmed_draft['customer_name']} ({confirmed_draft['customer_phone']}) – {confirmed_draft['shipping_address']}\n"
+                "reply": polish_reply(
+                    f"Dạ Siêu thị DT cảm ơn {call_name}, đơn hàng đã được ghi nhận.\n"
+                    f"- Mã đơn: {order_id}\n"
+                    f"- Người nhận: {confirmed_draft['customer_name']}, {confirmed_draft['customer_phone']}, {confirmed_draft['shipping_address']}\n"
+                    f"- Tổng tiền: {format_vnd(confirmed_draft['total_vnd'])}, {str(confirmed_draft['shipping_fee_note'])[:1].lower()}{str(confirmed_draft['shipping_fee_note'])[1:]}\n"
                     f"{promo_conf_line}"
-                    f"- Tổng tiền thanh toán: {format_vnd(confirmed_draft['total_vnd'])} ({confirmed_draft['shipping_fee_note']})\n"
-                    "- Giao nhận: Dự kiến giao 2–4 giờ (nội thành Nha Trang) hoặc 2–4 ngày làm việc (toàn quốc), hỗ trợ mở hộp đồng kiểm trước khi thanh toán ạ.\n"
-                    "Anh/chị cần ghi chú thêm giờ giao, đổi sang chuyển khoản, hỏi cách dùng hay đặt thêm món khác cứ nhắn tiếp cho em ngay tại đây nhé ạ!"
+                    f"Dự kiến giao trong {ship_when}, được mở hộp đồng kiểm trước khi thanh toán.\n"
+                    "Cần ghi chú giờ giao hay đặt thêm món, cứ nhắn em ngay tại đây nhé.",
+                    who_term,
                 ),
                 "business_state": "ORDER_CONFIRMED",
                 "reference_id": order_id,

@@ -1386,6 +1386,50 @@ def clean_address(raw: str | None) -> str | None:
     return s
 
 
+_WHO_FEMALE = re.compile(r"(?<![\w])(?:chị\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+chị\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+chị\b)", re.IGNORECASE)
+_WHO_MALE = re.compile(r"(?<![\w])(?:anh\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+(?:anh|a)\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+(?:anh|a)\b|^a\s+(?:muốn|mua|lấy|đặt|cần|ở|tên)\b)", re.IGNORECASE)
+
+
+def guess_address_term(message: str) -> str | None:
+    """Khách tự xưng "anh" hay "chị" thì nhớ để gọi đúng; không chắc thì None."""
+    text = unicodedata.normalize("NFC", message or "").strip()
+    male, female = bool(_WHO_MALE.search(text)), bool(_WHO_FEMALE.search(text))
+    return "anh" if male and not female else "chị" if female and not male else None
+
+
+def _drop_repeated_a(text: str) -> str:
+    """Không để hai câu liên tiếp cùng kết thúc bằng "ạ"."""
+    lines, prev = [], False
+    for line in text.split("\n"):
+        pieces = re.split(r"(?<=[.?]) ", line)
+        for i, piece in enumerate(pieces):
+            m = re.search(r"\sạ([.?]?)$", piece)
+            if m and prev:
+                pieces[i], prev = piece[: m.start()] + m.group(1), False
+            else:
+                prev = bool(m)
+        lines.append(" ".join(pieces))
+    return "\n".join(lines)
+
+
+def polish_reply(text: str, who: str | None = None) -> str:
+    """Văn phong CSKH: bỏ gạch dài, "&", ngoặc kép cong, "**", "nhé ạ", dấu "!" cuối câu, "anh/chị" cứng nhắc. Không đổi số, mã, tiền."""
+    s = str(text or "")
+    if not s:
+        return s
+    s = re.sub(r"(?<=[\dđ%g])\s*[–—]\s*(?=\d)", " đến ", s)  # "2–4 giờ" -> "2 đến 4 giờ"
+    s = re.sub(r"\s*[–—]\s*", " - ", s)
+    s = s.replace(" & ", " và ").replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s).replace("**", "")
+    s = re.sub(r"\b(nhé|nha|nhỉ|nghen) ạ\b", r"\1", s)
+    s = re.sub(r"!+(?=\s|$)", ".", s)
+    s = re.sub(r"\.\.(?!\.)", ".", s)
+    term = who if who in ("anh", "chị") else None
+    s = re.sub(r"\b(Anh|anh)/chị (?=[A-ZĐÀ-Ỹ][^\W\d_]*)", lambda m: (term or "bạn").capitalize() + " " if m[1] == "Anh" else (term or "bạn") + " ", s)
+    s = re.sub(r"\b(Anh|anh)/chị\b", lambda m: (term or "mình").capitalize() if m[1] == "Anh" else (term or "mình"), s)
+    return _drop_repeated_a(s)
+
+
 def cued_name(msg: str) -> str | None:
     """Tên đứng ngay sau "cho/gọi/liên hệ" và trước số điện thoại: "ship 8 Trần Phú cho chị Thảo 0912…"."""
     m = re.search(r"\b(?:cho|gọi|goi|liên hệ|lh)\s+(?:(?:chị|anh|cô|chú|bác|bà|ông|bạn)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,3})\s*[,:.-]?\s*0\d{9}\b", msg)
