@@ -65,6 +65,7 @@ from app.catalog_lookup import (
 from app.curated_answers import (
     CuratedAnswer, build_curated_images, care_norm, match_health_answer, match_policy_answer, update_care_facts, update_policy_facts,
 )
+from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
     clause_quantity, clean_address, clean_person_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
@@ -628,7 +629,7 @@ _ANGRY_RE = re.compile(r"\b(?:deo|dit|me kiep|dm|dmm|vcl|clgt|khon nan|buc minh|
 
 def detect_complaint_kind(message: str) -> str | None:
     """Khách đang khiếu nại chuyện đã xảy ra: thiếu / sai / vỡ / rách / hở nắp / bất thường / trễ. Câu hỏi giả định thì bỏ qua."""
-    n = re.sub(r"\bsai gon\b", "hcm", care_norm(message))  # "giao q7 sài gòn" không phải giao sai
+    n = re.sub(r"\bsai gon\b", "hcm", re.sub(r"\bgioi thieu\b|\bhang xom\b", "", care_norm(message)))  # "giao q7 sài gòn" không phải giao sai
     low = (message or "").lower()
     if not n or _HYPO_COMPLAINT_RE.search(n) or any(q in n for q in POLICY_INQUIRY_EXCLUSIONS):
         return None
@@ -1390,7 +1391,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if named and 1 <= len(clean[named.end():].split()) <= 5 and not _PRODUCT_WORD_RE.search(normalize_vn(clean[named.end():])) and not re.match(r"\d", clean[named.end():]):
             out["name"], in_addr = clean[named.end():].strip(), False
             continue
-        titled = re.match(r"(?:anh|chị|cô|chú|bác|em)\s+((?:[^\W\d]+\s*){1,4})$", clean, re.IGNORECASE)
+        titled = re.match(r"(?:(?:giao|gửi|ship)\s+(?:cho\s+)?)?(?:anh|chị|cô|chú|bác|em)\s+((?:[^\W\d]+\s*){1,4})$", clean, re.IGNORECASE)
         if titled and titled.group(1)[0].isupper():
             out["name"], in_addr = titled.group(1).strip(), False
             continue
@@ -1427,6 +1428,10 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if low_name:
             out["name"] = low_name
             out["rest"].remove(low_name)
+    if out["name"] is None and out["phone"] and (to_whom := _inline_order_contact(message)[0]):
+        out["name"] = to_whom  # "giao Phương 0903...", "gửi cho cô Phượng 0903..."
+        out["rest"] = [r for r in out["rest"] if not r.endswith(to_whom)]
+        out["items"] = [re.sub(rf"\s+(?:giao|gửi|ship)\b.*{re.escape(to_whom)}$", "", it, flags=re.IGNORECASE) for it in out["items"]]
     has_contact = bool(out["name"] or out["phone"] or out["bad_phone"] or out["addr"])
     if not (has_contact or voucher_code or out["ask_status"] or out["edited"]):
         return None
@@ -1454,6 +1459,10 @@ def _inline_order_contact(message: str) -> tuple[str | None, str | None, str | N
     name = None
     if re.search(r"\b(?:tên|người nhận|ten|nguoi nhan)\b", message, re.IGNORECASE):
         name = _extract_customer_name(message)
+    elif to := re.search(
+        r"\b(?:[Gg]iao|[Gg]ửi|[Ss]hip)(?:\s+(?:hàng|cho|tới))*(?:\s+(?:chị|anh|cô|chú|bác|bà|ông|em|bạn))?\s+([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,4})\s*[,:.-]?\s*0\d{9}\b", message
+    ):
+        name = clean_person_name(to.group(1)) or (to.group(1) if to.group(1) == "Dũng" else None)  # "giao Phương 0903..."
     phone, _ = _extract_phone_candidate(message)
     unit = r"(?!\s*(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui|chen|tho|giờ|gio|ngày|ngay|h)\b)"
     addr_m = re.search(
@@ -3552,8 +3561,7 @@ class MvpBusinessEngine:
         catalog = self.sheets_store.load_catalog()
         ctx, draft = await self._load_ctx(session_id, catalog), await self.storage.get_active_draft(session_id)
         cart = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items", [])}
-        if not cart:
-            return None
+        empty = not cart
         for op in reading.cart_ops:
             if op.op == "remove":
                 cart.pop(op.code, None)
@@ -3565,11 +3573,13 @@ class MvpBusinessEngine:
         ]
         if not rows:
             return None
-        ev = evaluate_cart_promotions(rows, catalog, self.sheets_store.load_promotions(), voucher_code=draft.get("voucher_code"))
+        ev = evaluate_cart_promotions(rows, catalog, self.sheets_store.load_promotions(), voucher_code=(draft or {}).get("voucher_code"))
         cut = f", ưu đãi giảm {format_vnd(ev['discount_vnd'])}, còn {format_vnd(ev['subtotal_after_discount_vnd'])}" if ev["discount_vnd"] else ""
         names = ", ".join(f"{row['product_name']} x{row['qty']}" for row in rows)
         ctx["talk_if"] = [[op.op, op.code, op.qty] for op in reading.cart_ops]
         await self._save_ctx(session_id, ctx)
+        if empty:
+            return self._plain_talk(session_id, f"Dạ được ạ, {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). Anh/chị muốn em lên đơn vậy không ạ?", draft)
         return self._plain_talk(session_id, f"Dạ nếu vậy thì đơn là {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao) ạ. Anh/chị muốn em sửa đơn vậy không ạ?", draft)
 
     async def answer_total(self, session_id: str) -> dict[str, Any] | None:
@@ -3784,7 +3794,16 @@ class MvpBusinessEngine:
         }
 
     async def medical_consultation(self, session_id: str, message: str) -> dict[str, Any]:
-        """Only identify an explicit SKU. No recommendation or draft mutation."""
+        """Chỉ nhắc hỏi bác sĩ, không sửa đơn. Riêng khách tìm món cho người tiểu đường thì chỉ đúng dòng không đường."""
+        catalog = self.sheets_store.load_catalog()
+        if found := match_diabetes_product_answer(message, catalog):
+            ctx = await self._load_ctx(session_id, catalog)
+            ctx["active_product_codes"] = ctx["last_product_codes"] = list(found.product_codes)
+            ctx["talk_focus"], ctx["talk_lines"], ctx["talk_brand"] = None, ["khong duong"], None
+            ctx["known_needs"] = {**extract_needs_from_message(message, ctx.get("known_needs")), "dietary": "khong_duong"}
+            await self._save_ctx(session_id, ctx)
+            result = self._plain_talk(session_id, found.reply, await self.storage.get_active_draft(session_id))
+            return {**result, "images": build_curated_images(found, catalog), "integration_mode": f"curated_answer:{found.rule}"}
         text = normalize_vn(message)
         subject = "Sản phẩm bên em"
         if re.search(r"\b[A-Za-z]{2,}[-A-Za-z]*[0-9]", message):

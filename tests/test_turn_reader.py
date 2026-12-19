@@ -666,7 +666,44 @@ TALKS = [
     ("thêm vị bằng hai chữ", ["1 hộp baby joy dưa lưới", "dâu nữa", "ừ 1 dâu"], {"BJVDL": 1, "BJVD": 1}),
     ("quay lại món lúc nãy", ["yến đường phèn khanest bao nhiêu", "còn chè yến thì sao", "thôi yến lúc nãy đi, 6 hũ"], {"KN-YDP70": 6}),
     ("kể chuyện rồi mới đặt", ["2 hộp tứ vị bao nhiêu", "để chị hỏi chồng đã", "chồng chị chịu rồi, 3 hộp nha"], {"DT-YTV70HQ": 3}),
+    ("nói trống không", ["đông trùng", "hũ", "6", "đổi lốc"], {"DT-YDT70L6": 1}),
+    ("không chia chẵn thì hỏi số lốc", ["9 hũ đông trùng", "đổi sang lốc"], {"DT-YDT70": 9}),
+    ("loại có canxi", ["con mình 3 tuổi biếng ăn", "loại có canxi á", "lốc giá sao bạn", "ok 1 lốc"], {"KN-YKC70L6": 1}),
+    ("vị trước số sau", ["baby joy có mấy vị", "mỗi vị 1 hộp được ko", "thôi dâu 2 xoài 1"], {"BJVD": 2, "BJVX": 1}),
+    ("đồng ý báo giá mỗi vị", ["baby joy có mấy vị", "mỗi vị 1 hộp được ko", "ok em"], {"BJVD": 1, "BJVDL": 1, "BJVX": 1, "BJVV": 1}),
+    ("giữ món này số lượng kia", ["2 hộp quà tứ vị", "khoan, hộp đông trùng giá sao", "giữ tứ vị nha, mà 1 thôi"], {"DT-YTV70HQ": 1}),
+    ("hộp rẻ nhất rồi lấy", ["chè yến hộp nào rẻ nhất", "lấy 2"], {"CYH2": 2}),
+    ("không bỏ nhầm món khác", ["1 hộp chè premium", "thôi bỏ hộp 2 chén"], {"HCYTT": 1}),
+    ("thêm cho tròn lốc", ["5 hũ dtnest không đường", "rồi, thêm 1 hũ cho tròn lốc"], {"DT-YKD70": 6}),
+    ("thêm lại món vừa bỏ", ["2 lốc đường phèn khanest", "thêm 1 lốc taurine", "bỏ đường phèn", "thêm lại 1 lốc đường phèn"], {"KN-YKT70L6": 1, "KN-YDP70L6": 1}),
+    ("loại 6 hũ là hộp quà", ["yến chưng không đường còn bán chứ", "loại 6 hũ nhé, bao tiền", "lấy cho chị 1", "thế thêm cho chị hộp y vậy nữa biếu mẹ"], {"DT-YKD70HQ": 2}),
+    ("giỏ có món trẻ em, hỏi cho người tiểu đường", ["4 hũ khanest canxi", "mua thêm cho ông nội bị tiểu đường nữa", "hộp đi", "1"], {"KN-YKC70": 4, "DT-YKD70HQ": 1}),
+    ("ăn kiêng hỏi rong nho", ["2 hộp rong nho 12 gói", "ăn kiêng ăn được ko", "ok 3 hộp"], {"DT-RH240": 3}),
+    ("dòng trước số lượng sau", ["cho xin giá yến tứ vị", "đông trùng nữa", "vậy đông trùng đi, hộp quà 2 cái"], {"DT-YDT70HQ": 2}),
 ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message,name,phone", [
+    ("2 hộp tứ vị, giao Phương 0903777888, 120 Thống Nhất Nha Trang", "Phương", "0903777888"),
+    ("2 hộp tứ vị gửi cho cô Phượng 0903 777 888, 120 Thống Nhất Nha Trang", "Phượng", "0903777888"),
+    ("2 hộp tứ vị|tên chị Nguyệt, số chị 0905 333 222", "Nguyệt", "0905333222"),
+    ("2 hộp tứ vị|Dũng 0905.333.222 số 7 Yersin Nha Trang", "Dũng", "0905333222"),
+    ("chị Lan hàng xóm giới thiệu chị qua đây|2 hộp tứ vị|Nga 0905333222", "Nga", "0905333222"),
+])
+async def test_talk_reads_receiver(tmp_path, message, name, phone):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in message.split("|"):
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+            assert "giao thiếu" not in body["reply"]
+    draft = body["draft_order"]
+    assert (draft["customer_name"], draft["customer_phone"]) == (name, phone)
+    assert {i["product_code"]: i["qty"] for i in draft["items"]} == {"DT-YTV70HQ": 2}
 
 
 @pytest.mark.asyncio

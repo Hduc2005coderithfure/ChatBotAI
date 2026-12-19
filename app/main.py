@@ -30,7 +30,7 @@ from app.brain_tiers import (
     try_tier1_instant_brain,
 )
 from app.config import Settings, get_settings
-from app.followup_answers import codes_mentioned_in_reply, context_codes, match_elder_consultation, match_followup, remember_budget, resolve_order_unit
+from app.followup_answers import draft_brief, codes_mentioned_in_reply, context_codes, match_elder_consultation, match_followup, remember_budget, resolve_order_unit
 from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
@@ -53,7 +53,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, join_phone, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -699,6 +699,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if not state.settings.TURN_READER_ENABLED and not ctx.get("talk_if") and (short := rewrite_short(message, draft)):
                 reason = "rewrite"
                 return None, short
+            if not state.settings.TURN_READER_ENABLED and (fuller := rewrite_in_context(message, ctx, draft, catalog)):
+                reason = "rewrite"
+                return None, fuller
+            if not state.settings.TURN_READER_ENABLED and missing_drop(message, ctx, draft, catalog):
+                act, reason = "bo_mon", "answered"
+                result = engine._plain_talk(session_id, f"Dạ đơn mình không có món đó ạ. Đơn đang có {draft_brief(draft)}. Anh/chị muốn bỏ món nào ạ?", draft)
+                return result, None
             if (
                 "[TEST_" in message or not n or len(message) > 600
                 or any(ctx.get(k) for k in ("pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo", "awaiting_profile_confirmation", "pending_choice_order", "pending_voucher_code"))
@@ -710,7 +717,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 or is_inappropriate_or_abusive_message(message)
                 or re.search(r"\b(?:di ung|benh|ung thu|tieu duong|nhan vien|tu van vien|cskh|ma giam gia|voucher)\b", n)
                 or (words & _GREET_SEED and words <= _GREET_WORDS)
-                or (words <= _AGREE_WORDS and bool(words & {"chot", "xac", "dong", "ok", "dat"}))
+                or (words <= _AGREE_WORDS and bool(words & {"chot", "xac", "dong", "ok", "dat"}) and not (ctx.get("talk_if") and not state.settings.TURN_READER_ENABLED and confirms_hypothetical(message)))
                 or any(extract_voucher_action_from_message(message, state.sheets_store.load_promotions()))
             ):
                 return None, None
@@ -729,6 +736,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 grown = re.search(r"\b(\d{2})(?= tuoi\b)", n)
                 if grown and int(grown[1]) >= 13 and (ctx.get("known_needs") or {}).get("recipient") == "be":
                     ctx["known_needs"].update(recipient=None, child_age=None)  # đã chuyển sang người lớn
+                elder = re.search(r"\b(?:ong|ba) (?:noi|ngoai)\b|\b(?:cho|bieu|tang) (?:them )?(?:ong|ba|bo|me|chong|vo|sep|co giao)\b", n) and not re.search(r"\b(?:be|chau|con)\b", n)
+                if elder and ((ctx.get("known_needs") or {}).get("child_age") or (ctx.get("known_needs") or {}).get("recipient") == "be" or (ctx.get("care") or {}).get("child") is not None):
+                    ctx["known_needs"] = {**(ctx.get("known_needs") or {}), "recipient": None, "child_age": None}
+                    (ctx.get("care") or {}).pop("child", None)
+                    grown = elder  # "mua thêm cho ông nội": không áp tuổi của bé nữa
                 if trial or asked_choice or grown:
                     await engine._save_ctx(session_id, ctx)
                 if trial and confirms_hypothetical(message):
@@ -813,6 +825,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         cfg: Settings = request.app.state.settings
         user_msg = str(payload.get("message") or "")
         has_uploaded_image = bool(payload.get("uploaded_image"))
+        if action == "chat" and not has_uploaded_image and (phone_fixed := join_phone(user_msg)) != user_msg:
+            user_msg = phone_fixed
+            payload = {**payload, "message": phone_fixed}
         original_message = user_msg
         n8n_http = getattr(request.app.state.n8n_client, "_client", None)
         is_mock_n8n_transport = bool(

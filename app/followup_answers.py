@@ -1300,6 +1300,8 @@ def clean_person_name(raw: str | None) -> str | None:
     s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(r"\s+(?:sdt|sđt|đt|dt|số|so dien thoai)\b", s, flags=re.IGNORECASE)[0]
     s = re.sub(r"\s+(?:đầy đủ|thôi nghen|nghen|hỉ|hí)\b.*$", "", s)
+    s = re.sub(r"^(?:giao|gửi|ship)(?:\s+(?:hàng|cho|tới))*\s+(?=[A-ZĐÀ-Ỹ]|(?:chị|anh|cô|chú|bác|bà|ông)\s)(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?", "", s)  # "giao Phương"
+    s = re.sub(r"^(?:chị|anh|cô|chú|bác|bà|ông)\s+(?=[A-ZĐÀ-Ỹ])", "", s)  # câu đáp đã có "anh/chị"
     words = s.split()
     if len(words) > 1 and words[0] in ("tên", "ten", "Tên", "Ten"):
         words = words[1:]
@@ -1390,7 +1392,7 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
         name = clean_person_name(m.group(1))
         if name:
             out["name"] = name
-    near_phone = re.search(r"(?:^|[.,;!?\n]\s*)(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,4})\s*[,:.-]?\s*0\d{9}\b", msg)
+    near_phone = re.search(r"(?:^|[.,;!?\n]\s*)(?:(?:giao|gửi|ship)\s+(?:cho\s+)?)?(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,4})\s*[,:.-]?\s*0\d{9}\b", msg)
     if "name" not in out and ask_name and near_phone and (clean := clean_person_name(near_phone.group(1)) or (near_phone.group(1) if normalize_vn(near_phone.group(1)) in _GIVEN_NAMES else None)) and not _PRODUCTISH_RE.search(normalize_vn(clean)):
         out["name"] = clean
     full = [p.strip() for p in re.split(r"[,.;\n]", msg) if re.fullmatch(r"\s*[A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){1,4}\s*", p)]
