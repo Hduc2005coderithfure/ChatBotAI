@@ -586,7 +586,7 @@ def _read_one(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore
         return TurnReading('sua_don', (code,), None, no_sugar, None, (), None, (CartOp('set', code, int(keep[1])),), (), message) if code in cart and 0 < int(keep[1]) <= 999 else None
     if qty is None and pack and re.search(r'\bthem\b', n) and not re.search(r'\d', qty_text):
         qty = 1
-    if qty is None and (focus and code == focus['product_code'] or code in (ctx.get('talk_seen') or [])) and re.fullmatch(r'(?:(?:lay|mua|cho|em|chi|anh|minh|a) )+(?:hop|hu|loc|khay|goi|tui|toi|tho|chen)(?: (?:do|nay|nha|nhe|di|luon|a|em))*', n):
+    if qty is None and (focus and code == focus['product_code'] or code in (ctx.get('talk_seen') or [])) and re.fullmatch(r'(?:(?:lay|mua|cho|em|chi|anh|minh|a) )+(?:(?:hop|hu|loc|khay|goi|tui|toi|tho|chen)(?: (?:do|nay|nha|nhe|di|luon|a|em))*|(?:cai|mon|don|loai) (?:do|nay|day|ay)(?: (?:di|nha|nhe|luon|a|em))*)', n):
         qty = 1  # "lấy túi" ngay sau khi xem đúng món đó
     if qty is None or not 1 <= qty <= 999 or (not strong and not a.get('kind') and re.search(r'\b(?:cai|mon|phan)\b', n)):
         return None
@@ -840,6 +840,7 @@ _UNIT_WORDS = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui
 def tidy_message(message: str) -> str:
     """Dọn cách viết trước khi đọc: số điện thoại viết rời, "nửa tá", lời gọi kéo dài."""
     text = join_phone(message)
+    text = re.sub(r"\bthạc\b", "thạch", text, flags=re.IGNORECASE)  # gõ thiếu chữ h
     for pattern, value in ((r"nửa tá", "6"), (r"(?:một|1) tá", "12"), (r"hai tá|2 tá", "24"), (r"nửa chục", "5"), (r"(?:một|1) chục", "10")):
         text = re.sub(rf"\b(?:{pattern})(?= {_UNIT_WORDS}\b)", value, text, flags=re.IGNORECASE)
     if len(re.findall(r"\d+", text)) == 1:

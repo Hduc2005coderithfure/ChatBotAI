@@ -3613,6 +3613,11 @@ class MvpBusinessEngine:
         """Lưới cuối: đang nói chuyện mua bán thì không đáp "ngoài chuyên môn" hay lặp y câu trước, mà hỏi lại đúng chỗ đang nói."""
         reply = str(result.get("reply") or "")
         n = talk_norm(message)
+        if n and len(message) <= 200 and re.search(r"\b(?:doc roi|roi (?:ca )?mat|kho doc|kho hieu|dai (?:dong|qua)|ruom ra|nhieu chu)\b", n) and not re.search(r"\b(?:gia|ship|giao|dat|mua|lay)\b", n):
+            # "sao ghi chú nhiều đọc rối cả mắt": khách góp ý cách trình bày, không phải hỏi giá hay ghi chú giao hàng
+            result.update(reply="Dạ em xin lỗi vì phần chữ hơi rối. Em sẽ nói gọn lại. Mình cần xem giá hay đặt món nào, cứ nhắn em nhé 😊", images=[], integration_mode="curated_answer:text_feedback")
+            result.pop("quick_replies", None)
+            return
         if not reply or not n or len(message) > 400 or "loại nào ạ?\n" in reply:
             return
         history = (await self.storage.get_session_history(session_id))[-8:]
