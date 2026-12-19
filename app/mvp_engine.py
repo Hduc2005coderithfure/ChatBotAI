@@ -3687,10 +3687,11 @@ class MvpBusinessEngine:
             return
         off = "ngoài chuyên môn" in reply or "không có bán rồi" in reply and not re.search(r"\bban\b", n)
         trade = re.search(
-            r"\bp\d|\b(?:gia|mua|lay|dat|ship|giao|yen|ngot|uong|hu|hop|loc|goi|don hang|ten|dia chi|so dien thoai|tra tien|cho be|cho me|loai|mon|them|bot|giam|chot|tu van|co bo|ngon|doi|nap|hang|hong|phong|nhan|bao quan|don|ma don|bao hiem|da lanh|fanpage|zalo|facebook|hotline|han dung|hsd|van chuyen|thanh phan|bao hanh|doi tra|hoan tien|tong|bao nhieu|neu khong|thi sao)\b", n
+            r"\bp\d|\b(?:gia|mua|lay|dat|ship|giao|yen|ngot|uong|hu|hop|loc|goi|don hang|ten|dia chi|so dien thoai|tra tien|cho be|cho me|loai|mon|them|bot|giam|chot|tu van|co bo|ngon|doi|nap|hang|hong|phong|nhan|bao quan|don|ma don|quay|tai quay|chuyen khoan|tra truoc|tra sau|tra khi nhan|niem yet|van don|ma van don|mua thu|dung thu|lech|bao hiem|da lanh|fanpage|zalo|facebook|hotline|han dung|hsd|van chuyen|thanh phan|bao hanh|doi tra|hoan tien|tong|bao nhieu|neu khong|thi sao)\b", n
         )
         words = set(n.split())
         again = not re.search(r"\b(?:bieu|tang|qua|be|me|ong|ba|bo|gia dinh|nha|sep|nguoi)\b", n) and reply.strip() == bots[-1].strip() and len(reply) > 60 and reply.count("\n- ") >= 2 and len(words) >= 2 and len(words & set(users[-1].split())) / len(words) < 0.5
+        off = off or ("chưa hiểu rõ ý" in reply and bool(trade) and bool(re.search(r"\?|\b(?:duoc khong|duoc phai khong|co khong|chua|hay)\b", n)))
         if not (off and (trade or len(words) <= 3) or again and result.get("integration_mode") == "local_mvp_engine" and result.get("business_state") == "CONSULTING"):
             return
         catalog = self.sheets_store.load_catalog()
@@ -3708,8 +3709,18 @@ class MvpBusinessEngine:
             result.update(reply="Dạ đơn của mình chưa xác nhận nên chưa có mã đơn ạ. Mình xem lại đơn rồi bấm nút 'Xác nhận đặt hàng', em gửi mã đơn ngay.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
             result.pop("quick_replies", None)
             return
-        if trade and re.search(r"\?|\b(?:khong|ko|k|chua|sao|nao|gi|bao lau|bao nhieu|the nao|may|dau|duoc khong|nhu the nao|co the)\s*$|\b(?:sao|the nao|bao lau|nhu the nao|ra sao|nao|dau)\b", n):
+        if trade and ("?" in message or re.search(r"\b(?:khong|ko|k|chua|sao|nao|gi|bao lau|bao nhieu|the nao|may|dau|duoc khong|nhu the nao|co the)\s*$|\b(?:sao|the nao|bao lau|nhu the nao|ra sao|nao|dau)\b", n)):
             result.update(reply="Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", images=[], integration_mode="curated_answer:missing_field", business_state="CONSULT_MISSING_FIELD")
+            result.pop("quick_replies", None)
+            return
+        if seen and re.fullmatch(r"(?:(?:ua|vay|the|a|ok|oke) )*(?:bn|bao nhieu|may|nhieu) (?:tien|nhieu)?(?: (?:vay|the|nhi|a|ak|em|shop))*|gia (?:bn|bao nhieu)(?: (?:vay|the|nhi|a|ak|em|shop))*", n.strip()) and seen.get("price_vnd"):
+            unit0 = str(seen.get("unit") or "").strip()
+            result.update(reply=f"Dạ {seen['product_name']} giá {format_vnd(int(seen['price_vnd']))}{('/' + unit0) if unit0 else ''} ạ. Mình lấy mấy phần ạ?", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
+            result.pop("quick_replies", None)
+            return
+        ml = re.search(r"(\d{2,4}) ?ml", str((seen or {}).get("product_name") or ""))
+        if seen and ml and re.fullmatch(r"(?:(?:ua|vay|the|a|ok|oke) )*(?:bao nhieu|may|nhieu) (?:ml|mi li)(?: (?:vay|the|nhi|a|ak|em|shop))*|(?:ml|mi li) (?:bao nhieu|may)(?: (?:vay|the|nhi|a|ak|em|shop))*", n.strip()):
+            result.update(reply=f"Dạ loại này dung tích {ml.group(1)}ml mỗi hũ ạ.", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
             result.pop("quick_replies", None)
             return
         step = draft_next_step(draft) or (
