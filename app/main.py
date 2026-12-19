@@ -53,7 +53,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, join_phone, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, join_phone, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -68,6 +68,7 @@ from app.mvp_engine import (
     is_over_48h_damage_complaint,
     is_customer_complaint,
     is_sour_or_spoiled_complaint,
+    _extract_item_requests,
     _extract_phone_candidate,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
@@ -562,6 +563,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         codes = ctx.get("last_product_codes") or []
         return ctx.get("talk_focus") or (codes[0] if len(codes) == 1 else None)
 
+    def codes_listed_in_cart(draft: dict | None, listed: list[str]) -> list[str]:
+        return [i["product_code"] for i in (draft or {}).get("items") or [] if i["product_code"] in listed]
+
     async def _keep_talk_focus(request: Request, session_id: str, message: str, result: dict[str, Any], before: str | None) -> None:
         """Khách gọi tên món thì nhớ món đó; câu hỏi chen ngang không nhắc món nào thì giữ món đang nói."""
         if result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED") or result.get("status") != "ok":
@@ -575,7 +579,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         code, said = named_product(message, ctx, draft, catalog)
         listed = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
         if code and listed and code not in listed:
-            code = listed[0] if len(listed) == 1 else code  # bot vừa báo đúng một món khác: theo món đó
+            code = listed[0] if len(listed) == 1 else None if len(codes_listed_in_cart(draft, listed)) > 1 else code  # bot vừa báo đúng một món khác: theo món đó
         asks_other = re.search(r"\b(?:loai (?:nao|khac|gi)|mon (?:nao|khac|gi)|may loai|con gi|nao khac|cho (?:ba|me|bo|ong|be|chau|con|chi|anh|em|vo|chong))\b", talk_norm(message))
         if topic := spoken_lines(message):
             if "tre em" not in topic or len(topic) > 1 or re.search(r"\d", message) or len(message.split()) < 6:
@@ -590,6 +594,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["talk_person"] = person
         cart_now = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items") or []}
         fresh = [c for c in cart_now if c not in (ctx.get("talk_cart") or {})]
+        if (asked := None if fresh else asked_item(message, code)) or ctx.get("talk_asked"):
+            ctx["talk_asked"] = asked
+            await engine._save_ctx(session_id, ctx)
         if fresh and ctx.get("talk_person"):
             ctx["talk_owner"] = {**(ctx.get("talk_owner") or {}), ctx["talk_person"]: fresh[-1]}
         ctx["talk_cart"] = cart_now
@@ -717,7 +724,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 or is_inappropriate_or_abusive_message(message)
                 or re.search(r"\b(?:di ung|benh|ung thu|tieu duong|nhan vien|tu van vien|cskh|ma giam gia|voucher)\b", n)
                 or (words & _GREET_SEED and words <= _GREET_WORDS)
-                or (words <= _AGREE_WORDS and bool(words & {"chot", "xac", "dong", "ok", "dat"}) and not (ctx.get("talk_if") and not state.settings.TURN_READER_ENABLED and confirms_hypothetical(message)))
+                or (words <= _AGREE_WORDS and bool(words & {"chot", "xac", "dong", "ok", "dat"}) and not (not state.settings.TURN_READER_ENABLED and (ctx.get("talk_if") and confirms_hypothetical(message) or take_asked(message, ctx, draft))))
                 or any(extract_voucher_action_from_message(message, state.sheets_store.load_promotions()))
             ):
                 return None, None
@@ -754,6 +761,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         act, reason = "hoi_quy_cach", "answered"
                         return await engine.answer_pack(session_id, *pointed[1]), None
                     reading = pointed[1]
+                elif taken := take_asked(message, ctx, draft):
+                    reading = taken
+                elif not (draft or {}).get("items") and (several := quoted_items(message)) and len(priced := _extract_item_requests(several, catalog, [], False, None)[0]) > 1:
+                    quote = tuple(CartOp("set", p["product_code"], q) for p, q in priced)
+                    result = await engine.quote_hypothetical(session_id, TurnReading("hoi_gia", tuple(op.code for op in quote), None, False, None, (), None, quote, (), message))
+                    act, reason = "hoi_thu", "answered"
+                    return result, None
                 elif maybe := read_hypothetical(message, ctx, draft, catalog):
                     result = await engine.quote_hypothetical(session_id, maybe)
                     if result is not None:

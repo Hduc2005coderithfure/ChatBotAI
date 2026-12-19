@@ -680,6 +680,14 @@ TALKS = [
     ("giỏ có món trẻ em, hỏi cho người tiểu đường", ["4 hũ khanest canxi", "mua thêm cho ông nội bị tiểu đường nữa", "hộp đi", "1"], {"KN-YKC70": 4, "DT-YKD70HQ": 1}),
     ("ăn kiêng hỏi rong nho", ["2 hộp rong nho 12 gói", "ăn kiêng ăn được ko", "ok 3 hộp"], {"DT-RH240": 3}),
     ("dòng trước số lượng sau", ["cho xin giá yến tứ vị", "đông trùng nữa", "vậy đông trùng đi, hộp quà 2 cái"], {"DT-YDT70HQ": 2}),
+    ("kèm món khác không giảm món cũ", ["4 hộp thạch 3 vị", "kèm 1 hộp gói mềm"], {"TTRN": 4, "TM4V": 1}),
+    ("sửa đúng chén trong giỏ", ["2 chén chè rong nho 1 chén ngũ vị", "ngũ vị lấy 2 luôn"], {"CYRN": 2, "CYNV": 2}),
+    ("gom chén lẻ thành hộp", ["2 chén chè rong nho 1 chén ngũ vị", "vậy đổi thành 1 hộp 4 chén đi"], {"CYH4": 1}),
+    ("hộp 5, loại 12", ["rong nho okinawa", "hộp 5", "3", "với cả loại 12", "1 thôi"], {"DT-RH100": 3, "DT-RH240": 1}),
+    ("lấy hẳn lốc rồi đổi hộp", ["1 hũ tứ vị", "à lấy hẳn lốc", "vậy hộp đẹp hơn, đổi hộp", "2 hộp"], {"DT-YTV70HQ": 2}),
+    ("hỏi tiền nhiều món rồi lấy", ["5 hũ khanest đường phèn 3 hũ taurine hết bao nhiêu", "ok lấy vậy", "taurine thêm 3 cho chẵn lốc"], {"KN-YDP70": 5, "KN-YKT70": 6}),
+    ("hỏi phí giao rồi lấy", ["thế 1 hộp chè 4 chén có freeship ko", "ok lấy"], {"CYH4": 1}),
+    ("hỏi tiền chưa phải đặt", ["5 hũ khanest đường phèn 3 hũ taurine hết bao nhiêu"], {}),
 ]
 
 
@@ -689,6 +697,7 @@ TALKS = [
     ("2 hộp tứ vị gửi cho cô Phượng 0903 777 888, 120 Thống Nhất Nha Trang", "Phượng", "0903777888"),
     ("2 hộp tứ vị|tên chị Nguyệt, số chị 0905 333 222", "Nguyệt", "0905333222"),
     ("2 hộp tứ vị|Dũng 0905.333.222 số 7 Yersin Nha Trang", "Dũng", "0905333222"),
+    ("2 hộp tứ vị|ba ten Sau, so 0914555666", "Sau", "0914555666"),
     ("chị Lan hàng xóm giới thiệu chị qua đây|2 hộp tứ vị|Nga 0905333222", "Nga", "0905333222"),
 ])
 async def test_talk_reads_receiver(tmp_path, message, name, phone):

@@ -1428,7 +1428,9 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if low_name:
             out["name"] = low_name
             out["rest"].remove(low_name)
-    if out["name"] is None and out["phone"] and (to_whom := _inline_order_contact(message)[0]):
+    if out["name"] is None and out["phone"] and (to_whom := _inline_order_contact(message)[0] or next(
+        (who for r in out["rest"] if (who := read_contact(r, ask_name=True, ask_addr=False).get("name")) and re.search(r"\b(?:tên|ten)\b", r, re.IGNORECASE)), None
+    )):
         out["name"] = to_whom  # "giao Phương 0903...", "gửi cho cô Phượng 0903..."
         out["rest"] = [r for r in out["rest"] if not r.endswith(to_whom)]
         out["items"] = [re.sub(rf"\s+(?:giao|gửi|ship)\b.*{re.escape(to_whom)}$", "", it, flags=re.IGNORECASE) for it in out["items"]]
@@ -3579,7 +3581,7 @@ class MvpBusinessEngine:
         ctx["talk_if"] = [[op.op, op.code, op.qty] for op in reading.cart_ops]
         await self._save_ctx(session_id, ctx)
         if empty:
-            return self._plain_talk(session_id, f"Dạ được ạ, {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). Anh/chị muốn em lên đơn vậy không ạ?", draft)
+            return self._plain_talk(session_id, f"Dạ {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). Anh/chị muốn em lên đơn vậy không ạ?", draft)
         return self._plain_talk(session_id, f"Dạ nếu vậy thì đơn là {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao) ạ. Anh/chị muốn em sửa đơn vậy không ạ?", draft)
 
     async def answer_total(self, session_id: str) -> dict[str, Any] | None:
