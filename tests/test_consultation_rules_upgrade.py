@@ -22,7 +22,7 @@ from app.config import Settings
 from app.main import create_app
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-R4_VERBATIM = "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ"
+R4_VERBATIM = "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại mình ngay"
 
 
 @pytest_asyncio.fixture()

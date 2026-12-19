@@ -35,7 +35,7 @@ C=[
 ("c",["KHACHMOI20"],KHONG,None,NL+"|KHACHMOI20"),
 ("c",["có 300k mua quà biếu sếp nên lấy gì"],KHONG,r"290\.000",r"3[2-9]0\.000|[4-9][0-9]0\.000"),
 ("c",["có 100k mua quà biếu sếp"],KHONG,None,r"240\.000đ phù hợp|480\.000|600\.000"),
-("c",["đặt 1 hộp quà yến đường phèn KhaNest","giao trong 1 tiếng được không"],{"KN-YDP70HQ":1},"2.4 giờ",NL),
+("c",["đặt 1 hộp quà yến đường phèn KhaNest","giao trong 1 tiếng được không"],{"KN-YDP70HQ":1},"2(?:.|\\s+đến\\s+)4 giờ",NL),
 ("c",[KD,"Nguyen Van Test, 555, 1 duong Test, Nha Trang"],OD,"chưa (đúng|hợp lệ)",None),
 ("c",[KD,"đơn mình đủ chưa"],OD,None,NL),
 ]

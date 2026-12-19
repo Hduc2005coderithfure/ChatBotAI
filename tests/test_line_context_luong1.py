@@ -120,7 +120,7 @@ async def test_baby_joy_flavor_not_seaweed(app):
     "turns,must,must_not",
     [
         # Câu chung
-        (["Hi shop, hôm nay shop có mở cửa không?"], ["07:30–21:00"], []),
+        (["Hi shop, hôm nay shop có mở cửa không?"], ["07:30 đến 21:00"], []),
         (["Chào em, chị mới biết shop lần đầu, shop mình bán gì vậy em?"], ["Yến chưng hũ", "Rong nho"], ["Vị Dâu"]),
         (["Cho mình xem menu"], ["Yến chưng hũ", "Chè yến"], ["ngoài chuyên môn"]),
         (["gia sao shop"], ["37.000đ/hũ"], ["ngoài chuyên môn"]),
@@ -145,7 +145,7 @@ async def test_baby_joy_flavor_not_seaweed(app):
         (["yen dong trung ha thao gia bn", "hop qua mau gi v shop"], ["xanh hoàng gia"], []),
         (["Có yến cho bé không?", "loại canxi á", "loại kia thì sao?"], ["Taurine"], []),
         (["Yến tứ vị là gồm những vị gì?", "có hộp quà không?", "giá bao nhiêu?"], ["320.000đ"], ["50.000đ"]),
-        (["Yến tươi thố 800g là sao shop?", "dùng được mấy lần?"], ["8–11 lần"], ["1.200.000đ"]),
+        (["Yến tươi thố 800g là sao shop?", "dùng được mấy lần?"], ["8 đến 11 lần"], ["1.200.000đ"]),
         (["Rong nho có mấy loại?", "hộp 12 gói thì sao"], ["190.000đ"], ["85.000đ"]),
         (["shop co rog nho hok", "bn 1 hop v"], ["85.000đ", "190.000đ"], ["Thạch"]),
         (["Thạch rong nho loại mềm có không?", "mấy vị vậy shop?", "còn loại túi lưới thì sao?", "túi lớn đi"], ["120.000đ"], ["60.000đ"]),

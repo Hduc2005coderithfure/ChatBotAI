@@ -301,7 +301,7 @@ async def test_luong4_followups_quantity_voucher_delivery_and_phone(shop):
     a = await say(shop, "à thôi đổi thành 5 hũ")
     assert items(a) == {"DT-YKD70": 5} and "225.000" in a["reply"]
     a = await say(shop, "giao trong 1 tiếng được không")
-    assert "2–4 giờ" in a["reply"] and "ngoài chuyên môn" not in a["reply"]
+    assert "2 đến 4 giờ" in a["reply"] and "ngoài chuyên môn" not in a["reply"]
     a = await say(shop, "Nguyen Van Test, 555, 1 duong Test, Nha Trang")
     assert "chưa hợp lệ" in a["reply"]
     a = await say(shop, "đơn mình đủ chưa")
@@ -468,8 +468,8 @@ async def test_luong4_unclear_item_is_asked_not_dropped(shop):
     ("tổng nhiêu vậy", ["90.000đ"]),
     ("có tặn gì ko shop", ["chưa có quà tặng"]),
     ("chốc đơn", ["họ tên", "số điện thoại", "địa chỉ"]),
-    ("giao liền?", ["2–4 giờ"]),
-    ("khi nào giao", ["2–4 giờ"]),
+    ("giao liền?", ["2 đến 4 giờ"]),
+    ("khi nào giao", ["2 đến 4 giờ"]),
     ("yến đông trùng uống lúc nào tốt", ["1-2 hũ/ngày"]),
     ("thời tiết hôm nay thế nào", ["ngoài chuyên môn"]),
     ("viết giúp mình đoạn code python", ["ngoài chuyên môn"]),
@@ -698,7 +698,7 @@ async def test_same_messenger_account_still_gets_saved_contact(shop):
     await confirm(shop, await say(shop, "An Mẫu, 0900000001, Số 11 đường Kiểm Thử, Nha Trang"))
     await start()
     r = await say(shop, "Cho mình 1 hũ yến tứ vị DTNest")
-    assert "An Mẫu" in r["reply"] and "Đây có phải là thông tin của anh/chị" in r["reply"]
+    assert "An Mẫu" in r["reply"] and "Đây có phải là thông tin của mình" in r["reply"]
 
 
 @pytest.mark.asyncio
@@ -706,7 +706,7 @@ async def test_after_confirm_tracking_change_and_cancel_hide_internal_codes(shop
     await say(shop, "Cho mình 1 hũ yến tứ vị DTNest")
     await confirm(shop, await say(shop, "Dũng Mẫu, 0900000004, Số 14 đường Kiểm Thử, Huế"))
     r = await say(shop, "Đơn giao tới đâu rồi?")
-    assert "Huế" in r["reply"] and "2–4 ngày" in r["reply"]
+    assert "Huế" in r["reply"] and "2 đến 4 ngày" in r["reply"]
     r = await say(shop, "Đổi đơn thành 2 hũ yến tứ vị DTNest")
     assert r["business_state"] == "POST_ORDER_AWAIT_CONFIRM" and "100.000đ" in r["reply"] and "DT-YTV70" not in r["reply"]
     await say(shop, "Giữ nguyên đơn cũ")

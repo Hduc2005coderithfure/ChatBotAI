@@ -290,7 +290,7 @@ async def test_cnv_cskh_scenarios_and_out_of_stock_alternatives(admin_mvp_app) -
         d_comp = r_comp.json()
         assert d_comp["business_state"] == "HANDOFF_SAVED"
         assert "xin lỗi" in d_comp["reply"].lower()
-        assert "15–30 phút" in d_comp["reply"]
+        assert "15 đến 30 phút" in d_comp["reply"]
         assert "1-1" in d_comp["reply"]
 
 
@@ -680,7 +680,7 @@ async def test_dtvietnam_seven_official_policies_synchronization(admin_mvp_app) 
         # 2. Chính sách vận chuyển
         await client.post("/api/v1/sessions", json={"reset": True})
         r_ship = (await client.post("/api/v1/chat/messages", json={"message": "Chính sách vận chuyển và giao nhận bên mình như thế nào?"})).json()
-        assert "24h" in r_ship["reply"] and "2–4 ngày" in r_ship["reply"]
+        assert "24h" in r_ship["reply"] and "2 đến 4 ngày" in r_ship["reply"]
         assert "Hủy đơn" in r_ship["reply"]
 
         # 3. Chính sách đổi trả & hoàn tiền (48 giờ - 14 ngày - 07 ngày làm việc)
@@ -731,7 +731,7 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         await client.post("/api/v1/sessions", json={"reset": True})
         r1 = (await client.post("/api/v1/chat/messages", json={"message": "Phí ship bên mình tính thế nào, giao bao lâu?"})).json()
         assert len(r1["reply"].split()) <= 85
-        assert "2–4 giờ" in r1["reply"] and "2–4 ngày" in r1["reply"]
+        assert "2 đến 4 giờ" in r1["reply"] and "2 đến 4 ngày" in r1["reply"]
         assert "300.000đ" in r1["reply"] and "5km" in r1["reply"]
         assert "bổ sung giúp em địa chỉ" in r1["reply"].lower()
         qr_labels = [q["label"] for q in r1["quick_replies"]]
@@ -745,7 +745,7 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         # 3. Khách bổ sung tỉnh/thành cụ thể -> Báo rõ phí/thời gian đúng vùng + sang bước tiếp theo
         r3_hcm = (await client.post("/api/v1/chat/messages", json={"message": "Mình ở Quận 7, TP. Hồ Chí Minh"})).json()
         assert "Quận 7, TP. Hồ Chí Minh" in r3_hcm["reply"]
-        assert "2–4 ngày làm việc" in r3_hcm["reply"]
+        assert "2 đến 4 ngày làm việc" in r3_hcm["reply"]
         assert "chỉ áp dụng nội thành Nha Trang 5km" in r3_hcm["reply"]
         assert "chọn sản phẩm nào" in r3_hcm["reply"].lower()
 
@@ -757,7 +757,7 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
 
         r_nt = (await client.post("/api/v1/chat/messages", json={"message": "Ở Vĩnh Hải, Nha Trang"})).json()
         assert "Vĩnh Hải, Nha Trang" in r_nt["reply"]
-        assert "2–4 giờ" in r_nt["reply"]
+        assert "2 đến 4 giờ" in r_nt["reply"]
         assert "DTNest - Hộp quà yến chưng không đường (6 hũ)" in r_nt["reply"]
         assert "lên đơn nháp" in r_nt["reply"].lower()
 
@@ -765,6 +765,6 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         await client.post("/api/v1/sessions", json={"reset": True})
         r_hn = (await client.post("/api/v1/chat/messages", json={"message": "Ship về Quận Cầu Giấy Hà Nội mất mấy ngày và phí ship bao nhiêu?"})).json()
         assert "Hà Nội" in r_hn["reply"]
-        assert "2–4 ngày làm việc" in r_hn["reply"]
+        assert "2 đến 4 ngày làm việc" in r_hn["reply"]
         assert "bổ sung giúp em địa chỉ" not in r_hn["reply"].lower()
         assert "chọn sản phẩm nào" in r_hn["reply"].lower()

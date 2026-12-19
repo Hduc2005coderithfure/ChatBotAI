@@ -95,7 +95,7 @@ async def test_conv1_ambiguous_orders_context_lock_colleague_and_cancel_draft(lo
         saved_addr = b_addr["draft_order"]["shipping_address"] or ""
         assert "của mình ở" not in saved_addr.lower()
         assert "hưng yên" in saved_addr.lower()
-        assert "2–4 ngày" in b_addr["reply"]
+        assert "2 đến 4 ngày" in b_addr["reply"]
 
         # 7. 'tôi hủy ship' -> xóa sạch đơn nháp ngay lập tức!
         r_cancel = await client.post("/api/v1/chat/messages", json={"message": "tôi hủy ship"})
@@ -123,7 +123,7 @@ async def test_conv2_and_conv3_filters_offtopic_greeting_and_budget_format_lock(
         # 1. Lời chào gọn 2 câu, không lặp chào 2 lần
         r_greet = await client.post("/api/v1/chat/messages", json={"message": "Chào shop"})
         rep_greet = r_greet.json()["reply"]
-        assert rep_greet.lower().count("chào anh/chị") == 1
+        assert rep_greet.lower().count("chào bạn") == 1
         assert len(rep_greet.split()) <= 55
 
         # 2. 'Tư vấn quà biếu ông bà kiêng ngọt dưới 300k' -> CHỈ gợi Isomalt (290k), CẤM chèn đường phèn / chè yến!
