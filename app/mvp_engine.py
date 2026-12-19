@@ -3642,7 +3642,7 @@ class MvpBusinessEngine:
             result.update(reply="Dạ em chỉ hỗ trợ tư vấn và đặt mua sản phẩm của Siêu thị DT thôi ạ. Mình cần xem món nào, cứ nhắn em nhé.", images=[], integration_mode="curated_answer:unrelated", business_state="CONSULTING")
             result.pop("quick_replies", None)
             return
-        if re.fullmatch(r"(?:(?:ua|vay|the|a|ok|oke) )*don (?:minh|anh|chi|em|toi|cua minh|cua anh|cua chi) (?:het |la |co )?bao nhieu(?: tien)?(?: (?:vay|the|nhi|a|ak|em|shop))*", n):
+        if re.fullmatch(r"(?:(?:ua|vay|the|a|ok|oke) )*(?:(?:xem|kiem tra|cho xem|cho minh xem) )?don (?:minh|anh|chi|em|toi|cua minh|cua anh|cua chi)(?: (?:het |la |co )?bao nhieu(?: tien)?)?(?: (?:vay|the|nhi|a|ak|em|shop))*", n):
             draft0 = await self.storage.get_active_draft(session_id)
             if draft0 and (draft0.get("items") or []):
                 result.update(reply=f"Dạ đơn nháp hiện có: {draft_brief(draft0)}. {draft_next_step(draft0)}", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
@@ -3650,6 +3650,15 @@ class MvpBusinessEngine:
                 result.update(reply="Dạ đơn của mình hiện chưa có món nào ạ. Mình muốn chọn món gì, em ghi đơn cho mình nhé.", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
             result.pop("quick_replies", None)
             return
+        mdrop = re.fullmatch(r"(?:(?:ua|a|ah|anh|vay|thoi) )*(?:huy|bo|bot|xoa) (\d{1,3}) (?:loc|hop|hu|khay|goi|phan|cai)(?: \w+){0,3}?(?: (?:di|nhe|nha|a|ak|em|shop|luon))*", n)
+        if mdrop and reply.startswith("Dạ đơn mình đang có"):
+            ddrop = await self.storage.get_active_draft(session_id)
+            its = (ddrop or {}).get("items") or []
+            if len(its) == 1 and int(its[0].get("qty") or 0) <= int(mdrop.group(1)):
+                await self.storage.cancel_active_draft(session_id)
+                result.update(reply=f"Dạ em đã bỏ {its[0].get('product_name')} khỏi đơn, đơn hiện chưa có món nào ạ. Mình muốn chọn món khác, em ghi đơn cho mình nhé.", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING", draft_order=None)
+                result.pop("quick_replies", None)
+                return
         mfix = re.fullmatch(r"(?:(?:a|ah|anh|ua|ak) )*(?:nham|sai|sua|doi|la) (?:so|so nha) (\d{1,4}[a-z]?)(?: (?:nhe|nha|a|ak|em|shop))*", n)
         if mfix and "ngoài chuyên môn" in reply:
             dfix = await self.storage.get_active_draft(session_id)
