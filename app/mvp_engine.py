@@ -952,7 +952,12 @@ _POLICY_COMMON_WORDS = set("a ah anh ben bao cac cho chi co con cua da dt duoc e
 
 def short_policy_reply(policy: dict, question: str) -> str:
     """Chọn tối đa 3 câu nguyên văn liên quan nhất (dưới 60 từ), giữ thứ tự trong chính sách; không có câu nào hợp -> câu chuẩn."""
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+|(?<=;)\s+|\s+(?=\(\d\)\s)", policy["content"]) if s.strip()]
+    sentences: list[str] = []
+    for part in re.split(r"(?<=[.!?])\s+|\n+|(?<=;)\s+|\s+(?=\(\d\)\s)", policy["content"]):
+        if sentences and sentences[-1].count("(") > sentences[-1].count(")"):
+            sentences[-1] += " " + part.strip()  # dấu chấm phẩy nằm trong ngoặc: chưa hết câu
+        elif part.strip():
+            sentences.append(part.strip())
     terms = set(re.findall(r"\w+", normalize_vn(question))) - _POLICY_COMMON_WORDS
     scores = [len(terms & set(re.findall(r"\w+", normalize_vn(s)))) for s in sentences]
     chosen: list[int] = []
@@ -990,6 +995,16 @@ _SWEET_NAMED_RE = re.compile(r"\b(?:duong phen|tu vi|dong trung|yen tuoi|tho|tha
 def may_have_sugar(code: str) -> bool:
     """Chỉ yến không đường và rong nho tách nước là an toàn để tự gợi ý cho người kiêng đường."""
     return not code.startswith(("DT-YKD", "DT-RT", "DT-RH", "KS-RN"))
+
+
+def spoken_ordinal_code(message: str, shown: list[str]) -> str | None:
+    """"Cái thứ hai", "loại cuối": đếm theo danh sách bot vừa đưa."""
+    m = re.search(r"\b(?:cai|loai|mon|hop|hu|lo|goi|loc|tui)\s+(dau(?: tien)?|cuoi(?: cung)?|thu (?:nhat|hai|ba|tu|[1-4]))\b", normalize_vn(message))
+    if not m or len(shown) < 2:
+        return None
+    word = m.group(1).split()[-1] if m.group(1).startswith("thu") else m.group(1).split()[0]
+    index = {"dau": 0, "cuoi": -1, "nhat": 0, "1": 0, "hai": 1, "2": 1, "ba": 2, "3": 2, "tu": 3, "4": 3}[word]
+    return shown[index] if index < len(shown) else None
 
 
 def fit_spoken_unit(code: str, message: str, catalog: CatalogStore) -> str | None:
@@ -3282,6 +3297,7 @@ class MvpBusinessEngine:
             return None  # so cỡ: lớp cũ chọn theo đúng quy cách và dòng đang xem
         if (draft or {}).get("items") and not reading.cart_ops and re.search(r"\b(?:tong|tat ca|het)\b.*\b(?:bao nhieu|nhieu)\b|\btong (?:tien|don|cong)\b", n):
             return None  # hỏi tổng giỏ: lớp cũ cộng tiền từ đơn nháp
+        recap = (draft or {}).get("items") and not reading.cart_ops and re.search(r"\b(?:nhac|doc|xem|coi|kiem tra) lai\b.*\bdon\b", n)
         if not reading.not_sold and re.search(r"\brong nho tuoi\b", n):
             reading = replace(reading, not_sold="rong nho tươi")  # danh mục chỉ có rong nho tách nước
         extreme = re.search(r"\b(dat|mac|cao|re|thap)(?: tien| gia)? nha[tc]\b", n)
@@ -3291,6 +3307,14 @@ class MvpBusinessEngine:
             pick = (min if extreme.group(1) in ("re", "thap") else max)((p for p in catalog.products if p["in_stock"]), key=lambda p: p["price_vnd"])
             reading = replace(reading, act="hoi_gia", codes=(pick["product_code"],), cart_ops=())
         incoming = [op for op in reading.cart_ops if op.op != "remove"]
+        if reading.act in ("dat", "sua_don") and len(incoming) == 1 and (nth := spoken_ordinal_code(message, ctx.get("last_product_codes") or [])):
+            reading = replace(reading, codes=(nth,), cart_ops=tuple(replace(op, code=nth) if op is incoming[0] else op for op in reading.cart_ops))
+            incoming = [op for op in reading.cart_ops if op.op != "remove"]
+        if (
+            re.search(r"\b(?:khong|ko|k|hong|hok) duong\b", n) and not re.search(r"\bbo (?:\w+ ){0,3}(?:khong|ko|k) duong\b", n)
+            and incoming and all(may_have_sugar(op.code) for op in incoming)
+        ):
+            return None  # khách đòi không đường mà AI chọn món có đường (KhaNest không có loại không đường)
         if reading.act in ("dat", "sua_don") and len(incoming) == 1:
             fitted = fit_spoken_unit(incoming[0].code, message, catalog)
             if fitted is None:
@@ -3322,7 +3346,27 @@ class MvpBusinessEngine:
         result = None
         reply = ""
         act = reading.act
-        if reading.not_sold:
+
+        def lines_of(codes: list[str]) -> list[str]:
+            """Dòng hàng của món đang nói ("không đường", "rong nho"...), để câu soạn sẵn so đúng hộp với hũ cùng dòng."""
+            first = catalog.get_by_code(codes[0]) if codes else None
+            return list(phrase_attrs(talk_norm(str(first["product_name"])), set()).get("lines") or []) if first else []
+
+        def ready_answer(question: str) -> CuratedAnswer | None:
+            """Câu soạn sẵn hợp với câu hỏi, tính trên đúng món AI hiểu khách đang nói tới."""
+            near = refs or list(ctx.get("last_product_codes") or [])
+            focus = near[0] if len(near) == 1 else None
+            found = clear_question_answer(question, catalog, refs=near, focus=focus, draft=draft, line=lines_of(near)) or talk_answer(
+                question, catalog, refs=near, focus=focus, draft=draft, zone=extract_shipping_location_info(question))
+            return None if found and found.rule == "talk_ask_again" else found
+
+        if recap:
+            who = " ".join(str(x) for x in (draft.get("customer_name"), draft.get("customer_phone")) if x)
+            place = ", ".join(x for x in (who, draft.get("shipping_address")) if x)
+            reply = f"Dạ đơn mình đang có {draft_brief(draft)}." + (f" Giao tới: {place}." if place else "") + f" {draft_next_step(draft)}"
+            refs = [i["product_code"] for i in draft["items"]]
+            reading = replace(reading, questions=())
+        elif reading.not_sold:
             reply = f"Dạ hiện Siêu thị DT chưa bán {reading.not_sold} ạ."
             alternatives = catalog.search_products(reading.not_sold)["matched"]
             alternative = next((p for p in alternatives if p.get("in_stock")), None)
@@ -3343,6 +3387,12 @@ class MvpBusinessEngine:
             ctx["pending_handoff_reason"] = "Báo giá Phòng Kinh doanh"
             state = "CONSULT_SUGGEST_HANDOFF"
             refs = []
+        elif act in ("hoi_san_pham", "hoi_gia") and len(products) == 2 and re.search(r"\b(?:hon gi|hon cho nao|khac gi|khac nhau|khac cho nao)\b", n) and (
+            found := ready_answer("hai loại này khác nhau thế nào")  # AI đã chỉ ra đúng hai món cần so
+        ):
+            reply, state = found.reply, found.business_state
+        elif act in ("hoi_san_pham", "hoi_gia") and len(products) >= 2 and (found := ready_answer(message)) and found.rule in ("talk_compare", "talk_pack_compare"):
+            reply, state = found.reply, found.business_state
         elif act in ("hoi_san_pham", "hoi_gia") and products:
             if len(products) == 1:
                 p = products[0]
@@ -3350,12 +3400,16 @@ class MvpBusinessEngine:
                     f"Anh/chị lấy mấy {unit_word(p)} ạ?" if p["in_stock"] else "Món này đang tạm hết hàng ạ."
                 )
             else:
-                head = {"be": "cho bé từ 1 tuổi có", "nguoi_lon": "người lớn dùng thì có", "ong_ba": "cho ông bà có", "cha_me": "cho ba mẹ có"}
+                head = {"be": "cho bé từ 1 tuổi có", "ong_ba": "cho ông bà có", "cha_me": "cho ba mẹ có"}
+                if re.search(r"\b(?:tuoi|nguoi lon)\b", n):
+                    head["nguoi_lon"] = "người lớn dùng thì có"
                 lines = [f"- {p['product_name']}: {format_vnd(p['price_vnd'])}/{unit_word(p)}" +
                          (" (tạm hết hàng)" if not p["in_stock"] else "") for p in products]
                 reply = f"Dạ {head.get(reading.recipient or '', 'bên em có')}:\n" + "\n".join(lines) + "\nAnh/chị lấy loại nào ạ?"
             for p in products:
                 images.extend(build_product_gallery_items(p, max_images=1))
+        elif act == "hoi_vi" and len(products) == 1 and re.search(r"\bngot\b", n) and (found := ready_answer(message)):
+            reply, state = found.reply, found.business_state
         elif act == "hoi_vi" and len(products) == 1:
             reply = product_flavor_reply(products[0]).replace("Dạ thạch mềm", "Dạ Thạch mềm", 1)
             state = "CONSULT_MISSING_FIELD"
@@ -3365,20 +3419,30 @@ class MvpBusinessEngine:
             approved = match_policy_answer(reading.rewritten, catalog, {}, set(), draft=draft)
             if approved and set(approved.policy_ids or []) & set(reading.policy_ids):
                 reply, state = approved.reply, approved.business_state
+            elif found := ready_answer(message) or ready_answer(reading.rewritten):
+                reply, state = found.reply, found.business_state
+            elif re.search(r"\b(?:giam|khuyen mai|uu dai|tang)\b", n):
+                return None  # khuyến mãi: lớp cũ tính theo món, số lượng thật
             else:
                 content = "\n".join(policies[pid]["content"] for pid in reading.policy_ids[:2] if pid in policies)
                 picked = short_policy_reply({"content": content}, f"{message} {reading.rewritten}") if content else ""
                 reply = "" if picked == R4_VERBATIM_MISSING_SENTENCE else picked
         elif act == "phan_nan":
-            reply = "Dạ em xin lỗi vì trả lời chưa đúng ý anh/chị ạ."
-            reply += " " + (draft_next_step(draft) or "Anh/chị muốn em hỗ trợ phần nào ạ?")
+            found = ready_answer(message)  # "sao hộp lại mắc hơn?" là thắc mắc có câu trả lời, không chỉ xin lỗi
+            if found:
+                reply, state = found.reply, found.business_state
+            else:
+                reply = "Dạ em xin lỗi vì trả lời chưa đúng ý anh/chị ạ."
+                reply += " " + (draft_next_step(draft) or "Anh/chị muốn em hỗ trợ phần nào ạ?")
         elif act in ("dat", "sua_don"):
             # Câu hỏi phụ độc lập không biến một yêu cầu mua thành câu giả định.
-            main = n
+            parts = [normalize_vn(s) for s in re.split(r"(?<!\d)[.?!](?!\d)", message) if s.strip()]
+            ordering = [s for s in parts if re.search(r"\b(?:lay|cho|dat|mua|them|doi|bo|chot)\b", s)]
+            main = ordering[0] if ordering else n
             if reading.questions:
                 # Chỉ tách phần hỏi phụ khi nó nằm sau ý đặt món độc lập.
-                first, *rest = re.split(r"[,;]", message, maxsplit=1)
-                if rest and not re.match(r"\s*(?:thì|nếu)\b", rest[0], re.IGNORECASE):
+                first, *rest = re.split(r"[,;.?!]", message, maxsplit=1)
+                if rest and not re.match(r"\s*(?:thì|nếu)\b", rest[0], re.IGNORECASE) and re.search(r"\b(?:lay|cho|dat|mua|them|doi|bo|chot)\b", normalize_vn(first)):
                     main = normalize_vn(first)
             # "hộp có đường, hộp không đường" là tên món, không phải câu hỏi có/không
             asks = re.sub(r"\bkhong (?=duong\b)", "", main)
@@ -3428,7 +3492,7 @@ class MvpBusinessEngine:
                 if warnings:
                     reply = " ".join([*warnings, reply]).strip()
                 refs = list(cart)
-            elif len(products) == 1 and any(i["product_code"] == refs[0] for i in (draft or {}).get("items", [])):
+            elif refs and set(refs) <= {i["product_code"] for i in (draft or {}).get("items", [])}:
                 reply = f"Dạ đơn mình đang có {draft_brief(draft)}. {draft_next_step(draft)}"
             elif products:
                 reply = "Anh/chị muốn lấy món nào ạ?" if len(products) > 1 else f"Anh/chị lấy mấy {unit_word(products[0])} {products[0]['product_name']} ạ?"
@@ -3440,7 +3504,9 @@ class MvpBusinessEngine:
             ctx["active_product_codes"] = refs[:3]
             ctx["active_product_line"] = infer_product_line_for_code(refs[0])
             ctx["talk_focus"] = refs[0] if len(refs) == 1 else None
-        for question in reading.questions[:2]:
+            ctx["talk_line"] = lines_of(refs) or ctx.get("talk_line")
+        one_idea = act not in ("dat", "sua_don") and not re.search(r"[,;.?!]\s*\w|\b(?:mà|với lại|còn|và)\b", message)
+        for question in () if one_idea else reading.questions[:2]:
             focus = refs[0] if len(refs) == 1 else None
             found = clear_question_answer(question, catalog, refs=refs, focus=focus, draft=draft)
             if not found:
@@ -3449,8 +3515,9 @@ class MvpBusinessEngine:
                 found = talk_answer(question, catalog, refs=refs, focus=focus, draft=draft,
                                     zone=extract_shipping_location_info(question))
             if found:
-                reply += " " + found.reply
-            else:
+                if found.reply not in reply:
+                    reply += " " + found.reply
+            elif R4_VERBATIM_MISSING_SENTENCE not in reply:
                 reply += " " + R4_VERBATIM_MISSING_SENTENCE
                 state = "CONSULT_MISSING_FIELD"
         ctx["talk_reply"], ctx["talk_codes"] = reply, refs

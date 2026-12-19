@@ -509,3 +509,62 @@ async def test_reader_api_total_is_cart_total(app_reader):
     for m in ("lấy 2 hộp thạch mềm", "tổng bao nhiêu"):
         r = (await client.post("/api/v1/chat/messages", json={"message": m})).json()
     assert "432.000đ" in r["reply"] and "lấy mấy" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_ordinal_follows_shown_list(engine, sid):
+    await engine.answer_reading(sid, "cho bé", reading(act="hoi_san_pham", codes=("KN-YKT70", "KN-YKC70", "DT-YK70")))
+    r = await engine.answer_reading(sid, "5 tuổi đó cháu. Cái thứ hai 2 hũ nữa nghe", reading(act="sua_don", cart_ops=(CartOp("add", "KN-YKT70", 2),)))
+    assert [(i["product_code"], i["qty"]) for i in r["draft_order"]["items"]] == [("KN-YKC70", 2)]
+
+
+@pytest.mark.asyncio
+async def test_reader_never_swaps_sugar_free_for_sweet(engine, sid):
+    op = (CartOp("set", "KN-YDP70", 10),)
+    assert await engine.answer_reading(sid, "sửa đúng 10 hũ khanest ko đường giùm", reading(act="sua_don", cart_ops=op)) is None
+    assert not (await engine.storage.get_active_draft(sid) or {}).get("items")
+
+
+@pytest.mark.asyncio
+async def test_reader_order_then_question_in_next_sentence(engine, sid):
+    r = await engine.answer_reading(sid, "thôi bác lấy thử 4 lọ lẻ không đường. nếu lọ vỡ thì làm thế nào cháu",
+                                    reading(cart_ops=(CartOp("set", "DT-YKD70", 4),), questions=("nếu lọ vỡ thì làm thế nào",)))
+    assert r["draft_order"]["items"][0]["qty"] == 4 and "48 giờ" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_prefers_ready_answers_over_policy_text(engine, sid):
+    ask = reading(act="hoi_chinh_sach", codes=("DT-YKD70",), policy_ids=("POL_CTX_YEN_STORAGE",))
+    r = await engine.answer_reading(sid, "mở ra uống dở thì để tủ lạnh được mấy hôm", ask)
+    assert "24 giờ" in r["reply"]
+    r = await engine.answer_reading(sid, "cái hộp 6 hũ sao lại mắc hơn mua lẻ", reading(act="phan_nan", codes=("DT-YKD70HQ",)))
+    assert "20.000đ" in r["reply"]
+
+
+def test_policy_snippet_keeps_whole_parentheses():
+    text = short_policy_reply({"content": "Khách được mở kiện đồng kiểm (đúng mẫu; đủ số lượng; nguyên nắp) trước khi trả tiền."}, "mở kiện đồng kiểm được không")
+    assert text.count("(") == text.count(")") and "nguyên nắp" in text
+
+
+@pytest.mark.asyncio
+async def test_reader_repeats_order(engine, filled):
+    r = await engine.answer_reading(filled, "nhắc lại nguyên đơn cho chị coi", reading(act="hoi_chinh_sach", policy_ids=("POL_CTX_YEN_STORAGE",)))
+    assert "đơn mình đang có" in r["reply"] and "hạn sử dụng" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_compares_two_boxes(engine, sid):
+    r = await engine.answer_reading(sid, "nó hơn gì loại 480 thế", reading(act="hoi_san_pham", codes=("HCYTT", "CYH4")))
+    assert "khác nhau" in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_reader_leaves_promotions_to_price_engine(app_reader):
+    app, client, calls, answers = app_reader
+    answers.extend([
+        {"act": "hoi_gia", "rewritten": "giá yến đường phèn KhaNest", "codes": ["KN-YDP70"]},
+        {"act": "hoi_chinh_sach", "rewritten": "chính sách giảm giá", "codes": ["KN-YDP70"], "policy_ids": ["POL_TOP_PRICELIST"]},
+    ])
+    for m in ("hũ đường phèn KhaNest giá sao", "mua 10 hũ khanest có giảm gì không?"):
+        r = (await client.post("/api/v1/chat/messages", json={"message": m})).json()
+    assert "370.000đ" in r["reply"] and "500.000đ" in r["reply"]

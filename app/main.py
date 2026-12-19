@@ -672,7 +672,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 return result, None
             reason = "local_fallback"
             # "lớn nhất", "rẻ nhất", "tổng bao nhiêu": lớp cũ tự so từ tin gốc, câu AI viết lại có thể đã chọn sẵn món sai
-            can_rewrite = act in ("hoi_san_pham", "hoi_gia", "hoi_vi", "hoi_chinh_sach") and not re.search(r"\b(?:nhat|tong|tat ca|het)\b", n)
+            # Tin đầu phiên chưa có gì để nối, khuyến mãi cần đúng chữ khách: giữ tin gốc
+            can_rewrite = bool(ctx.get("last_product_codes")) and act in ("hoi_san_pham", "hoi_gia", "hoi_vi", "hoi_chinh_sach") and not re.search(r"\b(?:nhat|tong|tat ca|het|giam|khuyen mai|uu dai|tang)\b", n)
             return None, reading.rewritten if can_rewrite else None
         except Exception as err:
             reason = type(err).__name__

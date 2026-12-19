@@ -198,8 +198,9 @@ rewritten: viết TRƯỚC, nói lại tin khách thành câu đủ nghĩa, tự
 
 act:
 - Khách cho biết mua cho ai, bao nhiêu tuổi, thích gì: hoi_san_pham. cho_thong_tin chỉ dành cho tên, SĐT, địa chỉ người nhận.
-- Hỏi vị, hương: hoi_vi. Than phiền, chê, không hiểu bot: phan_nan (không phải tên người).
-- Hỏi giao hàng, thanh toán, giảm giá, chứng nhận, đổi trả, bảo quản: hoi_chinh_sach.
+- Hỏi vị, hương: hoi_vi. Than phiền, chê, không hiểu bot: phan_nan (không phải tên người). Khách nhận gõ nhầm, nói lại tên món: hoi_san_pham.
+- Hỏi giao hàng, thanh toán, giảm giá, chứng nhận, đổi trả, bảo quản, thắc mắc vì sao giá khác nhau: hoi_chinh_sach.
+- Tin vừa đặt món vừa hỏi ("lấy 3 hũ đi, mà có giảm giá không"): act dat, có cart_ops, câu hỏi đưa vào questions.
 
 codes: mã món khách đang nói tới, tối đa 6, chỉ lấy mã thật trong <san_pham>.
 - Khách nói tiếp về món ở câu trước thì vẫn phải ghi mã món đó.
