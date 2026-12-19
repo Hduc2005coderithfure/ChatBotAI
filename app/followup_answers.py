@@ -1383,15 +1383,15 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
     if re.search(r"\bten (?:(?:toi|minh|anh|chi|co|ba|ong|em) )?(?:sao|gi|dau|thuong hieu|san pham)\b", normalize_vn(msg)):
         return out
     who = r"(?-i:\s+(?:của|cua|bà|ba|cô|co|chú|chu|bác|bac|ông|ong|anh|chị|chi|em|mình|minh|tôi|toi|tui|mệ|đầy đủ|người nhận|nguoi nhan|là|la|thành|thanh|sang))*"
-    to = re.search(r"\b(?:người nhận|nguoi nhan)(?:\s+(?:là|la|tên|ten))*\s*:?\s+([A-ZÀ-Ỹ][^\W\d_]*(?:\s+[A-ZÀ-Ỹ][^\W\d_]*){0,4})", msg)
-    if to and clean_person_name(to.group(1)):
-        out["name"] = str(clean_person_name(to.group(1)))
+    to = re.search(r"\b(?:người nhận|nguoi nhan)(?:\s+(?:là|la|tên|ten|chị|anh|cô|chú|bác|bà|ông|đổi thành))*\s*:?\s+([A-ZÀ-Ỹ][^\W\d_]*(?:\s+[A-ZÀ-Ỹ][^\W\d_]*){0,4})", msg)
+    if to and (clean_person_name(to.group(1)) or normalize_vn(to.group(1)) in _GIVEN_NAMES):
+        out["name"] = str(clean_person_name(to.group(1)) or to.group(1))
     for m in re.finditer(rf"\b(?:tên|ten){who}\s*[:\-]?\s+([^\n,;.?!\d]{{2,60}})", msg, re.IGNORECASE):
         name = clean_person_name(m.group(1))
         if name:
             out["name"] = name
     near_phone = re.search(r"(?:^|[.,;!?\n]\s*)(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?([A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){0,4})\s*[,:.-]?\s*0\d{9}\b", msg)
-    if "name" not in out and ask_name and near_phone and (clean := clean_person_name(near_phone.group(1))) and not _PRODUCTISH_RE.search(normalize_vn(clean)):
+    if "name" not in out and ask_name and near_phone and (clean := clean_person_name(near_phone.group(1)) or (near_phone.group(1) if normalize_vn(near_phone.group(1)) in _GIVEN_NAMES else None)) and not _PRODUCTISH_RE.search(normalize_vn(clean)):
         out["name"] = clean
     full = [p.strip() for p in re.split(r"[,.;\n]", msg) if re.fullmatch(r"\s*[A-ZĐÀ-Ỹ][^\W\d_]*(?:\s+[A-ZĐÀ-Ỹ][^\W\d_]*){1,4}\s*", p)]
     if "name" not in out and ask_name and full and normalize_vn(full[0]).split()[0] in _SURNAMES and clean_person_name(full[0]) and not _PRODUCTISH_RE.search(normalize_vn(full[0])) and not (_ADDR_PLACE_RE.search(normalize_vn(full[0])) and not full[0].lower().startswith("ngô")):

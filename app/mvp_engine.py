@@ -1417,7 +1417,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         out["addr"] = None
     if out["name"] is None and out["phone"]:
         # "Nam, 0900000001, 12 Lê Lợi": tên một chữ, chỉ nhận khi có kèm số điện thoại
-        single = next((r for r in out["rest"] if _is_single_name(r)), None)
+        single = next((r for r in out["rest"] if _is_single_name(r) or r == "Dũng"), None)  # "Dũng" bỏ dấu trùng chữ "đúng"
         if single:
             out["name"] = single
             out["rest"].remove(single)

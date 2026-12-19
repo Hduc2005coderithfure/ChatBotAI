@@ -659,6 +659,13 @@ TALKS = [
     ("hai vị trong một tin", ["2 hộp baby joy xoài", "1 xoài 1 dâu thôi"], {"BJVX": 1, "BJVD": 1}),
     ("3 vị không phải 3 hộp", ["thạch thanh 3 vị cho e xem"], {}),
     ("tên món không phải địa chỉ", ["lấy 3 hũ taurine", "còn bà ngoại 70t thì uống gì", "đường phèn khanest lốc", "1 lốc"], {"KN-YKT70": 3, "KN-YDP70L6": 1}),
+    ("chỉ theo thứ tự danh sách", ["hộp quà yến có những loại nào dưới 300k", "cái đầu tiên gồm mấy hũ", "lấy cái đầu 1 hộp", "cái cuối thì sao", "thôi cái đầu thôi"], {"KN-YDP70HQ": 1}),
+    ("cái cuối trong bốn món", ["thạch rong nho có mấy loại", "cái thứ 2 mấy cây", "lấy cái cuối 2 hộp", "cái thứ 2 1 hộp nữa"], {"TM4V": 2, "TTRN": 1}),
+    ("chọn hai món theo thứ tự", ["hộp quà yến dưới 300k", "lấy cái đầu 1 hộp, cái cuối 2 hộp"], {"KN-YDP70HQ": 1, "DT-YKD70HQ": 2}),
+    ("loại khác không sửa nhầm món cũ", ["thạch rong nho bé ăn có mấy loại", "loại mềm lấy 2", "loại thanh 1"], {"TM4V": 2}),
+    ("thêm vị bằng hai chữ", ["1 hộp baby joy dưa lưới", "dâu nữa", "ừ 1 dâu"], {"BJVDL": 1, "BJVD": 1}),
+    ("quay lại món lúc nãy", ["yến đường phèn khanest bao nhiêu", "còn chè yến thì sao", "thôi yến lúc nãy đi, 6 hũ"], {"KN-YDP70": 6}),
+    ("kể chuyện rồi mới đặt", ["2 hộp tứ vị bao nhiêu", "để chị hỏi chồng đã", "chồng chị chịu rồi, 3 hộp nha"], {"DT-YTV70HQ": 3}),
 ]
 
 

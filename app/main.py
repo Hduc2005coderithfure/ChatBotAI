@@ -53,7 +53,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -569,11 +569,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         engine, catalog = request.app.state.mvp_engine, request.app.state.sheets_store.load_catalog()
         ctx = await engine._load_ctx(session_id, catalog)
         draft = await request.app.state.storage.get_active_draft(session_id)
+        if shown := listed_products(str(result.get("reply") or ""), catalog):
+            ctx["talk_list"] = shown
+            await engine._save_ctx(session_id, ctx)
         code, said = named_product(message, ctx, draft, catalog)
         listed = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
         if code and listed and code not in listed:
             code = listed[0] if len(listed) == 1 else code  # bot vừa báo đúng một món khác: theo món đó
         asks_other = re.search(r"\b(?:loai (?:nao|khac|gi)|mon (?:nao|khac|gi)|may loai|con gi|nao khac|cho (?:ba|me|bo|ong|be|chau|con|chi|anh|em|vo|chong))\b", talk_norm(message))
+        if topic := spoken_lines(message):
+            if "tre em" not in topic or len(topic) > 1 or re.search(r"\d", message) or len(message.split()) < 6:
+                old = ctx.get("talk_topics") or []
+                entry = {"lines": topic, "brand": spoken_brand(message), "code": code}
+                ctx["talk_topics"] = ([entry] if not old or old[0]["lines"] != topic else [{**old[0], **{k: v for k, v in entry.items() if v}}]) + (old if not old or old[0]["lines"] != topic else old[1:])
+                ctx["talk_topics"] = ctx["talk_topics"][:6]
         if code:
             ctx["talk_seen"] = [code, *[c for c in ctx.get("talk_seen") or [] if c != code]][:8]
         person = spoken_person(message)
@@ -728,6 +737,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     message = "sửa đơn"
                 elif choice:
                     reading = choice
+                elif pointed := read_listed(message, ctx, draft, catalog):
+                    if pointed[0] == "pack":
+                        act, reason = "hoi_quy_cach", "answered"
+                        return await engine.answer_pack(session_id, *pointed[1]), None
+                    reading = pointed[1]
                 elif maybe := read_hypothetical(message, ctx, draft, catalog):
                     result = await engine.quote_hypothetical(session_id, maybe)
                     if result is not None:
@@ -762,7 +776,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if act == "cho_thong_tin":
                 return None, None
             reason = "answered"
-            result = await engine.answer_reading(session_id, message, reading, checked=not state.settings.TURN_READER_ENABLED)
+            result = await engine.answer_reading(session_id, message if state.settings.TURN_READER_ENABLED else reading.rewritten, reading, checked=not state.settings.TURN_READER_ENABLED)
             if result is not None:
                 if not state.settings.TURN_READER_ENABLED:
                     result["integration_mode"] = "local_mvp_engine"
