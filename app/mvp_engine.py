@@ -67,7 +67,7 @@ from app.curated_answers import (
 )
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
-    clean_address, clean_person_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
+    clause_quantity, clean_address, clean_person_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
     small_talk_answer, talk_answer, talk_norm, who_for_answer,
 )
 from app.n8n_client import UpstreamServiceError
@@ -2780,6 +2780,8 @@ class MvpBusinessEngine:
         Chặng đầu: giỏ hàng, thông tin nhận, chốt đơn, câu hỏi về món/đơn đang nói.
         Chặng sau (late, khi các câu trả lời mẫu không khớp): chào hỏi, than phiền, khách chỉ nói dùng cho ai.
         """
+        if re.search(r"(?:^|\s)-\s?\d+\s*(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|hu|hop|loc|goi|tui|chen)\b", message, re.IGNORECASE):
+            return None  # "-2 hũ" không phải số lượng, lớp kiểm tra số lượng sẽ nhắc khách
         if "[TEST_" in message or len(message) > 600 or is_prompt_injection_attempt(message) or is_inappropriate_or_abusive_message(message):
             return None
         catalog = self.sheets_store.load_catalog()
@@ -2865,6 +2867,15 @@ class MvpBusinessEngine:
             ctx["talk_reply"], ctx["talk_codes"] = found.reply, list(found.product_codes[:6])
             await self._save_ctx(session_id, ctx)
             return reply_of(found.reply, found.business_state, f"curated_answer:{found.rule}", build_curated_images(found, catalog), draft)
+
+        pack_question = re.search(r"\b\d+\s+(?:hũ|hủ|gói|cây|chén)\s+(?:à|hả|đúng không|đúng ko)\s*\??\s*$", message, re.IGNORECASE)
+        if not late and pack_question and not moves:
+            prefix = talk_norm(message[:pack_question.start()])
+            named = resolve_product(prefix, catalog, refs, [], focus=focus, allow_bare=False) if prefix else []
+            p = named[0] if len(named) == 1 else catalog.get_by_code(focus or "") if not prefix else None
+            if p:
+                return await say(CuratedAnswer(rule="talk_pack_confirm", reply=f"Dạ {p['product_name']}, quy cách {p['unit']} ạ.", product_codes=[p['product_code']]))
+            return await say(CuratedAnswer(rule="talk_pack_confirm", reply="Dạ anh/chị đang hỏi quy cách của món nào ạ?"))
 
         if clear and not late and not moves:
             return await say(clear)
@@ -3274,7 +3285,7 @@ class MvpBusinessEngine:
             return reply_of("Dạ em xin lỗi, em ghi nhầm tên rồi ạ. Anh/chị cho em xin lại họ tên người nhận nhé.", "DRAFT_COLLECTING", "local_mvp_engine", None, fresh)
         return None
 
-    async def answer_reading(self, session_id: str, message: str, reading: TurnReading) -> dict | None:
+    async def answer_reading(self, session_id: str, message: str, reading: TurnReading, *, checked: bool = False) -> dict | None:
         """Trả lời từ danh mục và cập nhật giỏ theo kết quả đọc hiểu đã kiểm tra."""
         catalog = self.sheets_store.load_catalog()
         ctx = await self._load_ctx(session_id, catalog)
@@ -3316,7 +3327,7 @@ class MvpBusinessEngine:
         ):
             return None  # khách đòi không đường mà AI chọn món có đường (KhaNest không có loại không đường)
         if reading.act in ("dat", "sua_don") and len(incoming) == 1:
-            fitted = fit_spoken_unit(incoming[0].code, message, catalog)
+            fitted = incoming[0].code if checked else fit_spoken_unit(incoming[0].code, message, catalog)
             if fitted is None:
                 return None
             if fitted != incoming[0].code:
@@ -3325,7 +3336,7 @@ class MvpBusinessEngine:
                     cart_ops=tuple(replace(op, code=fitted) if op is incoming[0] else op for op in reading.cart_ops),
                 )
         elif reading.act in ("hoi_san_pham", "hoi_gia") and len(reading.codes) == 1 and not extreme:
-            fitted = fit_spoken_unit(reading.codes[0], message, catalog)
+            fitted = reading.codes[0] if checked else fit_spoken_unit(reading.codes[0], message, catalog)
             if fitted is None:
                 return None
             reading = replace(reading, codes=(fitted,))
@@ -3495,7 +3506,10 @@ class MvpBusinessEngine:
             elif refs and set(refs) <= {i["product_code"] for i in (draft or {}).get("items", [])}:
                 reply = f"Dạ đơn mình đang có {draft_brief(draft)}. {draft_next_step(draft)}"
             elif products:
-                reply = "Anh/chị muốn lấy món nào ạ?" if len(products) > 1 else f"Anh/chị lấy mấy {unit_word(products[0])} {products[0]['product_name']} ạ?"
+                if len(products) > 1 and (asked_qty := clause_quantity(talk_norm(message))):
+                    ctx["talk_choice"] = {"codes": [p["product_code"] for p in products], "qty": asked_qty}
+                options = "\n".join(f"- {p['product_name']}: {format_vnd(p['price_vnd'])}/{unit_word(p)}" for p in products)
+                reply = f"Dạ anh/chị muốn lấy món nào ạ?\n{options}" if len(products) > 1 else f"Anh/chị lấy mấy {unit_word(products[0])} {products[0]['product_name']} ạ?"
 
         if not reply:
             return None
@@ -3532,6 +3546,50 @@ class MvpBusinessEngine:
             result["business_state"] = state
         result.update(reply=reply, integration_mode=f"ai_reader:{act}")
         return result
+
+    async def quote_hypothetical(self, session_id: str, reading: TurnReading) -> dict[str, Any] | None:
+        """Khách hỏi thử "nếu bỏ hộp thì còn bao nhiêu": tính tiền theo giỏ thử, giỏ thật giữ nguyên."""
+        catalog = self.sheets_store.load_catalog()
+        ctx, draft = await self._load_ctx(session_id, catalog), await self.storage.get_active_draft(session_id)
+        cart = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items", [])}
+        if not cart:
+            return None
+        for op in reading.cart_ops:
+            if op.op == "remove":
+                cart.pop(op.code, None)
+            elif op.qty:
+                cart[op.code] = op.qty + (cart.get(op.code, 0) if op.op == "add" else 0)
+        rows = [
+            {"product_code": c, "product_name": p["product_name"], "qty": q, "unit_price_vnd": int(p["price_vnd"]), "line_total_vnd": q * int(p["price_vnd"])}
+            for c, q in cart.items() if (p := catalog.get_by_code(c))
+        ]
+        if not rows:
+            return None
+        ev = evaluate_cart_promotions(rows, catalog, self.sheets_store.load_promotions(), voucher_code=draft.get("voucher_code"))
+        cut = f", ưu đãi giảm {format_vnd(ev['discount_vnd'])}, còn {format_vnd(ev['subtotal_after_discount_vnd'])}" if ev["discount_vnd"] else ""
+        names = ", ".join(f"{row['product_name']} x{row['qty']}" for row in rows)
+        ctx["talk_if"] = [[op.op, op.code, op.qty] for op in reading.cart_ops]
+        await self._save_ctx(session_id, ctx)
+        return self._plain_talk(session_id, f"Dạ nếu vậy thì đơn là {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao) ạ. Anh/chị muốn em sửa đơn vậy không ạ?", draft)
+
+    async def answer_total(self, session_id: str) -> dict[str, Any] | None:
+        draft = await self.storage.get_active_draft(session_id)
+        if not (draft or {}).get("items"):
+            return None
+        return self._plain_talk(session_id, f"Dạ đơn nháp hiện có: {draft_brief(draft).replace(', tạm tính ', '. Tạm tính: ')}. {draft_next_step(draft)}", draft)
+
+    async def answer_pack(self, session_id: str, code: str, reply: str) -> dict[str, Any]:
+        ctx = await self._load_ctx(session_id, self.sheets_store.load_catalog())
+        ctx["talk_focus"], ctx["last_product_codes"], ctx["active_product_codes"] = code, [code], [code]
+        await self._save_ctx(session_id, ctx)
+        return self._plain_talk(session_id, reply, await self.storage.get_active_draft(session_id))
+
+    def _plain_talk(self, session_id: str, reply: str, draft: dict[str, Any] | None) -> dict[str, Any]:
+        return {
+            "status": "ok", "reply": reply,
+            "business_state": "CONSULTING", "reference_id": (draft or {}).get("order_id"), "session_id": session_id, "draft_order": draft, "images": [],
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False}, "integration_mode": "local_mvp_engine",
+        }
 
     async def soften_reply(self, session_id: str, message: str, result: dict[str, Any]) -> None:
         """Lưới cuối: đang nói chuyện mua bán thì không đáp "ngoài chuyên môn" hay lặp y câu trước, mà hỏi lại đúng chỗ đang nói."""

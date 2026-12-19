@@ -53,7 +53,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import TurnReader, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -498,6 +498,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if ans.product_codes:
             ctx["active_product_codes"] = list(ans.product_codes[:3])
             ctx["last_product_codes"] = list(ans.product_codes[:3])
+            ctx["talk_focus"] = ans.product_codes[0] if len(ans.product_codes) == 1 else None
             ctx["shown_codes"] = list(dict.fromkeys(list(ans.product_codes) + list(ctx.get("shown_codes") or [])))[:12]
         if "bổ sung giúp em địa chỉ" in ans.reply:
             ctx["awaiting_shipping_location"] = True
@@ -535,7 +536,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         sản phẩm khách vừa xem, kể cả khi câu trả lời đến từ FAQ, Gemini hay n8n.
         """
         reply = str(result.get("reply") or "")
-        if not reply or result.get("draft_order") or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED"):
+        if not reply or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED"):
             return
         catalog = request.app.state.sheets_store.load_catalog()
         found = codes_mentioned_in_reply(reply, catalog)
@@ -544,7 +545,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         engine = request.app.state.mvp_engine
         ctx = await engine._load_ctx(session_id, catalog)
         current = context_codes(ctx)
-        if set(found) & set(current[:6]):
+        if len(found) == 1 and result.get("business_state") in ("CONSULTING", "CONSULT_MISSING_FIELD"):
+            ctx["talk_focus"] = found[0]
+        elif result.get("draft_order") or set(found) & set(current[:6]):
             return
         ctx["last_product_codes"] = found[:6]
         ctx["active_product_codes"] = found[:3]
@@ -554,12 +557,62 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["active_product_line"] = line
         await engine._save_ctx(session_id, ctx)
 
+    async def _talk_focus(request: Request, session_id: str) -> str | None:
+        ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+        codes = ctx.get("last_product_codes") or []
+        return ctx.get("talk_focus") or (codes[0] if len(codes) == 1 else None)
+
+    async def _keep_talk_focus(request: Request, session_id: str, message: str, result: dict[str, Any], before: str | None) -> None:
+        """Khách gọi tên món thì nhớ món đó; câu hỏi chen ngang không nhắc món nào thì giữ món đang nói."""
+        if result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED") or result.get("status") != "ok":
+            return
+        engine, catalog = request.app.state.mvp_engine, request.app.state.sheets_store.load_catalog()
+        ctx = await engine._load_ctx(session_id, catalog)
+        draft = await request.app.state.storage.get_active_draft(session_id)
+        code, said = named_product(message, ctx, draft, catalog)
+        listed = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
+        if code and listed and code not in listed:
+            code = listed[0] if len(listed) == 1 else code  # bot vừa báo đúng một món khác: theo món đó
+        asks_other = re.search(r"\b(?:loai (?:nao|khac|gi)|mon (?:nao|khac|gi)|may loai|con gi|nao khac|cho (?:ba|me|bo|ong|be|chau|con|chi|anh|em|vo|chong))\b", talk_norm(message))
+        if code:
+            ctx["talk_seen"] = [code, *[c for c in ctx.get("talk_seen") or [] if c != code]][:8]
+        person = spoken_person(message)
+        if person:
+            ctx["talk_person"] = person
+        cart_now = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items") or []}
+        fresh = [c for c in cart_now if c not in (ctx.get("talk_cart") or {})]
+        if fresh and ctx.get("talk_person"):
+            ctx["talk_owner"] = {**(ctx.get("talk_owner") or {}), ctx["talk_person"]: fresh[-1]}
+        ctx["talk_cart"] = cart_now
+        if brand := spoken_brand(message):
+            ctx["talk_brand"] = brand
+        elif spoken_lines(message) or asks_other:
+            ctx["talk_brand"] = None
+        if lines := spoken_lines(message):
+            ctx["talk_lines"] = lines
+        elif code:
+            ctx["talk_lines"] = spoken_lines(str((catalog.get_by_code(code) or {}).get("product_name") or ""))
+        elif asks_other:
+            ctx["talk_lines"] = []
+        if code is None and (said == 2 or asks_other and len(listed) > 1) and ctx.get("talk_focus") and ctx["talk_focus"] not in listed:
+            ctx["talk_focus"] = None  # khách chuyển sang nhóm món khác mà chưa chọn: bỏ món cũ
+            await engine._save_ctx(session_id, ctx)
+        if code is None and not said and before:
+            if not asks_other and (not listed or before in listed):
+                code = before
+        if code and ctx.get("talk_focus") != code:
+            ctx["talk_focus"] = code
+            if code not in (ctx.get("last_product_codes") or []):
+                ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]
+            await engine._save_ctx(session_id, ctx)
+
     async def dispatch_action(
         request: Request,
         action: str,
         session_id: str,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
+        focus_before = await _talk_focus(request, session_id) if action == "chat" else None
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
@@ -568,6 +621,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
             try:
                 await _remember_products_in_reply(request, session_id, result)
+                await _keep_talk_focus(request, session_id, str(payload.get("message") or ""), result, focus_before)
             except Exception as track_err:
                 logger.warning("Bỏ qua ghi nhớ sản phẩm trong câu trả lời: %s", type(track_err).__name__)
         return result
@@ -618,7 +672,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         act = None
         result = None
         try:
-            if not reader.is_on:
+            if state.settings.TURN_READER_ENABLED and not reader.is_on:
                 return None, None
             engine, storage = state.mvp_engine, state.storage
             catalog = state.sheets_store.load_catalog()
@@ -627,6 +681,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             n = talk_norm(message)
             words = set(n.split())
             reason = "local_guard"
+            if not state.settings.TURN_READER_ENABLED and (drop := read_drop(message, ctx, draft, catalog) or read_flavors(message, ctx, draft, catalog)):
+                act = "bo_mon"
+                result = await engine.answer_reading(session_id, "sửa đơn", drop, checked=True)
+                if result is not None:
+                    result["integration_mode"] = "local_mvp_engine"
+                    return result, None
+            if not state.settings.TURN_READER_ENABLED and not ctx.get("talk_if") and (short := rewrite_short(message, draft)):
+                reason = "rewrite"
+                return None, short
             if (
                 "[TEST_" in message or not n or len(message) > 600
                 or any(ctx.get(k) for k in ("pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo", "awaiting_profile_confirmation", "pending_choice_order", "pending_voucher_code"))
@@ -647,16 +710,62 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if (contact or phone or invalid) and not re.search(r"\b(?:lay|dat|mua|them|doi|bot)\b", n):
                 return None, None
             reason = "no_reading"
-            reading = await reader.read(message=message, history=await storage.get_session_history(session_id), draft=draft,
-                                        needs=summarize_needs(ctx, catalog), catalog=catalog)
+            if state.settings.TURN_READER_ENABLED:
+                reading = await reader.read(message=message, history=await storage.get_session_history(session_id), draft=draft,
+                                            needs=summarize_needs(ctx, catalog), catalog=catalog)
+            else:
+                trial = ctx.pop("talk_if", None)
+                choice = picked_choice(message, ctx, catalog)
+                asked_choice = ctx.pop("talk_choice", None)
+                grown = re.search(r"\b(\d{2})(?= tuoi\b)", n)
+                if grown and int(grown[1]) >= 13 and (ctx.get("known_needs") or {}).get("recipient") == "be":
+                    ctx["known_needs"].update(recipient=None, child_age=None)  # đã chuyển sang người lớn
+                if trial or asked_choice or grown:
+                    await engine._save_ctx(session_id, ctx)
+                if trial and confirms_hypothetical(message):
+                    ops = tuple(CartOp(*op) for op in trial)
+                    reading = TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), message)
+                    message = "sửa đơn"
+                elif choice:
+                    reading = choice
+                elif maybe := read_hypothetical(message, ctx, draft, catalog):
+                    result = await engine.quote_hypothetical(session_id, maybe)
+                    if result is not None:
+                        act, reason = "hoi_thu", "answered"
+                        return result, None
+                    reading = None
+                elif is_hypothetical(message) and draft and re.search(r"\b(?:them|bo|bot|doi|lay)\b.*\b(?:bao nhieu|het|sao|tien|may)\b", n):
+                    act, reason = "hoi_thu", "answered"  # chưa rõ món: hỏi lại, tuyệt đối không sửa giỏ theo câu "nếu"
+                    result = engine._plain_talk(session_id, "Dạ anh/chị cho em xin tên món và số lượng, em tính thử giúp mình ạ.", draft)
+                    return result, None
+                elif (fix := correction_qty(message)) and focus_in_cart(ctx, draft):
+                    reading = TurnReading("sua_don", (focus_in_cart(ctx, draft),), None, False, None, (), None, (CartOp("set", focus_in_cart(ctx, draft), fix),), (), message)
+                elif owned := owner_order(message, ctx, draft):
+                    reading = TurnReading("sua_don", (owned[0],), None, False, None, (), None, (CartOp("set", *owned),), (), message)
+                elif asks_total(message) and (total := await engine.answer_total(session_id)):
+                    act, reason, result = "hoi_tong", "answered", total
+                    return result, None
+                elif (asked := english_question(message)) and read_locally(message, ctx, draft, catalog) is None:
+                    reason = "english"
+                    return None, asked
+                elif spec := pack_answer(message, ctx, draft, catalog):
+                    act, reason = "hoi_quy_cach", "answered"
+                    result = await engine.answer_pack(session_id, *spec)
+                    return result, None
+                else:
+                    reading = read_locally(message, ctx, draft, catalog)
+                    if reading is None and re.search(r"\bprice\b", message, re.IGNORECASE):
+                        return None, re.sub(r"\bprice\b", "giá", message, flags=re.IGNORECASE)
             if reading is None:
                 return None, None
             act = reading.act
             if act == "cho_thong_tin":
                 return None, None
             reason = "answered"
-            result = await engine.answer_reading(session_id, message, reading)
+            result = await engine.answer_reading(session_id, message, reading, checked=not state.settings.TURN_READER_ENABLED)
             if result is not None:
+                if not state.settings.TURN_READER_ENABLED:
+                    result["integration_mode"] = "local_mvp_engine"
                 current = result.get("draft_order")
                 if act in ("dat", "sua_don") and current and current.get("items"):
                     contact = read_contact(message, ask_name=True, ask_addr=True)
@@ -738,7 +847,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
             and not request.app.state.sheets_store.simulate_read_error
         ):
-            if cfg.TURN_READER_ENABLED and not post_order_local_route:
+            if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
                 if reading_reply is not None:
                     reading_reply["brain_tier"] = classify_response_brain_tier(reading_reply["business_state"], reading_reply["integration_mode"])

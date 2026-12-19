@@ -10,7 +10,10 @@ from html import escape
 
 from app.catalog_lookup import CatalogStore, normalize_vn
 from app.config import Settings
-from app.followup_answers import clean_address, clean_person_name, read_contact
+from app.followup_answers import (
+    clean_address, clean_person_name, read_contact, talk_norm, phrase_attrs,
+    product_kind, _product_matches, pick_ordinal, sibling_products, clause_quantity, read_cart_changes,
+)
 from app.gemini_chat import DirectGeminiChatClient
 from app.mvp_engine import (
     _extract_customer_name,
@@ -47,6 +50,541 @@ class TurnReading:
     cart_ops: tuple[CartOp, ...]
     questions: tuple[str, ...]
     rewritten: str
+
+
+# Có trong tên món nhưng cũng là chữ thường: "thành phần", "Khánh Hòa", "miền Trung"
+_COMMON_NAME_WORDS = {'thanh', 'khanh', 'trung', 'chuan', 'trong', 'danh', 'khong', 'duong', 'chung', 'trai', 'nuoc'}
+
+
+_ENGLISH = {
+    'price': 'gia', 'box': 'hop', 'boxes': 'hop', 'jar': 'hu', 'jars': 'hu', 'one': '1', 'two': '2', 'three': '3', 'please': 'nha', 'add': 'them',
+    'melon': 'dua luoi', 'mango': 'xoai', 'strawberry': 'dau', 'lychee': 'vai', 'blueberry': 'viet quat', 'flavor': 'vi', 'flavors': 'vi',
+    'packs': 'goi', 'pack': 'goi', 'grams': 'gam', 'gram': 'gam', 'only': 'chi lay', 'take': 'lay', 'remove': 'bo', 'inside': '', 'cups': 'chen', 'sticks': 'cay',
+}
+
+
+def _clean(message: str) -> tuple[str, str]:
+    """Câu chuẩn hóa để tìm món: tên gọi tắt và vài từ tiếng Anh về đúng chữ trong danh mục."""
+    n, raw = re.sub(r'\bdt\b', 'dtnest', talk_norm(message)), normalize_vn(message)
+    if re.search(r'\b(?:how|price|box|boxes|one|two|only|please|add|take|remove|packs?|jars?)\b', raw):
+        n = re.sub(r'\bhow many\b', 'bao nhieu', re.sub(r'\bhow much\b', 'gia bao nhieu', n))
+    n = ' '.join(_ENGLISH.get(word, word) for word in n.split())
+    n = re.sub(r'\brong (?=(?:tach nuoc|okinawa|khasea|kho)\b)', 'rong nho ', n)
+    n = re.sub(r'(?<!thach )\bthanh (?=(?:3 vi|15 cay|\d+ hop)\b)|(?<=hop )thanh\b(?! (?:hop|hu|loc|khay|goi|tui|chen|loai|\d|premium|yen|dtnest|khanest))', 'thach thanh ', n) if 'thành' not in message.lower() else n
+    n = re.sub(r'(?<!thach )\bmem (?=4 vi\b)|(?<=hop )mem\b', 'thach mem ', n)
+    n = re.sub(r'\b(loai|tui|goi|thach) (500|1000)\b(?! ?(?:k|d|dong|hop|hu|tui|goi)\b)', r'\1 s\2g', n)
+    n = re.sub(r'\bnua (?:ki|ky|can|kg)\b', 's500g', n)
+    n = re.sub(r'\bche rong\b(?! nho)', 'che yen rong nho', n)
+    n = re.sub(r'^(?:thoi )?bo(?: di| no| cai do| mon do| cai nay)?,? lay (?!lai\b)(.+?)(?: thay| di| nha| nhe)+$', r'doi sang \1', n)  # "bỏ đi lấy tứ vị thay"
+    if not re.search(r'\b(?:sang|qua|lay|thanh(?! \d))\b', n):
+        n = re.sub(r'\b(?:doi|sua)(?: lai)?(?: thanh| con| len| xuong)? (?=\d)', 'lay ', n)  # "đổi 2 hộp": sửa số lượng
+    if not re.search(r'\bche\b', n):
+        n = re.sub(r'\brong nho(?=(?: \w+)? chen\b)|(?<=chen )rong nho\b', 'che yen rong nho', n)
+    n = re.sub(r'^bao (?=(?:goi|hu|cay|chen)$)', 'bao nhieu ', n)
+    return re.sub(r'\s+', ' ', n).strip(), raw
+
+
+def _same_line_as(nearby: list[dict], hits: list[dict]) -> list[dict]:
+    """"lốc DT" khi vừa xem lốc đường phèn KhaNest: hiểu là cùng dòng đường phèn."""
+    for near in nearby:
+        lines = phrase_attrs(talk_norm(near['product_name']), set()).get('lines')
+        same = [p for p in hits if lines and _product_matches(p, {'lines': lines})]
+        if len(same) == 1:
+            return same
+    return hits
+
+
+def has_marks(message: str) -> bool:
+    """Tin có gõ dấu thì phân biệt được "con" với "còn", "ba" với "bà"."""
+    return bool(re.search(r"[à-ỹăâđêôơư]", message.lower()))
+
+
+def _in_line(ctx: dict, hits: list[dict]) -> list[dict]:
+    """Lọc theo dòng món khách gọi gần nhất ("chè ngũ vị" ... "lấy 4 chén")."""
+    lines = ctx.get('talk_lines') or []
+    same = [p for p in hits if lines and _product_matches(p, {'lines': lines})]
+    brand = ctx.get('talk_brand')
+    return [p for p in same if _product_matches(p, {'brand': brand})] if len(same) > 1 and brand else same
+
+
+def spoken_brand(message: str) -> str | None:
+    return phrase_attrs(_clean(message)[0], set()).get('brand')
+
+
+def spoken_lines(message: str) -> list[str]:
+    return phrase_attrs(_clean(message)[0], set()).get('lines') or []
+
+
+def _read_swap(n: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> tuple[CartOp, ...] | None:
+    """"đổi hộp thường thành premium", "đổi qua hộp quà": phép sửa giỏ khi chắc chắn; "đổi 1 hộp" trong 3 hộp thì chỉ đổi 1."""
+    items = (draft or {}).get('items') or []
+    m = re.search(r'^(.*?\bdoi\b.*?)\b(?:sang|qua(?! tang| bieu)|thanh(?! \d))\b(.+)$', n.replace('hop qua', 'hopqua'))
+    if not m or not items:
+        return None
+    before, after = (x.replace('hopqua', 'hop').strip() for x in m.groups())
+    cart = {i['product_code']: int(i['qty']) for i in items}
+    before = re.sub(r'\bdoi\b', ' ', before).strip()
+    before = re.sub(r'^(?:(?:cho|vay|em|chi|anh|minh|het|luon|cai|mon|do|nay|lai|y|thoi) ?)+', '', before).strip()
+    part = clause_quantity(before) if before else None
+    before = re.sub(r'^\d{1,3}(?: (?:hu|hop|loc|khay|goi|tui|chen|cai))?$', '', before)
+    source = None
+    if before:
+        hits = _find_products('bo ' + before, 'bo ' + before, before, ctx, draft, catalog, False)[0]
+        source = hits[0] if len(hits) == 1 else None
+    elif len(cart) == 1:
+        source = catalog.get_by_code(next(iter(cart)))
+    elif ctx.get('talk_focus') in cart:
+        source = catalog.get_by_code(ctx['talk_focus'])
+    if not source:
+        return None
+    old = phrase_attrs(talk_norm(source['product_name']), set())
+    a = phrase_attrs(after, {int(p['price_vnd']) for p in catalog.products})
+    if not any(a.get(k) for k in ('lines', 'brand', 'size', 'price', 'flavor', 'kind')):
+        return None
+    hits = [p for p in catalog.products if p['in_stock'] and _product_matches(p, a) and p != source]
+    if re.search(r'\bthuong\b', after):  # "hộp thường": bản cùng cỡ không phải Premium
+        cups = '4 chen' if 'premium' in normalize_vn(source['product_name']) else ''
+        hits = [p for p in hits if 'premium' not in normalize_vn(p['product_name']) and 'che' in normalize_vn(p['product_name']).split() and cups in normalize_vn(p['product_name'])] or hits
+    for attrs in ({'kind': product_kind(source)}, {'lines': old.get('lines')}, {'brand': old.get('brand')}):
+        key = next(iter(attrs))
+        if len(hits) > 1 and not a.get(key) and attrs[key]:
+            hits = [p for p in hits if _product_matches(p, attrs)] or hits
+    if len(hits) > 1 and old.get('lines') and a.get('kind') and not a.get('lines'):
+        hits = [p for p in hits if phrase_attrs(talk_norm(p['product_name']), set()).get('lines') == old['lines']] or hits
+    if len(hits) != 1:
+        return None
+    old_code, new_code, have = source['product_code'], hits[0]['product_code'], cart[source['product_code']]
+    size = re.sub(r'\b(?:[24] chen|5 goi|12 goi|15 cay|6 hu|4 hu)\b', '', after)
+    if part and part < have:
+        return CartOp('set', old_code, have - part), CartOp('set', new_code, cart.get(new_code, 0) + (clause_quantity(size) or part))
+    return CartOp('remove', old_code, None), CartOp('set', new_code, cart.get(new_code, 0) + (clause_quantity(size) or have))
+
+
+def _find_products(n: str, raw: str, message: str, ctx: dict, draft: dict | None, catalog: CatalogStore, price_question: bool):
+    """Món khách đang nói: thuộc tính trong tin trước, rồi món đang nói tới, rồi giỏ."""
+    a = phrase_attrs(n, {int(p['price_vnd']) for p in catalog.products})
+    # Quy cách đóng gói là thuộc tính của SKU, không phải số lượng đặt.
+    pack = re.search(r"\b(?:hop|loc|khay)(?: \w+){0,5}? (\d+) (hu|goi|cay|chen)\b", raw)
+    if not pack and (m := re.search(r"\bhop (2|4|5|12|15)\b(?! *(?:hop|loc|phan|tuoi|k\b))", raw)) and not re.search(r"\b(?:lay|mua|cho|them|dat) (?:\w+ )?hop \d", raw):
+        unit = {'2': 'chen', '4': 'chen', '5': 'goi', '12': 'goi', '15': 'cay'}[m[1]]
+        pack = re.match(r"(\d+) (\w+)", f"{m[1]} {unit}")
+        a['kind'] = 'hop'
+    if pack:
+        a.pop('pack', None)
+        a.pop('size', None)
+    if re.search(r"\bzip\b", n):
+        a['kind'] = 'goi'
+    refs = [p for c in ctx.get('last_product_codes') or [] if (p := catalog.get_by_code(c))]
+    focus = catalog.get_by_code(str(ctx.get('talk_focus') or ''))
+    cart = {i['product_code']: i['qty'] for i in (draft or {}).get('items', [])}
+    in_cart = [p for c in cart if (p := catalog.get_by_code(c))]
+    basis = focus or (refs[0] if len(refs) == 1 else None) or (in_cart[0] if not refs and len(in_cart) == 1 else None)
+    if basis and product_kind(basis) == 'goi' and re.search(r'\b(?:tui|toi)\b', raw) and not a.get('lines'):
+        a['kind'] = 'goi'
+    if not pack and price_question:
+        pack = re.search(r'\b(\d+) (goi|cay|chen)\b', raw)
+        if not pack and a.get('lines') and 'che' in a['lines']:
+            pack = re.search(r'\bhop (\d+)\b', raw + ' chen')
+            if pack:
+                pack = re.search(r'(\d+) (chen)', pack[1] + ' chen')
+        if pack:
+            a['kind'] = 'hop'
+    # Từ vị riêng lẻ được hiểu trong dòng đang xem, nếu danh mục có vị đó.
+    joy = any(normalize_vn(p['product_name']).startswith('baby joy ') for p in refs + in_cart)
+    taste = bool(re.search(r'\b(?:xoai|dua luoi|viet quat)\b', n)) or bool(re.search(r'\b(?:dâu|vải|strawberry|lychee)\b', message.lower()))
+    if 'baby joy' in a.get('lines', []) or joy and taste and not a.get('lines') and not a.get('brand') or (basis and not a.get('lines') and normalize_vn(basis['product_name']).startswith('baby joy ')):
+        for p in catalog.products:
+            name = normalize_vn(p['product_name'])
+            m = re.search(r"\bvi (.+)$", name)
+            if name.startswith('baby joy ') and m and re.search(r'\b' + re.escape(m[1]) + r'\b', n):
+                a['flavor'] = 'vi ' + m[1]
+                a['brand'] = 'baby joy'
+                break
+    if not a.get('size') and not a.get('lines') and (m := re.search(r'\b(500|1000)\b(?! ?(?:k|d|dong|hop|hu|tui|goi)\b)', n)) and any('thach' in normalize_vn(p['product_name']) for p in refs + in_cart):
+        a['size'] = m[1] + 'g'
+        a.pop('price', None)
+    if a.get('kind') and not a.get('lines') and basis and product_kind(basis) == a['kind'] and re.search(r'\bthuong\b', n):
+        a['lines'] = [x for x in phrase_attrs(talk_norm(basis['product_name']), set()).get('lines', []) if x not in ('premium', 'ngu vi')]
+    strong = any(a.get(k) for k in ('lines', 'brand', 'size', 'price', 'flavor'))
+    explicit = catalog.find_explicit_codes(message)
+    removing = bool(re.search(r'\b(?:bot|bo|xoa)\b|\bkhoi (?!can|phai|lo|ship|giao)', n))
+    hits = [p for p in catalog.products if _product_matches(p, a)]
+    if re.search(r'\bthuong\b', n):  # "hộp thường" là bản không phải Premium
+        plain = [p for p in hits if 'premium' not in normalize_vn(p['product_name'])]
+        four = [p for p in plain if '4 chen' in normalize_vn(p['product_name'] + ' ' + p['unit'])] if 'che' in (a.get('lines') or []) else []
+        hits = four or plain
+    if 'thach thanh' in n:
+        hits = [p for p in hits if 'thach thanh' in normalize_vn(p['product_name'])]
+    if (tastes := re.search(r'\b[34] vi\b', n)) and any(tastes[0] in normalize_vn(p['product_name']) for p in hits):
+        hits = [p for p in hits if tastes[0] in normalize_vn(p['product_name'])]
+    if a.get('brand') == 'okinawa' and not a.get('lines'):  # "okinawa 12 gói": khách gọi rong nho, thạch thì nói "thạch"
+        hits = [p for p in hits if 'thach' not in normalize_vn(p['product_name'])] or hits
+    # Chữ riêng của một vài món ("premium", "taurine") cũng đủ để gọi tên món
+    names = {p['product_code']: set(normalize_vn(p['product_name']).split()) for p in catalog.products}
+    for word in set(n.split()):
+        owners = {code for code, words in names.items() if word in words}
+        if len(word) >= 5 and word.isalpha() and word not in _COMMON_NAME_WORDS and 0 < len(owners) <= 3 and any(p['product_code'] in owners for p in hits):
+            hits, strong = [p for p in hits if p['product_code'] in owners], True
+    if re.search(r'\byen chung\b', n):
+        hits = [p for p in hits if 'yen chung' in normalize_vn(p['product_name'])] or hits
+    if not a.get('lines') and re.search(r'\byen chung\b', n):
+        shown = [p for p in hits if 'yen chung' in normalize_vn(p['product_name']) and p['product_code'] in (ctx.get('shown_codes') or [])]
+        if len(shown) == 1 and a.get('kind'):
+            hits, strong = shown, True
+    if pack:
+        hits = [p for p in hits if re.search(r'\b' + pack[1] + ' ' + pack[2] + r'\b', normalize_vn(p['unit']))]
+    if removing:
+        hits = [p for p in hits if p['product_code'] in cart]
+    if explicit:
+        hits = [p for p in hits if p['product_code'] in explicit]
+    ordinal = pick_ordinal(n, [p['product_code'] for p in refs])
+    if ordinal:
+        hits = [p for p in hits if p['product_code'] == ordinal]
+    elif removing:
+        pass  # không chọn theo món vừa xem khi khách đang xóa món trong giỏ
+    elif basis and not explicit:
+        if not strong and not pack:
+            hits = [p for p in hits if p == basis] or (sibling_products(basis, a['kind'], catalog) if a.get('kind') else [])
+        elif len(hits) > 1:
+            old = phrase_attrs(talk_norm(basis['product_name']), set())
+            if a.get('lines') and not set(a['lines']) & set(old.get('lines') or []):
+                old = {}
+            for key in ('brand', 'lines', 'kind'):
+                if not a.get(key) and old.get(key):
+                    same = [p for p in hits if _product_matches(p, {key: old[key]})]
+                    if same:
+                        hits = same
+        if len(hits) > 1 and not a.get('lines') and len(same := _in_line(ctx, hits)) == 1:
+            hits = same
+        if len(hits) > 1 and basis in hits and (basis not in in_cart or re.search(r'\bnua\b', n)) and not re.search(r'\b(?:loai|may|nhung|gi|nao)\b', n):
+            hits = [basis]
+        if len(hits) > 1:
+            hits = hits if sum(p in refs for p in hits) > 1 else _same_line_as(refs + in_cart, hits)
+    elif strong and len(hits) > 1:
+        if not a.get('lines') and len(same := _in_line(ctx, hits)) == 1:
+            hits = same
+        hits = hits if sum(p in refs for p in hits) > 1 else _same_line_as(refs + in_cart, hits)
+    elif not strong and not explicit and not pack:
+        hits = [p for p in hits if p in refs] if refs else [p for p in hits if p in in_cart]
+        if len(hits) > 1 and len(same := _in_line(ctx, hits)) == 1:
+            hits = same
+    if len(hits) > 1 and strong | bool(a.get('kind')):
+        seen = [p for p in hits if p['product_code'] in (ctx.get('talk_seen') or []) and p['product_code'] not in cart]
+        hits = seen if len(seen) == 1 and not a.get('lines') else hits
+    if removing or re.search(r'\bcon \d', n):
+        held = [p for p in hits if p['product_code'] in cart]
+        hits = held if len(held) == 1 else hits
+    return hits, a, pack, strong, refs, cart
+
+
+def named_product(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> tuple[str | None, int]:
+    """(mã món khách vừa gọi tên; 2 = có gọi tên món, 1 = chỉ nói quy cách, 0 = không nhắc món)."""
+    n, raw = _clean(message)
+    hits, a, pack, strong, _, _ = _find_products(n, raw, message, ctx, draft, catalog, True)
+    said = 2 if strong or pack else 1 if a.get('kind') else 0
+    by_name = bool(pack or a.get('lines') or a.get('brand') or a.get('flavor') or a.get('size') or strong and not a.get('price'))
+    return (hits[0]['product_code'] if by_name and len(hits) == 1 else None), said
+
+
+def read_locally(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> TurnReading | None:
+    """Chỉ nhận một ý rõ ràng, đối chiếu mọi thuộc tính với danh mục."""
+    if set(ctx.get("care") or {}) & {"preg", "infant", "allergy", "meds", "surgery"}:
+        return None  # bầu, bé dưới 1 tuổi, dị ứng, đang uống thuốc: lớp sức khỏe có lời dặn riêng
+    n, raw = _clean(message)
+    bare_item = '?' not in message and not re.search(r'\d', n) and 2 <= len(n.split()) <= 7 and bool(re.match(r'(?:duong phen|khong duong|tu vi|dong trung|canxi|taurine|khanest|dtnest|okinawa|khasea)\b', n)) and bool(re.search(r'\b(?:hu|hop|loc|khay|goi|tui)$', n))
+    asks_item = None if catalog.find_explicit_codes(message) or re.search(r'\b(?:bieu|tang|bau|kieng|tieu duong)\b', n) else bare_item or re.search(r'\b(?:thi sao|thi|xem|ay|xem di|xem thu)$|\bcho (?:\w+ )?xem\b', n)
+    asks_more = bool(re.search(r'\b(?:sao|thi|xem)$|\bxem\b', n)) if asks_item else False
+    if asks_item:
+        n = re.sub(r'\bcho (?:\w+ )?xem\b|\b(?:thi sao|thi|xem)$', '', n).strip()
+    if not n or any(_inline_order_contact(message)) or re.search(r"\bcho\s+(?:[A-ZÀ-ỸĐ][^\W\d_]+\s+)[A-ZÀ-ỸĐ][^\W\d_]+\s*$", message) or re.search(r"\b(?:neu|gia su|thi sao|nhat|tong|tat ca|moi loai|chiet khau|giam(?! .*\bcon \d)|uu dai|ship|(?<!co )giao|bao quan|han su dung|dung bo|khong bo|chua bo|khong lay|chua lay|dung lay|chi hoi|ngan sach|tam gia|duoi|tu van|goi y|gia duoi|gia tren)\b", n):
+        return None
+    question = '?' in message or bool(re.search(r"\b(?:à|hả)\s*$", message.lower())) or bool(re.search(r"\b(?:bao nhieu|gia|ha|a|hong|chua|sao|nao|gi|khong)$|\b(?:bao nhieu|gia bao|co vi|hoi gia)\b", re.sub(r"\bkhong duong\b", "", n)))
+    question = question or asks_more
+    price_question = bool(re.search(r"\b(?:gia|bao nhieu tien)\b", n)) or bool(re.search(r"\bbao nhieu(?: a| em)?$", n))
+    if price_question and (len(n.split()) > 10 or re.search(r'\b(?:may|dung|an|uong|so sanh|khac|tai sao|ngam|mo|the nao)\b', n)):
+        return None
+    keep = re.search(r'\b(?:tu \d+ )?con (?:lai )?(\d{1,3})\b(?! ?(?:tuoi|thang|ngay|nam|dua|nguoi))', n) if not (has_marks(message) and 'còn' not in message.lower()) and draft and not question else None
+    if keep:  # "tứ vị bớt còn 1": đặt lại số lượng món đang có
+        n = n[:keep.start()] + 'con ' + keep[1] + n[keep.end():]
+        n = re.sub(r'\b(?:bot|giam) ?', '', n)
+    buying = bool(re.search(r"\b(?:lay|mua|dat|them|cho|bot|bo|xoa|sua|doi|thu|khoi)\b|\bcung \d", n)) or bool(re.search(r'^(?!.*\b(?:loai|hop|tu|so|luc|ngay) \d+$).*\b(?:hu|hop|loc|khay|goi|tui|chen|le) (?:\w+ )?\d{1,3}$|^(?:vi )?(?:dau|xoai|vai|dua luoi) \d{1,2}$|^\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen|tho)(?: (?:nha|nhe|di|em|luon|a))*$|^(?!.*\brong nho (?:\w+ )?(?:5|12) goi)[a-z].*\b\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen)$', n)) or bool(re.search(r'\bplease\b', raw))
+    if question and not price_question and not asks_item:
+        return None
+    if not question and re.search(r'\bdoi\b.*\b(?:sang|qua|thanh)\b', n):
+        items = (draft or {}).get('items') or []
+        source = items[0]['product_code'] if len(items) == 1 else None
+        changes = read_cart_changes(message, catalog, [source], items, source) if source else None
+        swap = None
+        if changes and not changes['unclear'] and not changes['remove'] and len(changes['set']) == 2 and source in changes['set'] and not (ctx.get('known_needs') or {}).get('dietary'):
+            ops = tuple(CartOp('set', c, q) for c, q in changes['set'].items())
+            if all((catalog.get_by_code(op.code) or {}).get('in_stock') and 1 <= op.qty <= 999 for op in ops):
+                return TurnReading('sua_don', tuple(op.code for op in ops), None, False, None, (), None, ops, (), message)
+        if changes and not changes['unclear'] and changes['remove'] == [source] and len(changes['set']) == 1:
+            code, qty = next(iter(changes['set'].items()))
+        elif swap := _read_swap(n, ctx, draft, catalog):
+            code, qty = swap[1].code, swap[1].qty
+        else:
+            return None
+        target = catalog.get_by_code(code)
+        no_sugar = (ctx.get('known_needs') or {}).get('dietary') == 'khong_duong' or bool((ctx.get('care') or {}).get('diabetes')) or bool(re.search(r'\bkhong duong\b', n))
+        if not target or not target['in_stock'] or (no_sugar and 'khong duong' not in normalize_vn(target['product_name'])):
+            return None
+        attrs = phrase_attrs(re.split(r'\b(?:sang|qua|thanh)\b', n, maxsplit=1)[-1], {int(p['price_vnd']) for p in catalog.products})
+        if not 1 <= qty <= 999 or not _product_matches(target, {k: v for k, v in attrs.items() if k != 'pack'}):
+            return None
+        ops = swap or (CartOp('remove', source, None), CartOp('set', code, qty))
+        return TurnReading('sua_don', (code,), None, no_sugar, None, (), None, ops, (), message)
+    if re.search(r"[,;\n+]", message) or re.search(r"\b(?:va|voi|roi|sang|qua)\b", n.replace("hop qua", "hop")):
+        return None
+    hits, a, pack, strong, refs, cart = _find_products(n, raw, message, ctx, draft, catalog, price_question)
+    if not strong and not pack and re.search(r'\byen\b(?! (?:do|nay|kia|ay)\b)', n) or re.search(r'(?:^|\s)-\s?\d', message):
+        return None  # "lấy 2 yến" chưa rõ loại nào; "-2 hũ" không phải số lượng
+    removing = bool(re.search(r'\b(?:bot|bo|xoa)\b|\bkhoi (?!can|phai|lo|ship|giao)', n))
+    if (
+        len(hits) != 1 and not strong and (not a.get('kind') or len(hits) > 1 and not ctx.get('talk_focus') and all(p in refs for p in hits)) and not removing and len(refs) > 1 and clause_quantity(n)
+        and not {p['product_code'] for p in refs} & set(cart) and re.search(r'\b(?:lay|mua|cho|them)\b', n) and not question
+    ):
+        # "cho thêm 2" khi vừa xem nhiều món: hỏi lại, không tự cộng vào món cũ trong giỏ
+        options = hits or refs
+        if a.get('kind'):  # liệt kê đủ các hộp cùng dòng, kể cả cỡ lúc nãy chưa nhắc
+            lines = phrase_attrs(talk_norm(options[0]['product_name']), set()).get('lines')
+            options = options + [p for p in catalog.products if p not in options and p['in_stock'] and product_kind(p) == a['kind'] and phrase_attrs(talk_norm(p['product_name']), set()).get('lines') == lines]
+        return TurnReading('dat', tuple(p['product_code'] for p in options[:4]), None, False, None, (), None, (), (), message)
+    if len(hits) != 1 and (price_question or asks_item and a.get('lines') and a.get('brand')) and not buying and len(n.split()) <= 7:
+        group = hits if strong and a.get('lines') else []
+        if a.get('kind') and not strong and len(refs) > 1:
+            group = [p for ref in refs for p in (sibling_products(ref, a['kind'], catalog) if product_kind(ref) != a['kind'] else [ref])]
+        group = list(dict.fromkeys(p['product_code'] for p in group if p['in_stock']))
+        sweet = (ctx.get('known_needs') or {}).get('dietary') == 'khong_duong' or (ctx.get('care') or {}).get('diabetes')
+        if 1 <= len(group) <= 4 and not sweet and not pack and (ctx.get('known_needs') or {}).get('recipient') != 'ba_bau':
+            return TurnReading('hoi_gia', tuple(group), None, False, None, (), None, (), (), message)
+    if len(hits) != 1:
+        return None
+    p = hits[0]
+    code = p['product_code']
+    explicit = catalog.find_explicit_codes(message)
+    focus = catalog.get_by_code(str(ctx.get('talk_focus') or '')) or (refs[0] if len(refs) == 1 else None)
+    if not strong and not pack and a.get('kind') == 'hop' and focus and product_kind(focus) == 'hu' and code not in cart:
+        return None  # nhiều khách gọi hũ là "hộp": để lớp cũ xử lý, không tự lên hộp quà
+    no_sugar = bool(re.search(r'\bkhong duong\b', n)) or (ctx.get('known_needs') or {}).get('dietary') == 'khong_duong' or bool((ctx.get('care') or {}).get('diabetes'))
+    if no_sugar and 'khong duong' not in normalize_vn(p['product_name']):
+        return None
+    if a.get('price'):
+        n = re.sub(rf"\bp?{a['price']}\b|\b{a['price'] // 1000}\b", '', n)
+    qty_text = re.sub(r'\b\d+ vi\b' + (r'|\bs?(?:500|1000)g?\b' if a.get('size') else ''), '', n)
+    if pack:
+        qty_text = re.sub(r'\b' + pack[1] + ' ' + pack[2] + r'\b', '', qty_text)
+    if len(re.findall(r'\b\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen|tho)\b', qty_text)) > 1:
+        return None
+    qty = clause_quantity(qty_text)
+    if qty is None:
+        m = re.search(r'\b(\d{1,3})(?: (?:nha|nhe|di|em|nua|a))*$', qty_text)
+        qty = int(m[1]) if m else None
+    if qty is None and (a.get('flavor') or strong):
+        numbers = re.findall(r'\b\d{1,3}\b', re.sub(r'\b\d+ (?:vi|tuoi)\b', '', qty_text))
+        qty = int(numbers[0]) if len(numbers) == 1 else None
+    if asks_item and not price_question:
+        named = pack or any(a.get(k) for k in ('lines', 'size', 'flavor', 'price')) or strong and a.get('brand') and a.get('kind')
+        if named and not re.search(r'\b(?:lay|mua|dat|them|bot|bo|xoa|sua|doi)\b', n):
+            return TurnReading('hoi_gia', (code,), None, no_sugar, None, (), None, (), (), message)
+        if question:
+            return None
+    if pack and strong and not buying and not question and not explicit and not removing and not re.match(r'\d', n):
+        return TurnReading('hoi_gia', (code,), None, no_sugar, None, (), None, (), (), message)
+    if not question and not buying and not explicit and not removing and a.get('kind') and (a.get('price') or a.get('lines') and n.endswith(' di')) and qty is None:
+        return TurnReading('hoi_gia', (code,), None, no_sugar, None, (), None, (), (), message)
+    if price_question and not buying and not explicit:
+        return TurnReading('hoi_gia', (code,), None, no_sugar, None, (), None, (), (), message)
+    if question or not (buying or keep or re.search(r'\bx\s*\d+\b', n)):
+        return None
+    if re.search(r'\b(?:doi|sua(?! yen))\b', n):
+        return None  # đổi nhiều món tiếp tục do lớp nghiệp vụ cũ xử lý
+    if removing:
+        if code not in cart:
+            return None
+        if qty is not None and 0 < qty < cart[code]:
+            return TurnReading('sua_don', (code,), None, no_sugar, None, (), None, (CartOp('set', code, cart[code] - qty),), (), message)
+        if qty is None or qty == cart[code]:
+            return TurnReading('sua_don', (code,), None, no_sugar, None, (), None, (CartOp('remove', code, None),), (), message)
+        return None
+    if keep:
+        return TurnReading('sua_don', (code,), None, no_sugar, None, (), None, (CartOp('set', code, int(keep[1])),), (), message) if code in cart and 0 < int(keep[1]) <= 999 else None
+    if qty is None and pack and re.search(r'\bthem\b', n) and not re.search(r'\d', qty_text):
+        qty = 1
+    if qty is None and focus and code == focus['product_code'] and re.fullmatch(r'(?:(?:lay|mua|cho|em|chi|anh|minh|a) )+(?:hop|hu|loc|khay|goi|tui|toi|tho|chen)(?: (?:do|nay|nha|nhe|di|luon|a|em))*', n):
+        qty = 1  # "lấy túi" ngay sau khi xem đúng món đó
+    if qty is None or not 1 <= qty <= 999 or (not strong and not a.get('kind') and re.search(r'\b(?:cai|mon|phan)\b', n)):
+        return None
+    op = 'add' if re.search(r'\b(?:them|nua)\b', n) else 'set'
+    return TurnReading('dat', (code,), None, no_sugar, None, (), None, (CartOp(op, code, qty),), (), message)
+
+
+def pack_answer(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> tuple[str, str] | None:
+    """"Mấy hũ", "hộp đó mấy gói", "2 chén vị gì": trả lời quy cách món đang nói, không đổi sang món khác."""
+    n, raw = _clean(message)
+    asks = re.search(r"\b(?:may|bao nhieu) (hu|goi|cay|chen|gam|g)\b", n)
+    tastes = re.search(r"\b(?:vi gi|may vi|nhung vi (?:gi|nao)|gom (?:nhung )?gi|co gi trong)\b", n)
+    if not (asks or tastes) or len(n.split()) > 9 or re.search(r"\b(?:lay|mua|dat|them|uong|an|dung|ngay|lan|gia|tien|freeship|tang|giam|uu dai|mien phi|neu|tu)\b", n):
+        return None
+    hits, a, pack, strong, refs, _ = _find_products(n, raw, message, ctx, draft, catalog, True)
+    focus = catalog.get_by_code(str(ctx.get("talk_focus") or "")) or (refs[0] if len(refs) == 1 else None)
+    p = hits[0] if strong and len(hits) == 1 else focus if not strong else None
+    if not p:
+        return None
+    if tastes and not asks:
+        if not ("che" in normalize_vn(p["product_name"]).split() and product_kind(p) == "hop"):
+            return None
+        return p["product_code"], f"Dạ {p['product_name']} ạ."
+    unit = "g" if asks[1] in ("gam", "g") else asks[1]
+    if not re.search(r"\d ?g" if unit == "g" else rf"\d+ {unit}\b", normalize_vn(f"{p['product_name']} {p['unit']}")):
+        return None
+    return p["product_code"], f"Dạ {p['product_name']}, quy cách {p['unit']} ạ."
+
+
+# Khách nước ngoài ở Nha Trang: đổi câu hỏi hay gặp sang câu tiếng Việt mà lớp chính sách đã có câu trả lời
+_ENGLISH_QUESTIONS = (
+    (r"\b(?:flight|plane|airport|carry.?on|luggage)\b", "mang lên máy bay được không"),
+    (r"\b(?:inspect|check|open) .*\b(?:before|paying|pay|delivered|delivery)\b", "có được kiểm tra hàng trước khi thanh toán không"),
+    (r"\b(?:pay|payment|card|cash|transfer)\b", "thanh toán bằng cách nào"),
+    (r"\b(?:expiry|expire|shelf life|how long .*\b(?:keep|last))\b", "hạn sử dụng bao lâu"),
+    (r"\b(?:store|keep|fridge|refrigerat\w*)\b", "bảo quản thế nào"),
+    (r"\b(?:discount|promotion|sale)\b", "có khuyến mãi gì không"),
+    (r"\b(?:ship|shipping|deliver|delivery)\b", "phí giao hàng bao nhiêu"),
+    (r"\b(?:where .*(?:shop|store)|address|opening hours|open today)\b", "địa chỉ cửa hàng ở đâu"),
+)
+
+
+def english_question(message: str) -> str | None:
+    low = message.lower()
+    if low != normalize_vn(low) and re.search(r"[à-ỹđ]", low) or not re.search(r"\b(?:can|could|do|does|is|are|what|when|where|how|any|you)\b", low):
+        return None
+    return next((vi for pat, vi in _ENGLISH_QUESTIONS if re.search(pat, low)), None)
+
+
+def asks_total(message: str) -> bool:
+    """"tổng mới", "cho xem tong", "tổng hàng pls"."""
+    n = re.sub(r"\b(?:pls|please|nha|nhe|di|a|em|e|shop|voi|giup|cho|chi|anh|minh|xem|coi|lai|the|vay|gio|thi)\b", " ", talk_norm(message))
+    return bool(re.fullmatch(r"\s*(?:tong|total)(?: (?:cong|hang|don|tien|moi|bill|het|gio hang|don moi|don hang|tien hang))?(?:\s+(?:la )?bao nhieu(?: tien)?)?\s*", re.sub(r"\s+", " ", n)))
+
+
+def read_drop(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> TurnReading | None:
+    """"thạch không mua nữa" chỉ bỏ món thạch, không phải hủy cả đơn."""
+    n, raw = _clean(message)
+    cart = {i["product_code"] for i in (draft or {}).get("items") or []}
+    if len(cart) < 2 or "?" in message or len(n.split()) > 9 or re.search(r"[,;\n]", message) or not re.search(r"\b(?:khong (?:mua|lay|dat|can|an)|khoi|thoi (?:mua|lay)|huy|bo)\b", n):
+        return None
+    core = re.sub(r"\b(?:khong (?:mua|lay|dat|can|an)|khoi(?: lay| mua)?|thoi(?: mua| lay)?|huy|bo|nua|nha|nhe|di|em|shop|a|cai|mon)\b", " ", n)
+    if not core.strip() or re.search(r"\b(?:don|het|tat ca|sua|doi|thay|them|chi|con|giao|ship|lay)\b", core):
+        return None
+    core = re.sub(r"\s+", " ", core).strip()
+    hits, a, _, strong, _, _ = _find_products("bo " + core, "bo " + core, core, ctx, draft, catalog, False)
+    if len(hits) != 1 or not strong or re.search(r"\d", re.sub(r"\bs\d+g\b|\b\d vi\b", "", core)):
+        return None
+    code = hits[0]["product_code"]
+    return TurnReading("sua_don", (code,), None, False, None, (), None, (CartOp("remove", code, None),), (), "sửa đơn")
+
+
+def read_flavors(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> TurnReading | None:
+    """"1 xoài 1 dâu thôi": nhiều vị Baby Joy trong một tin."""
+    n, _ = _clean(message)
+    pairs = re.findall(r"(\d{1,2}) (?:hop )?(?:vi )?(xoai|dau|vai|dua luoi|viet quat)\b", n)
+    rest = re.sub(r"(\d{1,2}) (?:hop )?(?:vi )?(xoai|dau|vai|dua luoi|viet quat)\b|\b(?:lay|cho|mua|dat|minh|chi|anh|em|va|voi|thoi|nha|nhe|di|baby joy|chi lay|the|vay)\b|[,.]", " ", n)
+    if len(pairs) < 2 or rest.strip() or "?" in message:
+        return None
+    joys = {normalize_vn(p["product_name"]).split(" vi ")[-1]: p for p in catalog.products if normalize_vn(p["product_name"]).startswith("baby joy ")}
+    near = [*(ctx.get("last_product_codes") or []), *(i["product_code"] for i in (draft or {}).get("items") or [])]
+    if "baby joy" not in n and not any(p["product_code"] in near for p in joys.values()):
+        return None
+    picks = {joys[v]["product_code"]: int(q) for q, v in pairs if v in joys and joys[v]["in_stock"] and int(q) > 0}
+    if len(picks) != len(pairs):
+        return None
+    ops = [CartOp("set", c, q) for c, q in picks.items()]
+    if re.search(r"\bthoi\b", n):
+        ops += [CartOp("remove", i["product_code"], None) for i in (draft or {}).get("items") or [] if i["product_code"] in {p["product_code"] for p in joys.values()} - set(picks)]
+    return TurnReading("dat", tuple(picks), None, False, None, (), None, tuple(ops), (), message)
+
+
+def rewrite_short(message: str, draft: dict | None) -> str | None:
+    """Vài câu cụt khách hay nói, đổi sang câu đủ ý mà các lớp sau đã xử lý đúng."""
+    n = talk_norm(message)
+    if (draft or {}).get("items") and re.fullmatch(r"(?:(?:mac|dat|cao) (?:qua|the|vay)?,? ?)?(?:thoi )?(?:huy|khong (?:mua|lay|dat) nua)(?: (?:di|nha|nhe|em|shop|don|luon))*", n):
+        return "hủy đơn"
+    if (draft or {}).get("status") == "READY_TO_CONFIRM" and re.fullmatch(r"(?:(?:chuan|dung|chinh xac|on|okay|ok|oke|duoc|roi|em|nha|nhe|a|shop|vang|da|u|uh|the|vay|do|het|luon|cam on) ?)+", n) and re.search(r"\b(?:chuan|dung|chinh xac|on|ok|okay|oke|duoc)\b", n):
+        return "chốt đơn"
+    if re.search(r"\bthiep\b", n) and len(n.split()) <= 7 and re.search(r"\b(?:co|khong|sao|duoc|ghi)\b", n):
+        return "Shop có hỗ trợ ghi thiệp chúc mừng bỏ kèm hộp quà không?"
+    return None
+
+
+def picked_choice(message: str, ctx: dict, catalog: CatalogStore) -> TurnReading | None:
+    """Bot vừa hỏi "lấy món nào": khách đáp "khanest", "cái đầu" thì lên đúng món với số lượng đã nói."""
+    choice = ctx.get("talk_choice") or {}
+    codes, qty = choice.get("codes") or [], choice.get("qty")
+    if len(codes) < 2 or not qty:
+        return None
+    n, _ = _clean(message)
+    if len(n.split()) > 7 or "?" in message or re.search(r"\b(?:gia|bao nhieu|khac|khong(?! duong)|thoi|sao)\b", n):
+        return None
+    code = pick_ordinal(n, codes)
+    if not code:
+        a = {k: v for k, v in phrase_attrs(n, {int(p["price_vnd"]) for p in catalog.products}).items() if k != "pack" and v}
+        hits = [c for c in codes if a and _product_matches(catalog.get_by_code(c), a)]
+        if len(hits) > 1 and a.get("lines") == ["duong phen"]:  # "đường phèn" là loại thường, không phải tứ vị
+            hits = [c for c in hits if "tu vi" not in normalize_vn(catalog.get_by_code(c)["product_name"])]
+        code = hits[0] if len(hits) == 1 else None
+    if not code:
+        return None
+    return TurnReading("dat", (code,), None, False, None, (), None, (CartOp("set", code, clause_quantity(n) or int(qty)),), (), message)
+
+
+_IF = re.compile(r"\b(?:nếu|neu|giả sử|gia su|ví dụ|vi du|vd)\b", re.IGNORECASE)
+_YES_IF = re.compile(r"(?:(?:ok|oke|u|uh|um|roi|vay|thi|co|duoc|vang|da|bo|giam|bot|them|lay|doi|sua|lam|that|luon|di|nha|nhe|a|em|chi|anh|shop|the|don) ?)+")
+
+
+def is_hypothetical(message: str) -> bool:
+    return bool(_IF.search(message))
+
+
+def read_hypothetical(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> TurnReading | None:
+    """"Nếu bỏ hộp đi còn bao nhiêu": phép sửa giỏ khách đang hỏi thử. Chỉ để tính tiền, chưa được sửa giỏ."""
+    if not _IF.search(message) or not re.search(r"\b(?:bao nhieu|tien|tong)\b|\b(?:het|sao|may)$", talk_norm(message)):
+        return None
+    core = _IF.sub(" ", message)
+    core = re.sub(r"\s+(?:thì|thi)\b.*$|\s+(?:còn|con|hết|het|là|la)?\s*(?:bao nhiêu|bao nhieu|bao nhiu|nhiêu|nhiu|bn|mấy tiền)\b.*$", "", core, flags=re.IGNORECASE).strip(" ?,.")
+    reading = read_locally(core, ctx, draft, catalog) if core else None
+    return reading if reading and reading.cart_ops else None
+
+
+def correction_qty(message: str) -> int | None:
+    """"à 6", "nhầm 4 hũ": sửa số lượng món vừa lên đơn."""
+    m = re.fullmatch(r"\s*(?:à|ủa|ý|nhầm|lộn|nhầm rồi|à không|à nhầm|sửa lại|í)[ ,]+(?:lấy |là |thành )?(\d{1,3})(?: (?:hũ|hộp|lốc|khay|gói|túi|chén))?(?: (?:nha|nhé|đi|thôi|em|ạ|mới đúng))*\s*", message.lower())
+    return int(m[1]) if m and 0 < int(m[1]) < 1000 else None
+
+
+def focus_in_cart(ctx: dict, draft: dict | None) -> str | None:
+    cart = [i["product_code"] for i in (draft or {}).get("items") or []]
+    return ctx.get("talk_focus") if ctx.get("talk_focus") in cart else cart[0] if len(cart) == 1 else None
+
+
+PEOPLE = {"ba": "bo", "bố": "bo", "má": "me", "mẹ": "me", "bà": "ba", "ông": "ong", "bé": "be", "con": "be", "vợ": "vo", "chồng": "chong", "sếp": "sep"}
+
+
+def spoken_person(message: str) -> str | None:
+    said = [PEOPLE[w] for w in re.findall(r"\w+", message.lower()) if w in PEOPLE and not re.search(rf"\b(?:ba|con) (?:\d+ (?!tuổi|tháng)|hũ|hộp|lốc|gói|bao|không|ko|k|gì)", message.lower())]
+    return said[0] if len(set(said)) == 1 else None
+
+
+def owner_order(message: str, ctx: dict, draft: dict | None) -> tuple[str, int] | None:
+    """"của ba lấy 6": số lượng mới cho món đã lên cho người đó."""
+    m = re.search(r"\b(?:của|phần) (?:ba|bố|má|mẹ|bà|ông|bé|con|vợ|chồng|sếp)\b.*?\b(\d{1,3})\b", message.lower())
+    code = (ctx.get("talk_owner") or {}).get(spoken_person(message)) if m else None
+    cart = {i["product_code"] for i in (draft or {}).get("items") or []}
+    return (code, int(m[1])) if code in cart and 0 < int(m[1]) < 1000 and not re.search(r"\b(?:thêm|bớt|bỏ)\b|\?", message.lower()) else None
+
+
+def confirms_hypothetical(message: str) -> bool:
+    n = talk_norm(message)
+    return bool(_YES_IF.fullmatch(n)) and bool(set(n.split()) & {"ok", "oke", "that", "luon", "di", "nha", "nhe", "lam", "sua", "duoc"})
 
 
 _PHONE = re.compile(r"(?<![\w.])\+?\d(?:[ .-]?\d){7,12}(?!\d)")  # cả số gõ thiếu, thừa chữ số

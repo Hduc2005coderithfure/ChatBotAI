@@ -2092,6 +2092,35 @@ def update_policy_facts(care: dict[str, Any], message: str) -> set[str]:
     return seen
 
 
+# Câu hỏi chính sách hay bị nhầm thành hỏi món: (mẫu câu, chính sách gốc, dữ kiện phải còn trong chính sách, câu đáp)
+_POLICY_TOPICS: tuple[tuple[str, str, str, str], ...] = (
+    (r"\b(?:(?:ban|chia se|cho thue|lo|tiet lo|dua) (?:\w+ ){0,3}(?:thong tin|so dt|so dien thoai|sdt|du lieu)|bao mat (?:\w+ ){0,2}(?:thong tin|du lieu))\b", "POL_PRIVACY_01", "không bán, chia sẻ hay cho thuê thông tin cá nhân",
+     "Dạ không ạ, bên em cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách cho bên thứ ba. Anh/chị cần sửa hoặc xóa thông tin thì gửi info@dtvietnam.com giúp em nhé."),
+    (r"\b(?:toi|dem|khuya|sau|ngoai gio)\b.*\b(?:nhan|dat|mua)\b.*\b(?:duoc|dc) (?:khong|ko|k)\b(?!.*\b(?:uong|an|giao|ship)\b)", "POL_CSKH_WORK_HOURS", "Đơn đặt sau 21:00",
+     "Dạ được ạ, em hỗ trợ 24/7. Đơn đặt sau 21:00 thì nhân viên xác nhận đầu ca sáng hôm sau, từ 07:30 ạ."),
+    (r"\b(?:khong|ko|k|het) (?:con )?(?:thich|ung|muon dung|muon lay|dung)\b.*\btra\b|\btra (?:lai |hang )*(?:vi|do) (?:khong|ko|k) (?:thich|ung|dung)\b", "POL_CTX_RETURN_CHANGE_MIND", "chưa có trong chính sách niêm yết",
+     "Dạ bên em đổi trả khi hàng lỗi, giao sai, báo trong 48 giờ ạ. Hàng không lỗi mà đổi ý thì chưa có chính sách, em xin phép hỏi lại rồi báo anh/chị ạ."),
+    (r"\b(?:sang hay toi|toi hay sang|(?:luc nao|buoi nao|khi nao|gio nao)(?: \w+){0,2} (?:tot|hop ly|hap thu)\w*)\b", "POL_CTX_BEST_TIME", "trước bữa ăn sáng khoảng 20–30 phút",
+     "Dạ hai lúc đều tốt ạ: sáng sớm trước bữa ăn 20–30 phút, hoặc tối trước khi ngủ 30–45 phút."),
+    (r"\b(?:cao tuoi|nguoi gia|lon tuoi|ong ba)\b.*\b(?:may|bao nhieu) (?:hu|lo)\b(?!.*\b(?:tien|gia)\b)", "POL_CTX_ELDERLY_DOSAGE", "1–2 hũ mỗi ngày",
+     "Dạ dùng 1–2 hũ 70ml mỗi ngày, vào buổi sáng hoặc tối ạ. Ông bà có bệnh nền thì mình hỏi thêm bác sĩ để chọn liều phù hợp nhé."),
+    (r"\b(?:chung san|yen hu)\b.*\b(?:tu chung|yen kho|to kho)\b.*\b(?:khac|hon|so)\b|\b(?:tu chung|yen kho)\b.*\bchung san\b.*\b(?:khac|hon|so)\b", "POL_CTX_NUTRITION_COOKED", "hiện chưa có trong tài liệu",
+     "Dạ yến chưng sẵn được tiệt trùng công nghiệp chuẩn ISO 22000 và HACCP, mở nắp là dùng được. Bảng so sánh dinh dưỡng với yến khô tự chưng thì bên em chưa có ạ."),
+    (r"\brong nho\b.*\b(?:nuoi|trong|xuat xu|nguon goc|vung nao|o dau ra|lay tu dau)\b(?!.*\b(?:hop|goi) (?:co|may)\b)", "POL_RONGNHO_ORIGIN_STD", "vùng biển Ninh Hòa, Khánh Hòa",
+     "Dạ rong nho Okinawa nuôi trồng khép kín ở vùng biển Ninh Hòa, Khánh Hòa, rộng gần 80 ha ạ."),
+    (r"\b(?:di|ve|ra|gui) tinh\b.*\b(?:may ngay|bao lau|bao nhieu ngay)\b", "POL_SHIP_01", "2–4 ngày làm việc đi tỉnh",
+     "Dạ đơn đi tỉnh mất 2–4 ngày làm việc ạ. Anh/chị ở tỉnh nào để em báo phí giao cụ thể nhé?"),
+)
+
+
+def _policy_topic_answer(n: str, contents: dict[Any, str]) -> CuratedAnswer | None:
+    """Chỉ đáp khi dữ kiện còn nguyên trong chính sách; admin sửa chính sách thì câu này tự ngưng."""
+    for pattern, pid, fact, reply in _POLICY_TOPICS:
+        if fact in contents.get(pid, "") and re.search(pattern, n):
+            return CuratedAnswer(f"policy_topic_{pid.lower()}", reply, policy_ids=[pid], image_mode="none")
+    return None
+
+
 def match_policy_answer(
     message: str, catalog: CatalogStore, care: dict[str, Any], seen: set[str], *,
     draft: dict[str, Any] | None = None, complaint: str | None = None,
@@ -2118,6 +2147,9 @@ def match_policy_answer(
         if account:
             return ans("pay", f"Dạ anh/chị có thể chuyển khoản trước qua tài khoản {account.group(1)} ạ.")
         return ans("pay", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", _MISSING)
+
+    if not complaint and not (has("dong trung") and has("uong|dung")) and (found := _policy_topic_answer(n, contents)):
+        return found
 
     # duc chốt 18/12/2026: set quà Tết có sẵn ngay từ bây giờ, shop không nghỉ Tết.
     # Thố yến 800g mở nắp dùng trong 24 giờ, tối đa 24–48 giờ (duc sẽ cập nhật sau).

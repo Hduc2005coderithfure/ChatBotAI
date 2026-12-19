@@ -568,3 +568,128 @@ async def test_reader_leaves_promotions_to_price_engine(app_reader):
     for m in ("hũ đường phèn KhaNest giá sao", "mua 10 hũ khanest có giảm gì không?"):
         r = (await client.post("/api/v1/chat/messages", json={"message": m})).json()
     assert "370.000đ" in r["reply"] and "500.000đ" in r["reply"]
+
+
+@pytest.mark.parametrize(('message', 'focus', 'code', 'qty'), [
+    ('lấy khay sữa 3 nhé', None, 'DT-STK70C4', 3),
+    ('cho 2 chén', 'CYRN', 'CYRN', 2),
+    ('lốc x2', 'KN-YDP70', 'KN-YDP70L6', 2),
+    ('thêm xoài 1', 'BJVD', 'BJVX', 1),
+    ('lấy 2 hộp 12 gói thạch mềm', None, 'TM4V', 2),
+])
+def test_local_order_attributes(catalog, message, focus, code, qty):
+    from app.turn_reader import read_locally
+    result = read_locally(message, {'talk_focus': focus}, None, catalog)
+    assert result and result.cart_ops[0].code == code and result.cart_ops[0].qty == qty
+
+
+@pytest.mark.parametrize('message', ['6 hũ à', 'nếu bỏ hộp đi còn bao nhiêu', 'có vị dâu nữa hả', 'mua 2 hộp thì sao'])
+def test_local_question_does_not_change_cart(catalog, message):
+    from app.turn_reader import read_locally
+    result = read_locally(message, {'talk_focus': 'BJVD'}, None, catalog)
+    assert result is None or not result.cart_ops
+
+
+def test_local_sugar_free_does_not_guess(catalog):
+    from app.turn_reader import read_locally
+    assert read_locally('lấy 2 hũ KhaNest không đường', {}, None, catalog) is None
+
+
+def test_local_changes_quantity_and_swaps(catalog):
+    from app.turn_reader import read_locally
+    draft = {'items': [{'product_code': 'DT-YDP70', 'qty': 3}]}
+    ctx = {'talk_focus': 'DT-YDP70'}
+    result = read_locally('bớt đường phèn 1', ctx, draft, catalog)
+    assert result and result.cart_ops[0].qty == 2
+    result = read_locally('đổi sang tứ vị', ctx, draft, catalog)
+    assert result and [(op.op, op.code, op.qty) for op in result.cart_ops] == [
+        ('remove', 'DT-YDP70', None), ('set', 'DT-YTV70', 3)]
+
+
+@pytest.mark.parametrize('message', [
+    'cho 2 hũ KhaNest với 1 hũ DTNest đường phèn',
+    'lấy 2 hũ tứ vị, à 1 hũ thôi',
+    'Lấy 2 hũ yến không đường DTNest cho An Mẫu',
+])
+def test_local_defers_multi_intent_or_contact(catalog, message):
+    from app.turn_reader import read_locally
+    assert read_locally(message, {}, None, catalog) is None
+
+
+@pytest.mark.asyncio
+async def test_local_api_pack_confirmation_keeps_draft(app_reader):
+    app, client, calls, _ = app_reader
+    app.state.settings.TURN_READER_ENABLED = False
+    before = (await client.post('/api/v1/chat/messages', json={'message': 'lấy 1 lốc taurine KhaNest'})).json()
+    after = (await client.post('/api/v1/chat/messages', json={'message': 'taurine trẻ em 6 hũ à'})).json()
+    assert before['draft_order']['items'] == after['draft_order']['items']
+    assert not calls
+
+
+# ===== Hội thoại nhiều lượt: giữ đúng món đang nói, sửa giỏ đúng (19/12) =====
+
+TALKS = [
+    ("giữ dòng khi đổi hãng", ["đường phèn dtnest hũ nhiêu", "khanest thì sao", "lấy khanest 4 hũ"], {"KN-YDP70": 4}),
+    ("chọn trong danh sách vừa xem", ["mua cho bé gái 4 tuổi", "loại taurine hũ lẻ 3"], {"KN-YKT70": 3}),
+    ("giữ vị đã nói", ["shop có chè yến ngũ vị ko", "chén nhiêu tiền", "lấy 4 chén đi"], {"CYNV": 4}),
+    ("cỡ 500", ["thạch túi lưới có mấy loại", "loại 500 lấy 3"], {"TTRN500": 3}),
+    ("bỏ theo cỡ", ["lấy 2 túi thạch 500g", "lấy 1 túi 1000", "bỏ 500 đi"], {"TTRN1000": 1}),
+    ("thêm hộp 2 chén", ["1 hộp chè 4 chén", "biếu thêm cô giáo hộp 2 chén"], {"CYH4": 1, "CYH2": 1}),
+    ("đổi sang khay", ["lấy 2 lốc yến trẻ em dtnest", "đổi sang khay đi"], {"DT-YK70C": 2}),
+    ("đổi qua hộp quà", ["lấy 1 lốc đông trùng", "đổi qua hộp quà"], {"DT-YDT70HQ": 1}),
+    ("đổi một phần", ["lấy khanest đường phèn 4 hũ", "vậy đổi 2 hũ sang dtnest"], {"KN-YDP70": 2, "DT-YDP70": 2}),
+    ("đổi 1 trong 3 hộp", ["3 hộp chè 2 chén", "đổi 1 hộp thành hộp 4 chén"], {"CYH2": 2, "CYH4": 1}),
+    ("đổi đúng món được gọi tên", ["1 hộp rong nho 5 gói", "1 túi thạch 500g", "rong nho đổi sang hộp 12 gói"], {"TTRN500": 1, "DT-RH240": 1}),
+    ("hộp thường không phải premium", ["cho 1 premium", "đổi sang hộp thường"], {"CYH4": 1}),
+    ("sửa số lượng", ["cho 3 túi rong nho zip", "à 6"], {"DT-RT100": 6}),
+    ("thử một hộp", ["thạch thanh 3 vị cho e xem", "mềm 4 vị thì?", "bao gói", "thử 1 hộp"], {"TM4V": 1}),
+    ("bớt đúng món", ["2 hộp thạch thanh 3 vị", "1 hộp thạch mềm 4 vị", "bớt thanh 1 hộp nha"], {"TTRN": 1, "TM4V": 1}),
+    ("tiếng Anh", ["okinawa 12 goi price?", "cho 2 hộp"], {"DT-RH240": 2}),
+    ("tiếng Anh bớt còn một", ["2 hộp baby joy xoài", "thạch mềm 4 vị nhiu", "add 1", "mango only one now"], {"BJVX": 1, "TM4V": 1}),
+    ("vải cũng 2", ["lấy 1 hộp vải baby joy", "vải cũng 2 luôn"], {"BJVV": 2}),
+    ("khỏi một món", ["2 hũ tứ vị", "1 thố yến tươi", "thôi khỏi tứ vị"], {"DT-YT800": 1}),
+    ("không mua một món thì không hủy cả đơn", ["2 hộp baby joy xoài", "1 hộp thạch mềm 4 vị", "thạch không mua nữa"], {"BJVX": 2}),
+    ("hủy cả đơn", ["1 thố yến tươi", "mắc quá thôi hủy"], {}),
+    ("câu nếu không sửa giỏ", ["lấy 1 túi thạch 1kg", "nếu thêm 2 túi thạch nữa thì hết?"], {"TTRN1000": 1}),
+    ("xác nhận câu nếu", ["lấy 1 túi thạch 1kg", "nếu thêm 2 túi thạch nữa thì hết?", "thêm thật nha"], {"TTRN1000": 3}),
+    ("món của từng người", ["ba em kiêng ngọt, có loại nào uống được", "hũ lẻ mua 5 hũ nha", "má em thì bình thường, đường phèn khanest 3 hũ", "của ba lấy 6 đi"], {"DT-YKD70": 6, "KN-YDP70": 3}),
+    ("con 5 tuổi không phải số lượng", ["1 lốc yến đông trùng", "con 5 tuổi"], {"DT-YDT70L6": 1}),
+    ("khách chọn sau khi bot hỏi", ["yến canxi cho bé", "à cho chị mình 24t cơ", "giá lốc đó", "lấy 2 lốc nha", "khanest"], {"KN-YDP70L6": 2}),
+    ("yến chưng khác sữa yến", ["sữa yến khay", "yến chưng trẻ em khay thì sao", "lấy khay sữa 2 nha", "thêm khay yến chưng 1"], {"DT-STK70C4": 2, "DT-YK70C": 1}),
+    ("hai vị trong một tin", ["2 hộp baby joy xoài", "1 xoài 1 dâu thôi"], {"BJVX": 1, "BJVD": 1}),
+    ("3 vị không phải 3 hộp", ["thạch thanh 3 vị cho e xem"], {}),
+    ("tên món không phải địa chỉ", ["lấy 3 hũ taurine", "còn bà ngoại 70t thì uống gì", "đường phèn khanest lốc", "1 lốc"], {"KN-YKT70": 3, "KN-YDP70L6": 1}),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,expected", [t[1:] for t in TALKS], ids=[t[0] for t in TALKS])
+async def test_talk_keeps_context_and_cart(tmp_path, turns, expected):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    draft = body.get("draft_order") or {}
+    assert {i["product_code"]: i["qty"] for i in draft.get("items", [])} == expected, body["reply"]
+    assert not draft.get("shipping_address")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,needle", [
+    ("can i inspect before paying?", "kiểm tra"),
+    ("can I bring it on a domestic flight?", "nội địa"),
+    ("shop có bán thông tin khách cho ai không", "không bán"),
+])
+async def test_short_questions_get_policy_answer(tmp_path, question, needle):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        body = (await client.post("/api/v1/chat/messages", json={"message": question})).json()
+    assert needle in body["reply"], body["reply"]
