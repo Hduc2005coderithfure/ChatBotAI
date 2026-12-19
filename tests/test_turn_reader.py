@@ -870,3 +870,41 @@ async def test_session_1219_take_this_order(tmp_path):
         for turn in ["rong nho tách nước 240gr hộp 12 gói giá bao nhiêu", "lấy cho a đơn đấy"]:
             body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
     assert {i["product_code"]: i["qty"] for i in body["draft_order"]["items"]} == {"DT-RH240": 1}
+
+
+def test_spam_names_and_addresses_are_sanitized():
+    from app.followup_answers import clean_address, clean_person_name, polish_reply
+    assert clean_person_name("' OR ''='") is None
+    assert clean_person_name("anh là <script>x</script> Đức") is None
+    assert clean_person_name("Nguyễn Hữu Đức") == "Nguyễn Hữu Đức"
+    assert clean_address("3 đứa") is None
+    assert "<" not in (clean_address("12 Trần Phú<b> Nha Trang") or "")
+    assert "<script>" not in polish_reply("Dạ tên anh là <script>x</script> Đức ạ")
+
+
+SPAM_TURNS = [
+    # (các tin, chuỗi phải có trong câu cuối, chuỗi không được có)
+    (["lấy 1 hộp quà yến không đường", "lấy 99999 hộp quà yến không đường"], "số lượng lớn", "x99999"),
+    (["lấy 1 hộp quà yến không đường", "lấy 1000000000000 hộp"], "số lượng lớn", "000.000.000"),
+    (["lấy 1 hộp quà yến không đường", "lấy 2.5 hộp"], "nguyên", "x5"),
+    (["lấy 1 hộp quà yến không đường", "đổi sđt thành 091"], "chưa hợp lệ", "x91"),
+    (["lấy 1 hộp quà yến không đường", "đơn mình bao nhiêu"], "290.000đ", "Mình lấy mấy"),
+    (["lấy 1 hộp quà yến không đường", "có đá lạnh không"], "kiểm tra lại với bộ phận kho/kỹ thuật", "ngoài chuyên môn"),
+    (["lấy 1 hộp quà yến không đường", "ok bye"], "chúc mình một ngày", "chưa hiểu"),
+    (["em bao nhiêu tuổi"], "chỉ hỗ trợ", "Yến tươi"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", SPAM_TURNS, ids=[t[0][-1][:30] for t in SPAM_TURNS])
+async def test_spam_and_odd_inputs(tmp_path, turns, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    assert has in body["reply"], body["reply"]
+    assert hasnt not in body["reply"], body["reply"]

@@ -337,6 +337,8 @@ def read_locally(message: str, ctx: dict, draft: dict | None, catalog: CatalogSt
     """Đọc cả tin; tin có lời kể kèm theo ("chồng chị chịu rồi, 3 hộp nha") thì đọc đúng vế có ý mua."""
     if set(ctx.get("care") or {}) & {"preg", "infant", "allergy", "meds", "surgery"}:
         return None  # bầu, bé dưới 1 tuổi, dị ứng, đang uống thuốc: lớp sức khỏe có lời dặn riêng
+    if re.search(r"(?<![\d.,])(?:\d{4,}|\d{1,3}(?:[.,]\d{3})+|\d+[.,]\d{1,2})\s*(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui|chen|tho)\b", message, re.IGNORECASE):
+        return None  # số lượng quá lớn hoặc số lẻ: để lớp kiểm tra số lượng trả lời
     ctx = _recall_topic(message, ctx)
     message = re.sub(r"\s*(?:nhé|nha|á|ấy|đó)?\s*[,.]\s*(?=(?:giá )?(?:bao nhiêu(?: tiền)?|bao tiền|bao nhiu|nhiêu(?: tiền)?|nhiu|giá sao|mấy tiền)(?: (?:vậy|em|shop|ạ|thế))*\s*\??$)", " ", message, flags=re.IGNORECASE)  # "loại 6 hũ nhé, bao tiền"
     found = _read_budget(message, ctx, catalog) or read_cheapest(message, ctx, catalog) or read_bundle(message, ctx, draft, catalog) or read_each(message, draft, catalog) or read_plain_premium(message, ctx, draft, catalog) or _read_repack(message, ctx, draft, catalog) or _read_one(message, ctx, draft, catalog)

@@ -1073,6 +1073,7 @@ def read_cart_changes(
     cart = {str(i["product_code"]): int(i["qty"]) for i in items}
     res: dict[str, Any] = {"set": {}, "remove": [], "unclear": [], "named": [], "explicit": False}
     message = re.sub(r"\b[Ss]ố (?:nhà )?\d+\w*(?:/\d+\w?)* (?=[A-ZĐÀ-Ỹ]|đường|thôn|hẻm|ấp|xóm|tổ)", "đường ", message)  # "số 9 Phan Bội Châu": số nhà, không phải số lượng
+    message = re.sub(r"(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dt)\s*(?:là|mới|thành|sang)?\s*[:=]?\s*\+?\d[\d .-]*", " ", message, flags=re.IGNORECASE)  # số điện thoại (kể cả nhập dở) không phải số lượng
     whole = talk_norm(message)
     prices = {int(p["price_vnd"]) for p in catalog.products}
     raw_low = unicodedata.normalize("NFC", message or "").lower()
@@ -1299,6 +1300,8 @@ _PLACE_NAME_RE = re.compile(r"\b(?:cam (?:lam|ranh|duc|hai)|dien khanh|ninh hoa|
 def clean_person_name(raw: str | None) -> str | None:
     """Giữ đúng phần tên: "là Nguyễn Thị Yến em ơi" -> "Nguyễn Thị Yến"; câu nói thường -> None."""
     s = unicodedata.normalize("NFC", str(raw or "")).strip()
+    if re.search(r"[<>{}$\\|`\"]|--", s):
+        return None  # mã HTML/SQL/script không phải tên người
     s = re.split(r"[.,;:!?\n()]", s)[0].strip()
     s = re.split(r"\s+(?:ở|tại)\s", s)[0].strip()  # "Đức ở Long An": chỉ lấy phần tên
     s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành)\s+", "", s, flags=re.IGNORECASE)
@@ -1321,7 +1324,10 @@ def clean_person_name(raw: str | None) -> str | None:
     low = [w.lower() for w in words]
     if not 1 <= len(words) <= 6 or any(w in _NAME_BAD for w in low) or (len(words) == 1 and low[0] in _NAME_TAIL):
         return None
-    return " ".join(words)
+    name = " ".join(words)
+    if re.search(r"[^\w\s.'\-]", name) or not re.search(r"[^\W\d_]", name) or re.search(r"(?<![^\W\d_])'|'(?![^\W\d_])", name):
+        return None  # tên chỉ gồm chữ, dấu cách, chấm, gạch nối, dấu nháy giữa chữ
+    return name
 
 
 _ADDR_PLACE_RE = re.compile(
@@ -1344,7 +1350,9 @@ _HOUSE_RE = re.compile(  # số nhà đứng đầu cụm hoặc sau từ dẫn,
 
 def clean_address(raw: str | None) -> str | None:
     """Giữ đúng phần địa chỉ, bỏ lời nói kèm; câu hỏi hay lời dặn -> None."""
-    s = unicodedata.normalize("NFC", str(raw or "")).strip(" ,.-:")
+    s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", str(raw or ""))).strip(" ,.-:")[:200]
+    if re.fullmatch(r"\d+\s*(?:đứa|con|bé|người|bạn|cháu|em)\b.*", s, re.IGNORECASE):
+        return None  # "nhà 3 đứa" là số người, không phải địa chỉ
     labels = list(re.finditer(
         r"\b(?:địa chỉ|dia chi|đ/c)\b\s*(?:(?:mới|nhận hàng|giao hàng|nhận|giao|là|ở|thành|sang|của (?:mình|chị|anh|cô|bà|em))\s+)*[:\-]?\s*", s, flags=re.IGNORECASE
     ))
@@ -1426,6 +1434,7 @@ def polish_reply(text: str, who: str | None = None) -> str:
     s = str(text or "")
     if not s:
         return s
+    s = re.sub(r"</?[A-Za-z][^<>]*>", "", s)  # thẻ HTML khách gõ vào không được nhắc lại
     s = re.sub(r"(?<=[\dđ%g])\s*[–—]\s*(?=\d)", " đến ", s)  # "2–4 giờ" -> "2 đến 4 giờ"
     s = re.sub(r"\s*[–—]\s*", " - ", s)
     s = s.replace(" & ", " và ").replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
