@@ -813,3 +813,60 @@ async def test_short_questions_get_policy_answer(tmp_path, question, needle):
         await client.post("/api/v1/sessions", json={"reset": True})
         body = (await client.post("/api/v1/chat/messages", json={"message": question})).json()
     assert needle in body["reply"], body["reply"]
+
+
+SESSION_FIXES = [
+    # (các tin khách gửi, chuỗi phải có trong câu trả lời cuối, chuỗi không được có)
+    (["cho anh thêm sản phẩm thạch cho bé", "cách sử dụng thế nào e"], "kiểm tra lại với bộ phận kho/kỹ thuật", "ngoài chuyên môn"),
+    (["cho anh thêm sản phẩm thạch cho bé", "ngày trẻ ăn đc mấy thanh"], "kiểm tra lại với bộ phận kho/kỹ thuật", "Chè"),
+    (["Mẫu 240gr rong nho", "sao ghi chú 12 gói nhiều đọc rối cả mắt"], "phần chữ hơi rối", "ghi chú giao hàng"),
+    (["hộp 2 chè yến cao cấp giá bao nhiêu", "lấy 3 thì có ưu đãi gì em"], "720.000đ", "chưa hiểu"),
+    (["cho anh thêm sản phẩm thạch cho bé", "Thạch cơ mà"], "Thạch", "khuyến mãi"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", SESSION_FIXES, ids=[t[0][-1][:30] for t in SESSION_FIXES])
+async def test_session_1219_fixes(tmp_path, turns, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    assert has in body["reply"], body["reply"]
+    assert hasnt not in body["reply"], body["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns", [
+    ["cho anh lấy 3 hộp quà yến không đường", "Tên anh là Nguyễn Hữu Đức , 0755715283, ở Long Châu"],
+    ["cho anh lấy 3 hộp quà yến không đường", "Tên anh là Nguyễn Hữu Đức , 0755715283", "ở Long châu"],
+])
+async def test_session_1219_address_after_o(tmp_path, turns):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    draft = body.get("draft_order") or {}
+    assert draft.get("customer_name") == "Nguyễn Hữu Đức", draft
+    assert "Long Châu" in str(draft.get("shipping_address")).title().replace("Châu", "Châu"), draft
+
+
+@pytest.mark.asyncio
+async def test_session_1219_take_this_order(tmp_path):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in ["rong nho tách nước 240gr hộp 12 gói giá bao nhiêu", "lấy cho a đơn đấy"]:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    assert {i["product_code"]: i["qty"] for i in body["draft_order"]["items"]} == {"DT-RH240": 1}

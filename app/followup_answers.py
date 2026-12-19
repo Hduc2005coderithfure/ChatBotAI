@@ -1300,6 +1300,7 @@ def clean_person_name(raw: str | None) -> str | None:
     """Giữ đúng phần tên: "là Nguyễn Thị Yến em ơi" -> "Nguyễn Thị Yến"; câu nói thường -> None."""
     s = unicodedata.normalize("NFC", str(raw or "")).strip()
     s = re.split(r"[.,;:!?\n()]", s)[0].strip()
+    s = re.split(r"\s+(?:ở|tại)\s", s)[0].strip()  # "Đức ở Long An": chỉ lấy phần tên
     s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(r"\s+(?:sdt|sđt|đt|dt|số|so dien thoai)\b", s, flags=re.IGNORECASE)[0]
     s = re.sub(r"\s+(?:đầy đủ|thôi nghen|nghen|hỉ|hí)\b.*$", "", s)
@@ -1324,8 +1325,11 @@ def clean_person_name(raw: str | None) -> str | None:
 
 
 _ADDR_PLACE_RE = re.compile(
-    r"\b(?:duong|pho|phuong|xa|quan|huyen|tp|thanh pho|thon|ap|xom|hem|ngo|kiet|chung cu|toa|khach san|resort|so nha|nha trang|khanh hoa|da lat|ha noi|sai gon|ho chi minh|hcm|can tho|da nang|cam ranh|ninh hoa|dien khanh|tinh)\b"
+    r"\b(?:duong|pho|phuong|xa|quan|huyen|tp|thanh pho|thon|ap|xom|hem|ngo|kiet|chung cu|toa|khach san|resort|so nha|nha trang|khanh hoa|da lat|ha noi|sai gon|ho chi minh|hcm|can tho|da nang|cam ranh|ninh hoa|dien khanh|tinh|long an|long chau|chau doc|chau thanh|long xuyen|binh duong|dong nai|tay ninh|tien giang|ben tre|vinh long|tra vinh|dong thap|an giang|kien giang|ca mau|bac lieu|soc trang|hau giang|binh phuoc|binh thuan|ninh thuan|lam dong|dak lak|dak nong|gia lai|kon tum|phu yen|binh dinh|quang ngai|quang nam|quang tri|quang binh|ha tinh|nghe an|thanh hoa|ninh binh|nam dinh|thai binh|hai phong|hai duong|hung yen|bac ninh|bac giang|quang ninh|lang son|thai nguyen|vinh phuc|phu tho|hoa binh|son la|lai chau|dien bien|lao cai|yen bai|tuyen quang|ha giang|cao bang|bac kan|ha nam|vung tau|ba ria|bien hoa|thu duc)\b"
 )
+_ADDR_BASIC_RE = re.compile(
+    r"\b(?:duong|pho|phuong|xa|quan|huyen|tp|thanh pho|thon|ap|xom|hem|ngo|kiet|chung cu|toa|khach san|resort|so nha|nha trang|khanh hoa|da lat|ha noi|sai gon|ho chi minh|hcm|can tho|da nang|cam ranh|ninh hoa|dien khanh|tinh)\b"
+)  # bản gốc, không kể tên tỉnh trơn
 _ADDR_BAD_RE = re.compile(
     r"\b(?:bao nhieu|tinh sao|duoc khong|co khong|phi|ma giam|sua ten|ten nguoi|the nao|may gio|bao lau|khi giao|truoc khi|khong co|tinh tien|thanh toan|may ngay|suy nghi|tuoi|gia sao|hu le|het dau|giam gia|o dau|dong y|chot don)\b"
 )
@@ -1350,6 +1354,11 @@ def clean_address(raw: str | None) -> str | None:
         r"^[^\d,]{0,40}?(?<![^\W\d_])(?:ở|tại|về|tới|đến|là|qua|nhận|giao)\s+(?=(?:s[ốo]\s*(?:nhà\s*)?)?\d|(?:đường|hẻm|ngõ|thôn|xóm|ấp|khách sạn|chung cư)\b)",
         "", s, flags=re.IGNORECASE,
     )
+    had_prefix = False
+    if not re.search(r"\d", s):
+        placed = re.match(r"(?:(?:ông|bà|cô|chú|bác|chị|anh|mệ|tui|tôi|mình|em|nhà)\s+)?(?:ở|tại|về)\s+([^\W\d_].*)$", s)
+        if placed and len(placed[1].split()) <= 5 and (_ADDR_PLACE_RE.search(normalize_vn(placed[1])) or re.match(r"(?:ở|tại|về)\b", s)):
+            s, had_prefix = placed[1], True  # "ở Long Châu", "tôi ở Bình Dương"
     deep = _HOUSE_RE.search(s)
     if deep and deep.start() > 0 and not re.search(r"\d", s[: deep.start()]) and not _ADDR_PLACE_RE.search(normalize_vn(s[: deep.start()])):
         head = re.search(r"\bsố(?: nhà)?\s*$", s[: deep.start()], re.IGNORECASE)
@@ -1377,7 +1386,7 @@ def clean_address(raw: str | None) -> str | None:
         return None
     if re.search(r"\b(?:duoc khong|co giao|co ship|bao nhieu|may gio)\b", talk_norm(s)) or re.search(r"\bpremium\b|\d (?:thuong|loai|mon|cai)\b", n):
         return None
-    if not re.search(r"\d", s) and (len(n.split()) < 2 or not _ADDR_PLACE_RE.search(n) and re.search(r"\b(?:noi|thay|nay gio|vua|hoi|dau|sao|khong|nghe|doc|ghi|goi|lay|can|muon|cam on|ba|me|con|chau)\b", n)):
+    if not re.search(r"\d", s) and not (had_prefix and len(n.split()) >= 2) and (len(n.split()) < 2 or not _ADDR_PLACE_RE.search(n) and re.search(r"\b(?:noi|thay|nay gio|vua|hoi|dau|sao|khong|nghe|doc|ghi|goi|lay|can|muon|cam on|ba|me|con|chau)\b", n)):
         return None
     if len(s) < 5 or _ADDR_BAD_RE.search(n) or re.match(r"^(?:goi truoc|giup|thoi|khong|sau \d|chieu|sang mai|moi ngay)\b", n):
         return None
@@ -1483,7 +1492,7 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
                 out["name"] = cand
     body = re.sub(r"(?<!\d)0\d{9}(?!\d)", "\n", msg)
     label = re.search(
-        r"\b(?:địa chỉ|dia chi|đ/c|giao về|giao tới|giao đến|nhận ở|nhận tại|nhà ở|đổi giao|chuyển giao|giao số|(?<=[,.] )ở|(?:mình|chị|anh|cô|bà|mệ|ông|tui|tôi|chú|bác) ở)\b", body, re.IGNORECASE
+        r"\b(?:địa chỉ|dia chi|đ/c|giao về|giao tới|giao đến|nhận ở|nhận tại|nhà ở|đổi giao|chuyển giao|giao số|(?<=[,.] )ở|^ở|(?<=[^\W\d_] )ở(?= [A-ZĐÀ-Ỹ\d])|(?:mình|chị|anh|cô|bà|mệ|ông|tui|tôi|chú|bác) ở)\b", body, re.IGNORECASE
     )
     candidates = [body[label.start():]] if label else []
     if re.search(r"\b(?:duoc khong|khong|bao nhieu|may gio)$", re.sub(r"\b(?:chau|con|em|shop|vay|a|nhi|ha|hi)$", "", talk_norm(msg)).strip()) and not re.search(r"\d+\s+\D{3}|\d/", body):
@@ -1497,7 +1506,8 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
         lead = re.search(r"\b(số(?: nhà)?)\s+$", cand[: house.start()], re.IGNORECASE) if house else None
         addr = clean_address((f"{lead.group(1)} " if lead and (not label or label.start() > body.find(house.group(0))) else "") + house.group(0) if house else cand)
         an = re.sub(r"^ngo ", "", normalize_vn(addr or "")) if re.match(r"ngô\b", (addr or "").lower()) else normalize_vn(addr or "")
-        if addr and (house or _ADDR_PLACE_RE.search(an)) and not re.search(r"\b(?:khanest|dtnest|okinawa|khasea|duong phen|khong duong|tu vi|mua|lay|dat)\b", an) and "?" not in cand[: cand.find(addr) + len(addr)]:
+        said_at = bool(re.match(r"\s*(?:ở|tại|về)\s", cand, re.IGNORECASE))  # "ở Long Châu": khách nói rõ nơi ở, dù chưa có trong danh sách địa danh
+        if addr and (house or said_at or _ADDR_BASIC_RE.search(an) or not label and _ADDR_PLACE_RE.search(an)) and not re.search(r"\b(?:khanest|dtnest|okinawa|khasea|duong phen|khong duong|tu vi|mua|lay|dat)\b", an) and "?" not in cand[: cand.find(addr) + len(addr)]:
             if out.get("name"):
                 addr = clean_address(re.sub(rf"^\s*{re.escape(out['name'])}\s*,?\s*", "", addr)) or ""
             if addr:
@@ -1867,6 +1877,9 @@ def talk_answer(
     qty = clause_quantity(n)
     buy_n = re.search(r"\b(?:mua|lay|dat|nhap) (\d{1,3}) ?(?:hop|hu|loc|khay|goi|chen|tui)\b", n)
     qty = int(buy_n.group(1)) if buy_n else qty  # "240 một hộp mà mua 3 hộp": hỏi cho 3 hộp
+    bare_n = re.match(r"(?:(?:vay|the|neu|thoi) )*(?:mua|lay|dat) (\d{1,2})(?= (?:thi|nhe|nha|di)\b)", n)
+    if qty is None and bare_n and about and not items and has(r"uu dai|giam|khuyen mai|tang|het bao nhieu|bao nhieu tien"):
+        qty = int(bare_n.group(1))  # "lấy 3 thì có ưu đãi gì": số lượng của món đang nói
     if said and confirm_price and not has(r"giam|bot|duoc tang|them"):
         if items:
             total, sub = int(draft.get("total_vnd") or 0), int(draft.get("subtotal_vnd") or 0)

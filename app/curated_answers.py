@@ -1786,6 +1786,9 @@ def match_health_answer(
         care["food"] = "yen"
     says_yen = bool(re.search(r"\b(?:yen|dtnest|khanest|dong trung|tu vi|duong phen|khong duong)\b", n))
     use_q, dose_q = bool(_USE_Q_RE.search(n)), bool(_DOSE_RE.search(n))
+    thach = bool(re.search(r"\bthach\b", n)) or "thach" in active_name.split() and not says_yen
+    if thach and (dose_q or re.search(r"\bmay (?:thanh|cay|goi|hop)\b|\b(?:cach|huong dan) (?:su )?dung\b|\bsu dung\b", n)) and not re.search(r"\b(?:gia|bao nhieu tien|mua|lay|dat)\b", n):
+        return ans("thach_missing", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", state="CONSULT_MISSING_FIELD")  # dữ liệu thạch chưa có liều dùng và cách dùng
     ordering = bool(_ORDER_QTY_RE.search(n)) and not use_q and not dose_q and "?" not in message
     price_q = bool(re.search(r"\b(?:gia|bao nhieu tien|bao tien|nhieu tien)\b", n))
 

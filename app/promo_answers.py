@@ -21,7 +21,7 @@ _PROMO_RE = re.compile(
     r"\b(?:giam gia|khuyen mai|uu dai|voucher|coupon|ma giam|ma uu dai|ma khuyen mai"
     r"|giam (?:khong|k|ko|hok|hong|duoc|bao nhieu|them|toi da|gi|j)|co giam|duoc giam|bot (?:gia|tien|khong)|co bot"
     r"|sale|chiet khau|code giam|ma code"
-    r"|tang (?:gi|j|cai nao|kem|them|khong)|duoc tang|qua tang|tang cai|co tang"
+    r"|tang (?:gi|j|cai nao|kem|them|khong)|duoc tang|qua tang (?:kem|gi|j|khong|ko|k|nao|them)|co qua tang|duoc qua tang|nhan qua tang|tang cai|co tang"
     r"|ma nao|loi nhat|sau giam|sau khi giam|giam con|giam \d+|(?:khong|ko|k) giam|km|discount|promotion|promo|(?<!sugar )free gift"
     r"|(?:dc|duoc) bot|bot (?:\w+ )?(?:khong|ko|k|hk|hok|duoc|dc))\b"
 )
@@ -178,7 +178,8 @@ def match_promo_answer(
     if typed is not None and _APPLY_CODE_RE.search(raw) and not re.search(r"\b(?:dung chung|cung luc|ket hop)\b", raw):
         return None  # khách muốn áp mã: luồng đơn hàng ghi nhận mã như cũ
     amount = parse_money_vnd(raw)
-    is_promo = bool(_PROMO_RE.search(norm) or _STACK_RE.search(norm) or _BEST_CODE_RE.search(norm) or typed)
+    best_code = bool(_BEST_CODE_RE.search(norm)) and not re.search(r"\b(?:cơ|thế|vậy|nhưng|có|ừ|mà) mà\b", message.lower())  # "Thạch cơ mà" không phải xin mã
+    is_promo = bool(_PROMO_RE.search(norm) or _STACK_RE.search(norm) or best_code or typed)
     if not is_promo and (_UNKNOWN_CODE_RE.search(raw) or re.search(r"(?<!sugar )\bfree (?:\d|mot|gift)", raw)):
         is_promo = True
     if not is_promo and _LOYAL_RE.search(raw) and re.search(r"\b(?:co gi|uu dai|giam|tang|duoc gi)\b", raw):

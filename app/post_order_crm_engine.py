@@ -82,6 +82,8 @@ _DELIVERY_NOTE_RE = re.compile(
     r"\b(?:ghi chu(?: giao hang| them| don)?|dan shipper|nhan shipper|giao gio hanh chinh|gio hanh chinh|ngoai gio hanh chinh|goi truoc khi giao|alo truoc khi giao|giao buoi sang|giao buoi chieu|giao buoi toi|de o le tan|gui le tan|gui bao ve|de o bao ve|khong bam chuong|dung bam chuong)\b"
 )
 
+_COMPLAINS_TEXT_RE = re.compile(r"\b(?:doc roi|roi (?:ca )?mat|kho doc|kho hieu|dai (?:dong|qua)|ruom ra|nhieu chu)\b")
+
 _SWITCH_TO_BANK_RE = re.compile(
     r"\b(?:doi sang chuyen khoan|chuyen sang chuyen khoan|doi thanh chuyen khoan|thanh toan chuyen khoan|tra chuyen khoan|muon chuyen khoan|doi hinh thuc sang chuyen khoan|doi phuong thuc sang chuyen khoan)\b"
 )
@@ -942,7 +944,7 @@ async def try_handle_post_order_turn(
 
     wants_cancel = bool(_CANCEL_CONFIRMED_RE.search(combined_norm))
     wants_schedule = bool(_DELIVERY_SCHEDULE_RE.search(combined_norm))
-    wants_note = bool(_DELIVERY_NOTE_RE.search(combined_norm))
+    wants_note = bool(_DELIVERY_NOTE_RE.search(combined_norm)) and not _COMPLAINS_TEXT_RE.search(combined_norm)  # "sao ghi chú nhiều đọc rối" là góp ý cách trình bày, không phải ghi chú giao hàng
     wants_bank = bool(_SWITCH_TO_BANK_RE.search(combined_norm))
     wants_cod = bool(_SWITCH_TO_COD_RE.search(combined_norm))
     wants_phone_edit = bool(_EDIT_PHONE_RE.search(combined_norm))
