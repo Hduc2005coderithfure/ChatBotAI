@@ -617,7 +617,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["talk_lines"] = spoken_lines(str((catalog.get_by_code(code) or {}).get("product_name") or ""))
         elif asks_other:
             ctx["talk_lines"] = []
-        if code is None and (said == 2 or asks_other and len(listed) > 1) and ctx.get("talk_focus") and ctx["talk_focus"] not in listed:
+        if code is None and (said == 2 or len(listed) > 1) and ctx.get("talk_focus") and ctx["talk_focus"] not in listed:
             ctx["talk_focus"] = None  # khách chuyển sang nhóm món khác mà chưa chọn: bỏ món cũ
             await engine._save_ctx(session_id, ctx)
         if code is None and not said and before:

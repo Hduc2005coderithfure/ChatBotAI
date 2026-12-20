@@ -982,7 +982,14 @@ async def test_after_order_followups(tmp_path, turns, has, hasnt):
     (["rong nho là cái gì vậy"], "rong biển", "Rong nho tách nước hữu cơ Okinawa và Khasea hiện có"),
     (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "ghi người nhận là Hạnh nhé", "lấy 1 hũ yến không đường DTNest"], "bạn Hạnh", "mình Loan"),
     (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội"], "tên Loan,", "tên mình Loan"),
-], ids=["lay_1_loc", "thoi_2_thoi", "neu_mua_10", "ma_giam_gia", "sdt_84", "xoa_het", "re_hon", "rong_nho_la_gi", "ghi_nguoi_nhan", "ten_khong_mang_minh"])
+    (["lấy 2 hũ DTNest không đường", "thành phần của nó"], "Isomalt", "ghi nhận tên"),
+    (["lấy 2 hũ DTNest không đường", "bảo quản"], "bảo quản", "ghi nhận địa chỉ"),
+    (["lấy 2 hũ DTNest không đường", "còn rong nho tách nước giá sao", "thành phần"], "rong nho", "Isomalt"),
+    (["lấy 1 hộp quà yến không đường", "thêm 2 gói rong nho zip", "giá món thứ hai"], "Rong nho tách nước", "290.000đ"),
+    (["lấy 1 hộp quà yến không đường", "thêm 2 gói rong nho zip", "thành phần món đầu"], "Isomalt", "rong nho biển"),
+    (["còn thạch rong nho thì sao", "giá bao nhiêu", "dùng thế nào"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
+    (["yến trẻ em Canxi giá bao nhiêu", "cho ông nội thì sao"], "người lớn tuổi", "kiểm tra lại"),
+], ids=["lay_1_loc", "thoi_2_thoi", "neu_mua_10", "ma_giam_gia", "sdt_84", "xoa_het", "re_hon", "rong_nho_la_gi", "ghi_nguoi_nhan", "ten_khong_mang_minh", "hoi_thanh_phan_khong_la_ten", "hoi_bao_quan_khong_la_dia_chi", "doi_chu_de_rong_nho", "mon_thu_hai", "mon_dau", "thach_dung_the_nao", "ong_noi_thi_sao"])
 async def test_cart_followups_before_order(tmp_path, turns, has, hasnt):
     app = create_app(Settings(
         _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),

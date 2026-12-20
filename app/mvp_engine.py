@@ -3634,6 +3634,14 @@ class MvpBusinessEngine:
             return message
         draft = await self.storage.get_active_draft(session_id)
         its = (draft or {}).get("items") or []
+        if len(its) >= 2:
+            # "giá món đầu", "bảo quản món thứ hai": thay cụm thứ tự bằng đúng tên món trong giỏ
+            mo = re.search(r"\bmón\s+(?:thứ\s+)?(đầu tiên|đầu|nhất|một|hai|ba|cuối cùng|cuối)\b", message, re.IGNORECASE)
+            if mo and not re.search(r"thành phần|bảo quản|cách (?:dùng|ăn|uống)|hạn dùng", message, re.IGNORECASE):
+                pos = {"đầu tiên": 0, "đầu": 0, "nhất": 0, "một": 0, "hai": 1, "ba": 2, "cuối cùng": -1, "cuối": -1}[mo.group(1).lower()]
+                if -len(its) <= pos < len(its):
+                    return message[: mo.start()] + str(its[pos].get("product_name") or "") + message[mo.end():]
+            return message
         if len(its) != 1:
             return message
         qty = int(its[0].get("qty") or 0)
