@@ -907,6 +907,12 @@ SPAM_TURNS = [
     (["lấy 1 hộp quà yến không đường", "Nếu để lâu vậy thì em muốn hủy giúp"], "nhắn cho em 'hủy đơn'", "ngoài chuyên môn"),
     (["lấy 1 hộp quà yến không đường", "Giờ xem lại giùm giỏ còn những gì"], "290.000đ", "ngoài chuyên môn"),
     (["lấy 1 hộp quà yến không đường", "đổi địa chỉ"], "địa chỉ mới", "giá 290.000đ"),
+    (["Chị mua yến cho bà", "ok cảm ơn"], "không có gì", "chưa hiểu"),
+    (["Chị mua yến cho bà", "có bán sỉ không"], "bán sỉ", "không có bán"),
+    (["Chị mua yến cho bà", "có zalo không"], "kiểm tra lại với bộ phận kho/kỹ thuật", "ngoài chuyên môn"),
+    (["Chị mua yến cho bà", "giá vàng hôm nay"], "chỉ hỗ trợ", "chưa hiểu"),
+    (["cho mình xem các loại sản phẩm", "còn loại nào khác không"], "gợi ý thêm", "cùng tầm giá"),
+    (["có bán gì vậy"], "tham khảo các món", "không có bán"),
     (["giao hà nội được không", "mấy giờ giao được vậy", "chiều đi"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
 ]
 
@@ -924,6 +930,96 @@ async def test_spam_and_odd_inputs(tmp_path, turns, has, hasnt):
             body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
     assert has in body["reply"], body["reply"]
     assert hasnt not in body["reply"], body["reply"]
+
+
+_ORDER_TURNS = ["lấy 2 hũ DTNest không đường", "tên mình Lan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "@@CONFIRM"]
+
+POST_ORDER_JOURNEYS = [
+    # (các tin sau khi đã đặt đơn, chuỗi phải có trong câu cuối, chuỗi không được có)
+    (["đổi địa chỉ giao hàng", "địa chỉ mới là 8 Nguyễn Huệ, Quận 1, TP Hồ Chí Minh"], "'8 Nguyễn Huệ, Quận 1, TP Hồ Chí Minh'", "địa chỉ mới là"),
+    (["mình đổi số điện thoại nhận hàng được không", "số mới là 0977888999"], "0912345678 → 0977888999", "tên số mới"),
+    (["đổi sđt sang +84977888999"], "0912345678 → 0977888999", "chưa hợp lệ"),
+    (["đổi số điện thoại", "84988111222"], "→ 0988111222", "chưa hợp lệ"),
+    (["mã đơn của mình là gì"], "DT-", "kiểm tra lại"),
+    (["đơn của mình đang ở đâu rồi"], "đã được ghi nhận", "bên em có"),
+    (["mình đặt nhầm"], "chưa xuất kho", "chưa hiểu"),
+    (["mình muốn hủy đơn này", "vì sao hủy được vậy", "đúng rồi hủy giúp mình"], "đã hủy thành công", "nhắn cho em 'hủy đơn'"),
+    (["mình nhận được hàng nhưng hộp bị móp", "mình muốn đổi", "đổi trong bao lâu"], "48 giờ", "ngày làm việc"),
+    (["mình nhận được hàng nhưng hộp bị móp", "phải gửi lại hàng không"], "14 ngày", "giao về"),
+    (["mình nhận được hàng nhưng hộp bị móp", "hay hoàn tiền được không", "bao lâu thì nhận tiền lại"], "07 ngày làm việc", "giá"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", POST_ORDER_JOURNEYS, ids=[t[0][-1][:30] for t in POST_ORDER_JOURNEYS])
+async def test_after_order_followups(tmp_path, turns, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        draft = {}
+        for turn in _ORDER_TURNS + turns:
+            if turn == "@@CONFIRM":
+                await client.post("/api/v1/orders/confirm", json={"draft_id": draft["draft_id"], "version": draft.get("version", 1)})
+                continue
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+            draft = body.get("draft_order") or draft
+    assert has in body["reply"], body["reply"]
+    assert hasnt not in body["reply"], body["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", [
+    (["lấy 6 hũ yến trẻ em DTNest", "vậy lấy 1 lốc"], "x1", "x6"),
+    (["lấy 3 hũ yến chưng đông trùng", "thôi 2 thôi"], "x2", "x3"),
+    (["lấy 6 hộp quà KhaNest đường phèn", "có mã giảm giá không", "nếu mình mua 10 hộp thì sao"], "x10", "KHONG"),
+    (["lấy 6 hộp quà KhaNest đường phèn", "có mã giảm giá không"], "giảm", "KHONG"),
+    (["lấy 1 hộp quà yến không đường", "tên mình Lan, sđt 84912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội"], "Giao tới: 0912345678", "chưa hợp lệ"),
+    (["lấy 3 hũ yến chưng đông trùng", "xóa hết làm lại"], "chưa có món", "ngoài chuyên môn"),
+    (["mình muốn mua quà cho bố mẹ", "có hộp quà nào không", "còn loại rẻ hơn không"], "rẻ hơn", "đã giới thiệu hết"),
+    (["rong nho là cái gì vậy"], "rong biển", "Rong nho tách nước hữu cơ Okinawa và Khasea hiện có"),
+    (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "ghi người nhận là Hạnh nhé", "lấy 1 hũ yến không đường DTNest"], "bạn Hạnh", "mình Loan"),
+    (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội"], "tên Loan,", "tên mình Loan"),
+    (["lấy 2 hũ DTNest không đường", "thành phần của nó"], "Isomalt", "ghi nhận tên"),
+    (["lấy 2 hũ DTNest không đường", "bảo quản"], "bảo quản", "ghi nhận địa chỉ"),
+    (["lấy 2 hũ DTNest không đường", "còn rong nho tách nước giá sao", "thành phần"], "rong nho", "Isomalt"),
+    (["lấy 1 hộp quà yến không đường", "thêm 2 gói rong nho zip", "giá món thứ hai"], "Rong nho tách nước", "290.000đ"),
+    (["lấy 1 hộp quà yến không đường", "thêm 2 gói rong nho zip", "thành phần món đầu"], "Isomalt", "rong nho biển"),
+    (["còn thạch rong nho thì sao", "giá bao nhiêu", "dùng thế nào"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
+    (["yến trẻ em Canxi giá bao nhiêu", "cho ông nội thì sao"], "người lớn tuổi", "kiểm tra lại"),
+], ids=["lay_1_loc", "thoi_2_thoi", "neu_mua_10", "ma_giam_gia", "sdt_84", "xoa_het", "re_hon", "rong_nho_la_gi", "ghi_nguoi_nhan", "ten_khong_mang_minh", "hoi_thanh_phan_khong_la_ten", "hoi_bao_quan_khong_la_dia_chi", "doi_chu_de_rong_nho", "mon_thu_hai", "mon_dau", "thach_dung_the_nao", "ong_noi_thi_sao"])
+async def test_cart_followups_before_order(tmp_path, turns, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    assert has in body["reply"], body["reply"]
+    assert hasnt not in body["reply"], body["reply"]
+
+
+@pytest.mark.asyncio
+async def test_new_draft_after_order_reuses_contact(tmp_path):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        draft = {}
+        for turn in _ORDER_TURNS[:2]:
+            draft = (await client.post("/api/v1/chat/messages", json={"message": turn})).json().get("draft_order") or draft
+        await client.post("/api/v1/orders/confirm", json={"draft_id": draft["draft_id"], "version": draft.get("version", 1)})
+        body = (await client.post("/api/v1/chat/messages", json={"message": "mình quên thêm 1 hũ nữa được không"})).json()
+        assert "dùng lại thông tin nhận hàng" in body["reply"], body["reply"]
+        d2 = body["draft_order"]
+        r2 = (await client.post("/api/v1/orders/confirm", json={"draft_id": d2["draft_id"], "version": d2.get("version", 1)})).json()
+        assert "Mã đơn" in str(r2.get("reply")), r2
 
 
 def test_clean_address_drops_receiver_tail():
@@ -1072,3 +1168,16 @@ async def test_gd2_cart(tmp_path, turns, cart, has):
 @pytest.mark.parametrize("turns,has,hasnt", GD2_PR3_POLICY, ids=[t[0][-1][:30] for t in GD2_PR3_POLICY])
 async def test_gd2_policy(tmp_path, turns, has, hasnt):
     await test_spam_and_odd_inputs(tmp_path, turns, has, hasnt)
+
+
+@pytest.mark.asyncio
+async def test_browse_pages_do_not_repeat_products(tmp_path):
+    import re
+    app = create_app(Settings(_env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000))
+    names = []
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in ["cho mình xem các loại sản phẩm", "còn loại nào khác không", "khác nữa đi", "khác nữa"]:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+            names += re.findall(r"Số \d+ · (.+?) - \d", body["reply"])
+    assert len(names) >= 9 and len(names) == len(set(names)), names

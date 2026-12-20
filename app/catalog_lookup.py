@@ -3354,7 +3354,7 @@ def build_contextual_quick_replies(
 # Product browsing: complete requests only, never starts a draft.
 _BROWSE_ITEM = '(?:san pham|mon|loai|mat hang|mau|dong|lua chon)'
 _BROWSE_MORE = f'(?:con |co |con co |xem |doi |them )?(?:(?:{_BROWSE_ITEM} )?(?:nao |gi )?khac(?: nua)?|{_BROWSE_ITEM} nao nua|gi nua|nua|them|xem them(?: {_BROWSE_ITEM})?|them {_BROWSE_ITEM}|tiep|re hon|(?:{_BROWSE_ITEM} )?(?:nao )?re hon)'
-_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
+_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: {_BROWSE_ITEM})?(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co ban (?:nhung )?gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
 _BROWSE_ORDER = {'dau': 1, 'dau tien': 1, 'nhat': 1, 'mot': 1, 'hai': 2, 'ba': 3, 'bon': 4, 'tu': 4}
 _BROWSE_REF = f'(?:{_BROWSE_ITEM} |cai |hang )?(?:(?:thu |so )?(?:[1-9]|dau tien|dau|nhat|mot|hai|ba|bon|tu)|cuoi cung|cuoi|nay|do|ay)'
 _BROWSE_ASK = '(?:gia|bao nhieu|bao nhieu tien|gia bao nhieu(?: tien)?|gia sao|thanh phan|cach dung|dung the nao|bao quan|quy cach|hinh|anh|chi tiet|thong tin|con hang|co gi|nhu the nao|thi sao)'
@@ -3368,7 +3368,7 @@ def _browse_clean(message):
     s = re.sub('^(?:cho |gui |xem |goi y |gioi thieu )+(?:(?:mot |1 )?vai )?(?=(?:san pham|loai|mon|mau) khac\\b)', '', s)
     s = re.sub('\\b(?:ko|k|khong|hong|khum|kh)\\b', 'khong', s)
     s = re.sub('\\b(?:bn|bnhiu|nhieu tien)\\b', 'bao nhieu tien', s) if 'bao nhieu' not in s else s
-    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
+    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a|vay|the|ne))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
 
 def _browse_price(p):
     return f"{p['price_vnd']:,}".replace(',', '.') + 'đ/' + p['unit']

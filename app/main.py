@@ -617,7 +617,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["talk_lines"] = spoken_lines(str((catalog.get_by_code(code) or {}).get("product_name") or ""))
         elif asks_other:
             ctx["talk_lines"] = []
-        if code is None and (said == 2 or asks_other and len(listed) > 1) and ctx.get("talk_focus") and ctx["talk_focus"] not in listed:
+        if code is None and (said == 2 or len(listed) > 1) and ctx.get("talk_focus") and ctx["talk_focus"] not in listed:
             ctx["talk_focus"] = None  # khách chuyển sang nhóm món khác mà chưa chọn: bỏ món cũ
             await engine._save_ctx(session_id, ctx)
         if code is None and not said and before:
@@ -636,6 +636,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         focus_before = await _talk_focus(request, session_id) if action == "chat" else None
+        if action == "chat" and isinstance(payload, dict) and payload.get("message"):
+            try:
+                clear_msg = await request.app.state.mvp_engine.rewrite_followup(session_id, str(payload["message"]))
+                if clear_msg != payload["message"]:
+                    payload = {**payload, "message": clear_msg}
+            except Exception:
+                pass
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:

@@ -291,6 +291,16 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
         if prices:
             pool = [p for p in pool if p["price_vnd"] < min(prices)]
     picks = [p for p in pool if p["product_code"] not in seen][:3]
+    if not picks and "re hon" in n:
+        # Khách hỏi loại rẻ hơn: tìm trong cùng nhóm hàng, kể cả quy cách khác, dù đã giới thiệu
+        prior_now = [catalog.get_by_code(c) for c in ctx.get("active_product_codes") or []]
+        prior_now = [x for x in prior_now if x] or list(pool)
+        if prior_now:
+            floor = min(x["price_vnd"] for x in prior_now)
+            cheaper = sorted((x for x in _stocked(catalog, priority) if x["price_vnd"] < floor and (not sugar or x["product_code"] in ("DT-YKD70", "DT-YKD70HQ")) and x["product_code"] not in {y["product_code"] for y in prior_now}), key=lambda x: -x["price_vnd"])[:3]
+            if cheaper:
+                ctx["elder_browse_seen"] = sorted(seen | {x["product_code"] for x in cheaper})
+                return _list_answer("elder_more", "Dạ, các lựa chọn rẻ hơn là:", cheaper, "Anh/chị muốn xem chi tiết loại nào ạ?")
     if not picks:
         ctx["elder_browse_seen"] = sorted(seen)
         return CuratedAnswer("elder_more", "Dạ em đã giới thiệu hết lựa chọn yến chưng phù hợp với nhu cầu hiện tại của ông bà. Anh/chị muốn xem lại loại nào hoặc đổi ngân sách ạ?", image_mode="none")
@@ -301,6 +311,8 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
 
 
 def _more(ctx: dict[str, Any], catalog: CatalogStore, show_all: bool) -> CuratedAnswer | None:
+    if ctx.get("browse_page"):
+        return None  # đang xem danh sách gợi ý: để lớp gợi ý theo trang cho xem món chưa hiện
     g = context_group(ctx)
     if g is None:
         return None
@@ -970,6 +982,8 @@ def resolve_product(
         f = catalog.get_by_code(focus) if focus else None
         if f and (not a.get("kind") or product_kind(f) == a["kind"]):
             return [f]
+        if not f and len(pool) > 1 and cart and not any(c in refs for c in cart):
+            return pool  # khách vừa xem một danh sách món khác với giỏ hàng: hỏi lại món nào, không tự lấy món trong giỏ
         in_cart = [p for c in cart if (p := catalog.get_by_code(c)) and (not a.get("kind") or product_kind(p) == a["kind"])]
         if len(in_cart) == 1 or same:
             return in_cart if len(in_cart) == 1 else same
@@ -1476,6 +1490,10 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
     out: dict[str, str] = {}
     if re.search(r"\bten (?:(?:toi|minh|anh|chi|co|ba|ong|em) )?(?:sao|gi|dau|thuong hieu|san pham)\b", normalize_vn(msg)):
         return out
+    nmsg = normalize_vn(msg)
+    # Câu hỏi về món ("thành phần của nó", "bảo quản", "cách dùng") không phải họ tên hay địa chỉ
+    if re.match(r"^(?:(?:vay|the|con|thi|cho minh|cho em|hoi|xin|a|ua|nay) )*(?:thanh phan|bao quan|cach (?:dung|an|uong|nau|pha|che bien|bao quan)|han (?:su )?dung|huong dan|nguyen lieu|cong dung|dung the nao|an the nao|uong the nao|ngay san xuat|calo|dinh duong)\b", nmsg) and not re.search(r"\b(?:ten|dia chi|sdt|so dien thoai|giao (?:ve|toi|den))\b", nmsg):
+        return out
     who = r"(?-i:\s+(?:của|cua|bà|ba|cô|co|chú|chu|bác|bac|ông|ong|anh|chị|chi|em|mình|minh|tôi|toi|tui|mệ|đầy đủ|người nhận|nguoi nhan|là|la|thành|thanh|sang))*"
     to = re.search(r"\b(?:người nhận|nguoi nhan)(?:\s+(?:là|la|tên|ten|chị|anh|cô|chú|bác|bà|ông|đổi thành))*\s*:?\s+([A-ZÀ-Ỹ][^\W\d_]*(?:\s+[A-ZÀ-Ỹ][^\W\d_]*){0,4})", msg)
     if to and (clean_person_name(to.group(1)) or normalize_vn(to.group(1)) in _GIVEN_NAMES):
@@ -1857,8 +1875,10 @@ def talk_answer(
     named = [p for p in resolve_product(n, catalog, refs, cart, allow_bare=False)]
     about = named[0] if len(named) == 1 else None
     if about is None and not attrs.get("lines"):
-        ordinal = pick_ordinal(n, refs)
+        ordinal = (pick_ordinal(n, cart) if len(cart) > 1 and re.search(r"\bmon\b", n) else None) or pick_ordinal(n, refs)
         code = ordinal or (cart[0] if len(cart) == 1 else None) or focus or (refs[0] if len(refs) == 1 else None) or (cart[-1] if cart else None)
+        if not ordinal and not focus and len(refs) > 1 and cart and not any(c in refs for c in cart):
+            code = None  # khách vừa xem danh sách món khác giỏ hàng: để hỏi lại món nào, không trả lời về món trong giỏ
         about = catalog.get_by_code(code) if code else None
     if about is None and named and len({str(p.get("ingredients")) for p in named}) == 1:
         about = named[0]
@@ -2180,9 +2200,11 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
     if re.search(r"\bchau (?:noi|ngoai)\b|\bthang chau\b", n) and not re.search(r"\b(?:cho|bieu|tang) (?:\w+ )?(?:ong|ba|me|bo|cu)\b", n):
         elder = False  # "bà mua cho thằng cháu nội": người dùng là cháu
     likes_sweet = bool(re.search(r"\b(?:khong (?:can )?kieng|thich ngot|ua ngot|an ngot duoc|co duong|ngot (?:chut|ti))\b", n)) and not re.search(r"\b(?:khong|chang|chua|chang con|bot) (?:con )?(?:thich|ua) ngot\b", n)
+    if re.search(r"\b(?:cac loai|loai san pham|danh muc|nhung san pham|cac san pham|san pham tieu bieu)\b", n) and not (kid or elder or gift or no_sweet or likes_sweet):
+        return None  # xin xem danh sách chung: để lớp gợi ý theo trang trả lời
     if not (kid or elder or gift or home or likes_sweet or no_sweet and (in_talk or buying)):
         return None
-    if short and re.search(r"\b(?:khong|sao|gi|bao nhieu|the nao)\b", n) and not (likes_sweet or no_sweet):
+    if short and re.search(r"\b(?:khong|sao|gi|bao nhieu|the nao)\b", n) and not (likes_sweet or no_sweet) and not (re.search(r"\bthi sao\b", n) and (kid or elder or gift)):
         return None
 
     def ans(rule: str, head: str, codes: list[str], tail: str) -> CuratedAnswer:
