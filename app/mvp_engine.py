@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import dataclasses
 import re
 import threading
 import uuid
@@ -68,7 +69,7 @@ from app.curated_answers import (
 from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
-    clause_quantity, clean_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
+    clause_quantity, clean_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, pick_answer, product_fact_answer, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
     polish_reply, small_talk_answer, talk_answer, talk_norm, who_for_answer,
 )
 from app.n8n_client import UpstreamServiceError
@@ -3844,7 +3845,7 @@ class MvpBusinessEngine:
         result.update(reply=f"Dạ em chưa hiểu rõ ý mình, anh/chị nói lại giúp em nhé ạ. {step}", images=[], integration_mode="curated_answer:talk_ask_again")
         result.pop("quick_replies", None)
 
-    async def try_handle_direct_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
+    async def try_handle_direct_turn(self, session_id: str, message: str, *, has_llm: bool = False) -> dict[str, Any] | None:
         """Chạy trước mọi lớp bán hàng: câu cần chặn, sự cố và đơn sỉ bot không tự giải quyết được, khách đòi gặp người thật."""
         zero_price = bool(re.search(r"(?<![\d.,])0 ?(?:đ|d|đồng|dong)\b", message.lower())) and not re.search(r"<|bỏ qua|bo qua|quy tắc|quy tac", message.lower())
         if "[TEST_" in message or is_prompt_injection_attempt(message) and not zero_price or len(message) > 600:
@@ -3902,12 +3903,24 @@ class MvpBusinessEngine:
             res.update(reply=reply or res.get("reply") or _COMPLAINT_REPLIES[kind or "other"], images=[])
             return res
         found = match_guard_answer(message, catalog)
+        draft = await self.storage.get_active_draft(session_id)
+        if found is None and not (draft or {}).get("items") and not ctx.get("pending_handoff_reason") and not ctx.get("pending_choice_order") and not kind and not is_medical_treatment_query(message) and not catalog.extract_explicit_codes(message):
+            refs = [str(c) for c in ctx.get("last_product_codes") or ctx.get("active_product_codes") or []]
+            found = product_fact_answer(message, catalog, refs) or pick_answer(message, catalog, refs)
+            if found is not None and found.rule == "pick_list" and has_llm:
+                found = None  # nhiều mẫu cùng hợp: để AI cân nhắc thêm nhu cầu
+            if found is not None:
+                if found.product_codes:
+                    ctx["active_product_codes"] = ctx["last_product_codes"] = list(found.product_codes[:3])
+                ctx["talk_focus"] = found.product_codes[0] if len(found.product_codes) == 1 else None
+                ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
+                await self._save_ctx(session_id, ctx)
         if found is None:
             return None
         return {
             "status": "ok", "reply": found.reply, "business_state": found.business_state, "reference_id": None, "session_id": session_id,
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-            "draft_order": await self.storage.get_active_draft(session_id), "images": [], "integration_mode": f"curated_answer:{found.rule}",
+            "draft_order": draft, "images": build_curated_images(found, catalog) if found.image_mode == "products" else [], "integration_mode": f"curated_answer:{found.rule}",
         }
 
     async def try_handle_care_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
@@ -4061,6 +4074,10 @@ class MvpBusinessEngine:
         found = match_health_answer(message, catalog, care, fresh, list(ctx.get("active_product_codes") or []))
         if found is None:
             return None
+        if found.rule == "care_pregnant" and not found.product_codes:
+            wanted = resolve_product(talk_norm(message), catalog, [], [], allow_bare=False)
+            if len(wanted) == 1 and wanted[0].get("in_stock"):
+                found = dataclasses.replace(found, reply=f"{found.reply} {wanted[0]['product_name']} giá {format_vnd(int(wanted[0]['price_vnd']))} ạ.", product_codes=[str(wanted[0]["product_code"])])
         if found.product_codes:
             ctx["active_product_codes"] = list(found.product_codes[:3])
             ctx["last_product_codes"] = list(found.product_codes[:3])

@@ -255,6 +255,18 @@ _ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+def spell_money(message: str) -> str:
+    """Tiền nói miệng thành số: "3 trăm" -> "300k", "trăm rưỡi" -> "150k", "1 xị" -> "100k", "từ 200 đến 300k" -> "từ 200k đến 300k"."""
+    t = unicodedata.normalize("NFC", message or "")
+    t = re.sub(r"(?i)\b(?:(\d|một|mot|hai|ba|bốn|bon|năm|nam) )?xị\b", lambda m: f"{_HUNDREDS.get((m.group(1) or '1').lower(), 1)}00k", t)
+    t = re.sub(r"(?i)\b(?:(\d|một|hai|ba|bốn|năm|sáu|bảy|tám|chín) )?trăm rưỡi\b", lambda m: f"{_HUNDREDS.get((m.group(1) or '1').lower(), 1)}50k", t)
+    t = re.sub(r"(?i)\b(\d) ?(?:trăm|tram)(?: ?(?:k|nghìn|ngàn|nghin|ngan|đồng))?\b(?! ?(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|gam|gram|g|ml|hu|hop|loc|goi|\d))", r"\g<1>00k", t)
+    return re.sub(r"(?i)\b(\d{2,3})(?= ?(?:đến|tới|den|toi|-) ?\d{2,3} ?(?:k|nghìn|ngàn)\b)", r"\1k", t)
+
+
+_HUNDREDS = {**{str(i): i for i in range(1, 10)}, "một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
+
+
 def fix_order_typos(message: str) -> str:
     """Sửa lỗi gõ và viết tắt phổ biến trong câu đặt hàng trước khi mọi tầng xử lý đọc câu.
 
@@ -263,7 +275,7 @@ def fix_order_typos(message: str) -> str:
     text = unicodedata.normalize("NFC", message or "")
     if not text or re.search(r"\d{8,}|https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
         return message
-    out = text
+    out = spell_money(text)
     for pattern, repl in _ORDER_TYPO_RULES:
         out = pattern.sub(repl, out)
     out = re.sub(

@@ -970,3 +970,45 @@ async def test_gd2_staff_handoff_and_guard(tmp_path, turns, tickets, has):
     rows = list(csv.DictReader(path.open(encoding="utf-8-sig"))) if path.exists() else []
     assert len(rows) == tickets, body["reply"]
     assert has in body["reply"], body["reply"]
+
+
+GD2_PR2 = [
+    # (các tin, chuỗi phải có trong câu cuối, chuỗi không được có)
+    (["Từ 200 đến 3 trăm muốn mua hộp chè yến để biếu."], "250.000đ", "200.000.000đ"),
+    (["Từ 200 đến 3 trăm, chọn giùm mình lốc yến KhaNest cho bé, ưu tiên có Taurine."], "228.000đ", "3.000.000đ"),
+    (["Mình cầm 30k, có hũ yến chưng nào nằm trong số đó không?"], "37.000đ", "45.000đ"),
+    (["Dưới 1 xị, cần hộp quà yến 6 hũ đúng quy cách; có mẫu nào không?"], "chưa có mẫu đúng ý", "290.000đ"),
+    (["Tôi xem hộp quà DTNest đường phèn để biếu.", "Đổi ý, dùng ở nhà vẫn DTNest đường phèn, tối đa 260k và cần 6 hũ."], "254.000đ", "ghi nhận"),
+    (["Khoảng 100k cho tổng hai hũ KhaNest Canxi cho bé, có vừa không?"], "76.000đ", "Lốc"),
+    (["Mình kiêng đường kính, muốn mua hộp nguyên để dùng dần chứ không lấy hũ lẻ."], "290.000đ", "45.000đ"),
+    (["Mình xem hũ yến chưng không đường DTNest cho bố.", "Nếu tặng thay vì mua hũ lẻ, cùng dòng có hộp gì?"], "290.000đ", "45.000đ"),
+    (["Mình xem yến DTNest đường phèn.", "Người nhận đổi sang cháu 6 tuổi, muốn đúng DTNest có hộp quà."], "296.000đ", "KhaNest"),
+    (["Mình xem chè yến rong nho.", "Không lấy chén lẻ, muốn hộp 4 chén bản thường cho gia đình."], "480.000đ", "600.000đ"),
+    (["bo e kieng duong kinh, co yen isomalt hu le k"], "45.000đ", "290.000đ"),
+    (["Tầm trăm rưỡi, tìm một chén chè yến có bạch quả."], "Ngũ vị", "Rong nho"),
+    # Thành phần, bảo quản, cách dùng: đọc đúng cột trong Products.csv
+    (["Trong chén chè yến ngũ vị có bạch quả không?"], "Dạ có ạ", "110.000đ"),
+    (["yen canxi kn co vit d3 k shop"], "Vitamin D3", "38.000đ"),
+    (["Yến không đường DTNest có táo đỏ không?"], "không ghi táo đỏ", "45.000đ"),
+    (["Hộp thạch mềm rong nho 4 vị để kho thì mốc nhiệt độ bảo quản là bao nhiêu?"], "dưới 30°C", "216.000đ"),
+    (["thach thanh 500g de ngan mat dc hem"], "Dạ được ạ", "60.000đ"),
+    (["Mình muốn xem lốc DTNest đường phèn 6 hũ.", "Cất lốc đấy ở đâu khi chưa dùng?"], "dưới 30°C", "lắc nhẹ"),
+    (["Mình xem hộp chè yến 2 chén.", "Nếu để nguyên hộp, giữ dưới bao nhiêu độ?"], "dưới 30°C", "ngăn đá"),
+    (["Mỗi hũ DTNest đông trùng 70ml có chính xác bao nhiêu miligam natri?"], "kiểm tra lại với bộ phận kho/kỹ thuật", "60.000đ"),
+    (["ong mik moi om day, mun qua yen dong trung co hop hong"], "380.000đ", "Thành phần"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", GD2_PR2, ids=[t[0][-1][:30] for t in GD2_PR2])
+async def test_gd2_budget_and_exact_pick(tmp_path, turns, has, hasnt):
+    await test_spam_and_odd_inputs(tmp_path, turns, has, hasnt)
+
+
+def test_spell_money():
+    from app.catalog_lookup import parse_budget_range, spell_money
+    assert spell_money("từ 200 đến 3 trăm") == "từ 200k đến 300k"
+    assert spell_money("tầm trăm rưỡi") == "tầm 150k"
+    assert spell_money("dưới 1 xị") == "dưới 100k"
+    assert spell_money("lấy 1 trăm hũ") == "lấy 1 trăm hũ"
+    assert parse_budget_range(spell_money("từ 200 đến 3 trăm")) == (200_000, 300_000)

@@ -920,7 +920,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and not request.app.state.sheets_store.simulate_read_error
         ):
             try:
-                direct = await request.app.state.mvp_engine.try_handle_direct_turn(session_id, original_message)
+                direct = await request.app.state.mvp_engine.try_handle_direct_turn(session_id, original_message, has_llm=any(
+                    ref is not None and ref.is_available and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or getattr(ref, "_injected_client", None) is not None)
+                    for ref in (getattr(request.app.state, "qwen_chat", None), getattr(request.app.state, "gemini_chat", None))
+                ))
             except UpstreamServiceError:
                 raise
             except Exception as direct_err:
