@@ -3687,6 +3687,23 @@ class MvpBusinessEngine:
                 result.update(reply=f"Dạ em giữ nguyên địa chỉ đã ghi: {dsoft.get('shipping_address')} ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
                 result.pop("quick_replies", None)
                 return
+            if dsoft and (dsoft.get("items") or []) and re.fullmatch(r"(?:la |van la )?(?:so )?\d{1,4}[a-z]? [a-z0-9 ]{3,40}?(?: co| ne| nha| nhe| a| ak)*", n):
+                from .followup_answers import clean_address
+                addr_new = clean_address(re.sub(r"(?:\s+(?:cơ|nè|nha|nhé|à|ạ))+[.!]*$", "", re.sub(r"^(?:là|vẫn là)\s+", "", message.strip(), flags=re.IGNORECASE), flags=re.IGNORECASE))
+                if addr_new and dsoft.get("shipping_address") and re.search(r"\d", addr_new):
+                    fresh = await self.storage.save_or_update_draft(
+                        session_id=session_id, customer_name=dsoft.get("customer_name"), customer_phone=dsoft.get("customer_phone"), shipping_address=addr_new,
+                        items=dsoft.get("items") or [], subtotal_vnd=int(dsoft.get("subtotal_vnd") or 0), shipping_fee_vnd=dsoft.get("shipping_fee_vnd"), shipping_fee_note=dsoft.get("shipping_fee_note") or "",
+                        total_vnd=int(dsoft.get("total_vnd") or 0), is_ready=False, discount_vnd=int(dsoft.get("discount_vnd") or 0), voucher_code=dsoft.get("voucher_code"),
+                        promotion_meta={k: dsoft.get(k) for k in ("subtotal_after_discount_vnd", "promotion_summary", "upsell_hint", "applied_promotions", "free_gifts")},
+                    )
+                    result.update(reply=f"Dạ em đã sửa địa chỉ thành {addr_new} ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING", draft_order=fresh)
+                    result.pop("quick_replies", None)
+                    return
+            if dsoft and (dsoft.get("customer_phone") or dsoft.get("shipping_address")) and re.search(r"\bgiu (?:nguyen )?(?:so|thong tin|dia chi)\b.*\bnhu (?:luc|hom|truoc|da)\b|\bso nhan hang giu nhu\b", n):
+                result.update(reply="Dạ em giữ nguyên thông tin nhận hàng như lúc đặt ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+                result.pop("quick_replies", None)
+                return
             mname = re.search(r"\b(?:ghi|de|dat)\s+(?:nguoi nhan|ten(?: nguoi nhan)?)\s+(?:van\s+)?(?:la\s+)?([A-Za-zÀ-ỹ ]{2,30}?)(?:\s+(?:cho|nhe|nha|a|ạ)\b.*)?$", message.strip(), re.IGNORECASE)
             if dsoft and mname and (dsoft.get("items") or []):
                 from .followup_answers import clean_person_name
@@ -3722,9 +3739,13 @@ class MvpBusinessEngine:
             return
         off = "ngoài chuyên môn" in reply or "không có bán rồi" in reply and not re.search(r"\bban\b", n)
         trade = re.search(
-            r"\bp\d|\b(?:gia|mua|lay|dat|ship|giao|yen|ngot|uong|hu|hop|loc|goi|don hang|ten|dia chi|so dien thoai|tra tien|cho be|cho me|loai|mon|them|bot|giam|chot|tu van|co bo|ngon|doi|nap|hang|hong|phong|nhan|bao quan|don|ma don|quay|tai quay|chuyen khoan|tra truoc|tra sau|tra khi nhan|niem yet|van don|ma van don|mua thu|dung thu|lech|bao hiem|da lanh|fanpage|zalo|facebook|hotline|han dung|hsd|van chuyen|thanh phan|bao hanh|doi tra|hoan tien|tong|bao nhieu|neu khong|thi sao)\b", n
+            r"\bp\d|\b(?:gia|mua|lay|dat|ship|giao|yen|ngot|uong|hu|hop|loc|goi|don hang|ten|dia chi|so dien thoai|tra tien|cho be|cho me|loai|mon|them|bot|giam|chot|tu van|co bo|ngon|doi|nap|hang|hong|phong|nhan|bao quan|don|ma don|cach xem|cach ngam|cach rua|cach bao quan|nsx|ngay het han|ngay san xuat|thiep|ghi thiep|bao bi|canh bao|di ung|nha san xuat|day chuyen|gio xe|xe di|len xe|quay|tai quay|chuyen khoan|tra truoc|tra sau|tra khi nhan|niem yet|van don|ma van don|mua thu|dung thu|lech|bao hiem|da lanh|fanpage|zalo|facebook|hotline|han dung|hsd|van chuyen|thanh phan|bao hanh|doi tra|hoan tien|tong|bao nhieu|neu khong|thi sao)\b", n
         )
         words = set(n.split())
+        if not trade and ("?" in message or re.search(r"\b(?:duoc khong|duoc chu|co khong|duoc chua)\s*$", n)) and len(n.split()) >= 4 and not re.search(r"\b(?:co ai|ban la ai|em la ai|thuc khong|ngu chua|an com chua|khoe khong)\b", n):
+            hist_trade = re.compile(r"\b(?:gia|mua|lay|dat|ship|giao|yen|hu|hop|loc|don|rong nho|che|thach|thanh toan|chuyen khoan|hoa don|qua)\b")
+            if any(hist_trade.search(u) for u in users):
+                trade = re.search(r"\?|\w", n)  # đang trong cuộc mua bán: câu hỏi hợp lệ dù không có từ khóa
         again = not re.search(r"\b(?:bieu|tang|qua|be|me|ong|ba|bo|gia dinh|nha|sep|nguoi)\b", n) and reply.strip() == bots[-1].strip() and len(reply) > 60 and reply.count("\n- ") >= 2 and len(words) >= 2 and len(words & set(users[-1].split())) / len(words) < 0.5
         off = off or ("chưa hiểu rõ ý" in reply and bool(trade) and bool(re.search(r"\?|\b(?:duoc khong|duoc phai khong|co khong|chua|hay)\b", n)))
         if not (off and (trade or len(words) <= 3) or again and result.get("integration_mode") == "local_mvp_engine" and result.get("business_state") == "CONSULTING"):
@@ -3733,7 +3754,7 @@ class MvpBusinessEngine:
         draft = await self.storage.get_active_draft(session_id)
         ctx = await self._load_ctx(session_id, catalog)
         seen = catalog.get_by_code(str(ctx.get("talk_focus") or ""))
-        if re.search(r"\b(?:don|tong)\b.{0,20}\bbao nhieu\b|\bbao nhieu\b.{0,12}\b(?:don|tat ca|ca don)\b|^(?:tong|tong cong|tinh tong)(?: lai| moi| cuoi)?(?: (?:di|nhe|nha|em))?$|\btong (?:lai|moi|cuoi)\b", n):
+        if re.search(r"\b(?:don|tong)\b.{0,20}\bbao nhieu\b|\bbao nhieu\b.{0,12}\b(?:don|tat ca|ca don)\b|^(?:tong|tong cong|tinh tong)(?: lai| moi| cuoi)?(?: (?:di|nhe|nha|em))?$|\btong (?:lai|moi|cuoi)\b|\b(?:bao|cho biet|tinh) (?:em |minh )?tong(?: tien| cong)?\b", n):
             if draft and (draft.get("items") or []):
                 result.update(reply=f"Dạ đơn nháp hiện có: {draft_brief(draft)}. {draft_next_step(draft)}", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
             else:
@@ -3744,7 +3765,7 @@ class MvpBusinessEngine:
             result.update(reply="Dạ đơn của mình chưa xác nhận nên chưa có mã đơn ạ. Mình xem lại đơn rồi bấm nút 'Xác nhận đặt hàng', em gửi mã đơn ngay.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
             result.pop("quick_replies", None)
             return
-        if trade and ("?" in message or re.search(r"\b(?:khong|ko|k|chua|sao|nao|gi|bao lau|bao nhieu|the nao|may|dau|duoc khong|nhu the nao|co the)\s*$|\b(?:sao|the nao|bao lau|nhu the nao|ra sao|nao|dau)\b", n)):
+        if trade and ("?" in message or re.search(r"\b(?:giup|voi)\b", n) or re.search(r"\b(?:khong|ko|k|chua|sao|nao|gi|bao lau|bao nhieu|the nao|may|dau|duoc khong|nhu the nao|co the)\s*$|\b(?:sao|the nao|bao lau|nhu the nao|ra sao|nao|dau)\b", n)):
             result.update(reply="Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", images=[], integration_mode="curated_answer:missing_field", business_state="CONSULT_MISSING_FIELD")
             result.pop("quick_replies", None)
             return
