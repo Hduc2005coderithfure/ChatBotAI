@@ -942,7 +942,7 @@ POST_ORDER_JOURNEYS = [
     (["đổi số điện thoại", "84988111222"], "→ 0988111222", "chưa hợp lệ"),
     (["mã đơn của mình là gì"], "DT-", "kiểm tra lại"),
     (["đơn của mình đang ở đâu rồi"], "đã được ghi nhận", "bên em có"),
-    (["mình đặt nhầm"], "chưa xuất kho", "chưa hiểu"),
+    (["mình đặt nhầm"], "xác nhận muốn hủy", "chưa hiểu"),
     (["mình muốn hủy đơn này", "vì sao hủy được vậy", "đúng rồi hủy giúp mình"], "đã hủy thành công", "nhắn cho em 'hủy đơn'"),
     (["mình nhận được hàng nhưng hộp bị móp", "mình muốn đổi", "đổi trong bao lâu"], "48 giờ", "ngày làm việc"),
     (["mình nhận được hàng nhưng hộp bị móp", "phải gửi lại hàng không"], "14 ngày", "giao về"),
@@ -1181,3 +1181,76 @@ async def test_browse_pages_do_not_repeat_products(tmp_path):
             body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
             names += re.findall(r"Số \d+ · (.+?) - \d", body["reply"])
     assert len(names) >= 9 and len(names) == len(set(names)), names
+
+
+OWNER_NOTES = [
+    # Ghi chú của chủ shop trong báo cáo hành trình khách: (các tin, có trong câu cuối, không có trong câu cuối)
+    (["yến chưng là cái gì vậy shop", "ăn có tốt không"], "Thành phần gồm", "kiểm tra lại"),
+    (["yến chưng là cái gì vậy shop", "loại nào dễ ăn nhất"], "đều dễ ăn như nhau", "45.000đ"),
+    (["cho mình 2 hũ yến không đường DTNest", "ship về Hà Nội mất bao lâu", "phí ship bao nhiêu"], "nhân viên báo", "cho em xin"),
+    (["cho mình 2 hũ yến không đường DTNest", "phí ship về Hà Nội bao nhiêu", "vậy chốt luôn"], "cho em xin họ tên", "xxx"),
+    (["con mình 2 tuổi ăn yến được không", "có loại riêng cho bé không"], "38.000đ", "mấy tuổi"),
+    (["mình đang mang thai 5 tháng", "mỗi ngày ăn bao nhiêu"], "ngày 1 hũ", "tháng thứ 4"),
+    (["mình đang mang thai 5 tháng", "có loại nào kiêng đường không"], "Isomalt", "tháng thứ 4"),
+    (["gửi ảnh chuyển khoản ở đâu"], "gửi ảnh tại đây", "kiểm tra lại"),
+    (["mua nhiều có giảm không"], "500.000đ giảm 30.000đ", "DTFOOD10"),
+    (["hũ yến không đường DTNest giá bao nhiêu", "có khuyến mãi gì không"], "chưa có chương trình khuyến mãi", "DTFOOD10"),
+    (["lấy 1 hộp quà yến đường phèn", "thêm 2 hũ yến đông trùng"], "360.000đ", "loại nào"),
+    (["shop ở đâu vậy"], "Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa", "Vĩnh Lương"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", OWNER_NOTES, ids=[t[0][-1][:30] for t in OWNER_NOTES])
+async def test_owner_notes(tmp_path, turns, has, hasnt):
+    await test_spam_and_odd_inputs(tmp_path, turns, has, hasnt)
+
+
+def test_messenger_agree_words():
+    from app.facebook_messenger import build_messenger_outbound_messages, is_messenger_agree, last_reply_asked_confirm, parse_facebook_webhook_events
+    assert all(is_messenger_agree(x) for x in ["ok", "Ok shop nhé", "đồng ý", "đúng rồi em", "👍", "chốt luôn đi"])
+    assert not any(is_messenger_agree(x) for x in ["ok nhưng đổi địa chỉ", "đồng ý không?", "không", "", "ok thêm 1 hộp"])
+    assert last_reply_asked_confirm([{"role": "assistant", "content": "x", "business_state": "DRAFT_READY"}, {"role": "user", "content": "ok"}])
+    assert not last_reply_asked_confirm([{"role": "assistant", "content": "Dạ giao 2 đến 4 ngày ạ.", "business_state": "CONSULTING"}])
+    like = {"object": "page", "entry": [{"id": "1", "messaging": [{"sender": {"id": "9"}, "message": {"mid": "m", "attachments": [{"type": "image", "payload": {"url": "https://x/y.png", "sticker_id": 369239263222822}}]}}]}]}
+    assert parse_facebook_webhook_events(like)[0]["text"] == "👍"
+    out = build_messenger_outbound_messages("9", {"reply": "Dạ em đã ghi nhận.\nMình vui lòng kiểm tra lại đơn nháp hiển thị trên giao diện và bấm nút 'Xác nhận đặt hàng' để hoàn tất ạ.", "business_state": "CONSULTING"})
+    assert "bấm like" in out[0]["message"]["text"] and "giao diện" not in out[0]["message"]["text"]
+
+
+FIFTY_GUESTS = [
+    # Lỗi thật trong 50 phiên khách đóng vai: (các tin, giỏ cuối hoặc None, có trong câu cuối, không có trong câu cuối)
+    (["hộp quà đông trùng DTNest", "chốt một hộp quà đó", "Kiều Oanh, 0900000010, 49 Phan Đình Phùng, Đà Lạt, Lâm Đồng"], {"DT-YDT70HQ": 1}, "49 đường Phan Đình Phùng", "x49"),
+    (["Có lốc yến đường phèn KhaNest không?", "Vậy chốt lốc đó một cái."], {"KN-YDP70L6": 1}, "địa chỉ nhận hàng", None),
+    (["thạch rong nho có túi lưới k", "g 500 bn z", "ok chốt 1 túi thui"], {"TTRN500": 1}, "60.000đ", None),
+    (["Lấy 1 hộp quà yến đường phèn em biếu cô giáo."], {"KN-YDP70HQ": 1}, "240.000đ", "chọn hãng nào"),
+    (["Cho mình xem hộp hai chén chè yến DTNest.", "Chốt một hộp, mình chuyển khoản.", "Gia Hân, 0900000021, 30 Bạch Đằng, Đà Nẵng."], {"CYH2": 1}, "Gia Hân", None),
+    (["Đặt 1 hộp thạch mềm rong nho 4 vị, COD; Mỹ Dung, 0900000023, 23 Lê Thánh Tôn, TP.HCM.", "Vẫn lấy một hộp thôi."], {"TM4V": 1}, "vẫn giữ", None),
+    (["chon yen cho toi 75 tuoi, toi ngai ngot", "toi chi lay hu le de thu", "vay lay 2 hu", "Toi la An Thu, 0900000001, 18 duong Tan Lap, Nha Trang"], {"DT-YKD70": 2}, "An Thu", "Toi la"),
+    (["Bé em 5 tuổi, muốn xem yến chưng DTNest dành cho bé.", "Có phải sữa yến không chị?", "Vậy chốt 3 hũ yến chưng."], {"DT-YK70": 3}, "138.000đ", "Sữa yến"),
+    (["Sữa yến DTNest giá bao nhiêu vậy?", "Cái khay đó khác yến chưng trẻ em thế nào?", "Loại sữa yến đó bao nhiêu phần trăm tổ yến?"], {}, "30%", "25%"),
+    (["Hộp yến đường phèn KhaNest giá bao nhiêu", "Cảm ơn, tôi chưa mua."], {}, "cứ nhắn em", "chưa hiểu"),
+    (["Shop đóng cửa lúc mấy giờ?", "Chủ nhật có giống khung đó không?"], {}, "Chủ nhật", "kiểm tra lại"),
+    (["Nếu đi Huế thì mấy ngày, cước có báo trước không?"], {}, "2–4 ngày", "kiểm tra lại"),
+    (["So cho tôi hũ đường phèn KhaNest và DTNest.", "Hãng đắt hơn có bao nhiêu phần trăm yến?", "Hãng còn lại có ghi phần trăm cụ thể không?"], {}, "kiểm tra lại", "25%"),
+    (["Nhóm em cần 12 hộp rong nho Okinawa loại 5 gói.", "Món đó có quà tặng gì riêng không?"], {"DT-RH100": 12}, "tặng 1 gói zip", "Hộp quà"),
+    (["thố yến tươi 800g giá gì?", "Tôi bàn với gia đình trước, đừng lên đơn."], {}, "cứ nhắn em", "đường phèn"),
+    (["Thạch thanh rong nho có bao nhiêu calo?"], {}, None, "40"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,cart,has,hasnt", FIFTY_GUESTS, ids=[t[0][-1][:30] for t in FIFTY_GUESTS])
+async def test_fifty_guests(tmp_path, turns, cart, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for text in turns:
+            result = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+        reply = result["reply"].replace(" đến ", "–")
+        assert {i["product_code"]: i["qty"] for i in (result.get("draft_order") or {}).get("items") or []} == cart, reply
+        assert has is None or has in reply, reply
+        assert hasnt is None or hasnt not in reply, reply

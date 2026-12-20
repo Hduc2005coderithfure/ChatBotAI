@@ -1219,8 +1219,7 @@ async def try_handle_post_order_turn(
         return {
             "status": "ok",
             "reply": (
-                f"{probe_prefix}Dạ đơn hàng {oid} ({public_items_text(target_order.get('items'), target_order['items_summary'])} – Tổng {_fmt_vnd(target_order['total_vnd'])}) "
-                "hiện chưa xuất kho. Anh/chị xác nhận muốn hủy đơn hàng này đúng không ạ?"
+                f"{probe_prefix}{'Anh/chị' if probe_prefix else 'Dạ anh/chị'} xác nhận muốn hủy đơn hàng {oid} ({public_items_text(target_order.get('items'), target_order['items_summary'])} – Tổng {_fmt_vnd(target_order['total_vnd'])}) đúng không ạ?"
             ),
             "business_state": "POST_ORDER_AWAIT_CONFIRM",
             "reference_id": oid,

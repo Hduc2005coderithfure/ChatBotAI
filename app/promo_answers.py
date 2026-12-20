@@ -273,8 +273,18 @@ def match_promo_answer(
         return reply("Dạ anh/chị chọn sản phẩm và số lượng, em lên đơn và báo tổng tiền sau giảm chính xác ạ.", "promo_total_after")
 
     # 6. Ưu đãi theo sản phẩm khách hỏi (hoặc đang xem)
+    tiers = ", ".join(f"{'đơn ' if i == 0 else ''}từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for i, p in enumerate(order_promos[:2]))
+    if tiers and re.search(r"\bmua (?:nhieu|nhiu)\b", raw) and not _PRODUCT_NOUN_RE.search(raw) and len(raw.split()) <= 10:
+        return reply(f"Dạ có ạ, {tiers}.", "promo_tiers")
     scoped, prods = _scoped_promos_for(message, ctx, catalog, live)
     bulk = [p for p in live if p["promo_type"] == "BULK_QTY"]
+    focus = str(ctx.get("talk_focus") or "").upper()
+    seen = catalog.get_by_code(focus) if focus and catalog is not None else None
+    if seen and not _PRODUCT_NOUN_RE.search(raw) and not _LOYAL_RE.search(raw) and not any(focus in p["target_codes"] for p in live if p["scope_type"] != "ALL"):
+        return reply(
+            f"Dạ {seen['product_name']} hiện chưa có chương trình khuyến mãi riêng ạ." + (f" Đơn từ {_vnd(order_promos[0]['min_subtotal_vnd'])} thì được {_discount_text(order_promos[0])}." if order_promos else ""),
+            "promo_product_none", codes=[focus],
+        )
     if scoped and _MANY_RE.search(raw) and not any(p["promo_type"] == "BULK_QTY" for p in scoped):
         scoped = []
     if scoped:

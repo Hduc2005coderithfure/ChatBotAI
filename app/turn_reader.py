@@ -841,6 +841,15 @@ _UNIT_WORDS = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui
 
 _ORDER_REWRITES: tuple[tuple[str, str], ...] = (
     (r"\b(?:kg|ko|k|hok) ?(?:dg|đg)\b", "không đường"), (r"\b(?:dg|đg) (?:phen|phèn)\b", "đường phèn"), (r"(?<=\d )hq\b", "hộp quà"),
+    (r"(?<=\d )(?=phan [^\W\d]+ [^\W\d]+\s*,)", "đường "),  # "49 Phan Đình Phùng,": số nhà, không phải 49 phần
+    (r"^(?:nhóm|bên|nhà|lớp|công ty)? ?(?:em|mình|anh|chị|tôi) cần (?=\d{1,2} (?:hộp|hũ|lốc|khay|gói|túi|chén) )", "đặt "),
+    (r"^(chốt)(?: đơn)?, không thêm [^,.;\d]{2,25}$", r"\1"),
+    (r"\b(?:ngại|sợ|ngán|ngai|so|hạn chế đồ|han che do) (?:ngọt|ngot)\b", "kiêng ngọt"),
+    (r"\byến chưng DTNest (?:dành )?cho (?:bé|trẻ em|trẻ)\b", "DTNest - Yến chưng dành cho trẻ em 70ml"),
+    (r"\bhộp (?:hai|2) chén chè yến\b", "hộp 2 chè yến cao cấp"), (r"^(?:(?:bên|em|mình|anh|chị|tôi|shop|cho|xem) )*(?:cần|xem|hỏi) hộp chè (?:yến )?premium\b.*$", "Hộp chè yến cao cấp Premium giá bao nhiêu"),
+    (r"^g(?:iá)? (500|1000|100)(?: ?g)? (?:bn|nhiu|bao nhiêu)\b.*$", r"túi \1g giá bao nhiêu"),
+    (r"^(?:để )?(?:em|mình|anh|chị|tôi) gửi tên trước[,:]?\s*", "tên em là "),
+    (r"^((?:đặt|lấy|mua|chốt) \d{1,2} [^;]{5,60}), ?cod\s*[;,](?=.*\d{9})", r"\1,"),
     (r"\bkha ?nes\b", "KhaNest"), (r"\bthi[kc]\b", "thích"), (r"(?<=\d)mil\b", "ml"), (r"\b(hộp thạch[^,.;]{0,40}?) 15 cây\b", r"\1"), (r"\b(hộp thạch[^,.;]{0,40}?) 12 gói\b", r"\1"),
     (r"[,.;]?\s*(?:và )?(?:áp|tính|dùng)(?: luôn)? (?:ưu đãi|khuyến mãi)(?: theo)?(?: combo)?(?: giúp| cho)?(?: mình| em)?(?: nhé| nha| ạ| với)*(?=\s*[.!]?$)", ""),
     (r"\bnhận (?:tại|ở)(?= (?:số |số nhà )?\d+\w*(?:/\d+\w*)* )", "địa chỉ"),

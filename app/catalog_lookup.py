@@ -2836,7 +2836,7 @@ def build_friendly_recipient_and_need_question(
             return "Anh/chị muốn mua dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
     yen_like = all(normalize_vn(str(p.get("unit") or "")).startswith(("hu", "loc", "khay", "hop qua")) for p in shown)
     if yen_like and all(_is_gift_box_unit(p) for p in shown):
-        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?"
+        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?" if len(shown) > 1 or not re.search(r"\b(?:tam|khoang|duoi|tren|toi da|co|cam)\b.*\d+ ?(?:k|nghin|ngan|tram|trieu|tr|000)\b", normalize_vn(user_message or "")) else ""
     if yen_like and "loc" in norm_q.split():
         has_loc = False
         for p in shown:

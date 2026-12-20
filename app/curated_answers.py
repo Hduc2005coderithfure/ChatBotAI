@@ -650,7 +650,7 @@ def _r_contact(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
             "Dạ có ạ, shop mở cửa 07:30–21:00 hằng ngày, kể cả thứ 7 và Chủ nhật. Anh/chị ghé shop hay cần em tư vấn giao tận nơi ạ?"
         )
     else:
-        reply = "Dạ, showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30–21:00 hằng ngày. Hotline: 0833.41.6868 ạ."
+        reply = "Dạ, shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 hằng ngày. Hotline: 0833.41.6868 ạ."
     return CuratedAnswer(
         "contact",
         reply,
@@ -873,7 +873,7 @@ def _r_gift_for(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
     """Quà cho sếp / đồng nghiệp / ông bà / bé: gợi 3–4 hộp quà phù hợp."""
     if not _has(n, "qua", "bieu", "tang", "mon qua"):
         return None
-    if parse_budget(raw) != (None, None) or _has(n, "kieng duong", "kieng ngot", "khong duong", "tieu duong", "an chay"):
+    if parse_budget(raw) != (None, None) or _has(n, "kieng duong", "kieng ngot", "khong duong", "tieu duong", "an chay", "premium"):
         return None  # nhiều điều kiện: để luật ngân sách / kiêng đường / ăn chay xử lý
     if _has(n, "sep", "cap tren", "doi tac", "khach hang", "giam doc"):
         codes, head = ["DT-YTV70HQ", "DT-YDT70HQ", "CYH4", "HCYTT"], "Dạ, biếu sếp, đối tác có các hộp quà sang trọng:"
@@ -1994,10 +1994,12 @@ def match_health_answer(
         if ask:
             if 0 < month < 4:
                 return ans("pregnant", "Dạ 3 tháng đầu hoặc đang nghén thì anh/chị hỏi bác sĩ sản khoa trước ạ, mình chưa nên tự dùng. Từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày.")
+            if month and re.search(r"\b(?:kieng|khong|it|so) (?:duong|ngot)\b", n):
+                return ans("pregnant", f"Dạ có ạ, yến chưng không đường dùng Isomalt thay đường: hũ 70ml {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
             if re.search(r"\b(?:loai nao|loai gi|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
-                return ans("pregnant", f"Dạ bầu từ tháng thứ 4 mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
-            head = "Dạ bầu từ tháng thứ 4 thì ngày 1 hũ 70ml hoặc cách ngày ạ." if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
-            return ans("pregnant", f"{head} Anh/chị có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.")
+                return ans("pregnant", f"Dạ {'bầu ' + str(month) + ' tháng' if month else 'bầu từ tháng thứ 4'} mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
+            head = ("Dạ bầu " + str(month) + " tháng dùng yến được ạ, ngày 1 hũ 70ml hoặc cách ngày." if "preg" in new else "Dạ mình dùng ngày 1 hũ 70ml hoặc cách ngày ạ." if dose_q else "Dạ được ạ, mình dùng ngày 1 hũ 70ml hoặc cách ngày.") if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
+            return ans("pregnant", head if month and "preg" not in new else f"{head} Anh/chị có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.")
 
     if care.get("post") and not ordering and "diabetes" not in care and ("post" in new or use_q or dose_q):
         if "khong duong" in n:
@@ -2027,7 +2029,7 @@ def match_health_answer(
         return None
     if re.search(r"\b35 ?(?:phan tram)?\b", n) and "%" in message and says_yen:
         return ans("nest_35", f"Dạ có DTNest yến đông trùng hạ thảo, 35% tổ yến, giá {p('DT-YDT70')}/hũ 70ml ạ. Anh/chị lấy mấy hũ ạ?", ["DT-YDT70"], "CONSULTING")
-    if re.search(r"\b(?:chat (?:tao )?ngot|ngot bang|duong) (?:gi|nao)\b", n) and ("khong duong" in n or "khong duong" in active_name):
+    if re.search(r"\b(?:chat (?:tao )?ngot|ngot bang|(?<!khong )duong) (?:gi|nao)\b", n) and ("khong duong" in n or "khong duong" in active_name):
         return ans("isomalt", "Dạ dùng Isomalt, chất tạo ngọt ăn kiêng, không dùng đường kính ạ.", ["DT-YKD70"], "CONSULTING")
     if re.search(r"\b(?:kieng duong|kieng ngot|han che duong)\b", n) and "hop" in n.split() and "duong phen" not in n:
         if re.search(r"\b(?:khong|dung|chang) (?:\w+ )?(?:thich|lay|can|muon|mua) (?:\w+ )?hop\b|\bhu le\b", n):
@@ -2341,7 +2343,7 @@ def match_policy_answer(
         if not draft and re.fullmatch(r"khong con ma cu de doi", n):
             return ans("return", "Dạ nếu mã cũ hết thì anh/chị chọn đổi loại tương đương hoặc nhận lại tiền ạ.")
         if not draft and re.fullmatch(r"(?:mua tai cua hang|muon toi mua truc tiep)", n):
-            return ans("contact", "Dạ showroom ở xã Vĩnh Lương, mở cửa 07:30–21:00 hằng ngày ạ.")
+            return ans("contact", "Dạ shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 hằng ngày ạ.")
         if not draft and re.fullmatch(r"khach hoi halal", n):
             return ans("cert", "Dạ bên em có chứng nhận HALAL ạ.")
         if not draft and "place" in seen and care.get("p_zone") == "city" and topic != "ship":
@@ -2523,7 +2525,7 @@ def match_policy_answer(
 
     # ---- Liên hệ, hóa đơn, hàng tạm hết ----
     if has(r"(?:ghe|toi|den|qua) (?:\w+ )?(?:cua hang|shop|showroom)") and has("mua|xem") and has("duoc|khong") and topic != "return":
-        return ans("contact", "Dạ được ạ, anh/chị ghé showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30–21:00 hằng ngày nhé.")
+        return ans("contact", "Dạ được ạ, anh/chị ghé shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 hằng ngày nhé.")
     holiday = has("ngay le|le tet|nghi tet|mung 1") or has("tet") and has("mo cua|dong cua|nghi|lam viec")
     if (holiday or has("chu nhat|thu bay|thu 7|t7|cn|cuoi tuan")) and has("mo|lam viec|nghi|dong cua") and not has("giao|ship|mo nap"):
         if holiday:
@@ -2533,7 +2535,7 @@ def match_policy_answer(
     if has("email|gmail|mail") and "@" not in message and not has("hoa don|vat|(?:mail|email) (?:cua )?(?:toi|minh)"):
         return ans("contact", "Dạ email bên em là info@dtvietnam.com, hotline 0833.41.6868 ạ.")
     if has("khu cong nghiep|kcn") and has("nha may|xuong|shop|dia chi"):
-        return ans("contact", "Dạ nhà máy ở KCN Đắc Lộc, Vĩnh Phương, Nha Trang ạ. Showroom ở xã Vĩnh Lương, mở cửa 07:30–21:00.")
+        return ans("contact", "Dạ nhà máy và showroom đều ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 ạ.")
     if topic == "vat" and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
         return ans("contact", "Dạ anh/chị gửi em tên công ty, mã số thuế, địa chỉ và email nhận hóa đơn nhé. Em chuyển Phòng Kinh doanh xuất VAT cho mình ạ.")
     if food == "viet_quat" and has("khi nao|bao gio|chung nao|ngay nao|bao lau") and has("nhap|ve|co (?:lai|hang)|lai"):

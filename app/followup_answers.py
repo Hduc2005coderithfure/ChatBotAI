@@ -1327,7 +1327,7 @@ def clean_person_name(raw: str | None) -> str | None:
         return None  # mã HTML/SQL/script không phải tên người
     s = re.split(r"[.,;:!?\n()]", s)[0].strip()
     s = re.split(r"\s+(?:ở|tại)\s", s)[0].strip()  # "Đức ở Long An": chỉ lấy phần tên
-    s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành)\s+", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:toi|minh|em|ten) la\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(r"\s+(?:sdt|sđt|đt|dt|số|so dien thoai)\b", s, flags=re.IGNORECASE)[0]
     s = re.sub(r"\s+(?:đầy đủ|thôi nghen|nghen|hỉ|hí)\b.*$", "", s)
     s = re.sub(r"^(?:giao|gửi|ship)(?:\s+(?:hàng|cho|tới))*\s+(?=[A-ZĐÀ-Ỹ]|(?:chị|anh|cô|chú|bác|bà|ông)\s)(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?", "", s)  # "giao Phương"
@@ -1640,7 +1640,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
     if items and has(r"(?:mo|xem|kiem|coi)(?: \w+){0,4} (?:roi|xong|truoc khi)(?: \w+){0,3} (?:tra tien|thanh toan|dua tien)") or has(r"(?:mo|xem|coi)(?: \w+){0,2} roi(?: \w+){0,2} (?:tra tien|thanh toan|dua tien)"):
         return ans("check_goods", f"Dạ được ạ, mình mở hàng kiểm tra trước rồi mới trả tiền nhé. {step}")
     if has(r"sua bo|di ung") and (has(r"sua yen|sua nay") or "sua yen" in near_names) and not has(r"bi di ung|noi man|ngua|uong xong|da uong|sau khi"):
-        return ans("milk", "Dạ sữa yến trẻ em DTNest có bột sữa dinh dưỡng ạ. Có phải sữa bò hay không em xin phép kiểm tra lại với nhà máy. Bé từng dị ứng sữa thì mình hỏi bác sĩ trước khi cho dùng nhé.", ["DT-STK70"])
+        return ans("milk", "Dạ sữa yến trẻ em DTNest có bột sữa dinh dưỡng ạ. Có phải sữa bò hay không em xin phép kiểm tra lại với nhà máy. Từng dị ứng sữa thì mình hỏi bác sĩ trước khi dùng nhé.", ["DT-STK70"])
     small = re.search(r"\b(\d{1,2}) tuoi\b", n)
     if has(r"an duoc|uong duoc|dung duoc|duoc chua|duoc khong|co duoc|do tuoi|may tuoi") and (small and int(small.group(1)) <= 12 or has(r"be nho|do tuoi|may tuoi")):
         sweet = " Lượng đường cụ thể bên em chưa có số liệu." if has(r"duong nhieu|nhieu duong|ngot") else ""
@@ -2473,7 +2473,7 @@ def overview_answer(message: str, catalog: CatalogStore, refs: list[str], *, in_
             "che": lambda name, kind: "che yen" in name, "rong": lambda name, kind: "rong nho tach nuoc" in name}.items()}
         return CuratedAnswer(rule="talk_overview", reply=(
             f"Dạ bên em có:\n- Yến chưng hũ 70ml: từ {fmt_vnd(low['hu'])}\n- Hộp quà yến 6 hũ: từ {fmt_vnd(low['hop'])}\n- Chè tổ yến: từ {fmt_vnd(low['che'])}\n"
-            f"- Rong nho, thạch rong nho: rong nho từ {fmt_vnd(low['rong'])}\nAnh/chị mua cho ai dùng hay làm quà biếu để em chọn đúng món ạ?"), image_mode="none")
+            f"- Rong nho, thạch rong nho: rong nho từ {fmt_vnd(low['rong'])}\nAnh/chị mua cho ai dùng hay làm quà biếu để em chọn đúng món ạ?"), product_codes=[c for c in ("KN-YDP70", "KN-YDP70HQ", "CYRN", "DT-RT100") if catalog.get_by_code(c)], image_mode="products")
     if re.fullmatch(r"(?:(?:cho (?:toi|anh|chi|minh)|xem|shop|em) )*(?:cac|nhung) loai yen(?: (?:chung|di|nhe|nha))*", n):
         codes = [c for c in [*_ADULT, *_KIDS[:2]] if catalog.get_by_code(c)]
         return CuratedAnswer(rule="talk_yen_types", reply=f"Dạ yến hũ 70ml bên em có:\n{_price_lines(codes, catalog)}\nAnh/chị mua cho ai dùng ạ?", product_codes=codes, image_mode="products")

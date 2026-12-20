@@ -395,7 +395,6 @@ async def test_boxed_orders_never_downgrade_to_single_jar_or_bag(shop):
 @pytest.mark.asyncio
 async def test_boxed_order_asks_when_unclear_then_keeps_quantity(shop):
     cases = [
-        ("đặt 2 hộp yến đường phèn", "khanest", {"KN-YDP70HQ": 2}),
         ("đặt 2 hũ yến đường phèn", "loại dtnest đi", {"DT-YDP70": 2}),
         ("đặt 2 lốc yến trẻ em", "canxi", {"KN-YKC70L6": 2}),
         ("đặt 2 hộp rong nho", "loại 12 gói", {"DT-RH240": 2}),
@@ -407,9 +406,15 @@ async def test_boxed_order_asks_when_unclear_then_keeps_quantity(shop):
         assert items(asked) == {} and "muốn chọn" in asked["reply"], (order, asked["reply"])
         assert items(await say(shop, choice)) == expected, (order, choice)
 
+    # Hộp quà chỉ khác hãng: ghi luôn KhaNest, khách muốn DTNest thì đổi
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    boxed = await say(shop, "đặt 2 hộp yến đường phèn")
+    assert items(boxed) == {"KN-YDP70HQ": 2} and "290.000đ" in boxed["reply"]
+    assert items(await say(shop, "đổi sang DTNest")) == {"DT-YDP70HQ": 2}
+
     # Khách hỏi sang chuyện khác thì lệnh đặt chờ bị bỏ, không tự lên đơn về sau
     await shop.post("/api/v1/sessions", json={"reset": True})
-    await say(shop, "đặt 2 hộp yến đường phèn")
+    await say(shop, "đặt 2 hũ yến đường phèn")
     await say(shop, "giá sao")
     assert items(await say(shop, "khanest")) == {}
 
@@ -568,7 +573,7 @@ async def test_typed_voucher_is_remembered_when_asking_discount(shop):
 @pytest.mark.asyncio
 async def test_store_location_question(shop):
     r = (await say(shop, "Siêu thị DT ở đâu"))["reply"]
-    assert "Vĩnh Lương" in r and "Baby Joy" not in r
+    assert "Thôn Đắc Lộc, Phường Bắc Nha Trang" in r and "Baby Joy" not in r
 
 
 @pytest.mark.asyncio

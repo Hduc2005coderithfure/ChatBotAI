@@ -47,6 +47,8 @@ from app.catalog_lookup import (
 from app.facebook_messenger import (
     build_messenger_outbound_messages,
     ensure_facebook_session,
+    is_messenger_agree,
+    last_reply_asked_confirm,
     parse_facebook_webhook_events,
     prewarm_facebook_image_attachments,
     send_facebook_messages,
@@ -646,7 +648,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
-                await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result)
+                await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
+                await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
             try:
@@ -2001,10 +2004,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         user_log_msg = chat_msg
 
                         active_draft = await storage.get_active_draft(sid)
-                        if (
-                            active_draft
-                            and active_draft.get("status") == "READY_TO_CONFIRM"
-                            and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
+                        if active_draft and active_draft.get("status") == "READY_TO_CONFIRM" and (
+                            normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
+                            or is_messenger_agree(chat_msg) and last_reply_asked_confirm(await storage.get_session_history(sid))
                         ):
                             user_log_msg = None
                             result = await dispatch_action(
@@ -2410,7 +2412,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 <p><strong>Website:</strong> sieuthidt.com | www.dtvietnam.com</p>
 <p>Theo chính sách bảo mật thông tin của Công ty Cổ phần DT Food, chúng tôi cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách hàng (Họ tên, Số điện thoại, Địa chỉ, Email, nội dung hội thoại hỗ trợ và chi tiết đơn hàng) cho bất kỳ bên thứ ba nào.</p>
 <p>Dữ liệu khách hàng qua Website và Facebook Messenger chỉ được sử dụng nội bộ để tư vấn sản phẩm, xử lý đơn hàng, chăm sóc khách hàng, cung cấp cho đối tác thực hiện dịch vụ theo hợp đồng (như đơn vị giao vận) hoặc khi cơ quan pháp luật có thẩm quyền yêu cầu.</p>
-<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Lương Hòa &amp; Cát Lợi, xã Vĩnh Lương (Phường Bắc Nha Trang), TP. Nha Trang, Khánh Hòa.</p>
+<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa</p>
 </body></html>"""
         return HTMLResponse(content=html)
 
