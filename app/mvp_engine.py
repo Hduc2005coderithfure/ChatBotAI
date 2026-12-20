@@ -1070,6 +1070,10 @@ def _extract_phone_candidate(message: str) -> tuple[str | None, str | None]:
     valid_match = re.search(r"(?<!\d)(0\d{9})(?!\d)", message)
     if valid_match:
         return (valid_match.group(1), None)
+    # SĐT bắt đầu bằng 84 hoặc +84 (11 số): đổi về dạng 0xxxxxxxxx
+    m84 = re.search(r"(?<![\d+])\+?84(\d{9})(?!\d)", message)
+    if m84:
+        return ("0" + m84.group(1), None)
 
     # 2. Khớp cụm có nhãn SĐT / điện thoại (bắt cả SĐT sai 6 số, 11 số hoặc có chữ)
     labeled = re.search(
@@ -3623,6 +3627,129 @@ class MvpBusinessEngine:
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False}, "integration_mode": "local_mvp_engine",
         }
 
+    async def rewrite_followup(self, session_id: str, message: str) -> str:
+        """Câu trả lời cụt của khách (thôi 2 thôi, lấy 1 lốc) hiểu theo đơn nháp đang có; trả lại tin đã viết rõ ý để engine xử lý đúng."""
+        n = talk_norm(message)
+        if not n or len(message) > 80:
+            return message
+        draft = await self.storage.get_active_draft(session_id)
+        its = (draft or {}).get("items") or []
+        if len(its) != 1:
+            return message
+        qty = int(its[0].get("qty") or 0)
+        m = re.fullmatch(r"(?:(?:ua|a|vay|ok|oke|thoi|chi) )*(?:lay |mua |dat )?(\d{1,3})(?: (?:hu|hop|loc|cai|khay|goi|phan))? (?:thoi|thui)(?: (?:nhe|nha|a|ak|em|shop))*", n)
+        hist_r = await self.storage.get_session_history(session_id)
+        last_bot_r = next((str(x.get("content") or "") for x in reversed(hist_r) if x.get("role") == "assistant"), "")
+        if m and int(m.group(1)) != qty and int(m.group(1)) > 0 and not re.search(r"\bmấy\b|bao nhiêu|số lượng", last_bot_r):
+            want = int(m.group(1))
+            unit = "hũ" if "70ml" in str(its[0].get("product_name") or "") else "hộp"
+            return f"bớt {qty - want} {unit}" if want < qty else f"thêm {want - qty} {unit}"
+        mp = re.fullmatch(r"(?:(?:ua|a|vay|ok|oke|thoi) )*(?:lay|chon|dat|mua) (?:cho minh )?(\d{1,2}) (loc|hop|khay)(?: nay| do| luon)?(?: (?:nhe|nha|a|ak|em|shop))*", n)
+        if mp and qty == 6 and "70ml" in str(its[0].get("product_name") or ""):
+            same_line = re.sub(r"\s*70ml\b", "", str(its[0].get("product_name") or "")).strip()
+            return f"đổi sang {int(mp.group(1))} {mp.group(2)} {same_line}".strip()
+        mif = re.fullmatch(r"(?:neu |gia su |vay )+(?:minh |em |toi )?(?:mua|lay|dat) (\d{1,3}) (?:hop|loc|khay|hu|cai|phan|goi|thung)(?: \w+)? thi sao(?: nhi| a| ak)?", n)
+        if mif and int(mif.group(1)) != qty:
+            return f"nếu mình mua {int(mif.group(1))} {its[0].get('product_name')} thì sao"
+        return message
+
+    async def _post_order_assist(self, session_id: str, message: str, n: str, reply: str, result: dict[str, Any]) -> bool:
+        """Các câu sau khi đã đặt đơn (mã đơn, đơn ở đâu, đặt nhầm, đổi trả nối tiếp) và vài câu thường gặp bot hay đáp lạc."""
+        MISS = "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ"
+
+        def put(text: str, mode: str, state: str = "CONSULTING") -> bool:
+            result.update(reply=text, images=[], integration_mode=mode, business_state=state)
+            result.pop("quick_replies", None)
+            return True
+
+        draft = await self.storage.get_active_draft(session_id)
+        has_draft = bool(draft and (draft.get("items") or []))
+        orders: list[dict[str, Any]] = []
+        try:
+            orders = await self.storage.list_session_confirmed_orders(session_id)
+        except Exception:
+            orders = []
+        live = [o for o in orders if str(o.get("order_status") or "") != "CANCELLED"]
+        ctx = await self._load_ctx(session_id)
+        pend = ctx.get("pending_post_order_confirm")
+        # a) Bot vừa hỏi xác nhận hủy, khách hỏi lại lý do
+        if isinstance(pend, dict) and pend.get("action") == "CONFIRM_CANCEL" and re.search(r"\b(?:vi sao|sao|tai sao)\b.*\b(?:huy|duoc)\b", n):
+            return put(f"Dạ đơn {pend.get('order_id')} chưa xuất kho nên em hủy được ạ. Mình xác nhận muốn hủy đơn này đúng không ạ?", "local_mvp_engine", "POST_ORDER_AWAIT_CONFIRM")
+        if not has_draft and orders:
+            if re.search(r"\bma don\b.*\b(?:la gi|la sao|bao nhieu|la|nhi|the nao)\b|\b(?:cho|nhac|gui|xin|doc) (?:lai )?(?:minh |em |toi )?(?:xin )?ma don\b|\bma don (?:cua )?(?:minh|toi|em|anh|chi)\b", n):
+                return put(f"Dạ mã đơn của mình là {orders[0]['order_id']} ạ.", "local_mvp_engine")
+            if not live and re.search(r"\b(?:dat nham|nham don|dat sai|bam nham|chot nham)\b", n):
+                return put(f"Dạ đơn {orders[0]['order_id']} đã được hủy rồi ạ. Khi nào cần đặt lại mình cứ nhắn em nhé.", "local_mvp_engine")
+            if live and re.search(r"\b(?:dat nham|nham don|dat sai|bam nham|chot nham)\b", n):
+                from .post_order_crm_engine import try_handle_post_order_turn
+                po = await try_handle_post_order_turn(session_id=session_id, message="hủy đơn", ctx=ctx, catalog=self.sheets_store.load_catalog(), promotions=self.sheets_store.load_promotions() if hasattr(self.sheets_store, "load_promotions") else [], storage=self.storage, sheets_store=self.sheets_store, mvp_engine=self)
+                if po:
+                    result.clear(); result.update(po)
+                    return True
+            if live and re.search(r"\b(?:don|hang)\b.*\b(?:dang )?(?:o dau|toi dau|den dau)\b|\b(?:tinh trang|trang thai) (?:don|hang)\b|\b(?:don|hang) (?:cua )?(?:minh |toi |em )?(?:da |sap )?(?:giao|di) chua\b", n):
+                from .post_order_crm_engine import try_handle_post_order_turn
+                po = await try_handle_post_order_turn(session_id=session_id, message="đơn giao tới đâu rồi", ctx=ctx, catalog=self.sheets_store.load_catalog(), promotions=[], storage=self.storage, sheets_store=self.sheets_store, mvp_engine=self)
+                if po:
+                    result.clear(); result.update(po)
+                    return True
+        # b) Đổi trả nối tiếp (chỉ khi đang nói chuyện đổi trả/hàng lỗi), đúng chính sách POL_RET_01
+        hist = (await self.storage.get_session_history(session_id))[-8:]
+        recent = talk_norm(" ".join(str(t.get("content") or "") for t in hist[:-1] if t.get("role") in ("assistant", "user")))
+        if re.search(r"\b(?:doi|hoan tien|hoan lai|tra hang|mop|vo|bi bay|bi rach|nat nap)\b", recent):
+            if re.search(r"\bbao lau\b.*\b(?:nhan|co|duoc)\b.*\btien\b|\bkhi nao\b.*\b(?:nhan lai tien|hoan tien)\b|\bhoan tien\b.*\bbao lau\b", n):
+                return put("Dạ trường hợp hoàn tiền được chuyển khoản trong 07 ngày làm việc kể từ lúc nhận yêu cầu ạ.", "curated_answer:policy_return")
+            if re.search(r"\b(?:phai |can )?(?:gui|tra) lai (?:hang|san pham|hop|do)\b|\bgui (?:hang )?(?:ve|tra)\b", n):
+                return put("Dạ mình gửi trả hàng trong 14 ngày kể từ lúc nhận (trực tiếp hoặc qua bưu điện), sản phẩm còn nguyên nhãn mác, bao bì gốc ạ.", "curated_answer:policy_return")
+            if re.search(r"\b(?:doi|tra|hoan)\b.*\bbao lau\b|\bhan (?:doi|tra)\b|\b(?:doi|tra) (?:duoc )?(?:trong )?(?:may|bao nhieu) ngay\b|\bcon (?:doi|tra) duoc (?:khong|ko)\b", n):
+                return put("Dạ mình báo đổi trả trong 48 giờ kể từ lúc nhận hàng và gửi trả hàng trong 14 ngày ạ, sản phẩm còn nguyên nhãn mác, bao bì gốc.", "curated_answer:policy_return")
+        # c) Chuyển khoản xong, gửi ảnh, bao giờ xác nhận: shop chưa niêm yết quy trình đối chiếu
+        if re.search(r"\b(?:da |vua )?(?:chuyen khoan|ck|chuyen tien)\b.*\b(?:roi|xong)\b|\bgui (?:anh|hinh|bill|biên lai)\b.*\b(?:chuyen khoan|ck)\b|\b(?:chuyen khoan|ck)\b.*\bbao gio\b.*\bxac nhan\b|\bgui (?:anh|hinh)\b.*\b(?:o dau|cho ai|the nao)\b", n) and ("hình thức thanh toán" in reply or "gửi hình" in reply or "chưa hiểu" in reply or "ngoài chuyên môn" in reply or "Mình lấy mấy phần" in reply):
+            return put(MISS, "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
+        if orders and re.search(r"\bdon (?:cu|truoc|do|vua (?:dat|chot)|da (?:dat|chot))\b.*\b(?:doi|sua|huy)\b.*\b(?:duoc|khong|ko)\b", n):
+            return put(f"Dạ đơn {orders[0]['order_id']} chưa xuất kho nên mình đổi hoặc hủy được ạ. Mình muốn đổi món, địa chỉ hay số điện thoại ạ?", "local_mvp_engine")
+        if re.fullmatch(r"(?:(?:ua|a|vay|da|ok|oke|u) )*(?:minh |em |toi |chi |anh )*(?:moi )?(?:mua|dat)? ?lan dau(?: mua)?(?: (?:a|ak|nhe|nha|ne|day|shop))*|(?:(?:minh|em|toi) )?chua (?:mua|an|dung) (?:bao gio|lan nao)(?: (?:a|ak|nhe|nha|ne))*", n):
+            return put("Dạ chào mình ạ. Mình cho em biết dùng cho ai hoặc để biếu tặng, em gợi ý món phù hợp nhé.", "local_mvp_engine")
+        if re.fullmatch(r"(?:(?:ua|a|vay|thoi|cho) )*(?:xoa|bo|huy) (?:het|sach|tat ca)(?: (?:di|giup|gium|luon|nhe|nha|em|shop))*(?: (?:roi )?lam lai(?: tu dau)?)?|(?:(?:ua|a|vay|thoi) )*lam lai (?:tu dau|don)(?: (?:nhe|nha|di))*", n) and not (orders and not has_draft):
+            if has_draft:
+                await self.storage.cancel_active_draft(session_id)
+                result["draft_order"] = None
+                return put("Dạ em đã xóa hết món trong đơn rồi ạ. Mình chọn lại món giúp em nhé.", "local_mvp_engine")
+            return put("Dạ đơn của mình hiện chưa có món nào ạ. Mình muốn chọn món gì, em ghi đơn cho mình nhé.", "local_mvp_engine")
+        # d) Câu thường gặp bot hay đáp lạc
+        generic = any(x in reply for x in ("không có bán rồi", "ngoài chuyên môn", "chưa hiểu rõ ý", "em gợi ý các mẫu phù hợp"))
+        if generic:
+            if re.search(r"\b(?:an|dung|uong) (?:co )?(?:tot|bo|loi)\b|\b(?:co )?tot (?:cho|khong)\b|\bcong dung\b", n):
+                return put(MISS, "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
+            if re.search(r"\b(?:ban|em|shop|anh|chi) (?:la )?(?:nguoi|bot|may|ai|robot)\b.*\b(?:hay|hay la|khong|ko)\b|\b(?:nguoi that|bot hay nguoi|nguoi hay may|nguoi hay bot)\b", n):
+                return put("Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ tư vấn và lên đơn 24/7 ạ. Mình cần xem món nào cứ nhắn em nhé.", "curated_answer:ai_identity")
+            if re.search(r"\b(?:uy tin|dang tin|tin tuong duoc)\b", n):
+                return put("Dạ, sản phẩm bên em đạt ISO 22000, ISO 9001, HACCP, FDA, GMP, HALAL, ATTP và Hữu cơ TCVN 11041 (QUACERT). Rong nho Okinawa đạt OCOP 4 sao ạ.", "curated_answer:certificates")
+            if re.search(r"\b(?:sang trong|cao cap|dat|mac|xin|tot) nhat\b", n):
+                try:
+                    cat = self.sheets_store.load_catalog()
+                    gifty = bool(re.search(r"\b(?:qua|bieu|tang)\b", recent))
+                    pool = [p for p in cat.products if p.get("in_stock") and (not gifty or "Hộp" in str(p.get("product_name") or ""))] or [p for p in cat.products if p.get("in_stock")]
+                    top = max(pool, key=lambda p: int(p.get("price_vnd") or 0))
+                    price = f"{int(top['price_vnd']):,}".replace(",", ".")
+                    return put(f"Dạ cao cấp nhất bên em là {top['product_name']}, giá {price}đ/{top.get('unit') or 'sản phẩm'} ạ. Mình dùng biếu hay tự dùng để em tư vấn kỹ hơn nhé?", "local_mvp_engine")
+                except Exception:
+                    pass
+            if re.search(r"\b(?:loai|ban|size|co) nho\b.*\b(?:thu|dung thu|an thu)\b|\b(?:mua|dung|an) thu\b", n) and "70ml" in " ".join(str(t.get("content") or "") for t in hist if t.get("role") == "assistant"):
+                try:
+                    cat = self.sheets_store.load_catalog()
+                    last_bot = " ".join(str(t.get("content") or "") for t in hist if t.get("role") == "assistant")[-1500:]
+                    smalls = [p for p in cat.products if p.get("in_stock") and "70ml" in str(p.get("product_name") or "") and "Hũ 70ml" in str(p.get("unit") or "") and str(p["product_name"]).split(" 70ml")[0] in last_bot][:3]
+                    if smalls:
+                        lines = "\n".join(f"- {p['product_name']}: {int(p['price_vnd']):,}đ/hũ".replace(",", ".") for p in smalls)
+                        return put(f"Dạ bên em có hũ lẻ 70ml để mình dùng thử ạ:\n{lines}\nMình lấy mấy hũ loại nào ạ?", "local_mvp_engine")
+                except Exception:
+                    pass
+            if re.search(r"\b(?:gio|don) (?:cua )?(?:minh|toi|em|anh|chi)? ?(?:dang )?co gi(?: roi)?\b|\btrong gio co gi\b", n):
+                if has_draft:
+                    return put(f"Dạ đơn nháp hiện có: {draft_brief(draft)}. {draft_next_step(draft)}", "local_mvp_engine", "DRAFT_COLLECTING")
+                return put("Dạ đơn của mình hiện chưa có món nào ạ. Mình muốn chọn món gì, em ghi đơn cho mình nhé.", "local_mvp_engine")
+        return False
+
     async def soften_reply(self, session_id: str, message: str, result: dict[str, Any]) -> None:
         """Lưới cuối: đang nói chuyện mua bán thì không đáp "ngoài chuyên môn" hay lặp y câu trước, mà hỏi lại đúng chỗ đang nói."""
         reply = str(result.get("reply") or "")
@@ -3633,6 +3760,8 @@ class MvpBusinessEngine:
             result.pop("quick_replies", None)
             return
         if not reply or not n or len(message) > 400 or "loại nào ạ?\n" in reply:
+            return
+        if await self._post_order_assist(session_id, message, n, reply, result):
             return
         if re.fullmatch(r"(?:(?:ok|oke|da|vang|u|uh|thoi|vay|the|nhe|nha|a|em|anh|chi|shop|minh) )*(?:bye|bye bye|bai|bai bai|tam biet|hen gap lai|chao nhe|chao nha|chao em|chao shop|di ngu|di day)(?: (?:nhe|nha|nghen|em|shop|a|ak))*", n) and ("ngoài chuyên môn" in reply or "chưa hiểu" in reply or "tóm tắt" in reply):
             result.update(reply="Dạ Siêu thị DT cảm ơn mình, chúc mình một ngày thật vui. Cần gì cứ nhắn em nhé.", images=[], integration_mode="curated_answer:goodbye", business_state="CONSULTING")
@@ -6039,7 +6168,7 @@ class MvpBusinessEngine:
             # Nếu khách nhập lại SĐT mới nhưng sai định dạng, không cho phép dùng SĐT sai
             customer_phone = existing_draft.get("customer_phone") if (existing_draft and not invalid_phone) else None
             warnings.append(
-                f"Số điện thoại '{invalid_phone}' chưa hợp lệ (cần đúng 10 chữ số và bắt đầu bằng số 0, ví dụ 0901234567)."
+                f"Số điện thoại '{invalid_phone}' chưa hợp lệ (cần đúng 10 chữ số bắt đầu bằng số 0, hoặc dạng 84xxxxxxxxx, ví dụ 0901234567)."
             )
 
         missing_fields: list[str] = []

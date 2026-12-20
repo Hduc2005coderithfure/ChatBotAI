@@ -932,6 +932,66 @@ async def test_spam_and_odd_inputs(tmp_path, turns, has, hasnt):
     assert hasnt not in body["reply"], body["reply"]
 
 
+_ORDER_TURNS = ["lấy 2 hũ DTNest không đường", "tên mình Lan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "@@CONFIRM"]
+
+POST_ORDER_JOURNEYS = [
+    # (các tin sau khi đã đặt đơn, chuỗi phải có trong câu cuối, chuỗi không được có)
+    (["đổi địa chỉ giao hàng", "địa chỉ mới là 8 Nguyễn Huệ, Quận 1, TP Hồ Chí Minh"], "'8 Nguyễn Huệ, Quận 1, TP Hồ Chí Minh'", "địa chỉ mới là"),
+    (["mình đổi số điện thoại nhận hàng được không", "số mới là 0977888999"], "0912345678 → 0977888999", "tên số mới"),
+    (["đổi sđt sang +84977888999"], "0912345678 → 0977888999", "chưa hợp lệ"),
+    (["đổi số điện thoại", "84988111222"], "→ 0988111222", "chưa hợp lệ"),
+    (["mã đơn của mình là gì"], "DT-", "kiểm tra lại"),
+    (["đơn của mình đang ở đâu rồi"], "đã được ghi nhận", "bên em có"),
+    (["mình đặt nhầm"], "chưa xuất kho", "chưa hiểu"),
+    (["mình muốn hủy đơn này", "vì sao hủy được vậy", "đúng rồi hủy giúp mình"], "đã hủy thành công", "nhắn cho em 'hủy đơn'"),
+    (["mình nhận được hàng nhưng hộp bị móp", "mình muốn đổi", "đổi trong bao lâu"], "48 giờ", "ngày làm việc"),
+    (["mình nhận được hàng nhưng hộp bị móp", "phải gửi lại hàng không"], "14 ngày", "giao về"),
+    (["mình nhận được hàng nhưng hộp bị móp", "hay hoàn tiền được không", "bao lâu thì nhận tiền lại"], "07 ngày làm việc", "giá"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", POST_ORDER_JOURNEYS, ids=[t[0][-1][:30] for t in POST_ORDER_JOURNEYS])
+async def test_after_order_followups(tmp_path, turns, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        draft = {}
+        for turn in _ORDER_TURNS + turns:
+            if turn == "@@CONFIRM":
+                await client.post("/api/v1/orders/confirm", json={"draft_id": draft["draft_id"], "version": draft.get("version", 1)})
+                continue
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+            draft = body.get("draft_order") or draft
+    assert has in body["reply"], body["reply"]
+    assert hasnt not in body["reply"], body["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", [
+    (["lấy 6 hũ yến trẻ em DTNest", "vậy lấy 1 lốc"], "x1", "x6"),
+    (["lấy 3 hũ yến chưng đông trùng", "thôi 2 thôi"], "x2", "x3"),
+    (["lấy 6 hộp quà KhaNest đường phèn", "có mã giảm giá không", "nếu mình mua 10 hộp thì sao"], "x10", "KHONG"),
+    (["lấy 6 hộp quà KhaNest đường phèn", "có mã giảm giá không"], "giảm", "KHONG"),
+    (["lấy 1 hộp quà yến không đường", "tên mình Lan, sđt 84912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội"], "Giao tới: 0912345678", "chưa hợp lệ"),
+    (["lấy 3 hũ yến chưng đông trùng", "xóa hết làm lại"], "chưa có món", "ngoài chuyên môn"),
+], ids=["lay_1_loc", "thoi_2_thoi", "neu_mua_10", "ma_giam_gia", "sdt_84", "xoa_het"])
+async def test_cart_followups_before_order(tmp_path, turns, has, hasnt):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    assert has in body["reply"], body["reply"]
+    assert hasnt not in body["reply"], body["reply"]
+
+
 def test_clean_address_drops_receiver_tail():
     from app.followup_answers import clean_address
     assert clean_address("Kon Tum, nguoi nhan Hanh nha shop") == "Kon Tum"
