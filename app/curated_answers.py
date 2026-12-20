@@ -1433,7 +1433,7 @@ def _r_product_knowledge(
             "Mua làm quà thì anh/chị chọn Okinawa nhé ạ.",
             product_codes=["DT-RT100", "KS-RN100"],
         )
-    if _has(n, "rong nho la gi", "rong nho la mon gi") and not _has(n, "thach", "che") and stocked("DT-RT100"):
+    if _has(n, "rong nho la gi", "rong nho la mon gi", "rong nho la cai gi", "rong nho la sao") and not _has(n, "thach", "che") and stocked("DT-RT100"):
         return CuratedAnswer(
             "what_is_rong_nho",
             "Dạ là rong biển hạt tròn nhỏ, nuôi ở Ninh Hòa, Khánh Hòa, ngâm nước vài phút là nở căng giòn ạ. "

@@ -1103,7 +1103,7 @@ def _extract_phone_candidate(message: str) -> tuple[str | None, str | None]:
 
 def _extract_customer_name(message: str) -> str | None:
     patterns = [
-        r"(?:họ và tên|họ tên|tên người nhận|người nhận|mình tên là|mình tên|tên mình là|tên là|anh tên|chị tên|tên)\s*[:\-]?\s*([^\n,;0-9]{2,60})",
+        r"(?:họ và tên|họ tên|tên người nhận|người nhận|mình tên là|mình tên|tên mình là|tên là|tên mình|tên em|tên tôi|tên chị|tên anh|anh tên|chị tên|tên)\s*[:\-]?\s*([^\n,;0-9]{2,60})",
         r"(?:đặt cho|giao cho)\s+([A-ZÀ-Ỹ][^\n,;0-9]{3,45})",
     ]
     for pat in patterns:
@@ -3672,6 +3672,19 @@ class MvpBusinessEngine:
         live = [o for o in orders if str(o.get("order_status") or "") != "CANCELLED"]
         ctx = await self._load_ctx(session_id)
         pend = ctx.get("pending_post_order_confirm")
+        # Đơn nháp mới sau khi đã đặt đơn: dùng lại thông tin nhận hàng của đơn vừa chốt trong phiên này
+        if has_draft and orders and reply.startswith("Dạ em đã ghi nhận:") and not any(draft.get(k) for k in ("customer_name", "customer_phone", "shipping_address")):
+            last = orders[0]
+            if last.get("customer_name") and last.get("customer_phone") and last.get("shipping_address"):
+                fresh = await self.storage.save_or_update_draft(
+                    session_id=session_id, customer_name=last["customer_name"], customer_phone=last["customer_phone"], shipping_address=last["shipping_address"],
+                    items=draft.get("items") or [], subtotal_vnd=int(draft.get("subtotal_vnd") or 0), shipping_fee_vnd=draft.get("shipping_fee_vnd"), shipping_fee_note=draft.get("shipping_fee_note") or "",
+                    total_vnd=int(draft.get("total_vnd") or 0), is_ready=True, discount_vnd=int(draft.get("discount_vnd") or 0), voucher_code=draft.get("voucher_code"),
+                    promotion_meta={k: draft.get(k) for k in ("subtotal_after_discount_vnd", "promotion_summary", "upsell_hint", "applied_promotions", "free_gifts")},
+                )
+                result.update(reply=f"Dạ em đã ghi nhận: {draft_brief(fresh)}. Em dùng lại thông tin nhận hàng của đơn trước: {last['customer_name']}, {last['customer_phone']}, {last['shipping_address']}. Mình kiểm tra lại đơn nháp rồi bấm 'Xác nhận đặt hàng' nhé.", draft_order=fresh, images=[], integration_mode="local_mvp_engine", business_state="READY_TO_CONFIRM")
+                result.pop("quick_replies", None)
+                return True
         # a) Bot vừa hỏi xác nhận hủy, khách hỏi lại lý do
         if isinstance(pend, dict) and pend.get("action") == "CONFIRM_CANCEL" and re.search(r"\b(?:vi sao|sao|tai sao)\b.*\b(?:huy|duoc)\b", n):
             return put(f"Dạ đơn {pend.get('order_id')} chưa xuất kho nên em hủy được ạ. Mình xác nhận muốn hủy đơn này đúng không ạ?", "local_mvp_engine", "POST_ORDER_AWAIT_CONFIRM")
@@ -3874,8 +3887,19 @@ class MvpBusinessEngine:
                 result.update(reply="Dạ em giữ nguyên thông tin nhận hàng như lúc đặt ạ.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
                 result.pop("quick_replies", None)
                 return
-            mname = re.search(r"\b(?:ghi|de|dat)\s+(?:nguoi nhan|ten(?: nguoi nhan)?)\s+(?:van\s+)?(?:la\s+)?([A-Za-zÀ-ỹ ]{2,30}?)(?:\s+(?:cho|nhe|nha|a|ạ)\b.*)?$", message.strip(), re.IGNORECASE)
-            if dsoft and mname and (dsoft.get("items") or []):
+            mname = re.search(r"\b(?:ghi|để|đề|đặt|de|dat)\s+(?:người nhận|nguoi nhan|tên(?: người nhận)?|ten(?: nguoi nhan)?)\s+(?:vẫn\s+|van\s+)?(?:là\s+|la\s+)?([A-Za-zÀ-ỹ ]{2,30}?)(?:\s+(?:cho|nhe|nha|nhé|a|ạ)\b.*)?$", message.strip(), re.IGNORECASE)
+            pcx = (await self._load_ctx(session_id)).get("pending_contact")
+            if mname and not dsoft and isinstance(pcx, dict):
+                from .followup_answers import clean_person_name
+                nm0 = clean_person_name(mname.group(1))
+                if nm0:
+                    ctx2 = await self._load_ctx(session_id)
+                    ctx2["pending_contact"] = {**pcx, "customer_name": nm0}
+                    await self._save_ctx(session_id, ctx2)
+                    result.update(reply=f"Dạ em ghi người nhận là {nm0} ạ. Mình muốn đặt sản phẩm nào, số lượng bao nhiêu ạ?", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
+                    result.pop("quick_replies", None)
+                    return
+            if dsoft and mname:
                 from .followup_answers import clean_person_name
                 nm = clean_person_name(mname.group(1))
                 if nm:
@@ -5067,6 +5091,8 @@ class MvpBusinessEngine:
 
         has_contact_payload = bool(valid_phone or invalid_phone or (extracted_name and extracted_addr))
         if active_draft is None and not extracted_items and has_contact_payload:
+            if extracted_name:
+                extracted_name = re.sub(r"^(?:mình|tôi|tui|em)\s+", "", clean_person_name(extracted_name) or extracted_name, flags=re.IGNORECASE).strip() or extracted_name
             ctx["pending_contact"] = {
                 "customer_name": extracted_name,
                 "customer_phone": valid_phone,

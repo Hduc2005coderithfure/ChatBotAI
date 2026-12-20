@@ -291,6 +291,16 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
         if prices:
             pool = [p for p in pool if p["price_vnd"] < min(prices)]
     picks = [p for p in pool if p["product_code"] not in seen][:3]
+    if not picks and "re hon" in n:
+        # Khách hỏi loại rẻ hơn: tìm trong cùng nhóm hàng, kể cả quy cách khác, dù đã giới thiệu
+        prior_now = [catalog.get_by_code(c) for c in ctx.get("active_product_codes") or []]
+        prior_now = [x for x in prior_now if x] or list(pool)
+        if prior_now:
+            floor = min(x["price_vnd"] for x in prior_now)
+            cheaper = sorted((x for x in _stocked(catalog, priority) if x["price_vnd"] < floor and (not sugar or x["product_code"] in ("DT-YKD70", "DT-YKD70HQ")) and x["product_code"] not in {y["product_code"] for y in prior_now}), key=lambda x: -x["price_vnd"])[:3]
+            if cheaper:
+                ctx["elder_browse_seen"] = sorted(seen | {x["product_code"] for x in cheaper})
+                return _list_answer("elder_more", "Dạ, các lựa chọn rẻ hơn là:", cheaper, "Anh/chị muốn xem chi tiết loại nào ạ?")
     if not picks:
         ctx["elder_browse_seen"] = sorted(seen)
         return CuratedAnswer("elder_more", "Dạ em đã giới thiệu hết lựa chọn yến chưng phù hợp với nhu cầu hiện tại của ông bà. Anh/chị muốn xem lại loại nào hoặc đổi ngân sách ạ?", image_mode="none")
