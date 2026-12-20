@@ -839,6 +839,24 @@ def quoted_items(message: str) -> str | None:
 _UNIT_WORDS = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui|chen)"
 
 
+_ORDER_REWRITES: tuple[tuple[str, str], ...] = (
+    (r"\b(?:kg|ko|k|hok) ?(?:dg|đg)\b", "không đường"), (r"\b(?:dg|đg) (?:phen|phèn)\b", "đường phèn"), (r"(?<=\d )hq\b", "hộp quà"),
+    (r"\bkha ?nes\b", "KhaNest"), (r"\bthi[kc]\b", "thích"), (r"(?<=\d)mil\b", "ml"), (r"\b(hộp thạch[^,.;]{0,40}?) 15 cây\b", r"\1"), (r"\b(hộp thạch[^,.;]{0,40}?) 12 gói\b", r"\1"),
+    (r"[,.;]?\s*(?:và )?(?:áp|tính|dùng)(?: luôn)? (?:ưu đãi|khuyến mãi)(?: theo)?(?: combo)?(?: giúp| cho)?(?: mình| em)?(?: nhé| nha| ạ| với)*(?=\s*[.!]?$)", ""),
+    (r"\bnhận (?:tại|ở)(?= (?:số |số nhà )?\d+\w*(?:/\d+\w*)* )", "địa chỉ"),
+    (r"\b(đổi|sửa|chuyển)(?: lại)? (?:sang|thành|qua) (?=(?:số |số nhà )?\d+\w*(?:/\d+\w*)* (?!(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|cái|món|phần|đường phèn)\b)[^,]{2,40},[^\n]*(?:phường|quận|xã|huyện|thành phố|tp|tỉnh|nha trang|khánh hòa))", r"\1 địa chỉ thành "),
+    (r"[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)(?: (?:và|,) ?chưa (?:gửi|chốt|đặt))?", ""),
+)
+
+
+def tidy_order(message: str) -> str:
+    """Viết tắt và quy cách dễ làm đọc nhầm số lượng, địa chỉ: đưa về cách nói chuẩn trước khi mọi lớp đọc câu."""
+    out = message
+    for pat, rep in _ORDER_REWRITES:
+        out = re.sub(pat, rep, out, flags=re.IGNORECASE)
+    return out.strip() or message
+
+
 def tidy_message(message: str) -> str:
     """Dọn cách viết trước khi đọc: số điện thoại viết rời, "nửa tá", lời gọi kéo dài."""
     text = join_phone(message)

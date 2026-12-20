@@ -764,7 +764,7 @@ def is_cancel_order_or_shipping_request(message: str) -> bool:
         re.search(
             r"\b(?:"
             r"huy ship|huy giao hang|khong ship nua|khong giao nua"
-            r"|huy don(?: hang| nhap)?|bo don|xoa don|huy gio hang|huy dat hang"
+            r"|huy don(?: hang| nhap)?|huy gio(?= (?:hang|vua|nay|do|di|nhe|nha|giup)\b|$)|bo don|xoa don|huy gio hang|huy dat hang"
             r"|khong muon lay don nua|khong lay don nua|khong muon mua nua|khong mua nua"
             r"|thoi khong lay nua|thoi khong dat nua|khong dat nua|khong lay nua"
             r")\b",
@@ -3903,7 +3903,22 @@ class MvpBusinessEngine:
             res.update(reply=reply or res.get("reply") or _COMPLAINT_REPLIES[kind or "other"], images=[])
             return res
         found = match_guard_answer(message, catalog)
+        seen = [str(c) for c in ctx.get("last_product_codes") or []]
+        if found is not None and found.rule == "price_fixed" and "tứ vị" in found.reply and len(seen) == 1 and (p := catalog.get_by_code(seen[0])):
+            found = replace(found, reply=f"Dạ giá niêm yết em không thay đổi được ạ. {p['product_name']} giá {format_vnd(int(p['price_vnd']))}. Mình lấy mấy phần để em lên đơn đúng giá nhé.")
         draft = await self.storage.get_active_draft(session_id)
+        if found is None and (draft or {}).get("items") and re.search(r"\b(?:chua (?:xac nhan|chot|gui)|chi luu nhap|luu nhap thoi)\b", n) and not re.search(r"\d|\b(?:doi|sua|them|bo|huy|sao|vi sao)\b", n) and "?" not in message:
+            found = CuratedAnswer("keep_draft", f"Dạ em giữ đơn nháp {draft_brief(draft)}, chưa gửi đi ạ. Khi nào chốt thì mình nhắn em nhé.", image_mode="none", business_state="DRAFT_READY" if draft.get("status") == "READY_TO_CONFIRM" else "DRAFT_COLLECTING")
+        if found is None and re.search(r"\b(?:dat|lay|mua|chot)\b", n) and re.search(r"\brong nho\b", n) and re.search(r"\b100 ?(?:g|gr|gam)\b", n) and not re.search(r"\b(?:goi|zip|tui|hop|khasea|thach|che)\b", n) and "?" not in message and not (draft or {}).get("items"):
+            pair = [p for c in ("DT-RT100", "DT-RH100") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+            if len(pair) == 2:  # cùng 100g: gói zip hoặc hộp 5 gói nhỏ, không tự chọn thay khách
+                found = CuratedAnswer("ask_rongnho_100g", "Dạ rong nho Okinawa 100g có 2 loại: " + ", ".join(f"{label} {format_vnd(int(p['price_vnd']))}" for label, p in zip(("gói zip", "hộp 5 gói nhỏ"), pair)) + ". Mình lấy loại nào ạ?", product_codes=["DT-RT100", "DT-RH100"], image_mode="none", business_state="CONSULT_CLARIFY")
+                amount = re.search(r"\b(?:lay|dat|mua|chot) (\d{1,2})\b(?! ?(?:g|gr))", n)
+                ctx["talk_pending"] = {"act": "add", "codes": list(found.product_codes), "qty": int(amount.group(1)) if amount else 1}
+                ctx["active_product_codes"] = ctx["last_product_codes"] = list(found.product_codes)
+                await self._save_ctx(session_id, ctx)
+        if found is None and re.search(r"\b(?:chot|dat|lay|mua|cho) (?:\w+ ){0,3}?(?:vai|mot it|it) (?:hop|hu|loc|khay|goi|tui|chen)\b", n) and "?" not in message and not re.search(r"\b\d+ (?:hop|loc|khay|goi|tui|chen) ", n):
+            found = CuratedAnswer("ask_qty", "Dạ để em ghi nhận đúng đơn nháp, anh/chị cho em biết số lượng cụ thể (ví dụ 1, 2 hoặc 6) mình muốn đặt ạ?", image_mode="none", business_state="CONSULT_CLARIFY")
         if found is None and not (draft or {}).get("items") and not ctx.get("pending_handoff_reason") and not ctx.get("pending_choice_order") and not kind and not is_medical_treatment_query(message) and not catalog.extract_explicit_codes(message):
             refs = [str(c) for c in ctx.get("last_product_codes") or ctx.get("active_product_codes") or []]
             found = product_fact_answer(message, catalog, refs) or pick_answer(message, catalog, refs)

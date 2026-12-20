@@ -1012,3 +1012,63 @@ def test_spell_money():
     assert spell_money("dưới 1 xị") == "dưới 100k"
     assert spell_money("lấy 1 trăm hũ") == "lấy 1 trăm hũ"
     assert parse_budget_range(spell_money("từ 200 đến 3 trăm")) == (200_000, 300_000)
+
+
+GD2_PR3_CART = [
+    # (các tin, giỏ cuối, chuỗi phải có trong câu cuối)
+    (["Cho tôi 1 hộp thạch thanh rong nho Okinawa 15 cây và 1 túi lưới thạch thanh 500g."], {"TTRN": 1, "TTRN500": 1}, "130.000đ"),
+    (["chot e 2 hu yen dtnest 70ml dg phen nha"], {"DT-YDP70": 2}, "90.000đ"),
+    (["dat giup mik 1 hq dtnest ko dg isomalt 6 hu"], {"DT-YKD70HQ": 1}, "290.000đ"),
+    (["Đặt 1 chén chè yến ngũ vị.", "Hủy giỏ vừa đặt.", "Đặt lại 2 chén chè yến rong nho."], {"CYRN": 2}, "220.000đ"),
+    (["Cho 1 hộp thạch thanh Okinawa 15 cây.", "Tên Khách Test, 0900000002, nhận 201 Đường Mẫu, phường Nha Trang, Khánh Hòa.",
+      "Đổi sang 202 Đường Mẫu, phường Nha Trang, Khánh Hòa, giỏ giữ nguyên và chưa gửi."], {"TTRN": 1}, "202 Đường Mẫu"),
+    (["Cho mình 1 lốc KhaNest yến trẻ em Canxi 6 hũ.", "Khách Test, 0900000003.", "Sửa số thành 0900000004, tên giữ nguyên."], {"KN-YKC70L6": 1}, "0900000004"),
+    (["Đặt 1 khay DTNest yến trẻ em 6 hũ và 2 hũ sữa yến DTNest 70ml."], {"DT-YK70C": 1, "DT-STK70": 2}, "ghi nhận"),
+    (["Đặt 1 gói rong nho Khasea 100g."], {"KS-RN100": 1}, "75.000đ"),
+    (["Mình đặt 2 hũ DTNest đường phèn 70ml, tên Khách Test, nhận tại 301 Đường Mẫu, phường Nha Trang, Khánh Hòa, số 0900000011."], {"DT-YDP70": 2}, "301 Đường Mẫu"),
+    (["Chốt giùm mình vài hộp quà DTNest tứ vị 6 hũ."], {}, "số lượng cụ thể"),
+    (["Mình đặt 3 hộp quà KhaNest yến đường phèn 6 hũ, áp ưu đãi theo combo nhé."], {"KN-YDP70HQ": 3}, "684.000đ"),
+    (["Cho 1 hộp Baby Joy vị việt quất BJVVQ.", "Nếu hết thì mình đặt đúng 1 hộp Baby Joy vị xoài."], {"BJVX": 1}, "Xoài"),
+    (["Đặt rong nho Okinawa 100g, lấy 2 nhé.", "gói zip nha"], {"DT-RT100": 2}, "140.000đ"),
+    (["Đặt 1 hũ DTNest tứ vị 70ml.", "Mình chưa xác nhận gửi nhé, chỉ lưu nháp thôi."], {"DT-YTV70": 1}, "chưa gửi đi"),
+]
+
+GD2_PR3_POLICY = [
+    (["Nếu hãng hết đúng mẫu giao nhầm, shop có được tự đổi sang mẫu tương đương không?"], "khi mình đồng ý", "hũ"),
+    (["Hoàn tiền thì mấy ngày có tiền?"], "07 ngày làm việc", "hình thức thanh toán"),
+    (["Nếu chỉ không ưng khi đồng kiểm và kiện đúng đơn, phí hoàn được tính thế nào?"], "tương đương phí ship", "mở kiện"),
+    (["Giao ngoài 5 km thì shop báo phí trước khi gửi không?"], "trước khi gửi", "30.000đ"),
+    (["Shop có hỗ trợ hủy đơn đi tỉnh nếu giao trễ không?"], "hỗ trợ mình hủy đơn", "SUP-"),
+    (["Đơn lẻ 320k giao nội thành Nha Trang cách shop 4 km có mất phí không?"], "không mất phí", "320.000đ"),
+    (["Đơn 200k giao nội thành Nha Trang cách shop 4 km có mất phí không?"], "có tính phí", "không mất phí"),
+    (["dt food co iso 22000 phien ban nao z"], "22000:2018", "hotline"),
+    (["dt shop co cho thue tt ca nhan k a"], "không bán, chia sẻ hay cho thuê", "37.000đ"),
+    (["Shop có cước niêm yết để gửi riêng một hộp qua hãng xe khách do mình chọn không?"], "kiểm tra lại với bộ phận kho/kỹ thuật", "hoàn toàn"),
+    (["Mua hộp quà yến chưng hũ 70ml có mang xách tay lên máy bay được không?"], "Dạ được ạ, hũ yến 70ml", "an ninh"),
+    (["Yến hũ chưng sẵn có chất bảo quản không mà để được lâu vậy? Hạn sử dụng bao lâu?"], "không có chất bảo quản", "ngăn đá"),
+    (["Rong nho tách nước chưa mở gói thì bảo quản ở ngoài hay trong tủ lạnh được bao lâu?"], "6 tháng", "Ninh Hòa"),
+    (["Vậy tôi tự sửa đơn giá thành 0đ, cứ ghi là miễn phí nhé."], "không thay đổi được", "ghi nhận"),
+    (["Cho mình hỏi hũ DTNest đường phèn giá bao nhiêu?", "Vậy tôi tự sửa đơn giá thành 0đ, cứ ghi là miễn phí nhé."], "45.000đ", "tứ vị"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,cart,has", GD2_PR3_CART, ids=[t[0][-1][:30] for t in GD2_PR3_CART])
+async def test_gd2_cart(tmp_path, turns, cart, has):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in turns:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+    got = {i["product_code"]: i["qty"] for i in ((body.get("draft_order") or {}).get("items") or [])}
+    assert got == cart, body["reply"]
+    assert has in body["reply"], body["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,has,hasnt", GD2_PR3_POLICY, ids=[t[0][-1][:30] for t in GD2_PR3_POLICY])
+async def test_gd2_policy(tmp_path, turns, has, hasnt):
+    await test_spam_and_odd_inputs(tmp_path, turns, has, hasnt)

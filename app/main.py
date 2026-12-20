@@ -54,7 +54,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -863,7 +863,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         cfg: Settings = request.app.state.settings
         user_msg = str(payload.get("message") or "")
         has_uploaded_image = bool(payload.get("uploaded_image"))
-        if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_message(user_msg)) != user_msg:
+        if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_order(tidy_message(user_msg))) != user_msg:
             user_msg = phone_fixed
             payload = {**payload, "message": phone_fixed}
         if action == "chat" and not has_uploaded_image and re.search(r"\bmỗi\s+(?:đứa|bé|cháu|người)\b", user_msg, re.IGNORECASE) and (
@@ -871,6 +871,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ) != user_msg:
             user_msg = kid_fixed
             payload = {**payload, "message": kid_fixed}
+        if action == "chat" and not has_uploaded_image and (spare := re.match(r"\s*nếu (?:đã |nó |món đó )?hết(?: hàng)?(?: thì|,)+\s*(?=.*\b(?:đặt|lấy|mua)\b)", user_msg, re.IGNORECASE)):
+            said = next((str(x.get("content") or "") for x in reversed(await request.app.state.storage.get_session_history(session_id)) if x.get("role") != "user"), "")
+            if "hết hàng" in said:  # bot vừa báo hết: món khách dặn thay thế là món đặt thật
+                user_msg = user_msg[spare.end():]
+                payload = {**payload, "message": user_msg}
         original_message = user_msg
         n8n_http = getattr(request.app.state.n8n_client, "_client", None)
         is_mock_n8n_transport = bool(

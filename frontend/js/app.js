@@ -487,7 +487,7 @@
     if (els.chatMessages.children.length === 0) {
       appendMessageBubble(
         "assistant",
-        "Dạ Siêu thị DT chào anh/chị ạ. Anh/chị tìm món cho gia đình, cho bé hay làm quà biếu ạ?",
+        "Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ mình 24/7 ạ. Anh/chị tìm món cho gia đình, cho bé hay làm quà biếu ạ?",
         { quickReplies: WELCOME_QUICK_REPLIES }
       );
       renderSmartSuggestions("", "CONSULTING", [], WELCOME_QUICK_REPLIES);

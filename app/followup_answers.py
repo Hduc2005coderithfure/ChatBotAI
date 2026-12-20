@@ -823,6 +823,8 @@ def phrase_attrs(n: str, prices: set[int]) -> dict[str, Any]:
         lines = special or ["tre em"]
     if lines:
         a["lines"] = lines
+    if re.search(r"\bthach thanh\b", n):
+        a["stick"] = True
     m = re.search(r"\bs(\d{3,4}g)\b", n)
     if m:
         a["size"] = m.group(1)
@@ -849,11 +851,14 @@ def phrase_attrs(n: str, prices: set[int]) -> dict[str, Any]:
     m = re.search(r"\bhop (?:\w+ ){0,6}?([24]) (?:chen|che)\b", n)
     if m:
         a["pack"] = int(m.group(1))
+    if a.get("brand") == "khasea":
+        a.pop("kind", None)  # Khasea chỉ có một quy cách, khách hay gọi là "gói 100g"
+        a.pop("size", None)
     return a
 
 
 def find_products(a: dict[str, Any], catalog: CatalogStore) -> list[dict[str, Any]]:
-    base = {k: v for k, v in a.items() if k != "pack" and v}
+    base = {k: v for k, v in a.items() if k not in ("pack", "stick") and v}
     if not any(base.get(k) for k in ("brand", "lines", "size", "price", "flavor")):
         return []
 
@@ -864,6 +869,10 @@ def find_products(a: dict[str, Any], catalog: CatalogStore) -> list[dict[str, An
     hits = look()
     if not hits and base.get("price"):
         hits = look(("kind",)) or (look(("price",)) if base.get("lines") or base.get("size") else [])
+    if a.get("lines") == ["tre em"] and base.get("kind") and len(hits) > 1:
+        hits = [p for p in hits if "sua yen" not in normalize_vn(p["product_name"])] or hits  # "khay yến trẻ em" là yến chưng, sữa yến khách gọi riêng
+    if a.get("lines") == ["thach"] and base.get("kind") == "hop" and len(hits) > 1 and a.get("stick"):
+        hits = [p for p in hits if "thach thanh" in normalize_vn(p["product_name"])] or hits
     if a.get("pack") and len(hits) > 1:
         hits = [p for p in hits if p["product_code"] == {2: "CYH2", 4: "CYH4"}.get(a["pack"])] or hits
     return hits
@@ -1322,6 +1331,8 @@ def clean_person_name(raw: str | None) -> str | None:
     while len(words) > 1 and words[-1].lower() in _NAME_TAIL and words[-1].islower():
         words.pop()
     low = [w.lower() for w in words]
+    if re.search(r"\b(?:giữ nguyên|như cũ|không đổi|vẫn vậy)\b", " ".join(low)):
+        return None
     if not 1 <= len(words) <= 6 or any(w in _NAME_BAD for w in low) or (len(words) == 1 and low[0] in _NAME_TAIL):
         return None
     name = " ".join(words)
@@ -1383,7 +1394,7 @@ def clean_address(raw: str | None) -> str | None:
         r"[\s,]+(?:mà|gọi|nhớ|cứ|sđt|sdt|số điện thoại|điện thoại|người nhận|trước khi|trước \d|sau \d|lúc \d|khi nào|giao (?:lúc|trước|sau|giờ|buổi|giúp)|phí ship|ship|mấy giờ|con giao|em giao|cháu giao|trả tiền|thanh toán|giao)\b",
         s, flags=re.IGNORECASE,
     )[0]
-    s = re.sub(r"[\s,]+(?:số|sđt|sdt|đt)\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[\s,]+(?:số|sđt|sdt|đt)(?:\s+0[\d .]{5,})?\s*$", "", s, flags=re.IGNORECASE)
     s = _ADDR_TAIL_RE.sub("", s).strip(" ,.-:")
     n = normalize_vn(s)
     if re.match(r"(?:ten|ho ten|nguoi nhan)\b", n):
@@ -2337,7 +2348,7 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     budget = low is not None or high is not None
     inherited = False
     old = [p for c in refs if (p := catalog.get_by_code(c))]
-    if not said and old and (a.get("kind") or packs) and not (budget and not packs) and (packs or cut != raw or re.search(r"\bcung (?:dong|loai)\b", n)):
+    if not said and old and (a.get("kind") or packs) and not (budget and not packs) and (packs or cut != raw or re.search(r"\bcung (?:dong|loai)\b", n) or len(old) == 2 and all(re.search(r"\b(?:canxi|taurine)\b", normalize_vn(p["product_name"])) for p in old)):
         seen = [phrase_attrs(talk_norm(str(p["product_name"])), set()) for p in old]
         first = seen[0].get("lines")
         if first and all(x.get("lines") == first for x in seen[:3]):
@@ -2356,7 +2367,7 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     parts = [x for x in _INGREDIENTS if x in n]
     if parts and set(lines) & {"tu vi"} and re.search(r"\bche\b", n):
         lines = ["che"]
-    if not (budget and (said or kind or lines)) and not (cut != raw and (said or kind)) and not inherited and not (kind and lines):
+    if not (budget and (said or kind or lines)) and not (cut != raw and (said or kind)) and not inherited and not (kind and lines) and not (a.get("brand") and set(lines) & {"canxi", "taurine"}):
         return None
     if not budget and re.search(r"\bong ba\b", n) and not a.get("brand"):
         return None  # lớp tư vấn cho ông bà trả lời
@@ -2366,6 +2377,8 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     def fits(p: dict[str, Any], money: bool = True) -> bool:
         name = normalize_vn(str(p["product_name"]))
         if not p.get("in_stock") or not _product_matches(p, {"brand": a.get("brand"), "lines": lines, "kind": kind, "size": a.get("size"), "flavor": a.get("flavor")}):
+            return False
+        if lines == ["tre em"] and "sua yen" in name and "sua" not in n.split():
             return False
         if kind == "hu" and not lines and "yen chung" not in name or "thach thanh" in n and "thach thanh" not in name:
             return False
@@ -2386,7 +2399,9 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     pool = sorted([p for p in catalog.products if fits(p, False)], key=lambda p: int(p["price_vnd"]))
     exact = len(pool) == 1 and bool(a.get("brand") and kind in ("hop", "khay", "loc") and "yen" in normalize_vn(str(pool[0]["product_name"])).split() and re.search(r"\b(?:muon|uu tien|xem)\b", n)) or (
         len(pool) == 1 and kind == "hop" and "che" in lines and bool(packs)) or (
-        len(pool) == 1 and set(lines) & {"thach mem", "khong duong"} and kind and len(n.split()) >= 9 and not re.search(r"\bduong phen\b|\bong ba\b", n))
+        len(pool) == 1 and set(lines) & {"thach mem", "khong duong"} and kind and len(n.split()) >= 9 and not re.search(r"\bduong phen\b|\bong ba\b", n)) or (
+        len(pool) == 1 and a.get("brand") and kind == "hu" and set(lines) & {"tre em", "canxi", "taurine"} and re.search(r"\bnao\b", n)) or (
+        1 <= len(pool) <= 2 and a.get("brand") and not kind and set(lines) & {"canxi", "taurine"} and re.search(r"\b(?:thich|uu tien)\b", n))
     if not pool or not (budget or inherited or cut != raw or parts or exact):
         return None
     hits = [p for p in pool if fits(p)]
