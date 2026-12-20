@@ -3650,6 +3650,23 @@ class MvpBusinessEngine:
                 result.update(reply="Dạ đơn của mình hiện chưa có món nào ạ. Mình muốn chọn món gì, em ghi đơn cho mình nhé.", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
             result.pop("quick_replies", None)
             return
+        if re.fullmatch(r"(?:(?:cho|gio|thoi|a|ua|vay) )*(?:doi|sua|thay) (?:lai )?(?:dia chi|sdt|so dien thoai|ten(?: nguoi nhan)?|so nha)(?: moi)?(?: (?:nhe|nha|a|ak|em|shop|giup|gium))*", n):
+            dchg = await self.storage.get_active_draft(session_id)
+            if dchg and (dchg.get("items") or []):
+                what = "địa chỉ" if re.search(r"dia chi|so nha", n) else ("tên người nhận" if "ten" in n else "số điện thoại")
+                result.update(reply=f"Dạ vâng ạ, mình gửi em {what} mới, em cập nhật vào đơn nhé.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+                result.pop("quick_replies", None)
+                return
+        if re.search(r"\b(?:xem|coi|kiem tra|cho xem)\s+(?:lai\s+)?(?:giup\s+|gium\s+|gium\s+)?(?:gio hang|gio|don)\b", n) and not re.search(r"\b(?:ma|trang thai|dang o dau)\b", n) and ("ngoài chuyên môn" in reply or "chưa hiểu rõ ý" in reply or "không có bán rồi" in reply):
+            dview = await self.storage.get_active_draft(session_id)
+            if dview and (dview.get("items") or []):
+                result.update(reply=f"Dạ đơn nháp hiện có: {draft_brief(dview)}. {draft_next_step(dview)}", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+                result.pop("quick_replies", None)
+                return
+        if re.search(r"\bhuy\b", n) and not re.search(r"\b(?:chua|dung|khong|ko|dung co) huy\b|\bhuy (?:vo|viec)\b", n) and ("ngoài chuyên môn" in reply or "chưa hiểu rõ ý" in reply):
+            result.update(reply="Dạ nếu mình muốn hủy đơn thì nhắn cho em 'hủy đơn', em xử lý ngay. Mình còn cần em hỗ trợ gì thêm không ạ?", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
+            result.pop("quick_replies", None)
+            return
         mdrop = re.fullmatch(r"(?:(?:ua|a|ah|anh|vay|thoi) )*(?:huy|bo|bot|xoa) (\d{1,3}) (?:loc|hop|hu|khay|goi|phan|cai)(?: \w+){0,3}?(?: (?:di|nhe|nha|a|ak|em|shop|luon))*", n)
         if mdrop and reply.startswith("Dạ đơn mình đang có"):
             ddrop = await self.storage.get_active_draft(session_id)
@@ -3769,7 +3786,7 @@ class MvpBusinessEngine:
             result.update(reply="Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", images=[], integration_mode="curated_answer:missing_field", business_state="CONSULT_MISSING_FIELD")
             result.pop("quick_replies", None)
             return
-        if seen and re.fullmatch(r"(?:(?:ua|vay|the|a|ok|oke) )*(?:bn|bao nhieu|may|nhieu) (?:tien|nhieu)?(?: (?:vay|the|nhi|a|ak|em|shop))*|gia (?:bn|bao nhieu)(?: (?:vay|the|nhi|a|ak|em|shop))*", n.strip()) and seen.get("price_vnd"):
+        if seen and re.fullmatch(r"(?:(?:ua|vay|the|a|ok|oke) )*(?:bn|bao nhieu|may|nhieu) (?:tien|nhieu)?(?: vay)?(?: (?:vay|the|nhi|a|ak|em|shop))*|gia (?:bn|bao nhieu)(?: (?:vay|the|nhi|a|ak|em|shop))*", n.strip()) and seen.get("price_vnd"):
             unit0 = str(seen.get("unit") or "").strip()
             result.update(reply=f"Dạ {seen['product_name']} giá {format_vnd(int(seen['price_vnd']))}{('/' + unit0) if unit0 else ''} ạ. Mình lấy mấy phần ạ?", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
             result.pop("quick_replies", None)

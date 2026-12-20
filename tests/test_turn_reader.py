@@ -904,6 +904,9 @@ SPAM_TURNS = [
     (["lấy 1 hộp quà yến không đường", "tên mình Lan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "Là số 18 Trần Quang Diệu cơ"], "18 Trần Quang Diệu", "ngoài chuyên môn"),
     (["lấy 1 hộp quà yến không đường", "tên mình Lan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "Shop báo tổng tiền trước để em chuyển nhé"], "290.000đ", "chưa hiểu"),
     (["Chị mua yến cho bà", "Có dòng cảnh báo dị ứng nào trên bao bì không?"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
+    (["lấy 1 hộp quà yến không đường", "Nếu để lâu vậy thì em muốn hủy giúp"], "nhắn cho em 'hủy đơn'", "ngoài chuyên môn"),
+    (["lấy 1 hộp quà yến không đường", "Giờ xem lại giùm giỏ còn những gì"], "290.000đ", "ngoài chuyên môn"),
+    (["lấy 1 hộp quà yến không đường", "đổi địa chỉ"], "địa chỉ mới", "giá 290.000đ"),
     (["giao hà nội được không", "mấy giờ giao được vậy", "chiều đi"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
 ]
 
