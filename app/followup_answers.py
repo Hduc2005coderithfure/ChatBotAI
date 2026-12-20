@@ -301,6 +301,8 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
 
 
 def _more(ctx: dict[str, Any], catalog: CatalogStore, show_all: bool) -> CuratedAnswer | None:
+    if ctx.get("browse_page"):
+        return None  # đang xem danh sách gợi ý: để lớp gợi ý theo trang cho xem món chưa hiện
     g = context_group(ctx)
     if g is None:
         return None
@@ -2169,6 +2171,8 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
     if re.search(r"\bchau (?:noi|ngoai)\b|\bthang chau\b", n) and not re.search(r"\b(?:cho|bieu|tang) (?:\w+ )?(?:ong|ba|me|bo|cu)\b", n):
         elder = False  # "bà mua cho thằng cháu nội": người dùng là cháu
     likes_sweet = bool(re.search(r"\b(?:khong (?:can )?kieng|thich ngot|ua ngot|an ngot duoc|co duong|ngot (?:chut|ti))\b", n)) and not re.search(r"\b(?:khong|chang|chua|chang con|bot) (?:con )?(?:thich|ua) ngot\b", n)
+    if re.search(r"\b(?:cac loai|loai san pham|danh muc|nhung san pham|cac san pham|san pham tieu bieu)\b", n) and not (kid or elder or gift or no_sweet or likes_sweet):
+        return None  # xin xem danh sách chung: để lớp gợi ý theo trang trả lời
     if not (kid or elder or gift or home or likes_sweet or no_sweet and (in_talk or buying)):
         return None
     if short and re.search(r"\b(?:khong|sao|gi|bao nhieu|the nao)\b", n) and not (likes_sweet or no_sweet):

@@ -907,6 +907,12 @@ SPAM_TURNS = [
     (["lấy 1 hộp quà yến không đường", "Nếu để lâu vậy thì em muốn hủy giúp"], "nhắn cho em 'hủy đơn'", "ngoài chuyên môn"),
     (["lấy 1 hộp quà yến không đường", "Giờ xem lại giùm giỏ còn những gì"], "290.000đ", "ngoài chuyên môn"),
     (["lấy 1 hộp quà yến không đường", "đổi địa chỉ"], "địa chỉ mới", "giá 290.000đ"),
+    (["Chị mua yến cho bà", "ok cảm ơn"], "không có gì", "chưa hiểu"),
+    (["Chị mua yến cho bà", "có bán sỉ không"], "bán sỉ", "không có bán"),
+    (["Chị mua yến cho bà", "có zalo không"], "kiểm tra lại với bộ phận kho/kỹ thuật", "ngoài chuyên môn"),
+    (["Chị mua yến cho bà", "giá vàng hôm nay"], "chỉ hỗ trợ", "chưa hiểu"),
+    (["cho mình xem các loại sản phẩm", "còn loại nào khác không"], "gợi ý thêm", "cùng tầm giá"),
+    (["có bán gì vậy"], "tham khảo các món", "không có bán"),
     (["giao hà nội được không", "mấy giờ giao được vậy", "chiều đi"], "kiểm tra lại với bộ phận kho/kỹ thuật", "chưa hiểu"),
 ]
 
@@ -929,3 +935,15 @@ async def test_spam_and_odd_inputs(tmp_path, turns, has, hasnt):
 def test_clean_address_drops_receiver_tail():
     from app.followup_answers import clean_address
     assert clean_address("Kon Tum, nguoi nhan Hanh nha shop") == "Kon Tum"
+
+@pytest.mark.asyncio
+async def test_browse_pages_do_not_repeat_products(tmp_path):
+    import re
+    app = create_app(Settings(_env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000))
+    names = []
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for turn in ["cho mình xem các loại sản phẩm", "còn loại nào khác không", "khác nữa đi", "khác nữa"]:
+            body = (await client.post("/api/v1/chat/messages", json={"message": turn})).json()
+            names += re.findall(r"Số \d+ · (.+?) - \d", body["reply"])
+    assert len(names) >= 9 and len(names) == len(set(names)), names

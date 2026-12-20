@@ -2956,7 +2956,7 @@ class MvpBusinessEngine:
         if late:
             in_talk = bool(last_bot)
             zone = here or extract_shipping_location_info(zone_text)
-            if not has_llm and (wide := overview_answer(message, catalog, refs, in_talk=in_talk)):
+            if not has_llm and (wide := overview_answer(message, catalog, refs, in_talk=in_talk and not ctx.get("browse_page"))):
                 return await say(wide)
             found = None if has_llm else talk_answer(message, catalog, refs=refs, focus=focus, draft=draft if items else None, zone=zone, quote=quote)
             if found and not found.rule.endswith("storage"):
@@ -3294,7 +3294,7 @@ class MvpBusinessEngine:
 
         if changes["unclear"] and (wants or changes["explicit"]) and items:
             return None
-        if not has_llm and not asked and (wide := overview_answer(message, catalog, refs, in_talk=bool(last_bot))):
+        if not has_llm and not asked and (wide := overview_answer(message, catalog, refs, in_talk=bool(last_bot) and not ctx.get("browse_page"))):
             return await say(wide)
         if changes["named"] and phrase_attrs(n, set()).get("brand") and not asked and not items and not re.search(r"\bp\d|(?<![\w])\d{2,4}(?![\w])", n) and not re.search(r"\b(?:hu|hop|loc|khay|goi|tui|s\d+g)\b", n):
             p = catalog.get_by_code(changes["named"][-1])
@@ -3667,6 +3667,30 @@ class MvpBusinessEngine:
             result.update(reply="Dạ nếu mình muốn hủy đơn thì nhắn cho em 'hủy đơn', em xử lý ngay. Mình còn cần em hỗ trợ gì thêm không ạ?", images=[], integration_mode="local_mvp_engine", business_state="CONSULTING")
             result.pop("quick_replies", None)
             return
+        generic = any(x in reply for x in ("không có bán rồi", "ngoài chuyên môn", "chưa hiểu rõ ý", "em gợi ý các mẫu phù hợp", "Dạ tùy dòng ạ", "đang tìm yến chưng bồi bổ"))
+        damaged = bool(re.search(r"\b(?:mop|mop meo|bep|vo|bi vo|rach|nat|hong|loi|bi hu)\b", n) and re.search(r"\b(?:hop|hu|loc|khay|goi|hang|thung|kien|nap)\b", n) and not re.search(r"\b(?:bao quan|han dung|uong|an|mua|dat|gia)\b", n))
+        if generic:
+            quick = None
+            if re.fullmatch(r"(?:(?:ok|oke|da|vang|u|uh|a|ua) )*(?:cam on|camon|cam on nhieu|thanks|thank you|tks)(?: (?:shop|nhe|nha|em|ban|nhieu|a|ak|ne))*", n):
+                quick = ("Dạ không có gì ạ, Siêu thị DT cảm ơn mình. Cần gì cứ nhắn em nhé.", "curated_answer:thanks", "CONSULTING")
+            elif re.search(r"\b(?:ban si|mua si|gia si|lay si|si khong|dai ly|nha phan phoi|ctv|cong tac vien)\b", n):
+                quick = ("Dạ bên em có bán sỉ ạ. Giá sỉ do Phòng Kinh doanh báo theo số lượng, anh/chị cho em số điện thoại và món cần lấy để bên em gọi lại nhé.", "curated_answer:talk_wholesale", "CONSULTING")
+            elif damaged:
+                quick = ("Dạ hàng giao sai, thiếu hoặc bể vỡ thì bên em đổi 1-1 ạ. Anh/chị báo trong 48 giờ, gửi lại trong 14 ngày từ lúc nhận và giữ nguyên bao bì. Trường hợp hoàn tiền xử lý trong 07 ngày làm việc ạ.", "curated_answer:policy_return", "CONSULTING")
+            elif re.search(r"\b(?:uy tin|dang tin|tin tuong duoc|that khong|hang that|hang gia|co lua dao)\b", n) and re.search(r"\b(?:shop|cua hang|tiem|sieu thi|ben ban|ben em|yen|hang|san pham)\b", n):
+                quick = ("Dạ, sản phẩm bên em đạt ISO 22000, ISO 9001, HACCP, FDA, GMP, HALAL, ATTP và Hữu cơ TCVN 11041 (QUACERT). Rong nho Okinawa đạt OCOP 4 sao ạ.", "curated_answer:certificates", "CONSULTING")
+            elif re.search(r"\b(?:cua hang|showroom|chi nhanh|dai ly|diem ban)\b.*\b(?:o|tai|co)\b", n) and re.search(r"\b(?:co|o dau|nhung dau|may)\b", n):
+                quick = ("Dạ, showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30 đến 21:00 hằng ngày. Hotline: 0833.41.6868. Bên em giao hàng toàn quốc ạ.", "curated_answer:contact", "CONSULTING")
+            elif re.search(r"\b(?:zalo|website|web|trang web|instagram|tiktok|youtube|bao lau roi|lau chua|dat truoc tet|goi qua|thiep|hang mau|dung thu|co the mua thu)\b", n):
+                quick = ("Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
+            elif re.search(r"\b(?:nho toi|nhan ra toi|biet toi|quen toi)\b", n):
+                quick = ("Dạ em hỗ trợ theo từng cuộc trò chuyện ạ. Mình cho em biết món mình cần, em tư vấn ngay nhé.", "curated_answer:no_memory", "CONSULTING")
+            elif re.search(r"\b(?:gia vang|vang hom nay|ty gia|xang|chung khoan|lai suat|bong da|xo so|tin tuc)\b", n):
+                quick = ("Dạ em chỉ hỗ trợ tư vấn và đặt mua sản phẩm của Siêu thị DT thôi ạ. Mình cần xem món nào, cứ nhắn em nhé.", "curated_answer:unrelated", "CONSULTING")
+            if quick:
+                result.update(reply=quick[0], images=[], integration_mode=quick[1], business_state=quick[2])
+                result.pop("quick_replies", None)
+                return
         mdrop = re.fullmatch(r"(?:(?:ua|a|ah|anh|vay|thoi) )*(?:huy|bo|bot|xoa) (\d{1,3}) (?:loc|hop|hu|khay|goi|phan|cai)(?: \w+){0,3}?(?: (?:di|nhe|nha|a|ak|em|shop|luon))*", n)
         if mdrop and reply.startswith("Dạ đơn mình đang có"):
             ddrop = await self.storage.get_active_draft(session_id)
