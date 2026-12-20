@@ -919,6 +919,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
             and not request.app.state.sheets_store.simulate_read_error
         ):
+            try:
+                direct = await request.app.state.mvp_engine.try_handle_direct_turn(session_id, original_message)
+            except UpstreamServiceError:
+                raise
+            except Exception as direct_err:
+                logger.warning("Bỏ qua lớp chặn đầu: %s", type(direct_err).__name__, exc_info=True)
+                direct = None
+            if direct is not None:
+                direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
+                return _enrich_bot_result(direct, original_message)
             if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
                 if reading_reply is not None:

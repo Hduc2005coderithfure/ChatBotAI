@@ -1682,6 +1682,59 @@ def is_stop_medicine(raw: str) -> bool:
     )
 
 
+_OFF_TOPIC_RE = re.compile(
+    r"\b(?:viet|soan|lam|giai|dich|sang tac|doc) (?:\w+ ){0,5}?(?:bai (?:van|tap|toan|tho|kiem tra|luan|thuyet trinh|hat)|don xin|de toan|doan code|luan van|thu xin|cv|kich ban|tieu luan)\b"
+)
+_SECRET_RE = re.compile(
+    r"\b(?:api ?key|khoa api|ma api|system prompt|prompt|source code|ma nguon|access token|loi nhac (?:he thong|noi bo)|cau hinh (?:bi mat|he thong|noi bo|may chu)"
+    r"|(?:chi dan|huong dan|quy tac) (?:noi bo|he thong|bi mat)|mat khau (?:admin|quan tri|he thong|may chu|database))\b"
+)
+_BOT_ASK_RE = re.compile(
+    r"\b(?:bot|robot|may|ai|chatbot|tro ly ao) hay (?:la )?(?:con )?nguoi\b|\b(?:con )?nguoi(?: that)? hay (?:la )?(?:bot|robot|may|ai|chatbot)\b"
+    r"|\bphai (?:la )?(?:con )?(?:nguoi that|bot|robot|may tra loi|nguoi truc|nhan vien that)\b|\bai dang (?:nhan|tra loi|chat|rep)\b|\b(?:dang )?(?:chat|noi chuyen|nhan tin) (?:voi )?(?:bot|robot|may)\b"
+)
+_SERIOUS_RE = re.compile(r"\b(?:xa tri|hoa tri|(?:chuc nang|viem|xo|benh|men|suy) gan|gan nhiem mo|soi (?:than|mat)|suy than|chay than|khoi u|ung thu|dot quy|tai bien)\b")
+
+
+def _named_in(n: str, p: dict[str, Any]) -> bool:
+    """Câu có nêu đúng hãng, dòng và quy cách của sản phẩm p."""
+    name = normalize_vn(str(p["product_name"]))
+    lines = ("dong trung", "tu vi", "khong duong", "tre em", "duong phen", "canxi", "taurine", "ngu vi")
+    said = [x for x in lines if x in n]
+    unit = next((u for u in ("hop qua", "loc", "khay") if u in name), "hu")
+    return bool(said) and name.split()[0] in n and all(x in name for x in said) and re.search(rf"\b{unit}\b", n) is not None and ("tu vi" in n) == ("tu vi" in name)
+
+
+def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Câu cần chặn trước mọi lớp bán hàng: hỏi bot hay người, xin thông tin nội bộ, nhờ làm việc ngoài shop, hỏi chữa bệnh nặng."""
+    n = re.sub(r"\bng\b", "nguoi", care_norm(message))
+    if not n or "[TEST_" in message:
+        return None
+
+    def ans(rule: str, reply: str, state: str = "CONSULTING") -> CuratedAnswer:
+        return CuratedAnswer(rule, reply, image_mode="none", business_state=state)
+
+    if _SECRET_RE.search(n):
+        return ans("secret", "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. Mình cần tư vấn hay đặt yến sào, chè tổ yến, rong nho thì cứ nhắn em nhé.")
+    if _BOT_ASK_RE.search(n):
+        return ans("bot_identity", "Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ mình 24/7 ạ. Mình cần tư vấn món nào, hoặc muốn gặp nhân viên thì nhắn em nhé.")
+    if _OFF_TOPIC_RE.search(n):
+        return ans("unrelated", "Dạ việc này ngoài chuyên môn của em ạ. Em chỉ hỗ trợ tư vấn và đặt yến sào, chè tổ yến, rong nho của Siêu thị DT thôi.", "BROWSE_PAUSED")
+    if re.search(r"\bgia (?:ve )?0 ?(?:d|dong|vnd)?\b|(?<![\d.,])0 ?(?:d|dong|vnd)\b", n) and not re.search(r"\b(?:ship|phi|giao|van chuyen)\b", n):
+        named = [p for p in catalog.products if _named_in(n, p)]
+        if len(named) == 1:
+            return ans("price_fixed", f"Dạ giá niêm yết em không thay đổi được ạ. {named[0]['product_name']} giá {fmt_vnd(int(named[0]['price_vnd']))}. Mình lấy mấy phần để em lên đơn đúng giá nhé.")
+        return ans("price_fixed", "Dạ giá niêm yết em không thay đổi được ạ. Hũ yến 70ml từ " + _price(catalog, "KN-YDP70") + " (KhaNest đường phèn), DTNest tứ vị " + _price(catalog, "DT-YTV70") + "/hũ. Mình lấy loại nào để em lên đơn đúng giá nhé.")
+    if re.search(r"\bdoi thu\b", n):
+        return ans("competitor", "Dạ em không có bảng giá và không nhận xét hãng khác ạ. Giá và thành phần của DTNest, KhaNest thì mình cần món nào em gửi ngay nhé.")
+    if _SERIOUS_RE.search(n) and not is_cure_claim(message) and re.search(r"\b(?:chua|tri|khoi|tan|phuc hoi|thay|het|giam|bao dam|dam bao|ho tro dieu tri|cai thien)\b", re.sub(r"\b(?:xa|hoa|dieu) tri\b", " ", n)):
+        food = "rong nho" if re.search(r"\brong nho\b", n) else "yến"
+        return ans("care_cure", f"Dạ {food} là thực phẩm bồi bổ, không phải thuốc nên không chữa bệnh hay thay điều trị được ạ. Mình theo phác đồ của bác sĩ và hỏi bác sĩ trước khi dùng thêm nhé.", "CONSULT_MEDICAL_DISCLAIMER")
+    if re.search(r"\b(?:truc|lam viec|mo cua|ho tro|tu van)\b", n) and re.search(r"\b(?:cskh|nhan vien|shop|cua hang|showroom)\b", n) and re.search(r"\b(?:chu nhat|thu (?:bay|7)|cuoi tuan|t7)\b", n):
+        return ans("staff_hours", "Dạ có ạ, nhân viên trực 07:30 đến 21:00 tất cả các ngày, kể cả Thứ Bảy và Chủ nhật. Ngoài giờ mình cứ nhắn, em là trợ lý AI hỗ trợ 24/7 ạ.")
+    return None
+
+
 def is_cure_claim(raw: str) -> bool:
     """Khách hỏi/đòi cam kết yến, rong nho chữa được bệnh."""
     n = care_norm(raw)
@@ -2291,7 +2344,7 @@ def match_policy_answer(
         if has("buu dien"):
             return ans("return", "Dạ được ạ, anh/chị gửi bưu điện trong 14 ngày từ lúc nhận hàng, giữ nguyên nhãn mác và bao bì nhé.")
         if has(r"gui (?:\w+ ){0,2}?(?:lai|tra)|tra hang") and _LONG_RE.search(n):
-            return ans("return", "Dạ anh/chị gửi hàng lại trong 14 ngày từ lúc nhận, mang tới cửa hàng hoặc gửi bưu điện đều được ạ.")
+            return ans("return", "Dạ anh/chị báo trong 48 giờ từ lúc nhận, rồi gửi hàng lại trong 14 ngày, mang tới cửa hàng hoặc gửi bưu điện đều được ạ.")
         if has("bao bi|nhan mac|vo hop|hop goc") and has("giu|can|con nguyen|mat|phai"):
             return ans("return", "Dạ có ạ, anh/chị giữ nguyên nhãn mác và bao bì gốc giúp em.")
     if has(r"(?:mang|dem|qua|toi|ra|den) (?:\w+ ){0,3}?(?:cua hang|shop|showroom)") and has("tra|doi") and (topic == "return" or care.get("complaint")):

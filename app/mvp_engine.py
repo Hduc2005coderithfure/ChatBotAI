@@ -63,7 +63,7 @@ from app.catalog_lookup import (
     sanitize_known_needs_for_products,
 )
 from app.curated_answers import (
-    CuratedAnswer, build_curated_images, care_norm, match_health_answer, match_policy_answer, update_care_facts, update_policy_facts,
+    CuratedAnswer, build_curated_images, care_norm, match_guard_answer, match_health_answer, match_policy_answer, update_care_facts, update_policy_facts,
 )
 from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
@@ -619,14 +619,54 @@ def detect_adverse_reaction_report(message: str, used_before: bool = False) -> s
 
 
 _HYPO_COMPLAINT_RE = re.compile(
-    r"\b(?:neu|lo nhu|(?<!rong )nho (?:nhu|bi|hang|ma|giao)|truong hop|so (?:bi|giao|hang|se)|thi sao|co bi|co hay|khong bi|chinh sach|quy dinh|dam bao|cam ket|(?:co )?duoc huy|huy duoc khong|(?:cham|tre) nhat)\b"
+    r"\b(?:neu|lo nhu|(?<!rong )nho (?:nhu|bi|hang|ma|giao)|truong hop|so (?:bi|giao|hang|se)|thi sao|co bi|co hay|khong bi|chinh sach|quy dinh|dam bao|cam ket|(?:co )?duoc huy|huy duoc khong|(?:cham|tre|muon) nhat|(?:chi |minh )?hoi truoc|chi hoi|khi (?:doi|can doi|tra))\b"
 )
 _STAFF_RE = re.compile(
-    r"\b(?:gap|chuyen|ket noi|goi|noi (?:chuyen )?(?:voi|truc tiep voi)|noi chuyen|cho|muon|can) (?:\w+ ){0,3}?(?:nhan vien|nguoi that|tu van vien|quan ly|cskh)\b"
+    r"\b(?:gap|chuyen|ket noi|goi|noi (?:chuyen )?(?:voi|truc tiep voi)|noi chuyen|trao doi voi|xin|nho|bao|cho|muon|can) (?:\w+ ){0,3}?(?:nhan vien|nguoi that|tu van vien|quan ly|cskh|nguoi phu trach|bo phan kinh doanh|phong kinh doanh|ben kinh doanh)\b"
     r"|\b(?:nhan vien|nguoi that) (?:dau|goi lai|xu ly|tu van|ho tro|giai quyet)\b|\bho tro truc tiep\b"
 )
 _STAFF_GIFT_RE = re.compile(r"\b(?:bieu|tang|qua|mua|dat|phat|thuong) (?:\w+ ){0,3}?nhan vien\b|\bthai do (?:\w+ )?nhan vien\b")
-_ANGRY_RE = re.compile(r"\b(?:deo|dit|me kiep|dm|dmm|vcl|clgt|khon nan|buc minh|buc qua|tuc qua|chan qua|chan the|chan vay|lam an (?:kieu gi|chan))\b|\bkhong (?:muon|can|thich) (?:\w+ ){0,3}?(?:bot|ai|may)\b")
+_ANGRY_RE = re.compile(r"\b(?:deo|dit|me kiep|dm|dmm|vcl|clgt|khon nan|buc minh|buc qua|tuc qua|(?:toi|minh|anh|chi|tui|em)? ?(?:dang )?(?:buc|tuc|buc xuc) (?:roi|lam|lam roi|ghe)|chan qua|chan the|chan vay|lam an (?:kieu gi|chan))\b|\bkhong (?:muon|can|thich) (?:\w+ ){0,3}?(?:bot|ai|may)\b")
+
+
+_PERSON_RE = re.compile(r"\b(?:nguoi that|nguoi phu trach|quan ly)\b")
+_SI_RE = re.compile(r"\b(?:si|dai ly|chiet khau|hop dong|phan phoi|bao gia)\b")
+_SI_QTY_RE = re.compile(r"\b(?:[2-9]\d|\d{3,}) (?:hop|thung|loc|khay|hu|phan|goi|chen)\b")
+
+
+def is_wholesale_request(message: str) -> bool:
+    """Đơn sỉ/hợp đồng có số lượng lớn cụ thể: chỉ Phòng Kinh doanh báo giá được."""
+    n = care_norm(message)
+    return bool(_SI_RE.search(n) and _SI_QTY_RE.search(n)) and not re.search(r"\b(?:vat|hoa don|in logo)\b", n)  # VAT, in logo: lớp sau hỏi ý khách rồi mới chuyển
+
+
+def detect_issue_kind(message: str) -> str | None:
+    """Sự cố đơn hàng mà bot không tự giải quyết được: chưa nhận hàng dù báo đã giao, thu tiền sai, không cho đồng kiểm, hàng hết hạn."""
+    n = re.sub(r"\br\b", "roi", care_norm(message))
+    if not n or _HYPO_COMPLAINT_RE.search(n) or any(q in n for q in POLICY_INQUIRY_EXCLUSIONS):
+        return None
+    if re.search(r"\b(?:bao|ghi|hien|noi) (?:\w+ ){0,3}?(?:da )?giao\b|\bda giao\b|\bgiao (?:roi|xong|thanh cong)\b", n) and re.search(r"\b(?:chua|khong|chang) (?:\w+ ){0,2}?(?:nhan|thay|co hang|toi|den)\b", n):
+        return "not_received"
+    if re.search(r"\b(?:bi|van|lai|shipper|ship) (?:\w+ ){0,3}?(?:thu|tinh|doi) (?:\w+ ){0,2}?(?:cod|tien|phi)\b|\bthu (?:them|du|nham|sai) (?:tien|phi)\b", n) and re.search(r"\b(?:da (?:thanh toan|chuyen khoan|tra tien)|khac|them|hai lan|2 lan|nham|sai|du|nhieu hon|cao hon)\b", n):
+        return "charged"
+    if re.search(r"\b(?:tu choi|khong cho|khong chiu cho|cam)\b(?:\W+\w+){0,4}?\W+(?:dong kiem|kiem (?:tra|hang|kien)|mo (?:hop|kien|hang)|xem hang)\b", n) and re.search(r"\b(?:shipper|ship|giao hang|buu ta|nguoi giao)\b", n):
+        return "inspection"
+    m = re.search(r"\b(?:dat|mua|order) (\d{1,2}) (?:hop|hu|loc|khay|goi|tui|chen)\b(?:\W+\w+){0,5}?\W+(?:ship|giao|nhan|gui)(?: \w+){0,3}? (\d{1,2})\b", n)
+    if m and int(m.group(2)) < int(m.group(1)):
+        return "missing"
+    if re.search(r"\bnap (?:\w+ ){0,3}?bung\b|\bbung nap\b", n):
+        return "seal"
+    if re.search(r"\b(?:het|qua) (?:han|date)\b|\bhan (?:\w+ ){0,4}?thang truoc\b|\bhan (?:\w+ ){0,3}?(?:da qua|qua roi)\b", n) and re.search(r"\b(?:giao|nhan|tren (?:nap|hop|hu|vo)|hang|gui)\b", n):
+        return "expired"
+    return None
+
+
+_ISSUE_REPLIES = {
+    "not_received": "Dạ em xin lỗi anh/chị ạ. Đơn báo đã giao mà mình chưa nhận, em đã chuyển nhân viên tra soát với bên giao hàng. Anh/chị cho em mã đơn hoặc số điện thoại đặt hàng nhé.",
+    "charged": "Dạ em xin lỗi anh/chị ạ. Khoản thu này em đã chuyển nhân viên tra soát. Anh/chị cho em mã đơn hoặc số điện thoại và giữ lại biên nhận giúp em nhé.",
+    "inspection": "Dạ em xin lỗi anh/chị ạ. Mình được đồng kiểm trước khi trả tiền, em đã chuyển phản ánh này cho nhân viên xử lý. Anh/chị cho em mã đơn hoặc số điện thoại nhé.",
+    "expired": "Dạ em xin lỗi anh/chị ạ. Mình đừng dùng hũ đó nhé. Em đã chuyển nhân viên kiểm tra, anh/chị gửi giúp em hình dòng hạn dùng cùng mã đơn hoặc số điện thoại ạ.",
+}
 
 
 def detect_complaint_kind(message: str) -> str | None:
@@ -678,7 +718,7 @@ def is_customer_complaint(message: str) -> bool:
     norm_msg = normalize_vn(message)
     if not norm_msg:
         return False
-    if any(q in norm_msg for q in POLICY_INQUIRY_EXCLUSIONS) or re.search(r"\b(?:cham|tre) nhat\b|\b(?:tre|cham) (?:\w+ ){0,2}?(?:co )?duoc huy\b", norm_msg):
+    if any(q in norm_msg for q in POLICY_INQUIRY_EXCLUSIONS) or re.search(r"\b(?:cham|tre|muon) nhat\b|\bhoi truoc\b|\bkhi (?:can )?(?:doi|tra) (?:\w+ ){0,3}?(?:giao|nhan)\b|\b(?:tre|cham) (?:\w+ ){0,2}?(?:co )?duoc huy\b", norm_msg):
         return False
     return any(p in norm_msg for p in COMPLAINT_PATTERNS) or is_damaged_goods_report(message) or detect_complaint_kind(message) is not None
 
@@ -3634,6 +3674,8 @@ class MvpBusinessEngine:
             return
         if not reply or not n or len(message) > 400 or "loại nào ạ?\n" in reply:
             return
+        if result.get("integration_mode") == "curated_answer:unrelated":
+            return  # câu ngoài lề thật (nhờ viết văn, giải toán): giữ câu từ chối
         if re.fullmatch(r"(?:(?:ok|oke|da|vang|u|uh|thoi|vay|the|nhe|nha|a|em|anh|chi|shop|minh) )*(?:bye|bye bye|bai|bai bai|tam biet|hen gap lai|chao nhe|chao nha|chao em|chao shop|di ngu|di day)(?: (?:nhe|nha|nghen|em|shop|a|ak))*", n) and ("ngoài chuyên môn" in reply or "chưa hiểu" in reply or "tóm tắt" in reply):
             result.update(reply="Dạ Siêu thị DT cảm ơn mình, chúc mình một ngày thật vui. Cần gì cứ nhắn em nhé.", images=[], integration_mode="curated_answer:goodbye", business_state="CONSULTING")
             result.pop("quick_replies", None)
@@ -3801,6 +3843,72 @@ class MvpBusinessEngine:
         )
         result.update(reply=f"Dạ em chưa hiểu rõ ý mình, anh/chị nói lại giúp em nhé ạ. {step}", images=[], integration_mode="curated_answer:talk_ask_again")
         result.pop("quick_replies", None)
+
+    async def try_handle_direct_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
+        """Chạy trước mọi lớp bán hàng: câu cần chặn, sự cố và đơn sỉ bot không tự giải quyết được, khách đòi gặp người thật."""
+        zero_price = bool(re.search(r"(?<![\d.,])0 ?(?:đ|d|đồng|dong)\b", message.lower())) and not re.search(r"<|bỏ qua|bo qua|quy tắc|quy tac", message.lower())
+        if "[TEST_" in message or is_prompt_injection_attempt(message) and not zero_price or len(message) > 600:
+            return None
+        catalog = self.sheets_store.load_catalog()
+        ctx = await self._load_ctx(session_id, catalog)
+        if ctx.get("pending_support_id") or ctx.get("awaiting_expiry_photo") or ctx.get("pending_post_order_confirm"):
+            return None
+        care: dict[str, Any] = dict(ctx.get("care") or {})
+        n = care_norm(re.sub(r"(?i)\bng\b", "người", message))
+        issue = detect_issue_kind(message)
+        wants_staff = bool(_STAFF_RE.search(n)) and not _STAFF_GIFT_RE.search(n) and "?" not in message
+        wholesale = is_wholesale_request(message)
+        kind = issue or detect_complaint_kind(message)
+        if issue == "expired" and not wants_staff:
+            care["issue"] = issue  # lớp hạn dùng sẽ xin ảnh; lát nữa khách đòi gặp người thì chuyển ngay
+            ctx["care"] = care
+            await self._save_ctx(session_id, ctx)
+            return None
+        ready = bool(
+            care.get("ticket") or care.get("issue") or care.get("complaint") or care.get("staff_asked") or ctx.get("asked_handoff_reason")
+            or _ANGRY_RE.search(n) or _PERSON_RE.search(n) or re.search(r"\bkinh doanh\b", n)
+        )
+        if care.get("ticket_kind") != "health" and (issue or wholesale or wants_staff and (kind or ready)):
+            if issue:
+                reply = _ISSUE_REPLIES.get(issue) or _COMPLAINT_REPLIES[issue]
+            elif wholesale:
+                reply = "Dạ đơn sỉ và hợp đồng do Phòng Kinh doanh báo giá riêng ạ, em đã chuyển nhân viên. Anh/chị cho em tên và số điện thoại để bên em gọi lại nhé."
+            elif kind:
+                reply = ""  # câu xin lỗi kèm mã yêu cầu
+            elif care.get("issue") == "si" or re.search(r"\bkinh doanh\b", n):
+                reply = "Dạ em đã báo Phòng Kinh doanh ạ. Anh/chị cho em tên và số điện thoại để bên em gọi lại nhé."
+            elif care.get("ticket") or care.get("issue"):
+                reply = "Dạ em xin lỗi anh/chị, em chuyển nhân viên xử lý ngay ạ. Anh/chị cho em mã đơn hoặc số điện thoại nhé."
+            else:
+                reply = "Dạ em chuyển nhân viên ngay ạ. Anh/chị cho em số điện thoại để bên em gọi lại nhé."
+            trigger = "USER_REQUEST" if wants_staff or wholesale else "COMPLAINT"
+            old = str(care.get("ticket") or "")
+            same = old and (wants_staff or (issue or "si") == care.get("issue"))
+            if same and self.sheets_store.update_support_contact(old, "", extra_note=f"Khách nhắn thêm: {message}"):
+                ctx["care"] = {**care, "await_contact": True}
+                await self._save_ctx(session_id, ctx)
+                res = {
+                    "status": "ok", "business_state": "HANDOFF_SAVED", "reference_id": old, "session_id": session_id,
+                    "handoff": {"requested": True, "support_id": old, "saved_to_queue": True, "staff_notified": False},
+                    "draft_order": await self.storage.get_active_draft(session_id), "integration_mode": "local_mvp_engine",
+                }
+            else:
+                care["issue"] = issue or ("si" if wholesale else care.get("issue"))
+                care["complaint"] = kind if kind in _COMPLAINT_REPLIES else care.get("complaint")
+                ctx["care"] = care
+                await self._save_ctx(session_id, ctx)
+                note = "Khách hỏi giá sỉ/hợp đồng" if wholesale else "Khiếu nại khách hàng" if kind else "Khách cần gặp nhân viên"
+                res = await self._handle_support_handoff(session_id=session_id, reason=f"{note}: {message}", contact_phone=None, trigger_type=trigger)
+            res.update(reply=reply or res.get("reply") or _COMPLAINT_REPLIES[kind or "other"], images=[])
+            return res
+        found = match_guard_answer(message, catalog)
+        if found is None:
+            return None
+        return {
+            "status": "ok", "reply": found.reply, "business_state": found.business_state, "reference_id": None, "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": await self.storage.get_active_draft(session_id), "images": [], "integration_mode": f"curated_answer:{found.rule}",
+        }
 
     async def try_handle_care_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
         """Luồng 6: sự cố sau khi dùng, khiếu nại, gặp nhân viên, sức khỏe. Nhớ điều khách đã kể ở các câu trước."""

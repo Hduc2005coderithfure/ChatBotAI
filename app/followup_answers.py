@@ -2164,7 +2164,7 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
     elder = bool(re.search(rf"\b(?:{elder_pat})\b", low)) or bool(re.fullmatch(r"(?:cho )?(?:ong|ba|cu) (?:uong|dung|an)(?: (?:nha|nhe|a|do))?", n)) or bool(age and int(age.group(1)) >= 55)
     gift = bool(re.search(r"\b(?:bieu|lam qua|qua (?:tang|bieu|tet)|di qua|tang (?:sep|ban|doi tac|khach)|sep|doi tac)\b", n)) or n in ("qua", "qua a", "tang")
     adult_age = bool(age and int(age.group(1)) >= 18) and not kid  # "chị 30 tuổi mua cho bé": người dùng vẫn là bé
-    home = adult_age or bool(re.search(r"\b(?:nha (?:\w+ )?dung|nguoi lon|gia dinh|ca nha|vo chong|ong xa|ba xa|chong|vo|cho (?:minh|toi)|tu dung|dung o nha|(?:an|uong) (?:o )?nha)\b", n))
+    home = adult_age or bool(re.search(r"\b(?:nha (?:\w+ )?dung|nguoi lon|gia dinh|ca nha|vo chong|ong xa|ba xa|chong|vo|(?:mua|dung|uong|an|lay|chon|tim|yen) (?:\w+ ){0,2}?cho (?:minh|toi)|^cho (?:minh|toi)(?= (?:dung|uong|an)\b|$)|tu dung|dung o nha|(?:an|uong) (?:o )?nha)\b", n))
     no_sweet = bool(re.search(r"\b(?:khong (?:an |thich |uong |dung )?(?:\w+ )?(?:ngot|duong)|kieng (?:ngot|duong)|it ngot|chang thich ngot|khong ua ngot)\b", n)) and not re.search(r"\bkhong (?:can )?kieng\b", n)
     if re.search(r"\bchau (?:noi|ngoai)\b|\bthang chau\b", n) and not re.search(r"\b(?:cho|bieu|tang) (?:\w+ )?(?:ong|ba|me|bo|cu)\b", n):
         elder = False  # "bà mua cho thằng cháu nội": người dùng là cháu
