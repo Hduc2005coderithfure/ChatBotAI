@@ -47,6 +47,8 @@ from app.catalog_lookup import (
 from app.facebook_messenger import (
     build_messenger_outbound_messages,
     ensure_facebook_session,
+    is_messenger_agree,
+    last_reply_asked_confirm,
     parse_facebook_webhook_events,
     prewarm_facebook_image_attachments,
     send_facebook_messages,
@@ -54,7 +56,7 @@ from app.facebook_messenger import (
     verify_fb_signature,
 )
 from app.gemini_chat import DirectGeminiChatClient
-from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -646,7 +648,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
-                await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result)
+                await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
+                await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
             try:
@@ -870,7 +873,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         cfg: Settings = request.app.state.settings
         user_msg = str(payload.get("message") or "")
         has_uploaded_image = bool(payload.get("uploaded_image"))
-        if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_message(user_msg)) != user_msg:
+        if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_order(tidy_message(user_msg))) != user_msg:
             user_msg = phone_fixed
             payload = {**payload, "message": phone_fixed}
         if action == "chat" and not has_uploaded_image and re.search(r"\bmỗi\s+(?:đứa|bé|cháu|người)\b", user_msg, re.IGNORECASE) and (
@@ -878,6 +881,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ) != user_msg:
             user_msg = kid_fixed
             payload = {**payload, "message": kid_fixed}
+        if action == "chat" and not has_uploaded_image and (spare := re.match(r"\s*nếu (?:đã |nó |món đó )?hết(?: hàng)?(?: thì|,)+\s*(?=.*\b(?:đặt|lấy|mua)\b)", user_msg, re.IGNORECASE)):
+            said = next((str(x.get("content") or "") for x in reversed(await request.app.state.storage.get_session_history(session_id)) if x.get("role") != "user"), "")
+            if "hết hàng" in said:  # bot vừa báo hết: món khách dặn thay thế là món đặt thật
+                user_msg = user_msg[spare.end():]
+                payload = {**payload, "message": user_msg}
         original_message = user_msg
         n8n_http = getattr(request.app.state.n8n_client, "_client", None)
         is_mock_n8n_transport = bool(
@@ -926,6 +934,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
             and not request.app.state.sheets_store.simulate_read_error
         ):
+            try:
+                direct = await request.app.state.mvp_engine.try_handle_direct_turn(session_id, original_message, has_llm=any(
+                    ref is not None and ref.is_available and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or getattr(ref, "_injected_client", None) is not None)
+                    for ref in (getattr(request.app.state, "qwen_chat", None), getattr(request.app.state, "gemini_chat", None))
+                ))
+            except UpstreamServiceError:
+                raise
+            except Exception as direct_err:
+                logger.warning("Bỏ qua lớp chặn đầu: %s", type(direct_err).__name__, exc_info=True)
+                direct = None
+            if direct is not None:
+                direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
+                return _enrich_bot_result(direct, original_message)
             if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
                 if reading_reply is not None:
@@ -1983,10 +2004,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         user_log_msg = chat_msg
 
                         active_draft = await storage.get_active_draft(sid)
-                        if (
-                            active_draft
-                            and active_draft.get("status") == "READY_TO_CONFIRM"
-                            and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
+                        if active_draft and active_draft.get("status") == "READY_TO_CONFIRM" and (
+                            normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
+                            or is_messenger_agree(chat_msg) and last_reply_asked_confirm(await storage.get_session_history(sid))
                         ):
                             user_log_msg = None
                             result = await dispatch_action(
@@ -2392,7 +2412,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 <p><strong>Website:</strong> sieuthidt.com | www.dtvietnam.com</p>
 <p>Theo chính sách bảo mật thông tin của Công ty Cổ phần DT Food, chúng tôi cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách hàng (Họ tên, Số điện thoại, Địa chỉ, Email, nội dung hội thoại hỗ trợ và chi tiết đơn hàng) cho bất kỳ bên thứ ba nào.</p>
 <p>Dữ liệu khách hàng qua Website và Facebook Messenger chỉ được sử dụng nội bộ để tư vấn sản phẩm, xử lý đơn hàng, chăm sóc khách hàng, cung cấp cho đối tác thực hiện dịch vụ theo hợp đồng (như đơn vị giao vận) hoặc khi cơ quan pháp luật có thẩm quyền yêu cầu.</p>
-<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Lương Hòa &amp; Cát Lợi, xã Vĩnh Lương (Phường Bắc Nha Trang), TP. Nha Trang, Khánh Hòa.</p>
+<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa</p>
 </body></html>"""
         return HTMLResponse(content=html)
 

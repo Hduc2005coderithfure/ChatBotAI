@@ -496,7 +496,7 @@ async def test_health_memory_does_not_block_ordering(local_app):
         (["O Phu Yen"], ["Phú Yên", "2 đến 4 ngày"]),
         (["Đã nhận hàng", "Hàng đúng và không lỗi"], ["không lỗi"]),
         (["Da bao doi hom qua", "Khong con ma cu de doi"], ["tương đương", "nhận lại tiền"]),
-        (["Muốn tới mua trực tiếp"], ["Vĩnh Lương", "07:30 đến 21:00"]),
+        (["Muốn tới mua trực tiếp"], ["Đắc Lộc", "07:30 đến 21:00"]),
         (["Mua yến cho khách", "Khách hỏi HALAL"], ["chứng nhận HALAL"]),
     ],
 )
@@ -548,7 +548,7 @@ async def test_single_word_customer_name(local_app, turns, name, address):
     ("question", "needles"),
     [
         ("tết có mở cửa không", ["không nghỉ Tết", "07:30 đến 21:00"]),
-        ("mai mình ghé cửa hàng mua được không", ["Vĩnh Lương"]),
+        ("mai mình ghé cửa hàng mua được không", ["Đắc Lộc"]),
         ("Yến tươi thố 800g mở ra để được mấy ngày", ["4 đến 8°C", "24 đến 48 giờ"]),
         ("Thố yến 800g mở ra dùng được mấy ngày?", ["24 giờ", "24 đến 48 giờ"]),
         ("Thố yến tươi 800g để ngoài được bao lâu?", ["2 đến 5 tiếng", "không để qua đêm"]),

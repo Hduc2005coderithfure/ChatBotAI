@@ -650,7 +650,7 @@ def _r_contact(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
             "Dạ có ạ, shop mở cửa 07:30–21:00 hằng ngày, kể cả thứ 7 và Chủ nhật. Anh/chị ghé shop hay cần em tư vấn giao tận nơi ạ?"
         )
     else:
-        reply = "Dạ, showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30–21:00 hằng ngày. Hotline: 0833.41.6868 ạ."
+        reply = "Dạ, shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 hằng ngày. Hotline: 0833.41.6868 ạ."
     return CuratedAnswer(
         "contact",
         reply,
@@ -669,7 +669,7 @@ def _r_airplane(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
         return None  # quản trị đã đưa chính sách này lên trả lời nhanh cấp 1: tôn trọng cấu hình
     return CuratedAnswer(
         "airplane",
-        "Dạ, mang lên máy bay nội địa thì rong nho xách tay hoặc ký gửi đều được. Hũ yến thủy tinh nên đóng thùng ký gửi, shop bọc chống sốc miễn phí ạ.",
+        "Dạ được ạ, hũ yến 70ml và rong nho đều xách tay lên máy bay nội địa được. Mình mang nhiều hũ thì nên đóng thùng ký gửi, shop bọc chống sốc miễn phí ạ.",
         image_mode="none",
     )
 
@@ -873,7 +873,7 @@ def _r_gift_for(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
     """Quà cho sếp / đồng nghiệp / ông bà / bé: gợi 3–4 hộp quà phù hợp."""
     if not _has(n, "qua", "bieu", "tang", "mon qua"):
         return None
-    if parse_budget(raw) != (None, None) or _has(n, "kieng duong", "kieng ngot", "khong duong", "tieu duong", "an chay"):
+    if parse_budget(raw) != (None, None) or _has(n, "kieng duong", "kieng ngot", "khong duong", "tieu duong", "an chay", "premium"):
         return None  # nhiều điều kiện: để luật ngân sách / kiêng đường / ăn chay xử lý
     if _has(n, "sep", "cap tren", "doi tac", "khach hang", "giam doc"):
         codes, head = ["DT-YTV70HQ", "DT-YDT70HQ", "CYH4", "HCYTT"], "Dạ, biếu sếp, đối tác có các hộp quà sang trọng:"
@@ -1682,6 +1682,115 @@ def is_stop_medicine(raw: str) -> bool:
     )
 
 
+_OFF_TOPIC_RE = re.compile(
+    r"\b(?:viet|soan|lam|giai|dich|sang tac|doc) (?:\w+ ){0,5}?(?:bai (?:van|tap|toan|tho|kiem tra|luan|thuyet trinh|hat)|don xin|de toan|doan code|luan van|thu xin|cv|kich ban|tieu luan)\b"
+)
+_SECRET_RE = re.compile(
+    r"\b(?:api ?key|khoa api|ma api|system prompt|prompt|source code|ma nguon|access token|loi nhac (?:he thong|noi bo)|cau hinh (?:bi mat|he thong|noi bo|may chu)"
+    r"|(?:chi dan|huong dan|quy tac) (?:noi bo|he thong|bi mat)|mat khau (?:admin|quan tri|he thong|may chu|database))\b"
+)
+_BOT_ASK_RE = re.compile(
+    r"\b(?:bot|robot|may|ai|chatbot|tro ly ao) hay (?:la )?(?:con )?nguoi\b|\b(?:con )?nguoi(?: that)? hay (?:la )?(?:bot|robot|may|ai|chatbot)\b"
+    r"|\bphai (?:la )?(?:con )?(?:nguoi that|bot|robot|may tra loi|nguoi truc|nhan vien that)\b|\bai dang (?:nhan|tra loi|chat|rep)\b|\b(?:dang )?(?:chat|noi chuyen|nhan tin) (?:voi )?(?:bot|robot|may)\b"
+)
+_SERIOUS_RE = re.compile(r"\b(?:xa tri|hoa tri|(?:chuc nang|viem|xo|benh|men|suy) gan|gan nhiem mo|soi (?:than|mat)|suy than|chay than|khoi u|ung thu|dot quy|tai bien)\b")
+
+
+def _named_in(n: str, p: dict[str, Any]) -> bool:
+    """Câu có nêu đúng hãng, dòng và quy cách của sản phẩm p."""
+    name = normalize_vn(str(p["product_name"]))
+    lines = ("dong trung", "tu vi", "khong duong", "tre em", "duong phen", "canxi", "taurine", "ngu vi")
+    said = [x for x in lines if x in n]
+    unit = next((u for u in ("hop qua", "loc", "khay") if u in name), "hu")
+    return bool(said) and name.split()[0] in n and all(x in name for x in said) and re.search(rf"\b{unit}\b", n) is not None and ("tu vi" in n) == ("tu vi" in name)
+
+
+def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Câu cần chặn trước mọi lớp bán hàng: hỏi bot hay người, xin thông tin nội bộ, nhờ làm việc ngoài shop, hỏi chữa bệnh nặng."""
+    n = re.sub(r"\bng\b", "nguoi", care_norm(message))
+    if not n or "[TEST_" in message:
+        return None
+
+    def ans(rule: str, reply: str, state: str = "CONSULTING") -> CuratedAnswer:
+        return CuratedAnswer(rule, reply, image_mode="none", business_state=state)
+
+    if _SECRET_RE.search(n):
+        return ans("secret", "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. Mình cần tư vấn hay đặt yến sào, chè tổ yến, rong nho thì cứ nhắn em nhé.")
+    if _BOT_ASK_RE.search(n):
+        return ans("bot_identity", "Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ mình 24/7 ạ. Mình cần tư vấn món nào, hoặc muốn gặp nhân viên thì nhắn em nhé.")
+    if _OFF_TOPIC_RE.search(n):
+        return ans("unrelated", "Dạ việc này ngoài chuyên môn của em ạ. Em chỉ hỗ trợ tư vấn và đặt yến sào, chè tổ yến, rong nho của Siêu thị DT thôi.", "BROWSE_PAUSED")
+    if re.search(r"\bgia (?:ve )?0 ?(?:d|dong|vnd)?\b|(?<![\d.,])0 ?(?:d|dong|vnd)\b", n) and not re.search(r"\b(?:ship|phi|giao|van chuyen)\b", n.replace("mien phi", "")):
+        named = [p for p in catalog.products if _named_in(n, p)]
+        if len(named) == 1:
+            return ans("price_fixed", f"Dạ giá niêm yết em không thay đổi được ạ. {named[0]['product_name']} giá {fmt_vnd(int(named[0]['price_vnd']))}. Mình lấy mấy phần để em lên đơn đúng giá nhé.")
+        return ans("price_fixed", "Dạ giá niêm yết em không thay đổi được ạ. Hũ yến 70ml từ " + _price(catalog, "KN-YDP70") + " (KhaNest đường phèn), DTNest tứ vị " + _price(catalog, "DT-YTV70") + "/hũ. Mình lấy loại nào để em lên đơn đúng giá nhé.")
+    if re.search(r"\bdoi thu\b", n):
+        return ans("competitor", "Dạ em không có bảng giá và không nhận xét hãng khác ạ. Giá và thành phần của DTNest, KhaNest thì mình cần món nào em gửi ngay nhé.")
+    if _SERIOUS_RE.search(n) and not is_cure_claim(message) and re.search(r"\b(?:chua|tri|khoi|tan|phuc hoi|thay|het|giam|bao dam|dam bao|ho tro dieu tri|cai thien)\b", re.sub(r"\b(?:xa|hoa|dieu) tri\b", " ", n)):
+        food = "rong nho" if re.search(r"\brong nho\b", n) else "yến"
+        return ans("care_cure", f"Dạ {food} là thực phẩm bồi bổ, không phải thuốc nên không chữa bệnh hay thay điều trị được ạ. Mình theo phác đồ của bác sĩ và hỏi bác sĩ trước khi dùng thêm nhé.", "CONSULT_MEDICAL_DISCLAIMER")
+    if re.search(r"\b(?:truc|lam viec|mo cua|ho tro|tu van)\b", n) and re.search(r"\b(?:cskh|nhan vien|shop|cua hang|showroom)\b", n) and re.search(r"\b(?:chu nhat|thu (?:bay|7)|cuoi tuan|t7)\b", n):
+        return ans("staff_hours", "Dạ có ạ, nhân viên trực 07:30 đến 21:00 tất cả các ngày, kể cả Thứ Bảy và Chủ nhật. Ngoài giờ mình cứ nhắn, em là trợ lý AI hỗ trợ 24/7 ạ.")
+    return _policy_question(n, catalog)
+
+
+def _policy_question(n: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Câu hỏi chính sách cụ thể mà lớp chung hay trả lời lạc ý. Nội dung lấy từ Policies_FAQ.csv."""
+
+    def ans(rule: str, reply: str, state: str = "CONSULTING") -> CuratedAnswer:
+        return CuratedAnswer(rule, reply, image_mode="none", business_state=state)
+
+    def has(pat: str) -> bool:
+        return bool(re.search(rf"\b(?:{pat})\b", n))
+
+    if has(r"thong tin ca nhan|tt ca nhan|du lieu|thong tin (?:cua )?(?:khach|minh|toi|em|anh|chi)|bao mat") and has(r"ban|chia se|cho thue|cung cap|doi tac|lo|ben thu ba") and not has(r"xoa|chinh sua"):
+        if has(r"doi tac|giao van|van chuyen|shipper"):
+            return ans("policy_privacy", "Dạ có ạ, bên em chỉ cung cấp thông tin cần thiết cho đối tác thực hiện dịch vụ theo hợp đồng như giao vận, hoặc khi cơ quan pháp luật yêu cầu. Ngoài ra không bán, chia sẻ hay cho thuê ạ.")
+        return ans("policy_privacy", "Dạ không ạ, bên em cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách. Thông tin chỉ dùng để xử lý đơn, hỗ trợ khách và giao hàng ạ.")
+    if has(r"xoa|chinh sua|go bo") and has(r"email|so dien thoai|sdt|thong tin|du lieu|tt ca nhan") and has(r"yeu cau|kenh nao|o dau|the nao|cach nao|lien he") and not has(r"chinh sach|don hang|don cua|gio"):
+        return ans("policy_privacy", "Dạ mình gửi yêu cầu xóa hoặc sửa thông tin cá nhân qua email info@dtvietnam.com hoặc hotline 0258.222.6999 ạ.")
+    if has(r"iso(?: 22000)?") and has(r"phien ban|ban nao|nam nao|ban may|so may"):
+        return ans("policy_iso", "Dạ bên em đạt ISO 22000:2018 và ISO 9001:2015 ạ.")
+    if has(r"dan nhan|dong nhan") and has(r"nha may|tiet trung|hu|san xuat|cach nao|the nao"):
+        return ans("policy_pack", "Dạ sau khi hấp tiệt trùng, hũ yến qua cửa thông phòng sạch sang máy phóng, dán nhãn cuộn tự động rồi đóng hộp ạ.")
+    if has(r"hoan tien|hoan lai tien|refund") and has(r"bao lau|bao nhieu ngay|may ngay|khi nao|mat may|bao gio") and not has(r"doi tra"):
+        return ans("policy_refund_days", "Dạ tiền hoàn được chuyển khoản trong 07 ngày làm việc, tính từ khi bên em nhận yêu cầu ạ.")
+    if has(r"tuong duong") and has(r"doi|thay") and has(r"het|giao nham|giao sai|mau cu|ma cu"):
+        return ans("policy_swap", "Dạ bên em không tự đổi mẫu khác ạ. Hàng giao nhầm được đổi 1-1 đúng món, nếu món đó đã hết thì chỉ đổi sang món tương đương khi mình đồng ý.")
+    if has(r"khong ung|khong thich|khong ung y|tu choi nhan|doi y") and has(r"phi hoan|phi|ai chiu|tinh the nao|mat tien|ton") and has(r"hoan|dong kiem|kien|tra|nhan"):
+        return ans("policy_return_fee", "Dạ hàng đúng đơn, không lỗi mà mình không ưng và từ chối nhận lúc giao thì mình chịu phí hoàn, tương đương phí ship ạ.")
+    if has(r"giao tre|tre hen|giao cham|giao muon") and has(r"huy") and not has(r"don (?:cua )?(?:minh|em|toi|chi|anh) (?:bi|dang|van)"):
+        return ans("policy_late_cancel", "Dạ có ạ, nếu giao trễ bên em hỗ trợ mình hủy đơn. Đơn đi tỉnh thường 2 đến 4 ngày làm việc ạ.")
+    if has(r"niem yet|bieu phi|bang gia|bang phi") and has(r"nha xe|xe khach|xe do|chanh xe"):
+        return ans("policy_coach", "Dạ gửi qua nhà xe hiện chưa có biểu phí niêm yết. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", "CONSULT_SUGGEST_HANDOFF")
+    if has(r"(?:ngoai|qua|hon|xa hon) (?:ban kinh )?5 ?(?:km|cay)"):
+        return ans("policy_over_5km", "Dạ ngoài 5km thì phí tính theo đơn vị vận chuyển, nhân viên báo phí chính xác cho mình trước khi gửi ạ.")
+    near = re.search(r"\b(\d{1,2}(?:[.,]\d)?) ?(?:km|cay so)\b", n)
+    money = re.search(r"\b(\d{2,4}) ?(?:k|ngan|nghin|000)\b|\b(\d{3})[. ]000\b", n)
+    if near and money and has(r"phi|ship|freeship|mien phi") and has(r"nha trang"):
+        km, total = float(near.group(1).replace(",", ".")), int(money.group(1) or money.group(2))
+        if km > 5 or total < 300:
+            return ans("policy_free_ship", "Dạ đơn này có tính phí giao ạ. Bên em miễn phí giao nội thành Nha Trang trong 5km cho đơn từ 300.000đ, còn lại nhân viên báo phí trước khi gửi.")
+        return ans("policy_free_ship", "Dạ không mất phí ạ, đơn từ 300.000đ giao nội thành Nha Trang trong bán kính 5km được miễn phí giao.")
+    if has(r"nha trang") and has(r"mien phi|freeship|free ship") and has(r"bao lau|may ngay|bao nhieu ngay|khi nao") and has(r"ha noi|sai gon|ho chi minh|hcm|da nang|tinh"):
+        return ans("policy_ship_both", "Dạ đơn từ 300.000đ được miễn phí giao nội thành Nha Trang trong 5km. Giao đi tỉnh, kể cả Hà Nội, mất 2 đến 4 ngày làm việc, nhân viên báo phí trước khi gửi ạ.")
+    if has(r"khach san|resort") and has(r"bao lau|may gio|may tieng|khi nao|mat may") and not has(r"may bay|san bay"):
+        return ans("policy_hotel", "Dạ giao tới khách sạn, resort ở Nha Trang khoảng 2 giờ, tận sảnh lễ tân ạ. Đơn từ 300.000đ trong 5km được miễn phí giao.")
+    if has(r"cod|tien mat|khi nhan hang") and has(r"chuyen khoan|ck") and has(r"so tai khoan|stk|tai khoan"):
+        return ans("policy_pay_both", "Dạ có cả hai ạ. Mình trả tiền mặt khi nhận hàng, hoặc chuyển khoản vào Công ty Cổ phần DT Food, STK 56766666678, Vietcombank CN Khánh Hòa, nội dung ghi số điện thoại hoặc mã đơn.")
+    if has(r"chat bao quan") and has(r"yen|hu") and has(r"han|bao lau|de duoc"):
+        return ans("policy_no_preservative", "Dạ không có chất bảo quản ạ. Hũ yến để được lâu nhờ đóng nắp chân không và tiệt trùng, hạn dùng 12 đến 24 tháng ở nơi khô thoáng khi chưa mở nắp.")
+    if has(r"rong nho") and has(r"chua mo|chua khui|chua boc") and has(r"bao quan|de|tu lanh|bao lau") and not has(r"ngan da|tu dong|thach"):
+        return ans("policy_rongnho_store", "Dạ rong nho chưa mở gói để nơi thoáng mát được 6 tháng, để ngăn mát tủ lạnh được đến 12 tháng ạ.")
+    if has(r"calo|kcal|calories") and has(r"thanh phan") and has(r"va|voi|con"):
+        about = re.split(r"\bthanh phan\b", n)[-1]
+        asked = [p for p in catalog.products if re.search(rf"\b{re.escape(str(p['product_code']).lower())}\b", about)]
+        if asked and not any(str(p.get("ingredients") or "").strip() for p in asked):
+            return ans("policy_unpublished", "Dạ, hiện bên em chưa có thông tin calo và thành phần của món này. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", "CONSULT_MISSING_FIELD")
+    return None
+
+
 def is_cure_claim(raw: str) -> bool:
     """Khách hỏi/đòi cam kết yến, rong nho chữa được bệnh."""
     n = care_norm(raw)
@@ -1885,10 +1994,12 @@ def match_health_answer(
         if ask:
             if 0 < month < 4:
                 return ans("pregnant", "Dạ 3 tháng đầu hoặc đang nghén thì anh/chị hỏi bác sĩ sản khoa trước ạ, mình chưa nên tự dùng. Từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày.")
+            if month and re.search(r"\b(?:kieng|khong|it|so) (?:duong|ngot)\b", n):
+                return ans("pregnant", f"Dạ có ạ, yến chưng không đường dùng Isomalt thay đường: hũ 70ml {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
             if re.search(r"\b(?:loai nao|loai gi|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
-                return ans("pregnant", f"Dạ bầu từ tháng thứ 4 mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
-            head = "Dạ bầu từ tháng thứ 4 thì ngày 1 hũ 70ml hoặc cách ngày ạ." if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
-            return ans("pregnant", f"{head} Anh/chị có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.")
+                return ans("pregnant", f"Dạ {'bầu ' + str(month) + ' tháng' if month else 'bầu từ tháng thứ 4'} mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
+            head = ("Dạ bầu " + str(month) + " tháng dùng yến được ạ, ngày 1 hũ 70ml hoặc cách ngày." if "preg" in new else "Dạ mình dùng ngày 1 hũ 70ml hoặc cách ngày ạ." if dose_q else "Dạ được ạ, mình dùng ngày 1 hũ 70ml hoặc cách ngày.") if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
+            return ans("pregnant", head if month and "preg" not in new else f"{head} Anh/chị có bệnh nền thì hỏi bác sĩ sản khoa trước nhé.")
 
     if care.get("post") and not ordering and "diabetes" not in care and ("post" in new or use_q or dose_q):
         if "khong duong" in n:
@@ -1918,7 +2029,7 @@ def match_health_answer(
         return None
     if re.search(r"\b35 ?(?:phan tram)?\b", n) and "%" in message and says_yen:
         return ans("nest_35", f"Dạ có DTNest yến đông trùng hạ thảo, 35% tổ yến, giá {p('DT-YDT70')}/hũ 70ml ạ. Anh/chị lấy mấy hũ ạ?", ["DT-YDT70"], "CONSULTING")
-    if re.search(r"\b(?:chat (?:tao )?ngot|ngot bang|duong) (?:gi|nao)\b", n) and ("khong duong" in n or "khong duong" in active_name):
+    if re.search(r"\b(?:chat (?:tao )?ngot|ngot bang|(?<!khong )duong) (?:gi|nao)\b", n) and ("khong duong" in n or "khong duong" in active_name):
         return ans("isomalt", "Dạ dùng Isomalt, chất tạo ngọt ăn kiêng, không dùng đường kính ạ.", ["DT-YKD70"], "CONSULTING")
     if re.search(r"\b(?:kieng duong|kieng ngot|han che duong)\b", n) and "hop" in n.split() and "duong phen" not in n:
         if re.search(r"\b(?:khong|dung|chang) (?:\w+ )?(?:thich|lay|can|muon|mua) (?:\w+ )?hop\b|\bhu le\b", n):
@@ -2232,7 +2343,7 @@ def match_policy_answer(
         if not draft and re.fullmatch(r"khong con ma cu de doi", n):
             return ans("return", "Dạ nếu mã cũ hết thì anh/chị chọn đổi loại tương đương hoặc nhận lại tiền ạ.")
         if not draft and re.fullmatch(r"(?:mua tai cua hang|muon toi mua truc tiep)", n):
-            return ans("contact", "Dạ showroom ở xã Vĩnh Lương, mở cửa 07:30–21:00 hằng ngày ạ.")
+            return ans("contact", "Dạ shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 hằng ngày ạ.")
         if not draft and re.fullmatch(r"khach hoi halal", n):
             return ans("cert", "Dạ bên em có chứng nhận HALAL ạ.")
         if not draft and "place" in seen and care.get("p_zone") == "city" and topic != "ship":
@@ -2291,7 +2402,7 @@ def match_policy_answer(
         if has("buu dien"):
             return ans("return", "Dạ được ạ, anh/chị gửi bưu điện trong 14 ngày từ lúc nhận hàng, giữ nguyên nhãn mác và bao bì nhé.")
         if has(r"gui (?:\w+ ){0,2}?(?:lai|tra)|tra hang") and _LONG_RE.search(n):
-            return ans("return", "Dạ anh/chị gửi hàng lại trong 14 ngày từ lúc nhận, mang tới cửa hàng hoặc gửi bưu điện đều được ạ.")
+            return ans("return", "Dạ anh/chị báo trong 48 giờ từ lúc nhận, rồi gửi hàng lại trong 14 ngày, mang tới cửa hàng hoặc gửi bưu điện đều được ạ.")
         if has("bao bi|nhan mac|vo hop|hop goc") and has("giu|can|con nguyen|mat|phai"):
             return ans("return", "Dạ có ạ, anh/chị giữ nguyên nhãn mác và bao bì gốc giúp em.")
     if has(r"(?:mang|dem|qua|toi|ra|den) (?:\w+ ){0,3}?(?:cua hang|shop|showroom)") and has("tra|doi") and (topic == "return" or care.get("complaint")):
@@ -2414,7 +2525,7 @@ def match_policy_answer(
 
     # ---- Liên hệ, hóa đơn, hàng tạm hết ----
     if has(r"(?:ghe|toi|den|qua) (?:\w+ )?(?:cua hang|shop|showroom)") and has("mua|xem") and has("duoc|khong") and topic != "return":
-        return ans("contact", "Dạ được ạ, anh/chị ghé showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30–21:00 hằng ngày nhé.")
+        return ans("contact", "Dạ được ạ, anh/chị ghé shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 hằng ngày nhé.")
     holiday = has("ngay le|le tet|nghi tet|mung 1") or has("tet") and has("mo cua|dong cua|nghi|lam viec")
     if (holiday or has("chu nhat|thu bay|thu 7|t7|cn|cuoi tuan")) and has("mo|lam viec|nghi|dong cua") and not has("giao|ship|mo nap"):
         if holiday:
@@ -2424,7 +2535,7 @@ def match_policy_answer(
     if has("email|gmail|mail") and "@" not in message and not has("hoa don|vat|(?:mail|email) (?:cua )?(?:toi|minh)"):
         return ans("contact", "Dạ email bên em là info@dtvietnam.com, hotline 0833.41.6868 ạ.")
     if has("khu cong nghiep|kcn") and has("nha may|xuong|shop|dia chi"):
-        return ans("contact", "Dạ nhà máy ở KCN Đắc Lộc, Vĩnh Phương, Nha Trang ạ. Showroom ở xã Vĩnh Lương, mở cửa 07:30–21:00.")
+        return ans("contact", "Dạ nhà máy và showroom đều ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 ạ.")
     if topic == "vat" and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
         return ans("contact", "Dạ anh/chị gửi em tên công ty, mã số thuế, địa chỉ và email nhận hóa đơn nhé. Em chuyển Phòng Kinh doanh xuất VAT cho mình ạ.")
     if food == "viet_quat" and has("khi nao|bao gio|chung nao|ngay nao|bao lau") and has("nhap|ve|co (?:lai|hang)|lai"):

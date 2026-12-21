@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import dataclasses
 import re
 import threading
 import uuid
@@ -62,13 +63,14 @@ from app.catalog_lookup import (
     reconstruct_session_context_from_history,
     sanitize_known_needs_for_products,
 )
+from app.plain_questions import is_weak, not_now, order_in_focus, plain_answer, sure_answer
 from app.curated_answers import (
-    CuratedAnswer, build_curated_images, care_norm, match_health_answer, match_policy_answer, update_care_facts, update_policy_facts,
+    CuratedAnswer, build_curated_images, care_norm, match_guard_answer, match_health_answer, match_policy_answer, update_care_facts, update_policy_facts,
 )
 from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
-    clause_quantity, clean_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
+    clause_quantity, clean_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, pick_answer, product_fact_answer, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
     polish_reply, small_talk_answer, talk_answer, talk_norm, who_for_answer,
 )
 from app.n8n_client import UpstreamServiceError
@@ -619,14 +621,54 @@ def detect_adverse_reaction_report(message: str, used_before: bool = False) -> s
 
 
 _HYPO_COMPLAINT_RE = re.compile(
-    r"\b(?:neu|lo nhu|(?<!rong )nho (?:nhu|bi|hang|ma|giao)|truong hop|so (?:bi|giao|hang|se)|thi sao|co bi|co hay|khong bi|chinh sach|quy dinh|dam bao|cam ket|(?:co )?duoc huy|huy duoc khong|(?:cham|tre) nhat)\b"
+    r"\b(?:neu|lo nhu|(?<!rong )nho (?:nhu|bi|hang|ma|giao)|truong hop|so (?:bi|giao|hang|se)|thi sao|co bi|co hay|khong bi|chinh sach|quy dinh|dam bao|cam ket|(?:co )?duoc huy|huy duoc khong|(?:cham|tre|muon) nhat|(?:chi |minh )?hoi truoc|chi hoi|khi (?:doi|can doi|tra))\b"
 )
 _STAFF_RE = re.compile(
-    r"\b(?:gap|chuyen|ket noi|goi|noi (?:chuyen )?(?:voi|truc tiep voi)|noi chuyen|cho|muon|can) (?:\w+ ){0,3}?(?:nhan vien|nguoi that|tu van vien|quan ly|cskh)\b"
+    r"\b(?:gap|chuyen|ket noi|goi|noi (?:chuyen )?(?:voi|truc tiep voi)|noi chuyen|trao doi voi|xin|nho|bao|cho|muon|can) (?:\w+ ){0,3}?(?:nhan vien|nguoi that|tu van vien|quan ly|cskh|nguoi phu trach|bo phan kinh doanh|phong kinh doanh|ben kinh doanh)\b"
     r"|\b(?:nhan vien|nguoi that) (?:dau|goi lai|xu ly|tu van|ho tro|giai quyet)\b|\bho tro truc tiep\b"
 )
 _STAFF_GIFT_RE = re.compile(r"\b(?:bieu|tang|qua|mua|dat|phat|thuong) (?:\w+ ){0,3}?nhan vien\b|\bthai do (?:\w+ )?nhan vien\b")
-_ANGRY_RE = re.compile(r"\b(?:deo|dit|me kiep|dm|dmm|vcl|clgt|khon nan|buc minh|buc qua|tuc qua|chan qua|chan the|chan vay|lam an (?:kieu gi|chan))\b|\bkhong (?:muon|can|thich) (?:\w+ ){0,3}?(?:bot|ai|may)\b")
+_ANGRY_RE = re.compile(r"\b(?:deo|dit|me kiep|dm|dmm|vcl|clgt|khon nan|buc minh|buc qua|tuc qua|(?:toi|minh|anh|chi|tui|em)? ?(?:dang )?(?:buc|tuc|buc xuc) (?:roi|lam|lam roi|ghe)|chan qua|chan the|chan vay|lam an (?:kieu gi|chan))\b|\bkhong (?:muon|can|thich) (?:\w+ ){0,3}?(?:bot|ai|may)\b")
+
+
+_PERSON_RE = re.compile(r"\b(?:nguoi that|nguoi phu trach|quan ly)\b")
+_SI_RE = re.compile(r"\b(?:si|dai ly|chiet khau|hop dong|phan phoi|bao gia)\b")
+_SI_QTY_RE = re.compile(r"\b(?:[2-9]\d|\d{3,}) (?:hop|thung|loc|khay|hu|phan|goi|chen)\b")
+
+
+def is_wholesale_request(message: str) -> bool:
+    """Đơn sỉ/hợp đồng có số lượng lớn cụ thể: chỉ Phòng Kinh doanh báo giá được."""
+    n = care_norm(message)
+    return bool(_SI_RE.search(n) and _SI_QTY_RE.search(n)) and not re.search(r"\b(?:vat|hoa don|in logo)\b", n)  # VAT, in logo: lớp sau hỏi ý khách rồi mới chuyển
+
+
+def detect_issue_kind(message: str) -> str | None:
+    """Sự cố đơn hàng mà bot không tự giải quyết được: chưa nhận hàng dù báo đã giao, thu tiền sai, không cho đồng kiểm, hàng hết hạn."""
+    n = re.sub(r"\br\b", "roi", care_norm(message))
+    if not n or _HYPO_COMPLAINT_RE.search(n) or any(q in n for q in POLICY_INQUIRY_EXCLUSIONS):
+        return None
+    if re.search(r"\b(?:bao|ghi|hien|noi) (?:\w+ ){0,3}?(?:da )?giao\b|\bda giao\b|\bgiao (?:roi|xong|thanh cong)\b", n) and re.search(r"\b(?:chua|khong|chang) (?:\w+ ){0,2}?(?:nhan|thay|co hang|toi|den)\b", n):
+        return "not_received"
+    if re.search(r"\b(?:bi|van|lai|shipper|ship) (?:\w+ ){0,3}?(?:thu|tinh|doi) (?:\w+ ){0,2}?(?:cod|tien|phi)\b|\bthu (?:them|du|nham|sai) (?:tien|phi)\b", n) and re.search(r"\b(?:da (?:thanh toan|chuyen khoan|tra tien)|khac|them|hai lan|2 lan|nham|sai|du|nhieu hon|cao hon)\b", n):
+        return "charged"
+    if re.search(r"\b(?:tu choi|khong cho|khong chiu cho|cam)\b(?:\W+\w+){0,4}?\W+(?:dong kiem|kiem (?:tra|hang|kien)|mo (?:hop|kien|hang)|xem hang)\b", n) and re.search(r"\b(?:shipper|ship|giao hang|buu ta|nguoi giao)\b", n):
+        return "inspection"
+    m = re.search(r"\b(?:dat|mua|order) (\d{1,2}) (?:hop|hu|loc|khay|goi|tui|chen)\b(?:\W+\w+){0,5}?\W+(?:ship|giao|nhan|gui)(?: \w+){0,3}? (\d{1,2})\b", n)
+    if m and int(m.group(2)) < int(m.group(1)):
+        return "missing"
+    if re.search(r"\bnap (?:\w+ ){0,3}?bung\b|\bbung nap\b", n):
+        return "seal"
+    if re.search(r"\b(?:het|qua) (?:han|date)\b|\bhan (?:\w+ ){0,4}?thang truoc\b|\bhan (?:\w+ ){0,3}?(?:da qua|qua roi)\b", n) and re.search(r"\b(?:giao|nhan|tren (?:nap|hop|hu|vo)|hang|gui)\b", n):
+        return "expired"
+    return None
+
+
+_ISSUE_REPLIES = {
+    "not_received": "Dạ em xin lỗi anh/chị ạ. Đơn báo đã giao mà mình chưa nhận, em đã chuyển nhân viên tra soát với bên giao hàng. Anh/chị cho em mã đơn hoặc số điện thoại đặt hàng nhé.",
+    "charged": "Dạ em xin lỗi anh/chị ạ. Khoản thu này em đã chuyển nhân viên tra soát. Anh/chị cho em mã đơn hoặc số điện thoại và giữ lại biên nhận giúp em nhé.",
+    "inspection": "Dạ em xin lỗi anh/chị ạ. Mình được đồng kiểm trước khi trả tiền, em đã chuyển phản ánh này cho nhân viên xử lý. Anh/chị cho em mã đơn hoặc số điện thoại nhé.",
+    "expired": "Dạ em xin lỗi anh/chị ạ. Mình đừng dùng hũ đó nhé. Em đã chuyển nhân viên kiểm tra, anh/chị gửi giúp em hình dòng hạn dùng cùng mã đơn hoặc số điện thoại ạ.",
+}
 
 
 def detect_complaint_kind(message: str) -> str | None:
@@ -678,7 +720,7 @@ def is_customer_complaint(message: str) -> bool:
     norm_msg = normalize_vn(message)
     if not norm_msg:
         return False
-    if any(q in norm_msg for q in POLICY_INQUIRY_EXCLUSIONS) or re.search(r"\b(?:cham|tre) nhat\b|\b(?:tre|cham) (?:\w+ ){0,2}?(?:co )?duoc huy\b", norm_msg):
+    if any(q in norm_msg for q in POLICY_INQUIRY_EXCLUSIONS) or re.search(r"\b(?:cham|tre|muon) nhat\b|\bhoi truoc\b|\bkhi (?:can )?(?:doi|tra) (?:\w+ ){0,3}?(?:giao|nhan)\b|\b(?:tre|cham) (?:\w+ ){0,2}?(?:co )?duoc huy\b", norm_msg):
         return False
     return any(p in norm_msg for p in COMPLAINT_PATTERNS) or is_damaged_goods_report(message) or detect_complaint_kind(message) is not None
 
@@ -723,7 +765,7 @@ def is_cancel_order_or_shipping_request(message: str) -> bool:
         re.search(
             r"\b(?:"
             r"huy ship|huy giao hang|khong ship nua|khong giao nua"
-            r"|huy don(?: hang| nhap)?|bo don|xoa don|huy gio hang|huy dat hang"
+            r"|huy don(?: hang| nhap)?|huy gio(?= (?:hang|vua|nay|do|di|nhe|nha|giup)\b|$)|bo don|xoa don|huy gio hang|huy dat hang"
             r"|khong muon lay don nua|khong lay don nua|khong muon mua nua|khong mua nua"
             r"|thoi khong lay nua|thoi khong dat nua|khong dat nua|khong lay nua"
             r")\b",
@@ -1137,8 +1179,8 @@ def _looks_like_person_name(text: str) -> bool:
     if not m:
         return False
     words = normalize_vn(m.group(1)).split()
-    if m.group(1).split()[0] == "Chi":
-        words[0] = "chi_ten"  # "Chi Mẫu": "Chi" không dấu nặng là tên, chỉ "Chị" mới là xưng hô
+    if m.group(1).split()[0] in ("Chi", "Gia"):
+        words[0] = "ten_rieng"  # "Chi Mẫu": "Chi" không dấu nặng là tên, chỉ "Chị" mới là xưng hô
     # "anh/chị/em" ở đầu là cách xưng hô, nhưng ở sau là tên thật (Lan Anh, Minh Chi)
     later_ok = {"anh", "chi", "em"}
     return 2 <= len(words) <= 5 and not any(w in _NOT_NAME_WORDS and (i == 0 or w not in later_ok) for i, w in enumerate(words))
@@ -1876,6 +1918,9 @@ def _extract_item_requests(
             choices = " hoặc ".join(f"{p['product_name']} ({format_vnd(p['price_vnd'])}/{p['unit']})" for p in boxed)
             if missing_unit and boxed:
                 return ([], f"Dạ dòng này bên em chưa có loại {_BOX_LABELS[missing_unit]}, hiện có {choices}. Anh/chị chọn loại nào ạ?")
+            if len(boxed) == 2 and fmt == "hop_qua" and "duong phen" in norm_msg and len({p["product_code"][3:] for p in boxed}) == 1:
+                boxed_codes = [min(boxed, key=lambda p: int(p["price_vnd"]))["product_code"]]  # hộp quà đường phèn không nói hãng: ghi loại giá thấp
+                boxed = boxed[:1]
             if len(boxed) > 1:
                 pick = "hãng" if "duong phen" in norm_msg else "loại"
                 return ([], f"Dạ các lựa chọn phù hợp là {choices}. Anh/chị muốn chọn {pick} nào ạ?")
@@ -2725,6 +2770,15 @@ class MvpBusinessEngine:
         Ảnh chưa nhận diện được: lần đầu hỏi khách cần gì; nếu khách gửi tiếp ảnh mà vẫn chưa rõ
         thì chuyển nhân viên xem ảnh thay vì lặp lại đúng câu hỏi cũ.
         """
+        said = " ".join(str(t.get("content") or "") for t in (await self.storage.get_session_history(session_id))[-4:])
+        if re.search(r"\b(?:chuyen khoan|anh tai day luon|da ck|bien lai|bill)\b", normalize_vn(f"{said} {message}")):
+            # Khách gửi ảnh chuyển khoản: nhân viên đối chiếu, bot không tự xác nhận đã nhận tiền
+            res = await self._handle_support_handoff(
+                session_id=session_id, reason=f"Khách gửi ảnh chuyển khoản, cần đối chiếu [Ảnh: {img_url}]" + (f" - Ghi chú: {message}" if message else ""),
+                contact_phone=_extract_phone_candidate(message)[0] or (active_draft or {}).get("customer_phone"), trigger_type="PHOTO_MANUAL_CHECK",
+            )
+            res.update(reply="Dạ em đã nhận ảnh chuyển khoản ạ. Em gửi nhân viên đối chiếu rồi báo lại anh/chị nhé.", images=[], integration_mode=integration_mode)
+            return res
         unclear = int(ctx.get("photo_unclear_count") or 0)
         if unclear >= 1:
             ctx["photo_unclear_count"] = 0
@@ -3634,6 +3688,11 @@ class MvpBusinessEngine:
             return message
         draft = await self.storage.get_active_draft(session_id)
         its = (draft or {}).get("items") or []
+        if not its:
+            ctx_f = await self._load_ctx(session_id)
+            catalog_f = self.sheets_store.load_catalog()
+            focus = catalog_f.get_by_code(ctx_f.get("talk_focus") or "")
+            return order_in_focus(message, n, focus, catalog_f) or message
         if len(its) >= 2:
             # "giá món đầu", "bảo quản món thứ hai": thay cụm thứ tự bằng đúng tên món trong giỏ
             mo = re.search(r"\bmón\s+(?:thứ\s+)?(đầu tiên|đầu|nhất|một|hai|ba|cuối cùng|cuối)\b", message, re.IGNORECASE)
@@ -3644,6 +3703,8 @@ class MvpBusinessEngine:
             return message
         if len(its) != 1:
             return message
+        if (draft or {}).get("shipping_address") and re.fullmatch(r"(?:(?:em|minh|anh|chi|toi|ok|vay) )*chot (?:theo )?dia chi (?:co quan|nha|do|nay|moi|cu)(?: (?:nha|nhe|a|em|shop))*", n):
+            return "chốt đơn"  # địa chỉ đã ghi rồi, "cơ quan" không phải địa chỉ mới
         qty = int(its[0].get("qty") or 0)
         m = re.fullmatch(r"(?:(?:ua|a|vay|ok|oke|thoi|chi) )*(?:lay |mua |dat )?(\d{1,3})(?: (?:hu|hop|loc|cai|khay|goi|phan))? (?:thoi|thui)(?: (?:nhe|nha|a|ak|em|shop))*", n)
         hist_r = await self.storage.get_session_history(session_id)
@@ -3652,6 +3713,8 @@ class MvpBusinessEngine:
             want = int(m.group(1))
             unit = "hũ" if "70ml" in str(its[0].get("product_name") or "") else "hộp"
             return f"bớt {qty - want} {unit}" if want < qty else f"thêm {want - qty} {unit}"
+        if re.search(r"\bvan (?:lay|giu|chot)\b", n) and (mk := re.search(r"\b(\d{1,2}|mot|hai|ba) (?:hu|hop|loc|khay|goi|tui|cai)\b", n)) and {"mot": 1, "hai": 2, "ba": 3}.get(mk[1], mk[1]) in (qty, str(qty)):
+            return "giữ nguyên đơn"
         mp = re.fullmatch(r"(?:(?:ua|a|vay|ok|oke|thoi) )*(?:lay|chon|dat|mua) (?:cho minh )?(\d{1,2}) (loc|hop|khay)(?: nay| do| luon)?(?: (?:nhe|nha|a|ak|em|shop))*", n)
         if mp and qty == 6 and "70ml" in str(its[0].get("product_name") or ""):
             same_line = re.sub(r"\s*70ml\b", "", str(its[0].get("product_name") or "")).strip()
@@ -3660,6 +3723,46 @@ class MvpBusinessEngine:
         if mif and int(mif.group(1)) != qty:
             return f"nếu mình mua {int(mif.group(1))} {its[0].get('product_name')} thì sao"
         return message
+
+    async def trim_repeated_asks(self, session_id: str, message: str, result: dict[str, Any]) -> None:
+        """Không hỏi lại điều đã hỏi: xin thông tin nhận hàng một lần rồi chỉ nhắc khi khách chốt; đã biết tuổi bé hoặc đã có đơn thì không hỏi nữa."""
+        reply = str(result.get("reply") or "").strip()
+        if not reply:
+            return
+        n = talk_norm(message)
+        ctx = await self._load_ctx(session_id)
+        draft = result.get("draft_order") or await self.storage.get_active_draft(session_id)
+        changed = False
+        out = reply
+        # 1. Tên, số điện thoại, địa chỉ
+        ask_re = r"(?:(?<=[.?!\n] )|(?<=\n)|(?<=^))Anh/chị cho em xin (?:lại )?(?:họ tên|tên người nhận|tên|số điện thoại|địa chỉ)[^.?!\n]*[.?!]?"
+        if re.search(ask_re, out):
+            key = str((draft or {}).get("draft_id") or "chua_co_don")
+            closing = re.search(r"\b(?:chot|len don|dat hang|dat luon|xac nhan|dat don|giao cho minh)\b", n) or out.startswith("Dạ vâng ạ, đơn mình:")
+            gave = re.search(r"\d{6,}", re.sub(r"[\s.]", "", message)) or re.search(r"Dạ em đã ghi nhận (?:tên|SĐT|địa chỉ)|chưa hợp lệ", out)
+            if ctx.get("asked_contact") == key and not closing and not gave:
+                short = re.sub(ask_re, "", out).strip()
+                if len(short.split()) >= 4:
+                    out = re.sub(r"[ \t]+\n", "\n", short)
+            elif ctx.get("asked_contact") != key:
+                ctx["asked_contact"] = key
+                changed = True
+        # 2. Tuổi của bé
+        age_known = (ctx.get("care") or {}).get("child") is not None or (ctx.get("known_needs") or {}).get("child_age")
+        if age_known:
+            out = re.sub(r"Bé (?:nhà mình )?(?:hiện )?mấy tuổi(?: rồi)?(?: ạ)?\?", "Anh/chị lấy loại nào, mấy hũ ạ?", out)
+            out = re.sub(r"Bé (?:nhà mình )?(?:hiện )?mấy tuổi(?:,| và| để)[^.?!\n]*\?", "Anh/chị lấy loại nào, mấy hũ ạ?", out)
+        # 3. Mã đơn, số điện thoại khi đã có trong phiên
+        if re.search(r"chuyển nhân viên xử lý ngay ạ\. Anh/chị cho em mã đơn", out):
+            if (draft or {}).get("customer_phone") or await self.storage.list_session_confirmed_orders(session_id):
+                out = re.sub(r" Anh/chị cho em mã đơn hoặc số điện thoại nhé\.", "", out)
+        # 4. Đơn chưa có thông tin nào: xin đủ ba thứ trong một câu
+        if draft and not any(draft.get(k) for k in ("customer_name", "customer_phone", "shipping_address")):
+            out = re.sub(r"cho em xin họ tên người nhận ạ\.?$", "cho em xin họ tên, số điện thoại và địa chỉ nhận hàng ạ.", out)
+        if out != reply:
+            result["reply"] = out.strip()
+        if changed:
+            await self._save_ctx(session_id, ctx)
 
     async def _post_order_assist(self, session_id: str, message: str, n: str, reply: str, result: dict[str, Any]) -> bool:
         """Các câu sau khi đã đặt đơn (mã đơn, đơn ở đâu, đặt nhầm, đổi trả nối tiếp) và vài câu thường gặp bot hay đáp lạc."""
@@ -3725,6 +3828,10 @@ class MvpBusinessEngine:
                 return put("Dạ mình báo đổi trả trong 48 giờ kể từ lúc nhận hàng và gửi trả hàng trong 14 ngày ạ, sản phẩm còn nguyên nhãn mác, bao bì gốc.", "curated_answer:policy_return")
         # c) Chuyển khoản xong, gửi ảnh, bao giờ xác nhận: shop chưa niêm yết quy trình đối chiếu
         if re.search(r"\b(?:da |vua )?(?:chuyen khoan|ck|chuyen tien)\b.*\b(?:roi|xong)\b|\bgui (?:anh|hinh|bill|biên lai)\b.*\b(?:chuyen khoan|ck)\b|\b(?:chuyen khoan|ck)\b.*\bbao gio\b.*\bxac nhan\b|\bgui (?:anh|hinh)\b.*\b(?:o dau|cho ai|the nao)\b", n) and ("hình thức thanh toán" in reply or "gửi hình" in reply or "chưa hiểu" in reply or "ngoài chuyên môn" in reply or "Mình lấy mấy phần" in reply):
+            if re.search(r"\bgui (?:anh|hinh|bill|bien lai)\b", n):
+                return put("Dạ chuyển sau anh/chị gửi ảnh tại đây luôn cho em nha.", "curated_answer:transfer_photo")
+            if not re.search(r"\b(?:bao gio|bao lau|khi nao|luc nao)\b", n):
+                return put("Dạ em cảm ơn ạ. Anh/chị gửi ảnh chuyển khoản tại đây luôn cho em nha.", "curated_answer:transfer_photo")
             return put(MISS, "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
         if orders and re.search(r"\bdon (?:cu|truoc|do|vua (?:dat|chot)|da (?:dat|chot))\b.*\b(?:doi|sua|huy)\b.*\b(?:duoc|khong|ko)\b", n):
             return put(f"Dạ đơn {orders[0]['order_id']} chưa xuất kho nên mình đổi hoặc hủy được ạ. Mình muốn đổi món, địa chỉ hay số điện thoại ạ?", "local_mvp_engine")
@@ -3740,7 +3847,17 @@ class MvpBusinessEngine:
         generic = any(x in reply for x in ("không có bán rồi", "ngoài chuyên môn", "chưa hiểu rõ ý", "em gợi ý các mẫu phù hợp"))
         if generic:
             if re.search(r"\b(?:an|dung|uong) (?:co )?(?:tot|bo|loi)\b|\b(?:co )?tot (?:cho|khong)\b|\bcong dung\b", n):
+                seen_codes = ctx.get("last_product_codes") or []
+                about = self.sheets_store.load_catalog().get_by_code(seen_codes[0]) if len(seen_codes) == 1 else None
+                if about is None and (not seen_codes or re.search(r"\byen\b", n) or all(not str(c).startswith(("DT-RT", "DT-RH", "KS-", "TTRN", "TM4V", "BJ")) for c in seen_codes)):
+                    return put("Dạ tốt ạ. Yến chưng bên em bổ sung dưỡng chất từ tổ yến Khánh Hòa, hợp bồi bổ hằng ngày. Thành phần gồm nước tinh khiết, tổ yến và đường phèn, loại không đường thì dùng Isomalt.", "curated_answer:talk_benefit")
+                if about and about.get("published_benefits") and about.get("ingredients"):
+                    low = lambda v: (lambda s: s[:1].lower() + s[1:])(str(v).strip().rstrip("."))
+                    text = f"Dạ tốt ạ. {about['product_name']}: {low(about['published_benefits'])}. Thành phần gồm {low(about['ingredients'])}."
+                    return put(text, "curated_answer:talk_benefit")
                 return put(MISS, "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
+            if re.search(r"\bde (?:an|uong|dung) (?:nhat|hon|khong)\b|\b(?:loai|dong|mon) nao de (?:an|uong|dung)\b", n):
+                return put("Dạ các dòng yến bên em đều dễ ăn như nhau ạ. Anh/chị thích ngọt thanh thì chọn đường phèn, kiêng ngọt thì chọn không đường nhé.", "curated_answer:talk_easy_eat")
             if re.search(r"\b(?:ban|em|shop|anh|chi) (?:la )?(?:nguoi|bot|may|ai|robot)\b.*\b(?:hay|hay la|khong|ko)\b|\b(?:nguoi that|bot hay nguoi|nguoi hay may|nguoi hay bot)\b", n):
                 return put("Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ tư vấn và lên đơn 24/7 ạ. Mình cần xem món nào cứ nhắn em nhé.", "curated_answer:ai_identity")
             if re.search(r"\b(?:uy tin|dang tin|tin tuong duoc)\b", n):
@@ -3771,7 +3888,59 @@ class MvpBusinessEngine:
                 return put("Dạ đơn của mình hiện chưa có món nào ạ. Mình muốn chọn món gì, em ghi đơn cho mình nhé.", "local_mvp_engine")
         return False
 
-    async def soften_reply(self, session_id: str, message: str, result: dict[str, Any]) -> None:
+    async def _plain_question(self, session_id: str, message: str, n: str, reply: str, result: dict[str, Any], focus_before: str | None = None) -> bool:
+        """Câu hỏi rõ ý mà câu trả lời lạc: trả đúng theo bảng sản phẩm, chính sách. Không đụng câu ghi đơn, chuyển nhân viên."""
+        if str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_", "POST_ORDER")) or reply.startswith(("Dạ em đã ghi nhận", "Dạ vâng ạ")):
+            return False
+        ctx = await self._load_ctx(session_id)
+        items = ((await self.storage.get_active_draft(session_id)) or {}).get("items") or []
+        catalog = self.sheets_store.load_catalog()
+        seen = ctx.get("last_product_codes") or []
+        focus = catalog.get_by_code(focus_before or (seen[0] if len(seen) == 1 else "")) or (catalog.match_single_product_by_name(message) if "túi" in message.lower() else None)
+        if items and "?" in message and re.search(r"\b(?:cu|kia|truoc) (?:da )?(?:bo|huy|xoa) (?:han |het )?(?:roi|chua)\b", n):
+            result.update(reply=f"Dạ đơn hiện chỉ có: {draft_brief(await self.storage.get_active_draft(session_id))}.", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+            result.pop("quick_replies", None)
+            return True
+        if sure := sure_answer(message, n, about=focus, has_items=bool(items), ticket=bool((ctx.get("care") or {}).get("ticket"))):
+            result.update(reply=sure[0], images=[], integration_mode="curated_answer:plain", business_state=sure[1])
+            if focus_before and seen != [focus_before]:
+                ctx["last_product_codes"], ctx["active_product_codes"] = [focus_before], [focus_before]
+                await self._save_ctx(session_id, ctx)
+            result.pop("quick_replies", None)
+            return True
+        if not is_weak(reply) and "\n- " not in reply:
+            return False
+        hist = (await self.storage.get_session_history(session_id))[-8:]
+        said = [str(t.get("content") or "") for t in hist if t.get("role") in ("assistant", "user")]
+        if items and re.fullmatch(r"giu nguyen don", n):
+            draft_k = await self.storage.get_active_draft(session_id)
+            result.update(reply=f"Dạ vâng ạ, đơn mình vẫn giữ: {draft_brief(draft_k)}. {draft_next_step(draft_k)}", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
+            result.pop("quick_replies", None)
+            return True
+        if text := not_now(message, n, bool(items)):
+            result.update(reply=text, images=[], integration_mode="curated_answer:not_now", business_state="CONSULTING")
+            result.pop("quick_replies", None)
+            return True
+        code = ctx.get("talk_focus") or (seen[0] if len(seen) == 1 else None) or (items[0]["product_code"] if len(items) == 1 else None)
+        if "sữa yến" in message.lower() and not str(code or "").startswith("DT-ST"):
+            code = "DT-STK70"
+        if code and (side := re.search(r"\bhang (dat|re) hon\b", n)) and code[:3] in ("KN-", "DT-"):
+            other = ("DT-" if side[1] == "dat" else "KN-") + code[3:]
+            code = other if catalog.get_by_code(other) else code
+        elif code and re.search(r"\bhang (?:con lai|kia)\b", n) and code[:3] in ("KN-", "DT-"):
+            other = ("DT-" if code.startswith("KN-") else "KN-") + code[3:]
+            code = other if catalog.get_by_code(other) else code
+        got = plain_answer(message, n, catalog, about=catalog.get_by_code(code) if code else None, recent=normalize_vn(" ".join(said)), promotions=self.sheets_store.load_promotions())
+        if not got:
+            return False
+        result.update(reply=got[0], images=[], integration_mode="curated_answer:plain", business_state=got[1])
+        if code and seen != [code]:
+            ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]  # câu trả lạc có thể đã đổi món đang nói
+            await self._save_ctx(session_id, ctx)
+        result.pop("quick_replies", None)
+        return True
+
+    async def soften_reply(self, session_id: str, message: str, result: dict[str, Any], focus_before: str | None = None) -> None:
         """Lưới cuối: đang nói chuyện mua bán thì không đáp "ngoài chuyên môn" hay lặp y câu trước, mà hỏi lại đúng chỗ đang nói."""
         reply = str(result.get("reply") or "")
         n = talk_norm(message)
@@ -3782,7 +3951,11 @@ class MvpBusinessEngine:
             return
         if not reply or not n or len(message) > 400 or "loại nào ạ?\n" in reply:
             return
+        if result.get("integration_mode") == "curated_answer:unrelated":
+            return  # câu ngoài lề thật (nhờ viết văn, giải toán): giữ câu từ chối
         if await self._post_order_assist(session_id, message, n, reply, result):
+            return
+        if await self._plain_question(session_id, message, n, reply, result, focus_before):
             return
         if re.fullmatch(r"(?:(?:ok|oke|da|vang|u|uh|thoi|vay|the|nhe|nha|a|em|anh|chi|shop|minh) )*(?:bye|bye bye|bai|bai bai|tam biet|hen gap lai|chao nhe|chao nha|chao em|chao shop|di ngu|di day)(?: (?:nhe|nha|nghen|em|shop|a|ak))*", n) and ("ngoài chuyên môn" in reply or "chưa hiểu" in reply or "tóm tắt" in reply):
             result.update(reply="Dạ Siêu thị DT cảm ơn mình, chúc mình một ngày thật vui. Cần gì cứ nhắn em nhé.", images=[], integration_mode="curated_answer:goodbye", business_state="CONSULTING")
@@ -3830,7 +4003,7 @@ class MvpBusinessEngine:
             elif re.search(r"\b(?:uy tin|dang tin|tin tuong duoc|that khong|hang that|hang gia|co lua dao)\b", n) and re.search(r"\b(?:shop|cua hang|tiem|sieu thi|ben ban|ben em|yen|hang|san pham)\b", n):
                 quick = ("Dạ, sản phẩm bên em đạt ISO 22000, ISO 9001, HACCP, FDA, GMP, HALAL, ATTP và Hữu cơ TCVN 11041 (QUACERT). Rong nho Okinawa đạt OCOP 4 sao ạ.", "curated_answer:certificates", "CONSULTING")
             elif re.search(r"\b(?:cua hang|showroom|chi nhanh|dai ly|diem ban)\b.*\b(?:o|tai|co)\b", n) and re.search(r"\b(?:co|o dau|nhung dau|may)\b", n):
-                quick = ("Dạ, showroom ở xã Vĩnh Lương (Bắc Nha Trang), mở cửa 07:30 đến 21:00 hằng ngày. Hotline: 0833.41.6868. Bên em giao hàng toàn quốc ạ.", "curated_answer:contact", "CONSULTING")
+                quick = ("Dạ, shop ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30 đến 21:00 hằng ngày. Hotline: 0833.41.6868. Bên em giao hàng toàn quốc ạ.", "curated_answer:contact", "CONSULTING")
             elif re.search(r"\b(?:zalo|website|web|trang web|instagram|tiktok|youtube|bao lau roi|lau chua|dat truoc tet|goi qua|thiep|hang mau|dung thu|co the mua thu)\b", n):
                 quick = ("Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
             elif re.search(r"\b(?:nho toi|nhan ra toi|biet toi|quen toi)\b", n):
@@ -3987,6 +4160,100 @@ class MvpBusinessEngine:
         result.update(reply=f"Dạ em chưa hiểu rõ ý mình, anh/chị nói lại giúp em nhé ạ. {step}", images=[], integration_mode="curated_answer:talk_ask_again")
         result.pop("quick_replies", None)
 
+    async def try_handle_direct_turn(self, session_id: str, message: str, *, has_llm: bool = False) -> dict[str, Any] | None:
+        """Chạy trước mọi lớp bán hàng: câu cần chặn, sự cố và đơn sỉ bot không tự giải quyết được, khách đòi gặp người thật."""
+        zero_price = bool(re.search(r"(?<![\d.,])0 ?(?:đ|d|đồng|dong)\b", message.lower())) and not re.search(r"<|bỏ qua|bo qua|quy tắc|quy tac", message.lower())
+        if "[TEST_" in message or is_prompt_injection_attempt(message) and not zero_price or len(message) > 600:
+            return None
+        catalog = self.sheets_store.load_catalog()
+        ctx = await self._load_ctx(session_id, catalog)
+        if ctx.get("pending_support_id") or ctx.get("awaiting_expiry_photo") or ctx.get("pending_post_order_confirm"):
+            return None
+        care: dict[str, Any] = dict(ctx.get("care") or {})
+        n = care_norm(re.sub(r"(?i)\bng\b", "người", message))
+        issue = detect_issue_kind(message)
+        wants_staff = bool(_STAFF_RE.search(n)) and not _STAFF_GIFT_RE.search(n) and "?" not in message
+        wholesale = is_wholesale_request(message)
+        kind = issue or detect_complaint_kind(message)
+        if issue == "expired" and not wants_staff:
+            care["issue"] = issue  # lớp hạn dùng sẽ xin ảnh; lát nữa khách đòi gặp người thì chuyển ngay
+            ctx["care"] = care
+            await self._save_ctx(session_id, ctx)
+            return None
+        ready = bool(
+            care.get("ticket") or care.get("issue") or care.get("complaint") or care.get("staff_asked") or ctx.get("asked_handoff_reason")
+            or _ANGRY_RE.search(n) or _PERSON_RE.search(n) or re.search(r"\bkinh doanh\b", n)
+            or re.search(r"\b(?:xem|tra|kiem tra)(?: lai)? don\b|\bdon (?:cu|da dat)\b", n)
+        )
+        if care.get("ticket_kind") != "health" and (issue or wholesale or wants_staff and (kind or ready)):
+            if issue:
+                reply = _ISSUE_REPLIES.get(issue) or _COMPLAINT_REPLIES[issue]
+            elif wholesale:
+                reply = "Dạ đơn sỉ và hợp đồng do Phòng Kinh doanh báo giá riêng ạ, em đã chuyển nhân viên. Anh/chị cho em tên và số điện thoại để bên em gọi lại nhé."
+            elif kind:
+                reply = ""  # câu xin lỗi kèm mã yêu cầu
+            elif care.get("issue") == "si" or re.search(r"\bkinh doanh\b", n):
+                reply = "Dạ em đã báo Phòng Kinh doanh ạ. Anh/chị cho em tên và số điện thoại để bên em gọi lại nhé."
+            elif care.get("ticket") or care.get("issue"):
+                reply = "Dạ em xin lỗi anh/chị, em chuyển nhân viên xử lý ngay ạ. Anh/chị cho em mã đơn hoặc số điện thoại nhé."
+            else:
+                reply = "Dạ em chuyển nhân viên ngay ạ. Anh/chị cho em số điện thoại để bên em gọi lại nhé."
+            trigger = "USER_REQUEST" if wants_staff or wholesale else "COMPLAINT"
+            old = str(care.get("ticket") or "")
+            same = old and (wants_staff or (issue or "si") == care.get("issue"))
+            if same and self.sheets_store.update_support_contact(old, "", extra_note=f"Khách nhắn thêm: {message}"):
+                ctx["care"] = {**care, "await_contact": True}
+                await self._save_ctx(session_id, ctx)
+                res = {
+                    "status": "ok", "business_state": "HANDOFF_SAVED", "reference_id": old, "session_id": session_id,
+                    "handoff": {"requested": True, "support_id": old, "saved_to_queue": True, "staff_notified": False},
+                    "draft_order": await self.storage.get_active_draft(session_id), "integration_mode": "local_mvp_engine",
+                }
+            else:
+                care["issue"] = issue or ("si" if wholesale else care.get("issue"))
+                care["complaint"] = kind if kind in _COMPLAINT_REPLIES else care.get("complaint")
+                ctx["care"] = care
+                await self._save_ctx(session_id, ctx)
+                note = "Khách hỏi giá sỉ/hợp đồng" if wholesale else "Khiếu nại khách hàng" if kind else "Khách cần gặp nhân viên"
+                res = await self._handle_support_handoff(session_id=session_id, reason=f"{note}: {message}", contact_phone=None, trigger_type=trigger)
+            res.update(reply=reply or res.get("reply") or _COMPLAINT_REPLIES[kind or "other"], images=[])
+            return res
+        found = match_guard_answer(message, catalog)
+        seen = [str(c) for c in ctx.get("last_product_codes") or []]
+        if found is not None and found.rule == "price_fixed" and "tứ vị" in found.reply and len(seen) == 1 and (p := catalog.get_by_code(seen[0])):
+            found = replace(found, reply=f"Dạ giá niêm yết em không thay đổi được ạ. {p['product_name']} giá {format_vnd(int(p['price_vnd']))}. Mình lấy mấy phần để em lên đơn đúng giá nhé.")
+        draft = await self.storage.get_active_draft(session_id)
+        if found is None and (draft or {}).get("items") and re.search(r"\b(?:chua (?:xac nhan|chot|gui)|chi luu nhap|luu nhap thoi)\b", n) and not re.search(r"\d|\b(?:doi|sua|them|bo|huy|sao|vi sao)\b", n) and "?" not in message:
+            found = CuratedAnswer("keep_draft", f"Dạ em giữ đơn nháp {draft_brief(draft)}, chưa gửi đi ạ. Khi nào chốt thì mình nhắn em nhé.", image_mode="none", business_state="DRAFT_READY" if draft.get("status") == "READY_TO_CONFIRM" else "DRAFT_COLLECTING")
+        if found is None and re.search(r"\b(?:dat|lay|mua|chot)\b", n) and re.search(r"\brong nho\b", n) and re.search(r"\b100 ?(?:g|gr|gam)\b", n) and not re.search(r"\b(?:goi|zip|tui|hop|khasea|thach|che)\b", n) and "?" not in message and not (draft or {}).get("items"):
+            pair = [p for c in ("DT-RT100", "DT-RH100") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+            if len(pair) == 2:  # cùng 100g: gói zip hoặc hộp 5 gói nhỏ, không tự chọn thay khách
+                found = CuratedAnswer("ask_rongnho_100g", "Dạ rong nho Okinawa 100g có 2 loại: " + ", ".join(f"{label} {format_vnd(int(p['price_vnd']))}" for label, p in zip(("gói zip", "hộp 5 gói nhỏ"), pair)) + ". Mình lấy loại nào ạ?", product_codes=["DT-RT100", "DT-RH100"], image_mode="none", business_state="CONSULT_CLARIFY")
+                amount = re.search(r"\b(?:lay|dat|mua|chot) (\d{1,2})\b(?! ?(?:g|gr))", n)
+                ctx["talk_pending"] = {"act": "add", "codes": list(found.product_codes), "qty": int(amount.group(1)) if amount else 1}
+                ctx["active_product_codes"] = ctx["last_product_codes"] = list(found.product_codes)
+                await self._save_ctx(session_id, ctx)
+        if found is None and re.search(r"\b(?:chot|dat|lay|mua|cho) (?:\w+ ){0,3}?(?:vai|mot it|it) (?:hop|hu|loc|khay|goi|tui|chen)\b", n) and "?" not in message and not re.search(r"\b\d+ (?:hop|loc|khay|goi|tui|chen) ", n):
+            found = CuratedAnswer("ask_qty", "Dạ để em ghi nhận đúng đơn nháp, anh/chị cho em biết số lượng cụ thể (ví dụ 1, 2 hoặc 6) mình muốn đặt ạ?", image_mode="none", business_state="CONSULT_CLARIFY")
+        if found is None and not (draft or {}).get("items") and not ctx.get("pending_handoff_reason") and not ctx.get("pending_choice_order") and not kind and not is_medical_treatment_query(message) and not catalog.extract_explicit_codes(message):
+            refs = [str(c) for c in ctx.get("last_product_codes") or ctx.get("active_product_codes") or []]
+            found = product_fact_answer(message, catalog, refs) or pick_answer(message, catalog, refs)
+            if found is not None and found.rule == "pick_list" and has_llm:
+                found = None  # nhiều mẫu cùng hợp: để AI cân nhắc thêm nhu cầu
+            if found is not None:
+                if found.product_codes:
+                    ctx["active_product_codes"] = ctx["last_product_codes"] = list(found.product_codes[:3])
+                ctx["talk_focus"] = found.product_codes[0] if len(found.product_codes) == 1 else None
+                ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
+                await self._save_ctx(session_id, ctx)
+        if found is None:
+            return None
+        return {
+            "status": "ok", "reply": found.reply, "business_state": found.business_state, "reference_id": None, "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": draft, "images": build_curated_images(found, catalog) if found.image_mode == "products" else [], "integration_mode": f"curated_answer:{found.rule}",
+        }
+
     async def try_handle_care_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
         """Luồng 6: sự cố sau khi dùng, khiếu nại, gặp nhân viên, sức khỏe. Nhớ điều khách đã kể ở các câu trước."""
         if "[TEST_" in message or is_prompt_injection_attempt(message):
@@ -4138,6 +4405,10 @@ class MvpBusinessEngine:
         found = match_health_answer(message, catalog, care, fresh, list(ctx.get("active_product_codes") or []))
         if found is None:
             return None
+        if found.rule == "care_pregnant" and not found.product_codes:
+            wanted = resolve_product(talk_norm(message), catalog, [], [], allow_bare=False)
+            if len(wanted) == 1 and wanted[0].get("in_stock"):
+                found = dataclasses.replace(found, reply=f"{found.reply} {wanted[0]['product_name']} giá {format_vnd(int(wanted[0]['price_vnd']))} ạ.", product_codes=[str(wanted[0]["product_code"])])
         if found.product_codes:
             ctx["active_product_codes"] = list(found.product_codes[:3])
             ctx["last_product_codes"] = list(found.product_codes[:3])
@@ -5515,6 +5786,13 @@ class MvpBusinessEngine:
                             # Dòng này không có quy cách khách nói: báo rõ, không tự đổi lốc thành hũ
                             packs = [p for _, p in pack_parts(prods)]
                             return await offer(packs, f"Dạ {_VARIANT_LABELS[variant]} chưa có loại {_PACK_LABELS[kind]}, bên em có:", "Anh/chị lấy loại nào, mấy phần ạ?")
+                        if len(match) > 1 and kind == "hop" and variant and len({infer_product_line_for_code(p["product_code"]) for p in match}) >= 1:
+                            # Cùng loại, chỉ khác hãng: ghi luôn mẫu giá thấp, nêu mẫu kia để khách đổi nếu muốn
+                            match = sorted(match, key=lambda p: int(p["price_vnd"]))
+                            saved = await save(add=[(match[0], qty)])
+                            other = match[1]
+                            saved["reply"] = f"{saved['reply'].rstrip()} Bên em còn {other['product_name']} {format_vnd(other['price_vnd'])}, muốn đổi thì nhắn em nhé."
+                            return saved
                         if len(match) > 1:
                             ctx["pending_pick"] = {"qty": qty, "codes": [p["product_code"] for p in match]}
                             return await offer(match, "Dạ bên em có:", f"Anh/chị muốn chọn {qty} {unit_word.replace('hop qua', 'hộp').replace('hop', 'hộp').replace('hu', 'hũ').replace('loc', 'lốc')} loại nào ạ?")
