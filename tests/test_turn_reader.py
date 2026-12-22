@@ -1408,6 +1408,8 @@ async def test_expired_complaint_with_question_mark_is_detected(tmp_path):
     assert detect_issue_kind("Làm sao nhận biết hàng hết hạn?") is None
     assert detect_issue_kind("Nếu nhận hàng hết hạn thì sao?") is None
     assert detect_issue_kind("Shop có giao hàng hết hạn không?") is None
+    assert detect_issue_kind("Bên mình có hàng hết hạn không?") is None
+    assert detect_issue_kind("Shop có gửi hàng hết hạn không?") is None
     app = create_app(Settings(
         _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
         LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"),
