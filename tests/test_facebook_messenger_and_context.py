@@ -508,3 +508,66 @@ async def test_facebook_reset_session_does_not_collide_and_allows_continued_chat
             and item.get("content") == "Cho mình gặp nhân viên hỗ trợ"
             for item in old_messages
         )
+
+
+@pytest.mark.smoke
+@pytest.mark.security
+@pytest.mark.messenger
+@pytest.mark.asyncio
+async def test_external_facebook_webhook_requires_app_secret_and_valid_signature(tmp_path: Path) -> None:
+    """Khi nhận webhook từ mạng ngoài (qua tunnel) với Page Token thật, thiếu FB_APP_SECRET hoặc sai chữ ký phải bị chặn 403."""
+    ext_headers = {"cf-connecting-ip": "173.252.87.10", "x-forwarded-for": "173.252.87.10", "Content-Type": "application/json"}
+    body_bytes = json.dumps({"object": "page", "entry": []}).encode("utf-8")
+
+    # 1. Thiếu FB_APP_SECRET trên lưu lượng mạng ngoài -> 403 FB_APP_SECRET_REQUIRED
+    cfg_no_secret = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="fb-sec-test-secret-key-at-least-32-chars",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "fb_no_secret.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets_no_secret"),
+        FB_PAGE_ACCESS_TOKEN="EAATestExternalToken1234567890",
+        FB_APP_SECRET="",
+        QWEN_ENABLED=False,
+        GEMINI_API_KEY="",
+    )
+    app1 = create_app(cfg_no_secret)
+    async with app1.router.lifespan_context(app1), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app1), base_url="http://testserver"
+    ) as c1:
+        r_missing = await c1.post("/api/v1/webhooks/facebook", content=body_bytes, headers=ext_headers)
+        assert r_missing.status_code == 403
+        assert r_missing.json()["error_code"] == "FB_APP_SECRET_REQUIRED"
+
+    # 2. Có FB_APP_SECRET -> chữ ký sai bị 403, chữ ký đúng trả 200
+    secret = "meta_prod_secret_999"
+    cfg_with_secret = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="fb-sec-test-secret-key-at-least-32-chars",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "fb_with_secret.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets_with_secret"),
+        FB_PAGE_ACCESS_TOKEN="EAATestExternalToken1234567890",
+        FB_APP_SECRET=secret,
+        QWEN_ENABLED=False,
+        GEMINI_API_KEY="",
+    )
+    app2 = create_app(cfg_with_secret)
+    async with app2.router.lifespan_context(app2), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app2), base_url="http://testserver"
+    ) as c2:
+        r_bad = await c2.post(
+            "/api/v1/webhooks/facebook",
+            content=body_bytes,
+            headers={**ext_headers, "X-Hub-Signature-256": "sha256=deadbeef"},
+        )
+        assert r_bad.status_code == 403
+        assert r_bad.json()["error_code"] == "FB_INVALID_SIGNATURE"
+
+        good_sig = "sha256=" + hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+        r_good = await c2.post(
+            "/api/v1/webhooks/facebook",
+            content=body_bytes,
+            headers={**ext_headers, "X-Hub-Signature-256": good_sig},
+        )
+        assert r_good.status_code == 200

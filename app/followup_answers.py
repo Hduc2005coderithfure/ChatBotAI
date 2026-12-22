@@ -1249,7 +1249,7 @@ def read_cart_changes(
                     res["remove"].append(last)
                 continue
         qty = clause_quantity(c)
-        if qty is not None and not re.search(r"\b(?:gia|bao nhieu|tinh|giam|tang|duoc|neu|co)\b", c) and not _QUESTION_RE.search(c.replace("khong duong", "")) and len(c.split()) <= 9 and "hỏi" not in raw_c and re.search(rf"\d (?:{_UNITS})\b", c) and (any(place.get(k) for k in ("lines", "brand")) or not re.search(r"\bloai\b", c)):
+        if qty is not None and not re.search(r"\b(?:gia|bao nhieu|tinh|giam|tang|duoc|neu|co|muon thu)\b", c) and not _QUESTION_RE.search(c.replace("khong duong", "")) and len(c.split()) <= 9 and "hỏi" not in raw_c and re.search(rf"\d (?:{_UNITS})\b", c) and (any(place.get(k) for k in ("lines", "brand")) or not re.search(r"\bloai\b", c)):
             res["plain"] = True  # nói thẳng "10 hũ DTNest không đường": là chọn mua
         if qty is None:
             # Nhắc tên món mà không có số: nhớ lại để ghép với "lấy 2 hũ" ở ý sau

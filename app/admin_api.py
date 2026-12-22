@@ -37,6 +37,7 @@ from app.promotions_engine import (
 from app.sanitizer import hash_session_token
 from app.sheets_store import LocalCsvSheetsStore
 from app.storage import VN_TZ, build_storage
+from app.system_check import summarize_brain_metrics
 from app.vision_inspector import decode_and_save_customer_image
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -201,6 +202,11 @@ async def get_admin_overview(request: Request):
     tier1_count = sum(1 for p in policies if str(p.get("priority_tier") or "2").strip() == "1")
     tier2_count = sum(1 for p in policies if str(p.get("priority_tier") or "2").strip() == "2")
     tier3_count = sum(1 for p in policies if str(p.get("priority_tier") or "2").strip() == "3")
+    pending_sync_orders_count = sum(
+        1 for o in orders if str(o.get("sheet_sync_status") or "").strip().upper() in ("PENDING", "FAILED")
+    )
+    catalog_sync = sheets.compare_seed_vs_runtime() if hasattr(sheets, "compare_seed_vs_runtime") else {"in_sync": True, "total_diffs": 0}
+    brain_metrics = summarize_brain_metrics(getattr(request.app.state, "brain_metrics", None))
 
     return {
         "status": "ok",
@@ -213,6 +219,7 @@ async def get_admin_overview(request: Request):
             "ai_alert_count": len(getattr(request.app.state, "ai_alerts", []) or []),
             "total_orders": len(orders),
             "new_orders": new_orders,
+            "pending_sync_orders_count": pending_sync_orders_count,
             "revenue_vnd": revenue_vnd,
             "open_support_count": open_supports,
             "products_count": len(products),
@@ -223,7 +230,10 @@ async def get_admin_overview(request: Request):
             "tier1_count": tier1_count,
             "tier2_count": tier2_count,
             "tier3_count": tier3_count,
+            "catalog_in_sync": bool(catalog_sync.get("in_sync", True)),
+            "catalog_diff_count": int(catalog_sync.get("total_diffs") or 0),
         },
+        "brain_metrics": brain_metrics,
         "system": {
             "orchestrator_mode": "n8n_webhook" if cfg.use_n8n_webhook else "local_mvp_engine",
             "storage_mode": storage.mode_label,
@@ -769,6 +779,71 @@ async def admin_list_orders(request: Request):
     storage = request.app.state.storage
     sheets: LocalCsvSheetsStore = request.app.state.sheets_store
     return {"status": "ok", "orders": await _merge_orders(storage, sheets)}
+
+
+@admin_router.post("/orders/retry-sync")
+async def admin_retry_pending_orders_sync(request: Request):
+    """Đồng bộ lại các đơn hàng PENDING/FAILED sang Google Sheets và cập nhật trạng thái trong CSDL."""
+    storage = request.app.state.storage
+    sheets: LocalCsvSheetsStore = request.app.state.sheets_store
+    runner = getattr(request.app.state, "order_sheet_sync_runner", None)
+    result = sheets.retry_pending_orders_sync(sync_runner=runner)
+    if hasattr(storage, "update_order_sheet_sync_status"):
+        for oid in result.get("synced_order_ids") or []:
+            try:
+                await storage.update_order_sheet_sync_status(oid, "SYNCED")
+            except Exception:
+                pass
+        for oid in result.get("failed_order_ids") or []:
+            try:
+                await storage.update_order_sheet_sync_status(oid, "FAILED")
+            except Exception:
+                pass
+    return {"status": "ok", **result}
+
+
+@admin_router.get("/data-sync")
+async def admin_check_data_sync(request: Request):
+    """Đối chiếu sai lệch dữ liệu giữa nguồn gốc seed/*.csv, bản chạy data/sheets/*.csv và đơn chờ đồng bộ."""
+    storage = request.app.state.storage
+    sheets: LocalCsvSheetsStore = request.app.state.sheets_store
+    catalog_diff = sheets.compare_seed_vs_runtime()
+    pending_orders = sheets.list_pending_sync_orders()
+    return {
+        "status": "ok",
+        "storage_mode": storage.mode_label,
+        "catalog": catalog_diff,
+        "pending_sync_orders_count": len(pending_orders),
+        "pending_sync_order_ids": [str(o.get("order_id") or "") for o in pending_orders if o.get("order_id")],
+    }
+
+
+@admin_router.post("/data-sync/reconcile")
+async def admin_reconcile_data_sync(request: Request):
+    """Đồng bộ một chiều từ nguồn gốc duy nhất seed/*.csv sang data/sheets/*.csv và PostgreSQL (nếu bật)."""
+    storage = request.app.state.storage
+    sheets: LocalCsvSheetsStore = request.app.state.sheets_store
+    report = sheets.sync_seed_to_runtime()
+    pg_synced = False
+    if hasattr(storage, "sync_all_catalog_to_pg"):
+        try:
+            await storage.sync_all_catalog_to_pg(
+                sheets.list_products_raw(),
+                sheets.list_policies_raw(),
+            )
+            pg_synced = True
+        except Exception:
+            pass
+    if hasattr(storage, "sync_all_promotions_to_pg"):
+        try:
+            await storage.sync_all_promotions_to_pg(sheets.list_promotions_raw())
+        except Exception:
+            pass
+    return {
+        "status": "ok",
+        "pg_synced": pg_synced,
+        "catalog": report,
+    }
 
 
 @admin_router.patch("/orders/{order_id}")

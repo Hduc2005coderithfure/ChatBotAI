@@ -267,6 +267,7 @@ async def get_system_status(request: Request, live: bool = True) -> dict[str, An
         sheets_store=state.sheets_store,
         live=live,
         qwen_client=getattr(state, "qwen_chat", None),
+        brain_metrics=getattr(state, "brain_metrics", None),
     )
 
 

@@ -1415,3 +1415,45 @@ body {
     transition: none !important;
   }
 }
+
+/* Operational Alert Pills & Urgent Support Highlight */
+.ops-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  cursor: pointer;
+  background: var(--bg-subtle);
+  color: var(--text-main);
+}
+
+.ops-alert-pill.is-danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.ops-alert-pill.is-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #b45309;
+}
+
+.sync-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.data-table tr.sup-row-urgent td:first-child {
+  border-left: 4px solid #dc2626;
+}
+
+.data-table tr.sup-row-urgent td {
+  background: #fff7f7;
+}

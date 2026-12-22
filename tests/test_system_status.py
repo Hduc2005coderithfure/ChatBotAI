@@ -247,3 +247,44 @@ async def test_next_question_skips_qwen_network_while_breaker_open(tmp_path: Pat
     await qwen._call_qwen_json(system_prompt="sys", user_xml_prompt="<tin_nhan_khach>Câu 3</tin_nhan_khach>", user_message="Câu 3")
     assert transport.calls == 2
     await qwen.close()
+
+
+@pytest.mark.smoke
+@pytest.mark.asyncio
+async def test_status_reports_brain_metrics_catalog_sync_and_production_warnings(tmp_path: Path):
+    settings = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="test-session-secret-key-at-least-32-bytes",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "status_ops.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets_ops"),
+        GEMINI_API_KEY="",
+        QWEN_ENABLED=True,
+        QWEN_API_BASE_URL="http://qwen.test/v1",
+        QWEN_TIMEOUT_SECONDS=45.0,
+        PUBLIC_BASE_URL="https://demo-temp.trycloudflare.com",
+        SESSION_COOKIE_SECURE=False,
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app), _client(app) as client:
+        # Gửi 1 lượt chat Local để đo brain_metrics
+        await client.post("/api/v1/sessions", json={"reset": True})
+        chat_r = await client.post("/api/v1/chat/messages", json={"message": "Chào shop, yến đường phèn giá sao?"})
+        assert chat_r.status_code == 200
+
+        st = (await client.get("/api/v1/system/status", params={"live": "false"})).json()
+        items = {it["id"]: it for g in st["groups"] for it in g["items"]}
+        assert st["brain_metrics"]["total_turns"] >= 1
+        assert st["brain_metrics"]["local_hits"] >= 1
+        assert st["brain_metrics"]["local_hit_rate_pct"] == 100.0
+        assert items["brain_routing_metrics"]["status"] == "ok"
+        assert items["catalog_sync"]["status"] == "ok"
+        assert items["session_cookie_secure"]["status"] == "warn"
+        assert items["public_url"]["status"] == "warn"
+        assert "trycloudflare" in items["public_url"]["detail"].lower()
+        assert items["qwen"]["status"] == "warn"
+        assert "45s" in items["qwen"]["detail"]
+
+        # Kiểm tra /api/v1/health cũng phản ánh brain_metrics
+        health = (await client.get("/api/v1/health")).json()
+        assert health["brain_metrics"]["local_hits"] >= 1

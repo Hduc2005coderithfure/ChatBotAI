@@ -111,6 +111,18 @@ def _check_general(settings: Settings) -> list[dict[str, str]]:
         )
     else:
         items.append(_item("session_secret", "Khóa bảo mật phiên chat", "ok", "Đã đặt khóa riêng."))
+
+    pub_url = (settings.PUBLIC_BASE_URL or "").strip().lower()
+    if pub_url.startswith("https://") and not settings.SESSION_COOKIE_SECURE:
+        items.append(
+            _item(
+                "session_cookie_secure",
+                "Cookie bảo mật HTTPS",
+                "warn",
+                "Đang chạy HTTPS công khai nhưng SESSION_COOKIE_SECURE=false.",
+                "Đặt SESSION_COOKIE_SECURE=true trong .env khi chạy qua HTTPS.",
+            )
+        )
     return items
 
 
@@ -188,6 +200,42 @@ def _check_catalog(sheets_store: Any) -> list[dict[str, str]]:
             "" if live else "Bật chương trình ở tab Khuyến mãi trên trang quản trị nếu cần.",
         )
     )
+    if hasattr(sheets_store, "compare_seed_vs_runtime"):
+        try:
+            cmp_res = sheets_store.compare_seed_vs_runtime()
+            if cmp_res.get("in_sync"):
+                items.append(
+                    _item(
+                        "catalog_sync",
+                        "Đồng bộ nguồn dữ liệu gốc (seed ↔ data/sheets)",
+                        "ok",
+                        "0 dòng lệch giữa seed/*.csv và data/sheets/*.csv (Products, Policies_FAQ, Promotions).",
+                    )
+                )
+            else:
+                drifted = [
+                    f"{fname}: {info['diff_count']} lệch"
+                    for fname, info in (cmp_res.get("files") or {}).items()
+                    if info.get("diff_count")
+                ]
+                items.append(
+                    _item(
+                        "catalog_sync",
+                        "Đồng bộ nguồn dữ liệu gốc (seed ↔ data/sheets)",
+                        "warn",
+                        f"Phát hiện {cmp_res.get('total_diffs', 0)} dòng lệch ({', '.join(drifted)}).",
+                        "Vào trang /admin -> nút 'Kiểm tra & Đồng bộ dữ liệu' hoặc POST /api/v1/admin/data-sync/reconcile để đồng bộ từ seed/.",
+                    )
+                )
+        except Exception as exc:  # noqa: BLE001
+            items.append(
+                _item(
+                    "catalog_sync",
+                    "Đồng bộ nguồn dữ liệu gốc (seed ↔ data/sheets)",
+                    "warn",
+                    f"Không đối chiếu được dữ liệu gốc: {_short_error(exc)}.",
+                )
+            )
     return items
 
 
@@ -318,6 +366,15 @@ async def _check_qwen(
         item["circuit_seconds"] = remaining
         return item
     if not live:
+        if settings.QWEN_TIMEOUT_SECONDS > 20.0:
+            return _item(
+                "qwen",
+                name,
+                "warn",
+                f"Đã cấu hình máy chủ {host}, model {settings.QWEN_MODEL}, {key_note}. "
+                f"QWEN_TIMEOUT_SECONDS={settings.QWEN_TIMEOUT_SECONDS:g}s khá cao cho Messenger.",
+                "Giảm QWEN_TIMEOUT_SECONDS xuống 10–15 giây trong .env để tránh chờ lâu trên Messenger.",
+            )
         return _item("qwen", name, "ok", f"Đã cấu hình máy chủ {host}, model {settings.QWEN_MODEL}, {key_note}. Chưa thử kết nối.")
     try:
         resp = await client.get(endpoint)
@@ -505,13 +562,30 @@ async def _check_public_url(settings: Settings, client: httpx.AsyncClient, live:
     if not url.startswith("https://"):
         return _item("public_url", name, "warn", "Link không phải https, Facebook sẽ không tải được ảnh.", "Dùng link https từ Cloudflare Tunnel / ngrok.")
     host = urlparse(url).netloc
+    is_ephemeral_tunnel = host.lower().endswith(".trycloudflare.com")
     if not live:
+        if is_ephemeral_tunnel:
+            return _item(
+                "public_url",
+                name,
+                "warn",
+                f"Đang dùng link tạm {host} (sẽ đổi mỗi lần khởi động lại máy).",
+                "Chuyển sang Cloudflare Named Tunnel hoặc tên miền HTTPS cố định để ổn định webhook Facebook.",
+            )
         return _item("public_url", name, "ok", f"Đã điền {host}. Chưa thử kết nối.")
     try:
         resp = await client.get(f"{url}/api/v1/health")
     except Exception as exc:  # noqa: BLE001
         return _item("public_url", name, "error", f"{host}: {_short_error(exc)}.", "Đường hầm có thể đã tắt: chạy lại MO_LINK_HTTPS_FACEBOOK.bat và cập nhật link mới.")
     if resp.status_code == 200:
+        if is_ephemeral_tunnel:
+            return _item(
+                "public_url",
+                name,
+                "warn",
+                f"{host} trỏ đúng về server này, nhưng là link trycloudflare tạm.",
+                "Chuyển sang Cloudflare Named Tunnel hoặc tên miền HTTPS cố định khi chạy chính thức.",
+            )
         return _item("public_url", name, "ok", f"{host} trỏ đúng về server này.")
     return _item("public_url", name, "error", f"{host} trả HTTP {resp.status_code}.", "Link có thể đã đổi: chạy lại đường hầm và cập nhật PUBLIC_BASE_URL.")
 
@@ -534,6 +608,28 @@ def _check_google_sheets() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def summarize_brain_metrics(raw: dict[str, Any] | None) -> dict[str, Any]:
+    data = raw or {}
+    local_hits = int(data.get("local_hits") or 0)
+    qwen_hits = int(data.get("qwen_hits") or 0)
+    gemini_hits = int(data.get("gemini_hits") or 0)
+    n8n_hits = int(data.get("n8n_hits") or 0)
+    total = int(data.get("total_turns") or (local_hits + qwen_hits + gemini_hits + n8n_hits))
+    llm_hits = qwen_hits + gemini_hits + n8n_hits
+    local_pct = round((local_hits / total) * 100.0, 1) if total > 0 else 0.0
+    llm_pct = round((llm_hits / total) * 100.0, 1) if total > 0 else 0.0
+    return {
+        "total_turns": total,
+        "local_hits": local_hits,
+        "qwen_hits": qwen_hits,
+        "gemini_hits": gemini_hits,
+        "n8n_hits": n8n_hits,
+        "llm_hits": llm_hits,
+        "local_hit_rate_pct": local_pct,
+        "llm_hit_rate_pct": llm_pct,
+    }
+
+
 async def collect_system_status(
     *,
     settings: Settings,
@@ -542,6 +638,7 @@ async def collect_system_status(
     live: bool = True,
     http_client: httpx.AsyncClient | None = None,
     qwen_client: Any | None = None,
+    brain_metrics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Chạy toàn bộ kiểm tra. `live=False` chỉ đọc cấu hình, không gọi mạng."""
     own_client = http_client is None
@@ -587,11 +684,23 @@ async def collect_system_status(
         if own_client:
             await client.aclose()
 
+    metrics_summary = summarize_brain_metrics(brain_metrics)
+    if metrics_summary["total_turns"] > 0:
+        routing_detail = (
+            f"Đã xử lý {metrics_summary['total_turns']} lượt: "
+            f"Local {metrics_summary['local_hits']} ({metrics_summary['local_hit_rate_pct']}%), "
+            f"Qwen {metrics_summary['qwen_hits']}, Gemini {metrics_summary['gemini_hits']}, "
+            f"n8n {metrics_summary['n8n_hits']} (LLM {metrics_summary['llm_hit_rate_pct']}%)."
+        )
+    else:
+        routing_detail = "Chưa ghi nhận lượt hội thoại nào kể từ khi khởi động server."
+
     brains = [
         _item("brain1", "Bộ não 1: luật cục bộ", "ok", "Luôn bật. Trả lời tức thì các câu hỏi sản phẩm, giá, chính sách có sẵn."),
         qwen_item,
         gemini_chat_item,
         gemini_vision_item,
+        _item("brain_routing_metrics", "Tỷ lệ phân tải Local vs AI", "ok", routing_detail),
     ]
     groups = [
         {"id": "general", "title": "Cấu hình chung", "items": _check_general(settings)},
@@ -609,5 +718,6 @@ async def collect_system_status(
         "live": live,
         "summary": summary,
         "status_labels": STATUS_LABELS,
+        "brain_metrics": metrics_summary,
         "groups": groups,
     }

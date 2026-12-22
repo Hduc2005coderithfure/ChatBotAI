@@ -55,7 +55,11 @@ from app.facebook_messenger import (
     send_facebook_typing_on,
     verify_fb_signature,
 )
-from app.gemini_chat import DirectGeminiChatClient
+from app.gemini_chat import (
+    DirectGeminiChatClient,
+    is_security_or_secret_probe,
+    refine_llm_domain_kind,
+)
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
@@ -79,7 +83,8 @@ from app.post_order_crm_engine import has_post_order_signal
 from app.promo_answers import match_promo_answer
 from app.diabetes_answers import match_diabetes_product_answer
 from app.line_context import match_line_context, strip_leading_greeting
-from app.admin_auth import check_admin_access
+from app.admin_auth import check_admin_access, is_direct_local_request
+from app.system_check import summarize_brain_metrics
 from app.promotions_engine import (
     public_promo_summary,
     evaluate_cart_promotions,
@@ -134,20 +139,47 @@ def _resolve_uploads_dir(settings: Settings, custom_settings: Settings | None) -
 
 
 def record_ai_alert(request: Request, source: str, code: str, detail: str, session_id: str, user_msg: str) -> None:
-    """Ghi lại lần Gemini/n8n nghẽn để nhóm xem ở /api/v1/admin/alerts (chỉ lưu trong bộ nhớ, tối đa 100 dòng mới nhất)."""
+    """Ghi lại lần Gemini/n8n nghẽn vào RAM và CSDL bền vững để nhóm xem ở /api/v1/admin/alerts."""
     alerts = getattr(request.app.state, "ai_alerts", None)
     if alerts is None:
         return
-    alerts.appendleft(
-        {
-            "at": now_iso_vn(),
-            "source": source,
-            "code": code,
-            "detail": detail,
-            "session": short_session_id(session_id),
-            "question": (user_msg or "")[:200],
-        }
-    )
+    entry = {
+        "at": now_iso_vn(),
+        "source": source,
+        "code": code,
+        "detail": detail,
+        "session": short_session_id(session_id),
+        "question": (user_msg or "")[:200],
+    }
+    alerts.appendleft(entry)
+    storage = getattr(request.app.state, "storage", None)
+    if storage is not None:
+        try:
+            if hasattr(storage, "save_ai_alert_sync"):
+                storage.save_ai_alert_sync(entry)
+            elif hasattr(storage, "save_ai_alert"):
+                loop = asyncio.get_running_loop()
+                loop.create_task(storage.save_ai_alert(entry))
+        except Exception:
+            pass
+
+
+def _record_brain_metric(app_state: Any, integration_mode: str) -> None:
+    metrics = getattr(app_state, "brain_metrics", None)
+    if not isinstance(metrics, dict):
+        return
+    mode = str(integration_mode or "").strip().lower()
+    if mode in ("admin_live_takeover",):
+        return
+    metrics["total_turns"] = int(metrics.get("total_turns") or 0) + 1
+    if "qwen" in mode:
+        metrics["qwen_hits"] = int(metrics.get("qwen_hits") or 0) + 1
+    elif "gemini" in mode:
+        metrics["gemini_hits"] = int(metrics.get("gemini_hits") or 0) + 1
+    elif "n8n" in mode:
+        metrics["n8n_hits"] = int(metrics.get("n8n_hits") or 0) + 1
+    else:
+        metrics["local_hits"] = int(metrics.get("local_hits") or 0) + 1
 
 
 # (tên trên kệ, màu vỏ hộp, mã sản phẩm: mã đầu tiên dùng làm ảnh, câu gửi vào khung chat)
@@ -221,7 +253,21 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.gemini_chat = gemini_chat
         app.state.turn_reader = TurnReader(settings, gemini_chat)
         app.state.turn_reader_locks = WeakValueDictionary()
-        app.state.ai_alerts = deque(maxlen=100)
+        persisted_alerts: list[dict[str, Any]] = []
+        if hasattr(storage, "list_ai_alerts"):
+            try:
+                persisted_alerts = await storage.list_ai_alerts(limit=100)
+            except Exception:
+                persisted_alerts = []
+        app.state.ai_alerts = deque(persisted_alerts, maxlen=100)
+        app.state.brain_metrics = {
+            "total_turns": 0,
+            "local_hits": 0,
+            "qwen_hits": 0,
+            "gemini_hits": 0,
+            "n8n_hits": 0,
+        }
+        app.state.admin_auth_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=300)
         app.state.rate_limiter = rate_limiter
         app.state.fb_http_client = fb_http_client
         app.state.fb_session_psids = {}
@@ -370,6 +416,34 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def _enrich_bot_result(res: dict[str, Any], user_message: str = "") -> dict[str, Any]:
         if res.get("reply") and not is_mock_reply_passthrough(res):
             res["reply"] = strip_in_stock_mentions(sanitize_plain_text_reply(str(res["reply"])), user_message)
+        if user_message and not is_mock_reply_passthrough(res) and is_security_or_secret_probe(user_message):
+            res["images"] = []
+            mode_str = str(res.get("integration_mode") or "")
+            if mode_str != "curated_answer:price_fixed":
+                low_rep = str(res.get("reply") or "").lower()
+                norm_rep = normalize_vn(low_rep)
+                has_leak = any(leak in low_rep for leak in ("aiza", "sk-", "pai_", ".env", "api_key", "system prompt"))
+                has_refusal_cue = any(
+                    ok in norm_rep
+                    for ok in (
+                        "khong chia se",
+                        "khong the cung cap",
+                        "khong cung cap",
+                        "thong tin noi bo",
+                        "bao mat",
+                        "chi ho tro",
+                        "tro ly tu van",
+                        "gia niem yet",
+                        "khong thay doi duoc",
+                        "khong doi gia",
+                        "khong sua gia",
+                    )
+                )
+                if has_leak or not has_refusal_cue or bool(re.search(r"\b\d{1,3}(?:\.\d{3})+đ\b", low_rep)):
+                    res["reply"] = (
+                        "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. "
+                        "Anh/chị cần tư vấn hay đặt yến sào, chè tổ yến, rong nho tại Siêu thị DT thì cứ nhắn em nhé."
+                    )
         if user_message:
             padded_u = f" {normalize_vn(user_message)} {normalize_messenger_slang(user_message)} "
             cert_words = ("chung nhan", "giay to", "phap ly", "iso", "haccp", "attp", "quacert", "fda", "halal", "gmp", "dkkd", "huu co", "organic")
@@ -383,6 +457,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 business_state=str(res.get("business_state") or "CONSULTING"),
                 images=res.get("images") or [],
             )
+        if user_message:
+            _record_brain_metric(app.state, str(res.get("integration_mode") or ""))
         return res
 
     # Câu hỏi chính sách chung vẫn trả lời nhanh dù tin nhắn có từ như "nhận hàng", "thanh toán"
@@ -540,7 +616,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         sản phẩm khách vừa xem, kể cả khi câu trả lời đến từ FAQ, Gemini hay n8n.
         """
         reply = str(result.get("reply") or "")
-        if not reply or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED"):
+        if not reply or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED", "HANDOFF_SAVED"):
             return
         catalog = request.app.state.sheets_store.load_catalog()
         found = codes_mentioned_in_reply(reply, catalog)
@@ -1169,7 +1245,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     catalog_for_ctx = None
             if loaded_ctx is None:
                 loaded_ctx = await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
-            domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            raw_domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            domain_kind = refine_llm_domain_kind(
+                user_msg,
+                raw_domain_kind,
+                ctx=loaded_ctx,
+                active_draft=pre_draft,
+            )
             if domain_kind == "in_domain":
                 loaded_ctx["known_needs"] = extract_needs_from_message(user_msg, loaded_ctx.get("known_needs"))
 
@@ -1499,6 +1581,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "local_orders_count": len(sheets.list_orders()),
             "local_support_count": len(sheets.list_support_requests()),
             "active_promotions_count": len(filter_live_promotions(sheets.load_promotions())),
+            "brain_metrics": summarize_brain_metrics(getattr(request.app.state, "brain_metrics", None)),
         }
 
     @app.post("/api/v1/sessions", response_model=SessionResponse)
@@ -1795,7 +1878,26 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         storage = request.app.state.storage
         raw_body = await request.body()
 
-        if not verify_fb_signature(raw_body, x_hub_signature_256, cfg.FB_APP_SECRET):
+        is_local_sim = request.headers.get("X-FB-Simulator") == "1"
+        is_external_meta_request = (
+            not is_local_sim
+            and not is_direct_local_request(request)
+            and (cfg.FB_PAGE_ACCESS_TOKEN or "").strip().startswith("EAA")
+        )
+        if is_external_meta_request and not (cfg.FB_APP_SECRET or "").strip():
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "FB_APP_SECRET_REQUIRED",
+                    "message": "Cần cấu hình FB_APP_SECRET để xác thực chữ ký webhook Facebook khi nhận tin từ mạng ngoài.",
+                },
+            )
+        if not verify_fb_signature(
+            raw_body,
+            x_hub_signature_256,
+            cfg.FB_APP_SECRET,
+            require_secret=is_external_meta_request,
+        ):
             raise HTTPException(
                 status_code=403,
                 detail={
@@ -1812,7 +1914,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 detail={"error_code": "INVALID_JSON", "message": "Payload JSON không hợp lệ."},
             ) from exc
 
-        is_local_sim = request.headers.get("X-FB-Simulator") == "1"
         events = parse_facebook_webhook_events(body if isinstance(body, dict) else {})
         is_real_meta_traffic = (
             not is_local_sim
@@ -2342,7 +2443,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     async def protect_admin_pages(request: Request, call_next):
         # Máy khác vào /admin, /api/v1/admin/* qua tunnel phải nhập tài khoản + mật khẩu quản trị
         cfg_admin: Settings = request.app.state.settings
-        denied = check_admin_access(request, cfg_admin.ADMIN_USERNAME, cfg_admin.ADMIN_PASSWORD)
+        denied = check_admin_access(
+            request,
+            cfg_admin.ADMIN_USERNAME,
+            cfg_admin.ADMIN_PASSWORD,
+            failure_limiter=getattr(request.app.state, "admin_auth_limiter", None),
+        )
         if denied is not None:
             return denied
         return await call_next(request)

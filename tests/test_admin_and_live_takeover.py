@@ -768,3 +768,125 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         assert "2 đến 4 ngày làm việc" in r_hn["reply"]
         assert "bổ sung giúp em địa chỉ" not in r_hn["reply"].lower()
         assert "chọn sản phẩm nào" in r_hn["reply"].lower()
+
+
+@pytest.mark.smoke
+@pytest.mark.admin
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_ai_alerts_persist_across_restart_and_admin_ops_endpoints(tmp_path: Path) -> None:
+    """
+    Kiểm thử 3 hạng mục GĐ2-3 của kế hoạch triển khai:
+    1. Lịch sử ai_alerts lưu bền vững trong SQLite, không mất sau khi khởi động lại server.
+    2. API đối chiếu & đồng bộ một chiều seed -> data/sheets (giữ hit_count của Policies_FAQ).
+    3. Hàng đợi đồng bộ lại đơn hàng PENDING/FAILED lên Google Sheets (chống ghi trùng theo order_id) & giao diện /admin.
+    """
+    db_file = tmp_path / "ops_persist.db"
+    sheets_dir = tmp_path / "sheets_ops"
+    cfg = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="ops-test-secret-key-32-characters-long!",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(db_file),
+        LOCAL_SHEETS_RUNTIME_DIR=str(sheets_dir),
+        GEMINI_API_KEY="",
+        QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=100,
+    )
+
+    # 1. Server lần 1: ghi cảnh báo AI vào storage bền vững, đóng server rồi bật lại lần 2
+    app1 = create_app(cfg)
+    async with app1.router.lifespan_context(app1):
+        await app1.state.storage.save_ai_alert(
+            {
+                "at": "2026-12-22T11:30:00+07:00",
+                "source": "gemini",
+                "code": "GEMINI_503",
+                "detail": "Gemini quá tải tạm thời, chuyển sang bộ não cục bộ.",
+                "session": "sess_abc1",
+                "question": "Tư vấn quà biếu tết cho đối tác",
+            }
+        )
+
+    app2 = create_app(cfg)
+    async with app2.router.lifespan_context(app2), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app2), base_url="http://testserver"
+    ) as client:
+        # Cảnh báo AI vẫn còn sau khi khởi động lại server
+        alerts_res = await client.get("/api/v1/admin/alerts")
+        assert alerts_res.status_code == 200
+        alerts_data = alerts_res.json()
+        assert alerts_data["total"] == 1
+        assert alerts_data["items"][0]["code"] == "GEMINI_503"
+        assert alerts_data["by_source"]["gemini"] == 1
+
+        # 2. Tạo lệch giả ở runtime Products.csv + tăng hit_count ở Policies_FAQ -> Kiểm tra data-sync -> Reconcile
+        app2.state.sheets_store.update_product_price_for_demo("DT-YDP70", 999999)
+        app2.state.sheets_store.increment_policy_hits(["POL_SHIP_01"])
+        sync_before = (await client.get("/api/v1/admin/data-sync")).json()
+        assert sync_before["catalog"]["in_sync"] is False
+        assert sync_before["catalog"]["files"]["Products.csv"]["diff_count"] == 1
+        assert sync_before["catalog"]["files"]["Policies_FAQ.csv"]["in_sync"] is True
+
+        reconcile = (await client.post("/api/v1/admin/data-sync/reconcile")).json()
+        assert reconcile["catalog"]["in_sync"] is True
+        assert reconcile["catalog"]["total_diffs"] == 0
+        pol_after = [p for p in app2.state.sheets_store.list_policies_raw() if p["policy_id"] == "POL_SHIP_01"][0]
+        assert int(pol_after.get("hit_count") or 0) >= 1
+
+        # 3. Tạo 1 đơn PENDING trong CSV + DB -> Thử retry thất bại (FAILED) -> Thử lại thành công (SYNCED, không trùng dòng)
+        order_row = {
+            "order_id": "DT-RETRY-001",
+            "created_at": "2026-12-22T11:31:00+07:00",
+            "session_id": "sess-retry-1",
+            "draft_id": "draft-retry-1",
+            "customer_name": "Nguyễn Văn An",
+            "customer_phone": "0901234567",
+            "shipping_address": "12 Trần Phú, Nha Trang",
+            "items_summary": "Yến đường phèn x1",
+            "items_json": "[]",
+            "subtotal_vnd": 45000,
+            "discount_vnd": 0,
+            "voucher_code": "",
+            "shipping_fee_vnd": "CAN_XAC_NHAN",
+            "total_vnd": 45000,
+            "payment_method": "COD",
+            "delivery_note": "",
+            "order_status": "NEW",
+            "sheet_sync_status": "PENDING",
+            "updated_at": "2026-12-22T11:31:00+07:00",
+        }
+        app2.state.sheets_store.append_order_verified(order_row)
+        await app2.state.storage.upsert_confirmed_order_record(order_row)
+
+        ov_pending = (await client.get("/api/v1/admin/overview")).json()
+        assert ov_pending["metrics"]["pending_sync_orders_count"] == 1
+        assert ov_pending["metrics"]["ai_alert_count"] == 1
+
+        app2.state.order_sheet_sync_runner = lambda _path, _tab: False
+        retry_fail = (await client.post("/api/v1/admin/orders/retry-sync")).json()
+        assert retry_fail["attempted"] == 1
+        assert retry_fail["synced"] == 0
+        assert retry_fail["failed"] == 1
+        assert app2.state.sheets_store.find_order_by_id("DT-RETRY-001")["sheet_sync_status"] == "FAILED"
+
+        app2.state.order_sheet_sync_runner = lambda _path, _tab: True
+        retry_ok = (await client.post("/api/v1/admin/orders/retry-sync")).json()
+        assert retry_ok["attempted"] == 1
+        assert retry_ok["synced"] == 1
+        assert retry_ok["synced_order_ids"] == ["DT-RETRY-001"]
+        assert app2.state.sheets_store.find_order_by_id("DT-RETRY-001")["sheet_sync_status"] == "SYNCED"
+        assert len([o for o in app2.state.sheets_store.list_orders() if o["order_id"] == "DT-RETRY-001"]) == 1
+        db_order = await app2.state.storage.get_confirmed_order_by_id("DT-RETRY-001")
+        assert db_order["sheet_sync_status"] == "SYNCED"
+
+        # 4. Kiểm tra trang /admin chứa đầy đủ tiện ích vận hành mới
+        admin_html = (await client.get("/admin")).text
+        for elem_id in (
+            "pill-urgent-support",
+            "pill-ai-alerts",
+            "btn-retry-sync-orders",
+            "btn-reconcile-data-sync",
+            "ai-alerts-panel",
+        ):
+            assert elem_id in admin_html

@@ -263,6 +263,24 @@ def match_promo_answer(
 
     # 4. Hỏi xin mã / mã nào lợi nhất: không tiết lộ mã
     if _BEST_CODE_RE.search(norm) and not re.search(r"\b(?:cơ|thế|vậy|nhưng|có) mà\b", message.lower()) or re.search(r"\b(?:voucher|coupon|code giam|ma giam|ma uu dai|ma khuyen mai)\b", norm):
+        if re.search(r"\b(?:chuong trinh|khuyen mai|uu dai)\b", raw) and not _PRODUCT_NOUN_RE.search(raw) and not _LOYAL_RE.search(raw) and not _MANY_RE.search(raw):
+            order_line = (
+                ["- " + "; ".join(f"Đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos)]
+                if order_promos
+                else []
+            )
+            other_lines = [
+                f"- {str(p.get('public_summary') or p.get('title') or '').strip().rstrip('.')}"
+                for p in live
+                if p["promo_type"] != "ORDER_THRESHOLD"
+            ]
+            lines = order_line + other_lines
+            if lines:
+                text = (
+                    "Dạ shop đang có các ưu đãi sau (em áp mức tốt nhất khi lên đơn ạ):\n"
+                    + "\n".join(lines)
+                )
+                return reply(text, "promo_code_hidden")
         text = "Dạ shop có ưu đãi theo đơn hàng, em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ."
         if order_promos:
             text += " Ví dụ " + ", ".join(f"đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos[:2]) + " ạ."

@@ -469,7 +469,7 @@ def _read_one(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore
     if keep:  # "tứ vị bớt còn 1": đặt lại số lượng món đang có
         n = n[:keep.start()] + 'con ' + keep[1] + n[keep.end():]
         n = re.sub(r'\b(?:bot|giam) ?', '', n)
-    buying = bool(re.search(r"\b(?:lay|mua|dat|them|cho|bot|bo|xoa|sua|doi|thu|khoi)\b|\bcung \d", n)) or bool(re.search(r'^(?!.*\b(?:loai|hop|tu|so|luc|ngay) \d+$).*\b(?:hu|hop|loc|khay|goi|tui|chen|le) (?:\w+ )?\d{1,3}$|^(?:vi )?(?:dau|xoai|vai|dua luoi) \d{1,2}$|^\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen|tho)(?: (?:nha|nhe|di|em|luon|a))*$|^(?!.*\brong nho (?:\w+ )?(?:5|12) goi)[a-z].*\b\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen)$', n)) or bool(re.search(r'\bplease\b', raw))
+    buying = bool(re.search(r"\b(?:lay|mua|dat|them|cho|bot|bo|xoa|sua|doi|(?<!muon )thu|khoi)\b|\bcung \d", n)) or bool(re.search(r'^(?!.*\b(?:loai|hop|tu|so|luc|ngay) \d+$).*\b(?:hu|hop|loc|khay|goi|tui|chen|le) (?:\w+ )?\d{1,3}$|^(?:vi )?(?:dau|xoai|vai|dua luoi) \d{1,2}$|^\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen|tho)(?: (?:nha|nhe|di|em|luon|a))*$|^(?!.*\brong nho (?:\w+ )?(?:5|12) goi)[a-z].*\b\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen)$', n)) or bool(re.search(r'\bplease\b', raw))
     if question and not price_question and not asks_item:
         return None
     if not question and re.search(r'\bdoi\b.*\b(?:sang|qua|thanh)\b', n):
@@ -854,7 +854,8 @@ _ORDER_REWRITES: tuple[tuple[str, str], ...] = (
     (r"[,.;]?\s*(?:và )?(?:áp|tính|dùng)(?: luôn)? (?:ưu đãi|khuyến mãi)(?: theo)?(?: combo)?(?: giúp| cho)?(?: mình| em)?(?: nhé| nha| ạ| với)*(?=\s*[.!]?$)", ""),
     (r"\bnhận (?:tại|ở)(?= (?:số |số nhà )?\d+\w*(?:/\d+\w*)* )", "địa chỉ"),
     (r"\b(đổi|sửa|chuyển)(?: lại)? (?:sang|thành|qua) (?=(?:số |số nhà )?\d+\w*(?:/\d+\w*)* (?!(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|cái|món|phần|đường phèn)\b)[^,]{2,40},[^\n]*(?:phường|quận|xã|huyện|thành phố|tp|tỉnh|nha trang|khánh hòa))", r"\1 địa chỉ thành "),
-    (r"[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)(?: (?:và|,) ?chưa (?:gửi|chốt|đặt))?", ""),
+    (r"^(.+?)[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)\s*(?:và|,)\s*(chưa (?:gửi|chốt|đặt|xác nhận))\s*([.!]?)$", r"\2, \1\3"),
+    (r"[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)", ""),
 )
 
 
