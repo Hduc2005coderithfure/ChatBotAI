@@ -326,8 +326,9 @@ def _multi_price_lines(message: str, catalog: CatalogStore) -> tuple[list[str], 
             if size := re.search(r"\b(100|240) ?(?:g|gr)\b", text):
                 hit = [p for p in hit if size.group(1) in names[p["product_code"]]]
         else:
+            clean_seg = re.sub(r"\bngoai\s+(?:vi\s+|loai\s+)?(?:tu vi|duong phen|khong duong|dong trung|tre em)\b", " ", normalize_vn(segment))
             holder: dict[str, Any] = {}
-            _update_order_pref(holder, segment)
+            _update_order_pref(holder, clean_seg)
             want = holder.get("order_pref") or {}
             if not want.get("variant"):
                 return None
@@ -340,14 +341,16 @@ def _multi_price_lines(message: str, catalog: CatalogStore) -> tuple[list[str], 
             if len(brands) > 1:
                 for brand in sorted(brands):
                     own = [p for p in hit if str(p["product_name"]).startswith(brand)]
-                    lines.append(f"- {label} {brand}: " + ", ".join(f"{str(p['unit'])[0].lower() + str(p['unit'])[1:]} {format_vnd(p['price_vnd'])}" for p in own))
+                    parts = list(dict.fromkeys(f"{str(p['unit'])[0].lower() + str(p['unit'])[1:]} {format_vnd(p['price_vnd'])}" for p in own))
+                    lines.append(f"- {label} {brand}: " + ", ".join(parts))
                 prods.extend(hit)
                 continue
             if brands:
                 label = f"{label} {brands.pop()}"
         if not hit:
             return None
-        lines.append(f"- {label}: " + ", ".join(f"{str(p['unit'])[0].lower() + str(p['unit'])[1:]} {format_vnd(p['price_vnd'])}" for p in hit))
+        parts = list(dict.fromkeys(f"{str(p['unit'])[0].lower() + str(p['unit'])[1:]} {format_vnd(p['price_vnd'])}" for p in hit))
+        lines.append(f"- {label}: " + ", ".join(parts))
         prods.extend(hit)
     return (lines, prods) if len(lines) >= 2 else None
 
@@ -2943,7 +2946,8 @@ class MvpBusinessEngine:
             last_bot = last_bot or said_before
             if listed:
                 break
-        refs = listed or [str(c) for c in ctx.get("last_product_codes") or []]
+        lpc = [str(c) for c in ctx.get("last_product_codes") or []]
+        refs = lpc if (len(lpc) > len(listed) and set(listed) <= set(lpc)) else (listed or lpc)
         if len(cart) == 1 and len(refs) == 1 and refs[0] not in cart and refs[0] == ctx.get("talk_dropped"):
             refs = list(cart)
         focus = refs[0] if len(refs) == 1 else (ctx.get("talk_focus") if ctx.get("talk_focus") in (*refs, *cart) else None)
@@ -3962,6 +3966,8 @@ class MvpBusinessEngine:
     async def _plain_question(self, session_id: str, message: str, n: str, reply: str, result: dict[str, Any], focus_before: str | None = None) -> bool:
         """Câu hỏi rõ ý mà câu trả lời lạc: trả đúng theo bảng sản phẩm, chính sách. Không đụng câu ghi đơn, chuyển nhân viên."""
         if str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_", "POST_ORDER")) or reply.startswith(("Dạ em đã ghi nhận", "Dạ vâng ạ")):
+            return False
+        if str(result.get("integration_mode") or "") in ("curated_answer:tho_800", "curated_answer:multi_intent"):
             return False
         # Khách hỏi hai ý trong một câu ("giá bao nhiêu và ngâm ra bao nhiêu gam"): giữ câu trả lời đủ ý đã có.
         if ("\n- " in reply or "kiểm tra lại với bộ phận kho" in reply) and re.search(r"\bva\b", n) and len(set(re.findall(r"\b(?:bao nhieu|nhung gi|the nao|calo|kcal|thanh phan|phan tram|gia)\b", n))) >= 2:
@@ -6404,9 +6410,12 @@ class MvpBusinessEngine:
                 prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"])
                 return await offer(prods, "Dạ anh/chị tham khảo thạch rong nho Okinawa ạ:", "Anh/chị thích dạng hộp hay túi ạ?")
             no_yen = bool(re.search(r"\b(?:ngoai yen|khong lay yen|khong phai yen|khong co yen|khong an yen|khong dung yen)\b", norm))
-            prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"] if no_yen else ["TTRN500", "TTRN", "CYNV", "CYRN"])
+            from_rong = bool(re.search(r"\b(?:tu rong nho|ngoai rong nho)\b", norm))
+            prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"] if no_yen else ["TTRN500", "TTRN", "TTRN1000", "TM4V", "CYRN"] if from_rong else ["TTRN500", "TTRN", "CYNV", "CYRN"])
             if no_yen:
                 return await offer(prods, "Dạ ngoài yến, bên em có các món thạch rong nho:", "Anh/chị thích dạng túi hay hộp ạ?")
+            if from_rong:
+                return await offer(prods, "Dạ các món ăn vặt từ rong nho bên em có:", "Anh/chị thích thạch rong nho hay chè yến rong nho ạ?")
             return await offer(prods, "Dạ bên em có một số món ăn vặt:", "Anh/chị thích thạch dai dai hay chè yến ạ?")
         return None
 

@@ -32,6 +32,8 @@ def match_diabetes_product_answer(message: str, catalog: Any) -> CuratedAnswer |
     norm = normalize_vn(message)
     if not _CONDITION_RE.search(norm) or _TREATMENT_RE.search(norm):
         return None
+    if re.search(r"\b(?:khong (?:bi |mac |co |phai )?|chua bi |bo qua (?:vu |chuyen )?)(?:tieu duong|dai thao duong)\b", norm):
+        return None
     hu = catalog.get_by_code(SUGAR_FREE_CODES[0])
     hop = catalog.get_by_code(SUGAR_FREE_CODES[1])
     avail = [p for p in (hu, hop) if p and p.get("in_stock")]

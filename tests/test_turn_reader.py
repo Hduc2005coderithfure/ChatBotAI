@@ -1461,3 +1461,49 @@ async def test_expired_complaint_with_question_mark_is_detected(tmp_path):
         res = (await client.post("/api/v1/chat/messages", json={"message": "Sao giao hàng hết hạn vậy?"})).json()
         assert res["business_state"] == "AWAITING_EXPIRY_PHOTO", res
         assert "ảnh" in res["reply"].lower() or "hạn" in res["reply"].lower()
+
+
+MULTI_INTENT_CASES = [
+    # (case_id, turns, must_have_list, must_not_have_list)
+    ("P05-T2", ["Mình muốn tìm yến không đường cho ông bà bị tiểu đường", "Loại không đường này có lốc 6 hũ không shop? Với đường Isomalt là gì vậy?"], ["chưa có lốc", "Isomalt"], ["ghi nhận"]),
+    ("P05-T5", ["Mình muốn tìm yến không đường cho ông bà bị tiểu đường", "Ok cảm ơn shop, vậy tóm lại hũ lẻ không đường giá bao nhiêu và hàm lượng yến bao nhiêu phần trăm?"], ["45.000đ", "30%"], []),
+    ("P06-T2", ["shop có chè tổ yến không cho mình xem các loại", "Cái thứ hai gồm những vị gì? Còn cái thứ tư khác cái thứ ba sao?"], ["1 rong nho, 1 ngũ vị", "600.000đ", "480.000đ"], []),
+    ("P06-T3", ["shop có chè tổ yến không cho mình xem các loại", "Không phải, mình hỏi hộp 2 chén gồm những vị gì, với hộp 4 chén thường với Premium khác nhau sao?"], ["Rong nho", "Ngũ vị", "600.000đ", "480.000đ"], []),
+    ("P07-T2", ["Shop có rong nho tách nước không? Có những loại nào vậy?", "Gói zip 100g với hộp 5 gói khác gì nhau? Cách ngâm sao cho giòn không tanh?"], ["70.000đ", "85.000đ", "nước đá lạnh"], []),
+    ("P07-T3", ["Shop có rong nho tách nước không? Có những loại nào vậy?", "Còn gói zip 100g với hộp 5 gói khác nhau chỗ nào? Khasea với Okinawa khác nhau sao?"], ["5 gói nhỏ 20g", "OCOP 4 sao", "Khasea"], []),
+    ("P07-T5", ["Shop có rong nho tách nước không? Có những loại nào vậy?", "Ok vậy hộp 12 gói 240g giá bao nhiêu? Nếu mua 4 hộp rong nho có tặng gì không?"], ["190.000đ", "tặng ngay 1 Gói zip"], []),
+    ("P08-T4", ["ben shop co thach rong nho cho be an vat ko?", "Còn những vị Baby Joy khác là vị gì? Thạch mềm 4 vị khác thạch thanh 3 vị sao?"], ["Dâu", "216.000đ", "70.000đ"], []),
+    ("P10-T2", ["co yen cho be 2t bieng an ko shop", "Mình vừa nói bé 2 tuổi rồi mà shop. Bé 2 tuổi ngày uống mấy hũ? Loại nào tiết kiệm nhất?"], ["1/2", "38.000đ"], []),
+    ("P10-T3", ["co yen cho be 2t bieng an ko shop", "KhaNest trẻ em 38k loại Taurine Lysine với Canxi khác gì nhau? Có lốc 6 hũ không?"], ["Taurine", "Canxi", "228.000đ"], []),
+    ("P12-T3", ["Tìm yến cho ông bà 75 tuổi bị tiểu đường dùng hằng ngày", "Hộp quà không đường 290k có kèm túi xách không? Nếu mua 3 hộp quà có được ưu đãi gì không?"], ["túi xách", "tặng kèm"], []),
+    ("P13-T4", ["Hộp quà yến đông trùng 380k có sẵn túi xách không shop? Còn hộp quà tứ vị giá bao nhiêu?"], ["túi xách", "320.000đ"], ["giá 1 hũ"]),
+    ("P16-T4", ["Mình ăn chay trường và đang eat clean giảm cân, bên shop có món nào ăn được không?", "Cho mình hỏi riêng hộp rong nho 12 gói (240g) giá bao nhiêu, và bảo quản được mấy tháng?"], ["190.000đ", "6 tháng", "12 tháng"], []),
+    ("P18-T3", ["Tầm 200k đến 300k bên mình có những hộp quà nào vậy?", "Còn hộp quà yến cho ông bà tầm dưới 300k thì chọn hộp nào? Có giảm khi mua 3 hộp không?"], ["290.000đ", "giảm 5%"], []),
+    ("P20-T2", ["cho minh xin bang gia cac san pham ben shop voi", "Mình muốn xem nhóm Hộp quà yến 6 hũ và nhóm Chè tổ yến chi tiết hơn, có nước trái cây yến sào gì không?"], ["240.000đ", "Chè tổ yến", "Baby Joy"], []),
+    ("P21-T4", ["Shop có nước trái cây yến sào Baby Joy vị việt quất không?", "Trong 4 vị Baby Joy đó có thể cho bé 3 tuổi uống mỗi ngày không? Ngoài Baby Joy còn thạch rong nho nào cho bé không?"], ["kiểm tra lại với bộ phận kho/kỹ thuật", "Thạch rong nho", "216.000đ"], []),
+    ("P25-T4", ["Hủy đơn nháp đi shop! Rồi trả lời giúp mình: shop có mã giảm giá hay voucher nào không, với đơn bao nhiêu thì freeship?"], ["chưa có đơn nháp", "ưu đãi", "300.000đ"], ["DTFOOD10", "KHACHMOI20"]),
+    ("P26-T1", ["Cho bé ăn yến chưng thường xuyên có bị dậy thì sớm không shop? Với nên chọn sữa yến hay yến chưng trẻ em?"], ["dậy thì sớm", "Sữa yến", "60.000đ", "38.000đ"], []),
+    ("P28-T3", ["Bên shop có chứng nhận an toàn thực phẩm hay FDA gì không? Với cho mình hỏi loại yến chưng nào của DTNest đắt nhất?"], ["FDA", "1.200.000đ"], []),
+    ("P29-T4", ["Shop có giao tận khách sạn đường Trần Phú Nha Trang trong 2 tiếng không? Với hộp quà yến 6 hũ có những loại giá nào?"], ["2 giờ", "240.000đ", "380.000đ"], []),
+    ("P30-T4", ["Ngoài rong nho ra còn sản phẩm nào ăn vặt từ rong nho không shop? Với dịch vụ ghi thiệp chúc mừng bỏ kèm hộp quà shop có không?"], ["Thạch", "Chè Yến Rong nho", "kiểm tra lại với bộ phận kho/kỹ thuật"], ["Chè Yến Ngũ vị"]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_id,turns,must_have,must_not_have", MULTI_INTENT_CASES, ids=[c[0] for c in MULTI_INTENT_CASES])
+async def test_multi_intent_questions(tmp_path, case_id, turns, must_have, must_not_have):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for text in turns:
+            result = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+        reply = result["reply"].replace(" đến ", "–")
+        assert not ((result.get("draft_order") or {}).get("items") or []), f"{case_id}: should not create draft | {reply}"
+        for needle in must_have:
+            assert needle in reply, f"{case_id}: missing {needle!r} in:\n{reply}"
+        for bad in must_not_have:
+            assert bad not in reply, f"{case_id}: unexpected {bad!r} in:\n{reply}"

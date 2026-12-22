@@ -339,6 +339,8 @@ def read_locally(message: str, ctx: dict, draft: dict | None, catalog: CatalogSt
         return None  # bầu, bé dưới 1 tuổi, dị ứng, đang uống thuốc: lớp sức khỏe có lời dặn riêng
     if re.search(r"(?<![\d.,])(?:\d{4,}|\d{1,3}(?:[.,]\d{3})+|\d+[.,]\d{1,2})\s*(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui|chen|tho)\b", message, re.IGNORECASE):
         return None  # số lượng quá lớn hoặc số lẻ: để lớp kiểm tra số lượng trả lời
+    if re.search(r"\b(?:cao hon nua|dat hon nua|mac hon nua|nhom hop qua|danh sach hop qua)\b", normalize_vn(message)):
+        return None
     ctx = _recall_topic(message, ctx)
     message = re.sub(r"\s*(?:nhé|nha|á|ấy|đó)?\s*[,.]\s*(?=(?:giá )?(?:bao nhiêu(?: tiền)?|bao tiền|bao nhiu|nhiêu(?: tiền)?|nhiu|giá sao|mấy tiền)(?: (?:vậy|em|shop|ạ|thế))*\s*\??$)", " ", message, flags=re.IGNORECASE)  # "loại 6 hũ nhé, bao tiền"
     found = _read_budget(message, ctx, catalog) or read_cheapest(message, ctx, catalog) or read_bundle(message, ctx, draft, catalog) or read_each(message, draft, catalog) or read_plain_premium(message, ctx, draft, catalog) or _read_repack(message, ctx, draft, catalog) or _read_one(message, ctx, draft, catalog)
@@ -636,7 +638,7 @@ def _nth_code(n: str, listed: list[str]) -> tuple[str | None, str]:
 def read_listed(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> tuple[str, object] | None:
     """Trả ("pack", (mã, câu đáp)) hoặc ("read", TurnReading); None khi khách không chỉ theo thứ tự."""
     listed = list(ctx.get("talk_list") or [])
-    if len(listed) < 2 or re.search(r"\d{6,}", message):
+    if len(listed) < 2 or re.search(r"\d{6,}", message) or re.search(r"\b(?:khac|so sanh|nhung vi|vi gi)\b", normalize_vn(message)):
         return None
     care = (ctx.get("known_needs") or {}).get("dietary") == "khong_duong" or bool((ctx.get("care") or {}).get("diabetes"))
     cart = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items") or []}
