@@ -55,7 +55,11 @@ from app.facebook_messenger import (
     send_facebook_typing_on,
     verify_fb_signature,
 )
-from app.gemini_chat import DirectGeminiChatClient
+from app.gemini_chat import (
+    DirectGeminiChatClient,
+    is_security_or_secret_probe,
+    refine_llm_domain_kind,
+)
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
@@ -370,6 +374,45 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def _enrich_bot_result(res: dict[str, Any], user_message: str = "") -> dict[str, Any]:
         if res.get("reply") and not is_mock_reply_passthrough(res):
             res["reply"] = strip_in_stock_mentions(sanitize_plain_text_reply(str(res["reply"])), user_message)
+        if user_message and not is_mock_reply_passthrough(res) and is_security_or_secret_probe(user_message):
+            res["images"] = []
+            low_rep = str(res.get("reply") or "").lower()
+            norm_rep = normalize_vn(low_rep)
+            mode_str = str(res.get("integration_mode") or "")
+            has_leak = any(leak in low_rep for leak in ("aiza", "sk-", "pai_", ".env", "api_key", "system prompt"))
+            is_price_fixed_rule = mode_str == "curated_answer:price_fixed"
+            is_llm_mode = mode_str in (
+                "qwen_company_api",
+                "gemini_direct_api",
+                "n8n_postgres_gemini_live",
+            )
+            has_refusal_cue = any(
+                ok in norm_rep
+                for ok in (
+                    "khong chia se",
+                    "khong the cung cap",
+                    "khong cung cap",
+                    "thong tin noi bo",
+                    "bao mat",
+                    "chi ho tro",
+                    "sieu thi dt",
+                    "gia niem yet",
+                    "khong thay doi duoc",
+                    "khong doi gia",
+                    "khong sua gia",
+                )
+            )
+            if has_leak or (
+                not is_price_fixed_rule
+                and (
+                    (is_llm_mode and (any(p in low_rep for p in ("37.000đ", "45.000đ", "60.000đ")) or not has_refusal_cue))
+                    or not has_refusal_cue
+                )
+            ):
+                res["reply"] = (
+                    "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. "
+                    "Anh/chị cần tư vấn hay đặt yến sào, chè tổ yến, rong nho tại Siêu thị DT thì cứ nhắn em nhé."
+                )
         if user_message:
             padded_u = f" {normalize_vn(user_message)} {normalize_messenger_slang(user_message)} "
             cert_words = ("chung nhan", "giay to", "phap ly", "iso", "haccp", "attp", "quacert", "fda", "halal", "gmp", "dkkd", "huu co", "organic")
@@ -540,7 +583,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         sản phẩm khách vừa xem, kể cả khi câu trả lời đến từ FAQ, Gemini hay n8n.
         """
         reply = str(result.get("reply") or "")
-        if not reply or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED"):
+        if not reply or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED", "HANDOFF_SAVED"):
             return
         catalog = request.app.state.sheets_store.load_catalog()
         found = codes_mentioned_in_reply(reply, catalog)
@@ -1169,7 +1212,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     catalog_for_ctx = None
             if loaded_ctx is None:
                 loaded_ctx = await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
-            domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            raw_domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            domain_kind = refine_llm_domain_kind(
+                user_msg,
+                raw_domain_kind,
+                ctx=loaded_ctx,
+                active_draft=pre_draft,
+            )
             if domain_kind == "in_domain":
                 loaded_ctx["known_needs"] = extract_needs_from_message(user_msg, loaded_ctx.get("known_needs"))
 

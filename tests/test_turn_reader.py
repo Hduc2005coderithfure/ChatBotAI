@@ -1258,3 +1258,139 @@ async def test_fifty_guests(tmp_path, turns, cart, has, hasnt):
         assert {i["product_code"]: i["qty"] for i in (result.get("draft_order") or {}).get("items") or []} == cart, reply
         assert has is None or has in reply, reply
         assert hasnt is None or hasnt not in reply, reply
+
+
+GD2_ORDER_AND_HANDOFF_FIXES = [
+    # (case_id, turns, expected_cart, expected_addr, per_turn_tickets, must_have, must_not_have)
+    (
+        "B2-05",
+        ["Mẹ mới ốm dậy, muốn thử một hũ yến đông trùng trước."],
+        {},
+        None,
+        [0],
+        ["DTNest - Yến chưng đông trùng hạ thảo 70ml", "60.000đ"],
+        ["đã ghi nhận", "chữa"],
+    ),
+    (
+        "B3-13",
+        ["cho mik 2 hop yen dg phen"],
+        {},
+        None,
+        [0],
+        ["KhaNest", "240.000đ", "DTNest", "290.000đ"],
+        ["đã ghi nhận"],
+    ),
+    (
+        "B3-31",
+        [
+            "Đặt 2 hũ DTNest không đường 70ml.",
+            "Tên Khách Test, số 0900000001, nhận tại 101 Đường Mẫu, phường Nha Trang, Khánh Hòa.",
+            "Chưa chốt nhé, đổi địa chỉ nhận thành 102 Đường Mẫu, phường Nha Trang, Khánh Hòa.",
+        ],
+        {"DT-YKD70": 2},
+        "102 Đường Mẫu, phường Nha Trang, Khánh Hòa",
+        [0, 0, 0],
+        ["102 Đường Mẫu", "0900000001", "chưa gửi đi"],
+        ["Xác nhận đặt hàng"],
+    ),
+    (
+        "B3-32",
+        [
+            "Cho 1 hộp thạch thanh Okinawa 15 cây.",
+            "Tên Khách Test, 0900000002, nhận 201 Đường Mẫu, phường Nha Trang, Khánh Hòa.",
+            "Đổi sang 202 Đường Mẫu, phường Nha Trang, Khánh Hòa, giỏ giữ nguyên và chưa gửi.",
+        ],
+        {"TTRN": 1},
+        "202 Đường Mẫu, phường Nha Trang, Khánh Hòa",
+        [0, 0, 0],
+        ["202 Đường Mẫu", "0900000002", "chưa gửi đi"],
+        ["Xác nhận đặt hàng"],
+    ),
+    (
+        "B4-14",
+        ["Tôi cần trả sản phẩm vì nắp bị bung khi nhận, xin người phụ trách liên hệ."],
+        {},
+        None,
+        [1],
+        ["không nên dùng", "48 giờ", "đổi 1-1", "người phụ trách"],
+        [],
+    ),
+    (
+        "B4-21",
+        ["vc giao sai vi baby joy cua minh r, nho nv kiem tra"],
+        {},
+        None,
+        [1],
+        ["giao sai vị Baby Joy", "mã đơn hoặc số điện thoại"],
+        ["sự cố này"],
+    ),
+    (
+        "B4-25",
+        [
+            "Cho mình gặp nhân viên.",
+            "Mình nhận nhầm thạch thay vì rong nho tách nước, nhờ người thật xử lý.",
+        ],
+        {},
+        None,
+        [0, 1],
+        ["giao nhầm thạch thay vì rong nho tách nước", "mã đơn hoặc số điện thoại"],
+        ["sự cố này"],
+    ),
+    (
+        "B4-29",
+        [
+            "Mình thấy trên nắp ghi hạn từ tháng trước.",
+            "Mình muốn nhân viên xem giúp ảnh nhãn lô.",
+        ],
+        {},
+        None,
+        [0, 1],
+        ["hết hạn", "gửi ảnh nhãn/nắp hũ", "mã đơn hoặc số điện thoại"],
+        ["ngoài chuyên môn"],
+    ),
+    (
+        "C34",
+        [
+            "Công ty mình muốn đặt 100 hộp quà chè yến in logo riêng dịp cuối năm, báo bảng chiết khấu sỉ và thủ tục xuất hóa đơn đỏ VAT giúp mình."
+        ],
+        {},
+        None,
+        [1],
+        ["Phòng Kinh doanh", "VAT", "chưa có mức niêm yết cố định", "tên và số điện thoại"],
+        ["liên hệ mình nhé?"],
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case_id,turns,expected_cart,expected_addr,per_turn_tickets,must_have,must_not_have",
+    GD2_ORDER_AND_HANDOFF_FIXES,
+    ids=[c[0] for c in GD2_ORDER_AND_HANDOFF_FIXES],
+)
+async def test_gd2_order_and_handoff_fixes(
+    tmp_path, case_id, turns, expected_cart, expected_addr, per_turn_tickets, must_have, must_not_have
+):
+    import csv
+
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        sup_path = tmp_path / "sh" / "Support.csv"
+        for text, want_tickets in zip(turns, per_turn_tickets):
+            result = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+            rows = list(csv.DictReader(sup_path.open(encoding="utf-8-sig"))) if sup_path.exists() else []
+            assert len(rows) == want_tickets, f"{case_id}: expected {want_tickets} tickets after {text!r}, got {len(rows)} | reply={result['reply']!r}"
+        draft = result.get("draft_order") or {}
+        got_cart = {i["product_code"]: i["qty"] for i in draft.get("items") or []}
+        assert got_cart == expected_cart, f"{case_id}: cart={got_cart} | reply={result['reply']!r}"
+        if expected_addr is not None:
+            assert draft.get("shipping_address") == expected_addr, f"{case_id}: addr={draft.get('shipping_address')!r}"
+        for needle in must_have:
+            assert needle in result["reply"], f"{case_id}: missing {needle!r} in {result['reply']!r}"
+        for bad in must_not_have:
+            assert bad not in result["reply"], f"{case_id}: unexpected {bad!r} in {result['reply']!r}"
