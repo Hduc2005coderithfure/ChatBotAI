@@ -1244,6 +1244,8 @@ FIFTY_GUESTS = [
     (["Yến chưng đường phèn DTNest"], {}, "DTNest", "KhaNest"),
     (["Yến chưng đường phèn DTNest", "Tôi muốn tìm hiểu thêm về sản phẩm này"], {}, "sieuthidt.com", "KhaNest"),
     (["Shop có website không"], {}, "https://sieuthidt.com/", None),
+    (["mẹ tôi bị tiểu đường, nên dùng yến nào", "khanest có loại không đường không"], {}, "KhaNest chưa có", "hãng đó"),
+    (["mẹ tôi bị tiểu đường, nên dùng yến nào", "tôi muốn biết thêm thông tin về shop"], {}, "sieuthidt.com", "Thành phần"),
     (["Yến chưng đông trùng hạ thảo DT-YDT70 hàm lượng tổ yến bao nhiêu % và giá bao nhiêu?"], {}, "35%", None),
     (["1 gói rong nho tách nước 100g DT-RT100 giá bao nhiêu và ngâm ra được bao nhiêu gam rong tươi?"], {}, "70.000đ", None),
     (["Mỗi hũ yến chưng đường phèn 70ml chứa chính xác bao nhiêu calo (kcal) và thành phần của Baby Joy vị dâu BJVD gồm những gì?"], {}, "kiểm tra lại với bộ phận kho", None),

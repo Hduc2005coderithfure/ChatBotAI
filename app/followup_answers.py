@@ -194,6 +194,9 @@ def _list_answer(rule: str, head: str, prods: list[dict[str, Any]], tail: str = 
     return CuratedAnswer(rule, reply, product_codes=[p["product_code"] for p in prods])
 
 
+_BRAND_NAMES = {"khanest": "KhaNest", "dtnest": "DTNest"}
+
+
 def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str, Any]) -> CuratedAnswer | None:
     """Tư vấn ông bà và câu nối tiếp: giữ nhu cầu do khách nêu, không đánh giá công dụng y tế."""
     from app.catalog_lookup import extract_needs_from_message, is_medical_treatment_query
@@ -614,6 +617,9 @@ def match_followup(
             return _more(ctx, catalog, show_all=True)
         return None
     if _has(n, *_DETAIL_PHRASES) and not _has(n, *_DETAIL_BLOCKERS):
+        # Hỏi về shop chứ không phải món đang xem: đưa trang web.
+        if re.search(r"\b(?:shop|cua hang|cong ty|sieu thi|ben (?:em|ban|minh))\b", n) and not re.search(r"\b(?:san pham|mon|loai|hu|hop) (?:nay|do|ay)\b", n):
+            return CuratedAnswer("website", "Dạ anh/chị xem đầy đủ sản phẩm và thông tin của Siêu thị DT tại https://sieuthidt.com/ ạ. Cần em tư vấn món nào cứ nhắn em nhé.")
         got = _detail(ctx, catalog)
         # Khách muốn tìm hiểu thêm: kèm trang web của shop.
         if got and re.search(r"\b(?:tim hieu (?:them|ky|chi tiet)|biet (?:them|nhieu hon)|chi tiet hon|thong tin day du)\b", n):
@@ -1768,7 +1774,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         other = [p for p in find_products({"lines": lines}, catalog) if p.get("in_stock")][:2]
         if other:
             codes = [str(p["product_code"]) for p in other]
-            return ans("brand_lacks", f"Dạ hãng đó chưa có loại này ạ. Bên em có:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", codes)
+            return ans("brand_lacks", f"Dạ {_BRAND_NAMES.get(normalize_vn(str(attrs['brand'])).replace(' ', ''), 'hãng đó')} chưa có loại này ạ. Bên em có:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", codes)
     if has(r"tinh (?:la|nhu) \d+ (?:san pham|mon|hu)") and has("khay|loc|hop"):
         return ans("pack_as_one", "Dạ một khay, một lốc hay một hộp tính là 1 sản phẩm ạ. Ưu đãi nhóm trẻ em cần từ 3 sản phẩm thì mới giảm 20.000đ nhé.")
     # Đang có đơn mà hỏi giá món khác: trả giá đúng món đó, không báo lại món trong đơn
