@@ -1244,11 +1244,29 @@ FIFTY_GUESTS = [
     (["Yến chưng đường phèn DTNest"], {}, "DTNest", "KhaNest"),
     (["Yến chưng đường phèn DTNest", "Tôi muốn tìm hiểu thêm về sản phẩm này"], {}, "sieuthidt.com", "KhaNest"),
     (["Shop có website không"], {}, "https://sieuthidt.com/", None),
+    # Antigravity 30 khách 22/12: hỏi kèm xin link, quy cách "6 hũ", món chưa kinh doanh, hỏi giá không lên đơn.
+    (["Hộp quà DTNest đường phèn 6 hũ giá bao nhiêu? Cho mình xin link web luôn nha"], {}, "290.000đ", "1.740.000đ"),
+    (["Lốc 6 hũ KhaNest đường phèn thì bao nhiêu? Cho mình xin link web xem thêm nha"], {}, "sieuthidt.com", None),
+    (["shop có bán yến sào hồng sâm collagen hay nước yến lon DTNest không"], {}, "chưa kinh doanh", "đúng rồi"),
+    (["khanest duong phen bnh 1 hu vay shop"], {}, "37.000đ", "ghi nhận"),
+    (["thố yến tươi 800g giá bao nhiêu", "Một thố 800g ăn được khoảng mấy lần vậy shop? Có loại yến hũ nhỏ nào rẻ hơn để mình mua dùng thử trước không?"], {}, None, "ghi nhận"),
     (["mẹ tôi bị tiểu đường, nên dùng yến nào", "khanest có loại không đường không"], {}, "KhaNest chưa có", "hãng đó"),
     (["mẹ tôi bị tiểu đường, nên dùng yến nào", "tôi muốn biết thêm thông tin về shop"], {}, "sieuthidt.com", "Thành phần"),
     (["Yến chưng đông trùng hạ thảo DT-YDT70 hàm lượng tổ yến bao nhiêu % và giá bao nhiêu?"], {}, "35%", None),
     (["1 gói rong nho tách nước 100g DT-RT100 giá bao nhiêu và ngâm ra được bao nhiêu gam rong tươi?"], {}, "70.000đ", None),
     (["Mỗi hũ yến chưng đường phèn 70ml chứa chính xác bao nhiêu calo (kcal) và thành phần của Baby Joy vị dâu BJVD gồm những gì?"], {}, "kiểm tra lại với bộ phận kho", None),
+    # Codex chấm lại 22/12: sai dữ liệu gốc.
+    (["Cho mình xem yến không đường", "Vậy tóm lại loại không đường có bán lốc 6 hũ không hay chỉ có hộp quà thôi?"], {}, "chưa có lốc", "Dạ có ạ"),
+    (["Yến trẻ em KhaNest Taurine với Canxi khác nhau sao"], {}, "cùng giá 38.000đ", "thành phần và giá"),
+    (["Rong nho Okinawa có những loại nào", "Vậy gói zip 100g (70k) với hộp 5 gói 100g (85k) khác nhau chỗ nào vậy shop?"], {}, "chỉ khác cách đóng gói", "thành phần"),
+    (["Rong nho bao nhiêu calo? Thạch rong nho có ăn giảm cân eat clean được không, bao nhiêu calo?"], {}, "40–45 kcal", None),
+    (["Bé 4 tuổi ngày dùng mấy hũ sữa yến? Loại sữa yến này có khay không hay chỉ bán hũ lẻ?"], {}, "230.000đ", "46.000đ"),
+    (["Mua 3 hộp quà yến hoặc 4 gói rong nho có được khuyến mãi gì không shop?"], {}, "Gói zip Rong nho 100g", "chè yến"),
+    (["Còn dòng DTNest tứ vị, đông trùng, không đường thì giá bao nhiêu 1 hũ? Có loại nào cho trẻ em không?"], {}, "Yến chưng đường phèn tứ vị 70ml: 50.000đ", "KhaNest"),
+    (["Shop liệt kê giùm mình các dòng yến chưng sẵn kèm giá luôn được không, như KhaNest với DTNest ấy"], {}, "Yến chưng đông trùng hạ thảo 70ml: 60.000đ", None),
+    (["Yến trẻ em KhaNest có mấy loại"], {}, "Canxi", "đường phèn 70ml"),
+    (["Hộp quà yến đông trùng 380k có sẵn túi xách không shop? Còn hộp quà tứ vị giá bao nhiêu?"], {}, None, "giá 1 hũ"),
+    (["Bên shop có bán tổ yến thô nguyên tổ chưa nhặt lông hay yến tinh chế khô 100g không?", "Thế còn yến sào hồng sâm collagen hay nước yến lon DTNest thì sao?", "Ok cảm ơn, mà shop có bán yến sào hồng sâm collagen hay nước yến lon DTNest không, trả lời giúp mình nha"], {}, "yến hồng sâm", "nhân viên hỗ trợ"),
 ]
 
 

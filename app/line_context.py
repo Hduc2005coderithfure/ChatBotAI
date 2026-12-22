@@ -590,6 +590,9 @@ def _match(
 
     label, codes = LINES[line]
     prods = _stocked(catalog, codes)
+    if line == "khanest" and _has(n, "cho be", "tre em", "em be"):  # "yến trẻ em KhaNest": chỉ dòng trẻ em của hãng
+        prods = [p for p in prods if "tre em" in normalize_vn(str(p.get("product_name") or ""))] or prods
+        label = "yến trẻ em KhaNest"
     if not prods:
         return None
 

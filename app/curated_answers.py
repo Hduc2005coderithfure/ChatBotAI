@@ -275,6 +275,17 @@ def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
     )
 
 
+_RONG_THACH_CALO = "Dạ, 100g rong nho tách nước khoảng 40–45 kcal, hợp ăn chay và Eat Clean ạ. Thạch rong nho dùng được cho người ăn chay, nhưng bảng sản phẩm chưa ghi calo cụ thể của thạch ạ."
+
+
+def _r_lines_price(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    if not _has(n, "gia", "bao nhieu"):
+        return None
+    from app.followup_answers import lines_price_answer  # tránh import vòng
+
+    return lines_price_answer(raw, catalog)
+
+
 def _r_calories(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if not _has(n, "calo", "calories", "kcal", "nang luong"):
         return None
@@ -285,6 +296,8 @@ def _r_calories(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
         what = "hũ yến không đường"
     elif _has(n, "rong nho") and not _has(n, "thach"):
         return CuratedAnswer("calories", "Dạ, 100g rong nho chỉ khoảng 40–45 kcal ạ.", policy_ids=["POL_CTX_VEGAN_CALORIE"], image_mode="none")
+    elif re.search(r"\brong nho\b", re.sub(r"\bthach (?:thanh )?rong nho\b", " ", n)):
+        return CuratedAnswer("calories", _RONG_THACH_CALO, policy_ids=["POL_CTX_VEGAN_CALORIE"], image_mode="none")
     elif _has(n, "che"):
         what = "chè yến"
     elif _has(n, "yen"):
@@ -295,6 +308,10 @@ def _r_calories(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
 def _r_compare_brands(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if not ("khanest" in n and "dtnest" in n):
         return None
+    if _has(n, "liet ke", "cac dong", "nhung dong", "cac loai", "nhung loai", "tat ca", "bang gia") and not _has(n, "khac", "so sanh", "hon"):
+        jars = [p for c in ("KN-YDP70", "KN-YKT70", "KN-YKC70", "DT-YDP70", "DT-YTV70", "DT-YDT70", "DT-YKD70", "DT-YK70", "DT-STK70") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hũ" for p in jars)
+        return CuratedAnswer("compare_brands", f"Dạ yến chưng sẵn hũ 70ml của hai hãng ạ:\n{lines}\nMình dùng cho ai để em gợi ý đúng loại ạ?", product_codes=[str(p["product_code"]) for p in jars])
     a, b = catalog.get_by_code("KN-YDP70"), catalog.get_by_code("DT-YDP70")
     if not a or not b:
         return None
@@ -1553,6 +1570,9 @@ def _r_website(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     """Khách muốn tìm hiểu thêm: đưa trang web của shop."""
     if not _WEBSITE_RE.search(n) or re.search(r"\b(?:gia|bao nhieu|dat|mua|ship|giao)\b", n):
         return None
+    # Câu còn hỏi món/chính sách khác thì để luồng đó trả lời, link được gắn thêm ở cuối câu trả lời.
+    if re.search(r"\b(?:yen|rong nho|thach|hop|hu|loc|khay|che|baby joy|sua|ban|khuyen mai|ma giam|voucher|freeship|bao quan|calo|loai)\b", n):
+        return None
     return CuratedAnswer("website", f"Dạ anh/chị xem đầy đủ sản phẩm và thông tin của Siêu thị DT tại {WEBSITE} ạ. Cần em tư vấn món nào cứ nhắn em nhé.", image_mode="none")
 
 
@@ -1570,6 +1590,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_competitor,
     _r_raw_nest,
     _r_saffron_fragrant,
+    _r_lines_price,
     _r_calories,
     _r_compare_brands,
     _r_dong_trung,
@@ -2118,6 +2139,8 @@ def match_health_answer(
     allowed_q = bool(re.search(r"\b(?:duoc (?:khong|chua)|dung duoc|uong duoc|an duoc)\b", n)) and not price_q
     if "child" in care and not ordering and not rong and (dose_q or (allowed_q and says_yen)):
         years = int(care["child"])
+        if re.search(r"\b(?:sua yen|yen sua)\b", n):
+            return ans("child_dose", f"Dạ sữa yến DTNest dùng 1 hũ mỗi ngày cho bé từ 1 tuổi trở lên ạ. Bên em có hũ lẻ {p('DT-STK70')}/hũ và khay 4 hũ {p('DT-STK70C4')}/khay, mình lấy loại nào ạ?", ["DT-STK70", "DT-STK70C4"], "CONSULTING")
         dose = "1–3 tuổi dùng 1/2 đến 1 hũ 70ml" if years <= 3 else "trên 3 tuổi dùng 1–2 hũ"
         return ans("child_dose", f"Dạ {'được ạ, ' if allowed_q else ''}bé {dose} mỗi ngày ạ. Yến trẻ em DTNest giá {p('DT-YK70')}/hũ, anh/chị lấy mấy hũ ạ?", ["DT-YK70"], "CONSULTING")
 

@@ -101,6 +101,16 @@ def _scoped_promos_for(message: str, ctx: dict[str, Any], catalog: Any, live: li
     scoped = [p for p in live if p["scope_type"] != "ALL"]
     if not scoped:
         return [], []
+    parts = [x for x in re.split(r"\b(?:hoac|hay la|va|voi|con)\b|,", normalize_vn(message)) if _PRODUCT_NOUN_RE.search(x)]
+    if len(parts) >= 2:  # "mua 3 hộp quà yến hoặc 4 gói rong nho": ưu đãi của từng món
+        got: list[dict[str, Any]] = []
+        got_prods: list[dict[str, Any]] = []
+        for part in parts:
+            ps, pr = _scoped_promos_for(part, {}, catalog, live)
+            got += [x for x in ps if x not in got]
+            got_prods += [x for x in pr if x not in got_prods]
+        if len(got) >= 2:
+            return got, got_prods
     ranked: list[dict[str, Any]] = []
     if catalog is not None and _PRODUCT_NOUN_RE.search(normalize_vn(message)):
         try:

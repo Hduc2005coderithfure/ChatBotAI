@@ -476,11 +476,9 @@ def _build_out_of_scope_polite_reply(message: str, catalog: CatalogStore | None 
                     f" Nếu anh/chị muốn dòng bồi bổ đang có sẵn, em gợi ý {alt['product_name']} "
                     f"({format_vnd(alt['price_vnd'])}/{alt['unit']})."
                 )
-        return (
-            f"Dạ hiện Siêu thị DT chưa kinh doanh dòng sản phẩm này ạ.{alt_text} "
-            f"{R4_VERBATIM_MISSING_SENTENCE}. "
-            "Anh/chị có đồng ý để em chuyển nhân viên tư vấn thêm không ạ?"
-        )
+        names = [label for keys, label in ((("hong sam", "khong sam"), "yến hồng sâm"), (("collagen",), "yến collagen"), (("huyet yen", "yen huyet"), "huyết yến"), (("linh chi",), "linh chi"), (("nhung huou",), "nhung hươu"), (("nuoc yen lon",), "nước yến lon")) if any(re.search(rf"\b{k}\b", norm) for k in keys)]
+        # Đã biết chắc shop chưa bán: trả lời dứt điểm, không hỏi chuyển nhân viên ("ok cảm ơn" lượt sau bị hiểu là đồng ý).
+        return f"Dạ hiện Siêu thị DT chưa kinh doanh {', '.join(names) or 'dòng sản phẩm này'} ạ.{alt_text}"
     if any(k in norm for k in ("ruou vang", "gio qua tet ket hop")):
         return (
             "Dạ hiện Siêu thị DT chưa kinh doanh dịch vụ gói giỏ quà kết hợp rượu vang niêm yết sẵn ạ. "
@@ -677,6 +675,11 @@ _ISSUE_REPLIES = {
     "seal": "Dạ anh/chị không nên dùng hũ đó, có thể nắp đã hở ạ. Em đã chuyển người phụ trách/nhân viên liên hệ hỗ trợ mình ngay; anh/chị chụp hình nắp gửi em, bên em đổi 1-1 hoặc hoàn tiền trong 48 giờ từ lúc nhận ạ.",
     "expired": "Dạ em xin lỗi anh/chị ạ. Mình đừng dùng hũ đó nhé. Em đã chuyển nhân viên kiểm tra, anh/chị gửi giúp em hình dòng hạn dùng cùng mã đơn hoặc số điện thoại ạ.",
 }
+
+
+_ASK_NOT_BUY_RE = re.compile(r"\b(?:khuyen mai|uu dai|giam gia|duoc gi|bao nhieu|bnh|bn|gia|may lan|may nguoi|nao|loai gi|co (?:\w+ ){0,6}?(?:khong|ko|k))\b")
+_QUESTION_END_RE = re.compile(r"\b(?:khong|ko|k|gi|nao|bao nhieu|bnh|bn|sao|chua)(?: (?:shop|a|vay|ha|z|nhi|the|em|ban|nha|nhe))*$")
+_FIRM_BUY_RE = re.compile(r"\b(?:dat|chot|len don|ghi don|lay luon|lay (?:\d+|mot|hai|ba)|cho (?:minh|toi|em|chi|anh|tui|tao) (?:\d+|mot|hai|ba))\b")
 
 
 def detect_complaint_kind(message: str) -> str | None:
@@ -3194,6 +3197,11 @@ class MvpBusinessEngine:
             changes["explicit"] = True
         editing = bool(items) and bool(re.search(r"\b(?:them|doi|sua|bot|xoa|bo|thanh)\b", n))
         wants = bool(changes["explicit"]) or not asked and bool(add) and (bool(listed) or bool(items))
+        # Khách chỉ hỏi (giá, khuyến mãi, có loại nào...) chứ chưa chốt mua: không tự lên đơn nháp.
+        if wants and not items and not remove and _ASK_NOT_BUY_RE.search(n) and (
+            "?" in message or _QUESTION_END_RE.search(n) or re.search(r"\b(?:bao nhieu|bnh|bn|khuyen mai gi|uu dai gi|duoc gi|may lan)\b", n)
+        ) and not _FIRM_BUY_RE.search(n):
+            wants = False
         if not items and asked and re.search(r"\b(?:mac|dat) (?:qua|the|vay)\b|\b(?:giam|bot) (?:con|xuong|cho)\b", n):
             wants = False  # đang mặc cả, chưa đặt
         if re.search(r"\bhoi gia (?:thoi|truoc)\b|\bhoi gia thoi\b|\b(?:la|con|het) (?:con |het )?p\d+ (?:dung|phai) (?:chua|khong)\b", n):
@@ -4785,6 +4793,11 @@ class MvpBusinessEngine:
         if ctx.get("pending_handoff_reason") and (
             norm_msg in CONSENT_YES_PATTERNS
             or any(norm_msg.startswith(p + " ") for p in ("dong y", "vang", "ok"))
+            and not (  # "ok cảm ơn, mà shop có bán X không": khách hỏi tiếp, không phải đồng ý gặp nhân viên
+                len(norm_msg.split()) > 5
+                and ("?" in message or re.search(r"\b(?:co ban|ban (?:\w+ ){0,8}khong|khong|ko|gi|nao|bao nhieu)\b", norm_msg))
+                and not re.search(r"\b(?:chuyen|nhan vien|goi lai|lien he|ho tro)\b", norm_msg)
+            )
         ):
             return await self._handle_support_handoff(
                 session_id=session_id,

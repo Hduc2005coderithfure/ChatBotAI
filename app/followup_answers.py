@@ -806,6 +806,12 @@ def product_kind(p: dict[str, Any]) -> str:
     return next((u for u in ("loc", "khay", "hop", "chen", "goi", "tui", "tho", "hu") if u in words), "hop")
 
 
+def _family(p: dict[str, Any]) -> str:
+    """Tên món bỏ quy cách: "Hộp quà yến không đường (6 hũ)" và "Yến không đường 70ml" cùng một loại."""
+    n = re.sub(r"\(.*?\)|\b\d+\s*(?:gr|g|ml|hu|goi|chen|cay)\b|\b(?:hop qua|hop|loc|khay|goi zip|tui luoi|tui)\b", " ", normalize_vn(str(p.get("product_name") or "")))
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", n).split())
+
+
 def _line_in_name(line: str, name: str) -> bool:
     if line == "duong phen":
         return "duong phen" in name and "tu vi" not in name
@@ -1085,7 +1091,16 @@ _BARE_QTY_RE = re.compile(
 )
 
 
+# Saffron, nhân sâm, yến thô/tinh chế đã có luồng riêng; ở đây chỉ bắt thêm các món khách hay hỏi mà shop chưa bán.
+_NOT_SOLD_RE = re.compile(r"\b(?:(?:hong|khong) sam|collagen|nuoc yen lon|nuoc yen|yen lon)\b")
+_NOT_SOLD_NAMES = {"hong sam": "yến hồng sâm", "khong sam": "yến hồng sâm", "collagen": "yến collagen", "nuoc yen": "nước yến", "nuoc yen lon": "nước yến lon", "yen lon": "nước yến lon",
+                   "saffron": "saffron", "nhuy hoa nghe": "saffron", "nhan sam": "nhân sâm", "yen tho": "yến thô", "to yen tho": "tổ yến thô", "yen tinh che": "yến tinh chế"}
+
+
 def clause_quantity(c: str) -> int | None:
+    # "hộp quà 6 hũ", "khay 4 hũ", "hộp 12 gói", "thạch 3 vị": số đi kèm quy cách, không phải số lượng mua.
+    c = re.sub(r"\b((?:hop qua|hop|loc|khay|set|tui)\b(?: \w+){0,5}?) \(?\d{1,2} (?:hu|chen|goi|cay|vi)\b\)?", r"\1", c)
+    c = re.sub(r"\b\d (?:vi)\b", " ", c)
     for pat in (_SET_RE, _QTY_RE, _BARE_QTY_RE):
         m = pat.search(c)
         if m:
@@ -1922,6 +1937,10 @@ def talk_answer(
         return ans("order_status", f"Dạ đơn của mình chưa gửi đi vì chưa bấm xác nhận ạ: {draft_brief(draft)}. {step}")
     if not items and has(r"hang (?:\w+ )?o dau|xuat xu|nguon goc|san xuat o dau|cua hang nao san xuat|yen (?:\w+ )?o dau") and not has(r"shop|tiem|cua hang|mua|giao|ship"):
         return ans("origin", "Dạ yến của nhà máy D&T Khánh Hòa sản xuất, yến thật 100% ạ. Anh/chị tìm yến dùng trong nhà hay làm quà biếu ạ?")
+    if (gone := _NOT_SOLD_RE.search(n)) and has(r"co|ban|khong|ko|sao"):
+        alt = catalog.get_by_code("DT-YDP70")
+        tail = f" Em gợi ý {alt['product_name']}, giá {_per(alt)} ạ." if alt else ""
+        return ans("not_sold", f"Dạ shop hiện chưa kinh doanh {', '.join(dict.fromkeys(_NOT_SOLD_NAMES.get(x, x) for x in _NOT_SOLD_RE.findall(n)))} ạ.{tail}", [alt["product_code"]] if alt else [])
     if not items and not attrs.get("lines") and re.search(r"\bban (?:\w+ )?yen(?: (?:hu|chung|sao|chung san))? (?:phai khong|khong|ha)\b", n):
         return ans("sell_yes", "Dạ đúng rồi ạ, bên em có yến hũ 70ml từ 37.000đ, hộp quà 6 hũ từ 240.000đ và rong nho. Anh/chị mua dùng trong nhà hay biếu ạ?")
     if has(r"(?:nhap|can|co|phai) (?:\w+ )?ma") and asked and not has(r"ma (?:vach|don|so)|hop ma"):
@@ -2054,12 +2073,18 @@ def talk_answer(
             pair = [catalog.get_by_code(c) for c in refs]
         if len(pair) >= 2:
             a, b = pair[:2]
-            if a.get("ingredients") == b.get("ingredients") and product_kind(a) != product_kind(b):
+            if product_kind(a) != product_kind(b) and _family(a) == _family(b) and "yen" not in _family(a):
+                cheap = min((a, b), key=lambda p: int(p["price_vnd"]))
+                return ans("compare", f"Dạ cùng loại, chỉ khác cách đóng gói và giá ạ:\n- {a.get('unit')}: {_per(a)}\n- {b.get('unit')}: {_per(b)}\n{cheap.get('unit')} rẻ hơn {fmt_vnd(abs(int(a['price_vnd']) - int(b['price_vnd'])))} ạ.", [a["product_code"], b["product_code"]])
+            if (a.get("ingredients") == b.get("ingredients") or _family(a) == _family(b)) and product_kind(a) != product_kind(b):
                 note = {"hop": "hộp quà cứng đẹp, có túi xách, hợp đi biếu", "loc": "lốc gọn, tiết kiệm để nhà dùng", "khay": "khay bọc màng co, để nhà dùng", "hu": "hũ lẻ, tiện mua thử"}
                 ka, kb = product_kind(a), product_kind(b)
                 return ans("compare", f"Dạ yến bên trong giống nhau, khác cách đóng gói ạ:\n- {a['product_name']} {_per(a)}: {note.get(ka, _KIND_LABEL[ka])}\n- {b['product_name']} {_per(b)}: {note.get(kb, _KIND_LABEL[kb])}", [a["product_code"], b["product_code"]])
             same_jar = product_kind(a) == product_kind(b) == "hu" and a["price_vnd"] != b["price_vnd"]
-            return ans("compare", (f"Dạ khác thành phần, giá chênh {fmt_vnd(abs(int(a['price_vnd']) - int(b['price_vnd'])))} ạ:\n" if same_jar else "Dạ khác nhau ở thành phần và giá ạ:\n") + "\n".join(f"- {p['product_name']} ({_per(p)}): {_clean_ref(p.get('ingredients'))}" for p in (a, b)) + ("" if same_jar else "\nAnh/chị muốn lấy loại nào ạ?"), [a["product_code"], b["product_code"]])
+            same_price = int(a["price_vnd"]) == int(b["price_vnd"])
+            head = f"Dạ cùng giá {_per(a)}, chỉ khác thành phần ạ:\n" if same_price else f"Dạ khác thành phần, giá chênh {fmt_vnd(abs(int(a['price_vnd']) - int(b['price_vnd'])))} ạ:\n" if same_jar else "Dạ khác nhau ở thành phần và giá ạ:\n"
+            same_jar = same_jar or same_price
+            return ans("compare", head + "\n".join(f"- {p['product_name']} ({_per(p)}): {_clean_ref(p.get('ingredients'))}" for p in (a, b)) + ("" if same_jar else "\nAnh/chị muốn lấy loại nào ạ?"), [a["product_code"], b["product_code"]])
 
     # ----- Hỏi món rẻ nhất / đắt nhất -----
     extreme = -1 if _DEAR_RE.search(n) or has(r"dat tien|mac tien") and has(r"don|mon|loai|cai") else 1 if _CHEAP_RE.search(n) else 0
@@ -2471,15 +2496,43 @@ def line_list_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | Non
     """"Thạch rong nho có vị nào", "dòng trẻ em có mấy loại": các món của đúng dòng đó."""
     n = talk_norm(message)
     attrs = phrase_attrs(n, set())
+    return lines_price_answer(message, catalog) or _line_list(n, attrs, catalog)
+
+
+def lines_price_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """"DTNest tứ vị, đông trùng, không đường giá bao nhiêu": mỗi dòng một hũ."""
+    n = talk_norm(message)
+    attrs = phrase_attrs(n, set())
+    lines = list(attrs.get("lines") or [])
+    if re.search(r"\b(?:hop|loc|khay|tui|quai|thiep)\b", n):
+        return None  # hỏi hộp quà, lốc, túi xách: để luật quy cách trả lời
+    if len(lines) >= 2 and re.search(r"\b(?:gia|bao nhieu|loai (?:nao|gi)|co (?:\w+ ){0,6}?(?:khong|ma))\b", n):
+        if re.search(r"\b(?:tre em|cho be)\b", n) and "tre em" not in lines:
+            lines.append("tre em")
+        brand = {"brand": attrs["brand"]} if attrs.get("brand") else {}
+        picks: list[dict[str, Any]] = []
+        for ln in lines:  # "DTNest tứ vị, đông trùng, không đường giá bao nhiêu": mỗi dòng một hũ
+            hits = [p for p in find_products({"lines": [ln], **brand}, catalog) if p.get("in_stock") and product_kind(p) == "hu"]
+            picks += [p for p in hits[: 2 if ln == "tre em" else 1] if p not in picks]
+        if len(picks) >= 2:
+            codes = [str(p["product_code"]) for p in picks]
+            return CuratedAnswer(rule="talk_lines_price", reply=f"Dạ giá 1 hũ từng dòng ạ:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", product_codes=codes, image_mode="products")
+    return None
+
+
+def _line_list(n: str, attrs: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
     if not attrs.get("lines") or not re.search(r"\b(?:vi (?:nao|gi)|may (?:vi|loai)|loai (?:nao|gi)|nhung (?:loai|gi)|co (?:\w+ ){0,5}?khong)\b", n):
         return None
     found = [p for p in find_products({k: v for k, v in attrs.items() if k in ("lines", "brand")}, catalog) if p.get("in_stock")]
+    pack = re.search(r"\b(loc|khay)\b", n)
+    packed = [p for p in found if pack and product_kind(p) == pack.group(1)]
     loose = [p for p in found if product_kind(p) not in ("loc", "khay")][:5]
-    found = loose if len(loose) >= 2 else found[:5]
+    found = packed[:5] if packed else loose if len(loose) >= 2 else found[:5]
     if attrs["lines"] == ["tre em"] and not attrs.get("brand"):
         found = [p for c in _KIDS if (p := catalog.get_by_code(c))]
     codes = [str(p["product_code"]) for p in found]
-    return CuratedAnswer(rule="talk_line_list", reply=f"Dạ có ạ:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", product_codes=codes, image_mode="products") if codes else None
+    head = f"Dạ dòng này chưa có {_KIND_LABEL[pack.group(1)]}, chỉ có ạ:" if pack and not packed else "Dạ có ạ:"
+    return CuratedAnswer(rule="talk_line_list", reply=f"{head}\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", product_codes=codes, image_mode="products") if codes else None
 
 
 def overview_answer(message: str, catalog: CatalogStore, refs: list[str], *, in_talk: bool) -> CuratedAnswer | None:

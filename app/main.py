@@ -724,6 +724,23 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         session_id: str,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
+        result = await _dispatch_action_main(request, action, session_id, payload)
+        # Khách xin link/website (kể cả kèm câu hỏi khác): trả lời ý chính rồi gắn link trang web của shop.
+        message = str((payload or {}).get("message") or "") if isinstance(payload, dict) else ""
+        if (
+            action == "chat" and message and isinstance(result, dict) and result.get("reply")
+            and "sieuthidt.com" not in str(result["reply"])
+            and re.search(r"\b(?:link|website|web|trang web|dia chi web)\b", normalize_vn(message))
+        ):
+            result["reply"] = str(result["reply"]).rstrip() + "\nMình xem thêm tại https://sieuthidt.com/ nhé."
+        return result
+
+    async def _dispatch_action_main(
+        request: Request,
+        action: str,
+        session_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
         focus_before = await _talk_focus(request, session_id) if action == "chat" else None
         if action == "chat" and isinstance(payload, dict) and payload.get("message"):
             try:

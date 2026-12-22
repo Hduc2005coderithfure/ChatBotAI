@@ -26,6 +26,7 @@ _CONTEXT_RULES_CACHE: dict[str, Any] = {"mtime": -1.0, "path": "", "data": None}
 DEFAULT_SLANG_MAP: dict[str, str] = {
     "bn": "bao nhieu tien",
     "bnhiu": "bao nhieu tien",
+    "bnh": "bao nhieu tien",
     "bnhieu": "bao nhieu tien",
     "nhiu": "nhieu",
     "ko": "khong",

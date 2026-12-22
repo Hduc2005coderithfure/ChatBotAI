@@ -126,6 +126,8 @@ def plain_answer(
 
     if re.search(r"\bp500000\b|\b500k\b|\b500 000\b", n) and has("giam|uu dai"):
         return "Dạ đơn từ 500.000đ được giảm 30.000đ ạ.", ok
+    if has("calo|kcal") and "thach" in n and re.search(r"\brong nho\b", re.sub(r"\bthach (?:thanh )?rong nho\b", " ", n)):
+        return "Dạ, 100g rong nho tách nước khoảng 40–45 kcal, hợp ăn chay và Eat Clean ạ. Thạch rong nho dùng được cho người ăn chay, nhưng bảng sản phẩm chưa ghi calo cụ thể của thạch ạ.", ok
     if not rong and has("calo|kcal"):
         return "Dạ, hiện bên em chưa có thông tin calo của sản phẩm này ạ.", missing
 
