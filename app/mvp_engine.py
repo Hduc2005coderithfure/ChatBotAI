@@ -3713,7 +3713,7 @@ class MvpBusinessEngine:
             want = int(m.group(1))
             unit = "hũ" if "70ml" in str(its[0].get("product_name") or "") else "hộp"
             return f"bớt {qty - want} {unit}" if want < qty else f"thêm {want - qty} {unit}"
-        if re.search(r"\bvan (?:lay|giu|chot)\b", n) and (mk := re.search(r"\b(\d{1,2}|mot|hai|ba) (?:hu|hop|loc|khay|goi|tui|cai)\b", n)) and {"mot": 1, "hai": 2, "ba": 3}.get(mk[1], mk[1]) in (qty, str(qty)):
+        if re.search(r"\bvan (?:lay|giu|chot)\b", n) and not re.search(r"\bthem\b", n) and (mk := re.search(r"\b(\d{1,2}|mot|hai|ba) (?:hu|hop|loc|khay|goi|tui|cai)\b", n)) and {"mot": 1, "hai": 2, "ba": 3}.get(mk[1], mk[1]) in (qty, str(qty)):
             return "giữ nguyên đơn"
         mp = re.fullmatch(r"(?:(?:ua|a|vay|ok|oke|thoi) )*(?:lay|chon|dat|mua) (?:cho minh )?(\d{1,2}) (loc|hop|khay)(?: nay| do| luon)?(?: (?:nhe|nha|a|ak|em|shop))*", n)
         if mp and qty == 6 and "70ml" in str(its[0].get("product_name") or ""):
@@ -3891,6 +3891,9 @@ class MvpBusinessEngine:
     async def _plain_question(self, session_id: str, message: str, n: str, reply: str, result: dict[str, Any], focus_before: str | None = None) -> bool:
         """Câu hỏi rõ ý mà câu trả lời lạc: trả đúng theo bảng sản phẩm, chính sách. Không đụng câu ghi đơn, chuyển nhân viên."""
         if str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_", "POST_ORDER")) or reply.startswith(("Dạ em đã ghi nhận", "Dạ vâng ạ")):
+            return False
+        # Khách hỏi hai ý trong một câu ("giá bao nhiêu và ngâm ra bao nhiêu gam"): giữ câu trả lời đủ ý đã có.
+        if ("\n- " in reply or "kiểm tra lại với bộ phận kho" in reply) and re.search(r"\bva\b", n) and len(set(re.findall(r"\b(?:bao nhieu|nhung gi|the nao|calo|kcal|thanh phan|phan tram|gia)\b", n))) >= 2:
             return False
         ctx = await self._load_ctx(session_id)
         items = ((await self.storage.get_active_draft(session_id)) or {}).get("items") or []

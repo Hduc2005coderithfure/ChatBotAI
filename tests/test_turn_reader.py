@@ -1225,6 +1225,7 @@ FIFTY_GUESTS = [
     (["thạch rong nho có túi lưới k", "g 500 bn z", "ok chốt 1 túi thui"], {"TTRN500": 1}, "60.000đ", None),
     (["Lấy 1 hộp quà yến đường phèn em biếu cô giáo."], {"KN-YDP70HQ": 1}, "240.000đ", "chọn hãng nào"),
     (["Cho mình xem hộp hai chén chè yến DTNest.", "Chốt một hộp, mình chuyển khoản.", "Gia Hân, 0900000021, 30 Bạch Đằng, Đà Nẵng."], {"CYH2": 1}, "Gia Hân", None),
+    (["Cho tôi 1 hộp rong nho Okinawa 100g loại 5 gói.", "Thêm 1 gói zip 100g Okinawa, vẫn giữ hộp cũ."], {"DT-RH100": 1, "DT-RT100": 1}, "155.000đ", None),
     (["Đặt 1 hộp thạch mềm rong nho 4 vị, COD; Mỹ Dung, 0900000023, 23 Lê Thánh Tôn, TP.HCM.", "Vẫn lấy một hộp thôi."], {"TM4V": 1}, "vẫn giữ", None),
     (["chon yen cho toi 75 tuoi, toi ngai ngot", "toi chi lay hu le de thu", "vay lay 2 hu", "Toi la An Thu, 0900000001, 18 duong Tan Lap, Nha Trang"], {"DT-YKD70": 2}, "An Thu", "Toi la"),
     (["Bé em 5 tuổi, muốn xem yến chưng DTNest dành cho bé.", "Có phải sữa yến không chị?", "Vậy chốt 3 hũ yến chưng."], {"DT-YK70": 3}, "138.000đ", "Sữa yến"),
@@ -1236,6 +1237,9 @@ FIFTY_GUESTS = [
     (["Nhóm em cần 12 hộp rong nho Okinawa loại 5 gói.", "Món đó có quà tặng gì riêng không?"], {"DT-RH100": 12}, "tặng 1 gói zip", "Hộp quà"),
     (["thố yến tươi 800g giá gì?", "Tôi bàn với gia đình trước, đừng lên đơn."], {}, "cứ nhắn em", "đường phèn"),
     (["Thạch thanh rong nho có bao nhiêu calo?"], {}, None, "40"),
+    (["Yến chưng đông trùng hạ thảo DT-YDT70 hàm lượng tổ yến bao nhiêu % và giá bao nhiêu?"], {}, "35%", None),
+    (["1 gói rong nho tách nước 100g DT-RT100 giá bao nhiêu và ngâm ra được bao nhiêu gam rong tươi?"], {}, "70.000đ", None),
+    (["Mỗi hũ yến chưng đường phèn 70ml chứa chính xác bao nhiêu calo (kcal) và thành phần của Baby Joy vị dâu BJVD gồm những gì?"], {}, "kiểm tra lại với bộ phận kho", None),
 ]
 
 
