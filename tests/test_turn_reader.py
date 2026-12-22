@@ -1186,7 +1186,7 @@ async def test_browse_pages_do_not_repeat_products(tmp_path):
 OWNER_NOTES = [
     # Ghi chú của chủ shop trong báo cáo hành trình khách: (các tin, có trong câu cuối, không có trong câu cuối)
     (["yến chưng là cái gì vậy shop", "ăn có tốt không"], "Thành phần gồm", "kiểm tra lại"),
-    (["yến chưng là cái gì vậy shop", "loại nào dễ ăn nhất"], "đều dễ ăn như nhau", "45.000đ"),
+    (["yến chưng là cái gì vậy shop", "loại nào dễ ăn nhất"], "chưa có số liệu", "45.000đ"),
     (["cho mình 2 hũ yến không đường DTNest", "ship về Hà Nội mất bao lâu", "phí ship bao nhiêu"], "nhân viên báo", "cho em xin"),
     (["cho mình 2 hũ yến không đường DTNest", "phí ship về Hà Nội bao nhiêu", "vậy chốt luôn"], "cho em xin họ tên", "xxx"),
     (["con mình 2 tuổi ăn yến được không", "có loại riêng cho bé không"], "38.000đ", "mấy tuổi"),
@@ -1267,6 +1267,13 @@ FIFTY_GUESTS = [
     (["Yến trẻ em KhaNest có mấy loại"], {}, "Canxi", "đường phèn 70ml"),
     (["Hộp quà yến đông trùng 380k có sẵn túi xách không shop? Còn hộp quà tứ vị giá bao nhiêu?"], {}, None, "giá 1 hũ"),
     (["Bên shop có bán tổ yến thô nguyên tổ chưa nhặt lông hay yến tinh chế khô 100g không?", "Thế còn yến sào hồng sâm collagen hay nước yến lon DTNest thì sao?", "Ok cảm ơn, mà shop có bán yến sào hồng sâm collagen hay nước yến lon DTNest không, trả lời giúp mình nha"], {}, "yến hồng sâm", "nhân viên hỗ trợ"),
+    # 16 lượt còn rơi xuống Gemini (22/12): để lớp tại máy trả lời
+    (["khanet voi dtnes khac j nhau vay shop, sao gia chenh nhau nhiu the"], {}, "chênh 8.000đ", None),
+    (["yen chung dtnes duog phen bnhiu 1 hu z shop"], {}, "45.000đ", "ghi nhận"),
+    (["Cho mình xem danh sách hộp quà yến 6 hũ các vị và giá"], {}, "đông trùng hạ thảo (6 hũ): 380.000đ", None),
+    (["Yến chưng DTNest đường phèn", "Mình hỏi riêng danh sách Hộp quà yến 6 hũ các vị và giá ấy, không hỏi so sánh hũ lẻ"], {}, "tứ vị (6 hũ): 320.000đ", None),
+    (["Cho mình xem các loại yến chưng hũ 70ml của DTNest kèm giá"], {}, "Yến chưng đông trùng hạ thảo 70ml: 60.000đ", "KhaNest"),
+    (["Còn hộp quà nào cao hơn 250k chút, tầm dưới 300k không?"], {}, "290.000đ", "240.000đ"),
 ]
 
 

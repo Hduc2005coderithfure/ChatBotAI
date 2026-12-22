@@ -400,8 +400,10 @@ def _read_budget(message: str, ctx: dict, catalog: CatalogStore) -> TurnReading 
         return None
     a = {k: v for k, v in phrase_attrs(re.sub(r"\bp\d+\b", "", n), set()).items() if k in ("kind", "brand", "lines") and v}
     no_sugar = "khong duong" in (a.get("lines") or []) or (ctx.get("known_needs") or {}).get("dietary") == "khong_duong"
+    lo = re.search(r"\b(tren|cao hon|lon hon|nhinh|tu)\b(?: \w+){0,2}? p(\d{5,7})\b", n)  # "cao hơn 250k chút, dưới 300k"
+    low = int(lo[2]) + (0 if lo[1] == "tu" else 1) if lo and int(lo[2]) < int(m[1]) else 0
     hits = [
-        p for p in catalog.products if p["in_stock"] and int(p["price_vnd"]) <= int(m[1]) and _product_matches(p, a)
+        p for p in catalog.products if p["in_stock"] and low <= int(p["price_vnd"]) <= int(m[1]) and _product_matches(p, a)
         and (not no_sugar or "khong duong" in normalize_vn(p["product_name"])) and ("hop qua" not in n or re.search(r"\bhop qua\b|\bche\b", normalize_vn(p["product_name"])))
     ]
     hits.sort(key=lambda p: int(p["price_vnd"]))

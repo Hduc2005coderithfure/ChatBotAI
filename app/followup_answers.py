@@ -722,7 +722,7 @@ _TALK_SLANG = {
     "dc": "duoc", "dk": "duoc", "dx": "duoc", "nhiu": "bao nhieu", "bn": "bao nhieu", "lo": "hu", "bich": "goi",
     "e": "em", "a": "anh", "c": "chi", "mk": "minh", "mun": "muon", "z": "vay", "dzay": "vay", "rua": "vay", "rang": "sao",
     "oke": "ok", "okie": "ok", "okay": "ok", "okela": "ok", "uk": "u", "uh": "u", "um": "u", "uhm": "u",
-    "ntn": "the nao", "ik": "di", "freeship": "free ship", "duon": "duong", "duog": "duong", "ckhau": "chiet khau", "nhatrang": "nha trang", "uon": "uong", "chun": "chung", "chug": "chung", "nghin": "ngan", "nhut": "nhat", "hom_": "hon",
+    "ntn": "the nao", "ik": "di", "freeship": "free ship", "duon": "duong", "duog": "duong", "khanet": "khanest", "dtnes": "dtnest", "ckhau": "chiet khau", "nhatrang": "nha trang", "uon": "uong", "chun": "chung", "chug": "chung", "nghin": "ngan", "nhut": "nhat", "hom_": "hon",
 }
 
 
@@ -1868,7 +1868,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
             keep = " Mở nắp rồi thì đậy lại, để ngăn mát và dùng trong 24 giờ nhé." if has(r"mo (?:ra|nap)|tu lanh") else " Anh/chị lấy mấy phần ạ?" if not items else ""
             return ans("pack_count", f"Dạ {got[0]['product_name'].split(' (')[0]} có {m.group(1)} hũ 70ml, giá {_per(got[0])} ạ.{keep}", [str(got[0]["product_code"])])
     # Giá theo quy cách của dòng vừa nói: "lốc 6 thì bao nhiêu"
-    if attrs.get("kind") in ("hop", "loc", "khay") and not lines and not attrs.get("brand") and not attrs.get("price") and line and has(r"bao nhieu|gia") and not items and not has(r"ship|phi|giam|mua|lay|si|chiet khau") and clause_quantity(re.sub(r"\b(?:1|6|4) ?(?:hu|hop|loc|khay)\b", "", n)) is None:
+    if attrs.get("kind") in ("hop", "loc", "khay") and not lines and not attrs.get("brand") and not attrs.get("price") and line and has(r"bao nhieu|gia") and not items and not has(r"ship|phi|giam|mua|lay|si|chiet khau|cac vi|cac loai|cac dong|danh sach|nhung (?:loai|vi|dong)|tat ca") and clause_quantity(re.sub(r"\b(?:1|6|4) ?(?:hu|hop|loc|khay)\b", "", n)) is None:
         fam = [p for p in find_products({"lines": line, "kind": attrs["kind"]}, catalog) if p.get("in_stock")]
         if 1 <= len(fam) <= 3:
             return CuratedAnswer(rule="talk_pack_price", reply=f"Dạ {fam[0]['product_name']} giá {_per(fam[0])} ạ. Anh/chị lấy mấy {_KIND_LABEL[attrs['kind']]} ạ?" if len(fam) == 1 else f"Dạ có:\n{_price_lines([p['product_code'] for p in fam], catalog)}\nAnh/chị lấy loại nào ạ?", product_codes=[str(p["product_code"]) for p in fam], image_mode="products")

@@ -3060,9 +3060,10 @@ class MvpBusinessEngine:
         if late:
             in_talk = bool(last_bot)
             zone = here or extract_shipping_location_info(zone_text)
-            if not has_llm and (wide := overview_answer(message, catalog, refs, in_talk=in_talk and not ctx.get("browse_page"))):
+            # Có Gemini vẫn để các luật tại máy trả lời trước: Gemini chỉ thấy vài món nên hay nói sai "chỉ có", "không có".
+            if (wide := overview_answer(message, catalog, refs, in_talk=in_talk and not ctx.get("browse_page"))):
                 return await say(wide)
-            found = None if has_llm else talk_answer(message, catalog, refs=refs, focus=focus, draft=draft if items else None, zone=zone, quote=quote)
+            found = talk_answer(message, catalog, refs=refs, focus=focus, draft=draft if items else None, zone=zone, quote=quote)
             if found and not found.rule.endswith("storage"):
                 return await say(found)
             chat = small_talk_answer(message, draft if items else None, in_talk=in_talk, catalog=catalog, has_refs=bool(refs))
@@ -3070,12 +3071,12 @@ class MvpBusinessEngine:
                 ctx["talk_pending"] = {"act": "add", "codes": list(chat.product_codes), "qty": int(re.search(r"\b(\d{1,4})\b", n).group(1))}
             if chat:
                 return await say(chat)
-            who = None if has_llm else who_for_answer(message, catalog, in_talk=in_talk, diabetes=bool((ctx.get("care") or {}).get("diabetes") or ctx.get("talk_no_sugar")), has_refs=bool(refs))
+            who = who_for_answer(message, catalog, in_talk=in_talk, diabetes=bool((ctx.get("care") or {}).get("diabetes") or ctx.get("talk_no_sugar")), has_refs=bool(refs))
             if who:
                 ctx["topic_line"] = None
                 ctx["talk_no_sugar"] = who.rule == "talk_no_sugar"
                 return await say(who)
-            if not has_llm and in_talk and (dong := line_list_answer(message if not said_lines or len(n.split()) > 3 or re.search(r"\bkieng\b|\bkhong (?:an|uong)\b", n) else f"{message} có loại nào", catalog)):
+            if in_talk and (dong := line_list_answer(message if not said_lines or len(n.split()) > 3 or re.search(r"\bkieng\b|\bkhong (?:an|uong)\b", n) else f"{message} có loại nào", catalog)):
                 return await say(dong)
             return None
 
@@ -3927,7 +3928,7 @@ class MvpBusinessEngine:
                     return put(text, "curated_answer:talk_benefit")
                 return put(MISS, "curated_answer:missing_field", "CONSULT_MISSING_FIELD")
             if re.search(r"\bde (?:an|uong|dung) (?:nhat|hon|khong)\b|\b(?:loai|dong|mon) nao de (?:an|uong|dung)\b", n):
-                return put("Dạ các dòng yến bên em đều dễ ăn như nhau ạ. Anh/chị thích ngọt thanh thì chọn đường phèn, kiêng ngọt thì chọn không đường nhé.", "curated_answer:talk_easy_eat")
+                return put("Dạ bên em chưa có số liệu loại nào bán chạy hay dễ uống nhất ạ. Anh/chị thích ngọt thanh thì chọn đường phèn, kiêng ngọt thì chọn không đường nhé.", "curated_answer:talk_easy_eat")
             if re.search(r"\b(?:ban|em|shop|anh|chi) (?:la )?(?:nguoi|bot|may|ai|robot)\b.*\b(?:hay|hay la|khong|ko)\b|\b(?:nguoi that|bot hay nguoi|nguoi hay may|nguoi hay bot)\b", n):
                 return put("Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ tư vấn và lên đơn 24/7 ạ. Mình cần xem món nào cứ nhắn em nhé.", "curated_answer:ai_identity")
             if re.search(r"\b(?:uy tin|dang tin|tin tuong duoc)\b", n):

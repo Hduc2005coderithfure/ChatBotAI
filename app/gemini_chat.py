@@ -436,6 +436,50 @@ def find_named_product_lines(user_message: str) -> list[str]:
     return found
 
 
+def full_catalog_block(catalog: CatalogStore) -> str:
+    """Toàn bộ danh mục (mã, tên, giá, quy cách): khối <san_pham> chỉ có vài món, AI hay suy ra sai "chỉ có", "không có"."""
+    rows = [
+        f"- {p['product_code']} | {p['product_name']} | {_format_vnd_simple(int(p.get('price_vnd') or 0))}/{p.get('unit') or ''}"
+        + ("" if p.get("in_stock") else " | HẾT HÀNG")
+        for p in catalog.products
+    ]
+    return (
+        f"\n\n# DANH MỤC ĐẦY ĐỦ ({len(rows)} mã, nguồn duy nhất về tên, giá, quy cách)\n"
+        "- Đây là TOÀN BỘ sản phẩm của shop. Khi khách hỏi có những loại nào, so sánh, giá, quy cách: chỉ lấy từ danh mục này.\n"
+        "- Không được nói shop \"chỉ có\", \"không có\", \"chưa có\" một loại nào nếu trái với danh mục này. Món không có trong danh mục là shop chưa kinh doanh.\n"
+        + "\n".join(rows)
+    )
+
+
+_EXCLUSIVE_CLAIM_RE = re.compile(
+    r"(?<!\w)(?:chỉ có|duy nhất|chỉ bán|(?:không|chưa) có (?:loại|dòng|mẫu|vị|quy cách|lốc|khay|hộp))(?!\w)", re.IGNORECASE
+)
+_AMOUNT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{3})+)\s*(?:đ|vnđ|vnd|đồng)", re.IGNORECASE)
+_MONEY_WORDS_RE = re.compile(r"(?<!\w)(?:giảm|còn|ưu đãi|tổng|tặng|phí|miễn phí|freeship|đơn từ|tạm tính|chênh|tiết kiệm)(?!\w)", re.IGNORECASE)
+
+
+def contradicts_catalog(reply: str, catalog: CatalogStore) -> bool:
+    """Câu AI tự khẳng định "chỉ có", "không có loại..." hoặc nêu giá lệch với món nó nhắc tới."""
+    if _EXCLUSIVE_CLAIM_RE.search(reply):
+        return True
+    for part in re.split(r"[\n;!?]+|\.(?:\s|$)", reply):
+        amounts = [int(a.replace(".", "")) for a in _AMOUNT_RE.findall(part)]
+        if len(amounts) != 1 or _MONEY_WORDS_RE.search(part):
+            continue  # nhiều giá trên một câu: không biết giá nào của món nào
+        low = normalize_vn(part)
+        named = [
+            p for p in catalog.products
+            if p.get("product_code") and re.search(rf"(?<![\w-]){re.escape(str(p['product_code']))}(?![\w-])", part, re.IGNORECASE)
+            or normalize_vn(str(p.get("product_name") or "")) in low
+        ]
+        if len(named) != 1:
+            continue  # không nêu món hoặc nêu nhiều món trên một dòng: không đối chiếu được chắc
+        price = int(named[0].get("price_vnd") or 0)
+        if price and any(a % price or not 1 <= a // price <= 200 for a in amounts):
+            return True
+    return False
+
+
 async def prepare_llm_turn_context(
     *,
     session_id: str,
@@ -446,6 +490,7 @@ async def prepare_llm_turn_context(
     active_draft: dict[str, Any] | None,
     domain_kind: str = "in_domain",
     promotions: list[dict[str, Any]] | None = None,
+    full_catalog: bool = False,
 ) -> dict[str, Any]:
     """
     Chuẩn bị ngữ cảnh đầu vào XML 7 khối + System Prompt dùng chung cho cả Bộ não 2 (Qwen) và Bộ não 3 (Gemini).
@@ -709,6 +754,8 @@ async def prepare_llm_turn_context(
     )
 
     effective_system_prompt = OFFICIAL_DT_SYSTEM_PROMPT
+    if full_catalog and not (is_off_topic or is_security_probe):  # chỉ Gemini: Qwen chạy máy chậm, prompt dài thêm sẽ chậm hơn
+        effective_system_prompt += full_catalog_block(catalog)
     if is_off_topic:
         effective_system_prompt += (
             "\n\n# LƯU Ý RIÊNG CHO LƯỢT NÀY (NGOÀI PHẠM VI / XÃ GIAO)\n"
@@ -823,6 +870,9 @@ async def apply_validated_llm_output(
 
     reply = sanitize_plain_text_reply(str(parsed.get("reply") or ""))
     if not reply:
+        return None
+    if not prepared.get("is_off_topic") and not prepared.get("is_security_probe") and contradicts_catalog(reply, catalog):
+        logger.info("Bỏ câu trả lời AI nói sai danh mục, dùng lớp tại máy")
         return None
     # AI không được nói sai về hệ thống ("không lưu thông tin đơn trước"): xin lại thông tin nhận hàng gọn gàng.
     if re.search(r"không (?:lưu|lưu trữ|ghi nhớ)(?: lại)? (?:được )?thông tin", reply, re.IGNORECASE):
@@ -1508,6 +1558,7 @@ class DirectGeminiChatClient:
             active_draft=active_draft,
             domain_kind=domain_kind,
             promotions=promos_for_turn,
+            full_catalog=True,
         )
         parsed = await self._call_gemini_json(
             system_prompt=prepared["system_prompt"],

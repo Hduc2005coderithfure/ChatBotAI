@@ -278,6 +278,32 @@ def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
 _RONG_THACH_CALO = "Dạ, 100g rong nho tách nước khoảng 40–45 kcal, hợp ăn chay và Eat Clean ạ. Thạch rong nho dùng được cho người ăn chay, nhưng bảng sản phẩm chưa ghi calo cụ thể của thạch ạ."
 
 
+_JAR_CODES = ("KN-YDP70", "KN-YKT70", "KN-YKC70", "DT-YDP70", "DT-YTV70", "DT-YDT70", "DT-YKD70", "DT-YK70", "DT-STK70")
+_GIFTBOX_CODES = ("KN-YDP70HQ", "DT-YDP70HQ", "DT-YKD70HQ", "DT-YK70HQ", "DT-YTV70HQ", "DT-YDT70HQ")
+_LIST_CUES = ("danh sach", "liet ke", "cac vi", "cac loai", "cac dong", "nhung loai", "nhung vi", "nhung dong", "bang gia", "co nhung", "gom nhung", "vi nao", "loai nao", "may loai", "may vi")
+
+
+def _r_list_by_pack(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """"Danh sách hộp quà yến 6 hũ các vị", "các loại hũ 70ml của DTNest": liệt kê đủ từ danh mục."""
+    n = re.sub(r"\bkhong (?:hoi|can|muon) so sanh(?: \w+){0,4}", " ", n)
+    if not _has(n, *_LIST_CUES) or _has(n, "khac", "so sanh", "hon", "re nhat", "dat nhat", "ban chay", "phan tram", "ham luong", "ty le", "thanh phan", "bao quan", "cach dung", "han su dung", "han dung", "calo", "cong dung") or re.search(r"\b\d{2,3}\s?k\b|\b\d{3}\.?000\b|\btam\b|\bduoi\b|\btren\b", n):
+        return None
+    brands = [b for b in ("khanest", "dtnest") if _has(n, b)]
+    if _has(n, "hop qua") and _has(n, "yen") and not _has(n, "che", "rong nho", "baby joy"):
+        codes = [c for c in _GIFTBOX_CODES if not brands or c.startswith("KN" if brands == ["khanest"] else "DT") or len(brands) == 2]
+        head = "Dạ hộp quà yến chưng 6 hũ bên em có ạ:"
+    elif len(brands) == 1 and _has(n, "hu", "70ml", "yen chung") and not _has(n, "hop qua", "loc", "khay", "che", "sua yen"):
+        codes = [c for c in _JAR_CODES if c.startswith("KN" if brands == ["khanest"] else "DT")]
+        head = f"Dạ yến chưng hũ 70ml của {'KhaNest' if brands == ['khanest'] else 'DTNest'} có ạ:"
+    else:
+        return None
+    prods = [p for c in codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+    if len(prods) < 2:
+        return None
+    lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}" for p in prods)
+    return CuratedAnswer("list_by_pack", f"{head}\n{lines}\nMình dùng cho ai để em gợi ý đúng loại ạ?", product_codes=[str(p["product_code"]) for p in prods])
+
+
 def _r_lines_price(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if not _has(n, "gia", "bao nhieu"):
         return None
@@ -1591,6 +1617,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_raw_nest,
     _r_saffron_fragrant,
     _r_lines_price,
+    _r_list_by_pack,
     _r_calories,
     _r_compare_brands,
     _r_dong_trung,
@@ -1653,7 +1680,7 @@ def match_curated_answer(
 ) -> CuratedAnswer | None:
     if not message or "[TEST_" in message:
         return None
-    n = f" {normalize_vn(message)} ".replace(" iens ", " yen ").replace(" rog ", " rong ")
+    n = f" {normalize_vn(message)} ".replace(" iens ", " yen ").replace(" rog ", " rong ").replace(" khanet ", " khanest ").replace(" dtnes ", " dtnest ")
     if len(n.strip()) < 4:
         return None
     has_explicit_code = bool(catalog.extract_explicit_codes(message))
