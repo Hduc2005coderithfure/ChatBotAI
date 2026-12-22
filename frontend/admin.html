@@ -23,6 +23,12 @@
           <span class="engine-dot"></span>
           <span id="engine-pill-text">Đang kiểm tra điều phối...</span>
         </span>
+        <button type="button" class="ops-alert-pill hidden" id="pill-urgent-support" title="Mở danh sách phiếu hỗ trợ khẩn SUP">
+          Phiếu khẩn SUP: <strong id="pill-urgent-support-count">0</strong>
+        </button>
+        <button type="button" class="ops-alert-pill hidden" id="pill-ai-alerts" title="Xem cảnh báo AI bận / nghẽn">
+          Cảnh báo AI: <strong id="pill-ai-alerts-count">0</strong>
+        </button>
         <button type="button" class="btn btn-ghost" id="btn-refresh-all" title="Làm mới dữ liệu">Làm mới</button>
         <a href="/demo-6-luong" target="_blank" rel="noopener" class="btn btn-ghost">Sơ đồ &amp; Bản thử</a>
         <a href="/" target="_blank" rel="noopener" class="btn btn-primary">Mở trang khách hàng</a>
@@ -320,7 +326,15 @@
           <div class="card-header">
             <div>
               <h2>Danh sách Đơn đặt hàng đã xác nhận</h2>
-              <p class="card-desc">Đơn khách đã bấm hoặc nhắn xác nhận.</p>
+              <p class="card-desc">Đơn khách đã bấm hoặc nhắn xác nhận. Theo dõi đồng bộ Google Sheets và đối chiếu dữ liệu gốc.</p>
+              <div class="sync-summary-bar" id="data-sync-summary">
+                <span class="pill pill-gray" id="catalog-sync-badge">Đang kiểm tra đồng bộ dữ liệu...</span>
+                <span class="pill pill-gray" id="orders-pending-sync-badge">0 đơn chờ đồng bộ Sheets</span>
+              </div>
+            </div>
+            <div class="toolbar-inline">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-reconcile-data-sync">Kiểm tra &amp; Đồng bộ dữ liệu gốc</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-retry-sync-orders">Đồng bộ lại đơn chờ</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -362,6 +376,31 @@
                 </tr>
               </thead>
               <tbody id="support-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-card" id="ai-alerts-panel">
+          <div class="card-header">
+            <div>
+              <h2>Nhật ký Cảnh báo AI bận / Nghẽn kết nối</h2>
+              <p class="card-desc">Ghi nhận các lượt Gemini hoặc n8n quá tải/timeout (lưu bền vững trong CSDL, không mất khi khởi động lại server).</p>
+            </div>
+            <span class="pill pill-gray" id="ai-alerts-total-badge">0 cảnh báo</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Thời gian</th>
+                  <th>Nguồn</th>
+                  <th>Mã lỗi</th>
+                  <th>Chi tiết</th>
+                  <th>Phiên</th>
+                  <th>Câu hỏi khách</th>
+                </tr>
+              </thead>
+              <tbody id="ai-alerts-tbody"></tbody>
             </table>
           </div>
         </div>

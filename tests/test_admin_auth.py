@@ -81,3 +81,35 @@ async def test_no_password_blocks_tunnel(tmp_path: Path):
     ) as c:
         assert (await c.get("/api/v1/admin/sessions", headers=TUNNEL)).status_code == 403
         assert (await c.get("/api/v1/admin/sessions")).status_code == 200
+
+
+@pytest.mark.smoke
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_tunnel_bruteforce_login_is_rate_limited(tmp_path: Path):
+    app = create_app(_settings(tmp_path, "matkhau-chuan"))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://t"
+    ) as c:
+        attacker_headers = {"cf-connecting-ip": "198.51.100.44", "x-forwarded-for": "198.51.100.44"}
+        # 4 lần nhập sai đầu trả 401
+        for i in range(4):
+            r = await c.get("/api/v1/admin/sessions", headers={**attacker_headers, **_basic("quanly", f"sai-{i}")})
+            assert r.status_code == 401
+        # Lần nhập sai thứ 5 chạm ngưỡng -> bị khóa 429 kèm Retry-After
+        r_lock = await c.get("/api/v1/admin/sessions", headers={**attacker_headers, **_basic("quanly", "sai-5")})
+        assert r_lock.status_code == 429
+        assert r_lock.json()["error_code"] == "ADMIN_LOGIN_RATE_LIMITED"
+        assert int(r_lock.headers.get("retry-after", "0")) >= 1
+
+        # Kể cả nhập đúng ngay lúc đang bị khóa vẫn bị chặn 429 từ cùng IP
+        r_still_locked = await c.get(
+            "/api/v1/admin/sessions",
+            headers={**attacker_headers, **_basic("quanly", "matkhau-chuan")},
+        )
+        assert r_still_locked.status_code == 429
+
+        # IP khác vẫn đăng nhập bình thường
+        other_ip = {"cf-connecting-ip": "198.51.100.99", "x-forwarded-for": "198.51.100.99"}
+        r_ok = await c.get("/api/v1/admin/sessions", headers={**other_ip, **_basic("quanly", "matkhau-chuan")})
+        assert r_ok.status_code == 200

@@ -118,11 +118,17 @@ def drop_cached_fb_attachment_id(token: str, image_url: str) -> None:
                 pass
 
 
-def verify_fb_signature(raw_body: bytes, signature_header: str | None, app_secret: str) -> bool:
+def verify_fb_signature(
+    raw_body: bytes,
+    signature_header: str | None,
+    app_secret: str,
+    *,
+    require_secret: bool = False,
+) -> bool:
     """Xác thực chữ ký HMAC-SHA256 từ Meta (X-Hub-Signature-256: sha256=...)."""
     secret = (app_secret or "").strip()
     if not secret:
-        return True
+        return not require_secret
     if not signature_header or not signature_header.startswith("sha256="):
         return False
     expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
