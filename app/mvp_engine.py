@@ -660,11 +660,11 @@ def detect_issue_kind(message: str) -> str | None:
         return "seal"
     if (
         not re.search(
-            r"\b(?:lam sao|nhan biet|dau hieu|cach (?:xem|kiem tra))\b|^(?:neu|gia su|lo nhu)\b|\bco (?:\w+ ){0,3}?(?:het|qua) (?:han|date) (?:khong|ko|hong|k)\b",
+            r"\b(?:lam sao|nhan biet|dau hieu|cach (?:xem|kiem tra))\b|^(?:neu|gia su|lo nhu)\b|\b(?:shop|ben (?:minh|em|ban)|cua hang) co (?:\w+ ){0,3}?(?:het|qua) (?:han|date) (?:khong|ko|hong|k)(?:\s+(?:a|vay|ha|nhi|nha))*\s*$",
             n,
         )
         and re.search(r"\b(?:het|qua) (?:han|date)\b|\bhan (?:\w+ ){0,4}?thang truoc\b|\bhan (?:\w+ ){0,3}?(?:da qua|qua roi)\b", n)
-        and re.search(r"\b(?:giao|nhan(?! biet)|tren (?:nap|hop|hu|vo)|hang|gui)\b", n)
+        and re.search(r"\b(?:giao|nhan(?! biet)|tren (?:nap|hop|hu|vo)|hang|gui|don)\b", n)
     ):
         return "expired"
     return None
