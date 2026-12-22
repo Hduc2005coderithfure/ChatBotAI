@@ -2533,7 +2533,7 @@ def match_policy_answer(
                 policy_ids=["POL_TET_ORDER"], image_mode="none",
             )
         if (
-            has("(?:set|gio|hop|hang) (?:qua )?(?:\w+ )?tet|qua tet") and has("chua|co|con|khi nao|bao gio|luc nao|chung nao|san|gia|bao nhieu|xem|ban|nhung|loai|mau")
+            has(r"(?:set|gio|hop|hang) (?:qua )?(?:\w+ )?tet|qua tet") and has("chua|co|con|khi nao|bao gio|luc nao|chung nao|san|gia|bao nhieu|xem|ban|nhung|loai|mau")
             and parse_budget(message) == (None, None) and not has("sep|doi tac|dong nghiep|ong ba|bo me|ba me|cha me|be|kieng|ruou|banh|mut|hat")
         ):
             from app.line_context import giftbox_price_lines
@@ -2550,7 +2550,7 @@ def match_policy_answer(
     if (
         not complaint and care.get("p_food") == "tho" and not has("hu|chua (?:mo|khui)|may nguoi|may lan|khau phan|gia|giao|ship|rong nho")
         and not _ORDER_QTY_RE.search(n)
-        and (outside or has("bao lau|b lau|may (?:ngay|gio|tieng|hom)|bao quan|(?:\d|hai|ba|bon|nam|vai) (?:ngay|hom)|mot tuan|mai|hom sau|qua dem"))
+        and (outside or has(r"bao lau|b lau|may (?:ngay|gio|tieng|hom)|bao quan|(?:\d|hai|ba|bon|nam|vai) (?:ngay|hom)|mot tuan|mai|hom sau|qua dem"))
         and (care.get("p_open") or has("de|dung|bao quan|an|uong"))
     ):
         if outside:

@@ -5919,8 +5919,9 @@ class MvpBusinessEngine:
                             # Dòng này không có quy cách khách nói: báo rõ, không tự đổi lốc thành hũ
                             packs = [p for _, p in pack_parts(prods)]
                             return await offer(packs, f"Dạ {_VARIANT_LABELS[variant]} chưa có loại {_PACK_LABELS[kind]}, bên em có:", "Anh/chị lấy loại nào, mấy phần ạ?")
-                        if len(match) > 1 and kind == "hop" and variant and (unit_word == "hop qua" or re.match(r"^(?:dat|lay|mua|chot)\b", core)) and len({infer_product_line_for_code(p["product_code"]) for p in match}) >= 1:
-                            # Cùng loại, chỉ khác hãng: ghi luôn mẫu giá thấp, nêu mẫu kia để khách đổi nếu muốn
+                        if len(match) > 1 and kind == "hop" and variant and len({infer_product_line_for_code(p["product_code"]) for p in match}) >= 1:
+                            # Hộp quà cùng loại, chỉ khác hãng: ghi luôn mẫu giá thấp (KhaNest), nêu mẫu kia để khách đổi nếu muốn.
+                            # Áp cho mọi cách đặt: "đặt/lấy/cho mình/mình lấy/thêm 2 hộp…" hay chỉ "2 hộp…" (duc chốt 22/12/2026)
                             match = sorted(match, key=lambda p: int(p["price_vnd"]))
                             saved = await save(add=[(match[0], qty)])
                             other = match[1]
