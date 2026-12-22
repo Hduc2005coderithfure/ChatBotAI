@@ -1015,26 +1015,42 @@ async def test_question_during_active_draft_not_hijacked_as_contact_and_qwen_xml
         assert not (updated_draft or {}).get("customer_name")
         assert not (updated_draft or {}).get("shipping_address")
 
-        # Kiểm tra cắt XML giữ nguyên cặp thẻ mở/đóng khi đầu vào rất dài
+        # Kiểm tra cắt XML giữ nguyên cặp thẻ mở/đóng khi đầu vào thật sự vượt 1450 ký tự
+        raw_xml = (
+            "<lich_su>\n"
+            + "\n".join(f"- Khách: Cho mình hỏi kỹ quy cách và bảo quản hộp quà yến chưng số {i}" for i in range(1, 5))
+            + "\n</lich_su>\n"
+            "<ngu_canh_phien>\nĐang xem dòng Yến chưng đường phèn KhaNest hộp quà 6 hũ\n</ngu_canh_phien>"
+        )
         long_prepared = {
-            "turn_guidance": ["Hướng dẫn rất dài " * 20],
-            "history": [{"role": "user", "content": "Lịch sử dài " * 25}] * 4,
-            "session_ctx_xml": "<ngu_canh_phien>\nđang xem yến\n</ngu_canh_phien>",
-            "products_for_prompt": [catalog.get_by_code("DT-YDP70"), catalog.get_by_code("KN-YDP70")],
+            "xml_input": raw_xml,
+            "turn_guidance": ["Hướng dẫn kiểm tra ngữ cảnh chi tiết " * 12],
+            "active_draft": active_draft,
+            "products_for_prompt": [
+                catalog.get_by_code("DT-YDP70"),
+                catalog.get_by_code("KN-YDP70"),
+                catalog.get_by_code("DT-YDP70HQ"),
+                catalog.get_by_code("KN-YDP70HQ"),
+            ],
             "policies_for_prompt": [
-                {"policy_id": "POL_TEST", "title": "Chính sách thử", "content": "Nội dung chính sách rất dài " * 40}
+                {"policy_id": "POL_TEST_1", "title": "Chính sách bảo quản", "content": "Nội dung hướng dẫn bảo quản chi tiết " * 20},
+                {"policy_id": "POL_TEST_2", "title": "Chính sách đổi trả", "content": "Nội dung hướng dẫn đổi trả chi tiết " * 20},
             ],
             "promotions_xml": "",
-            "draft_order": active_draft,
             "is_off_topic": False,
         }
+        assert len(raw_xml) + sum(len(p["content"]) for p in long_prepared["policies_for_prompt"]) > 1600
         packed = qwen._build_upbase_question_payload(
             user_message="Hộp này bảo quản ở đâu?",
-            user_xml_prompt="",
+            user_xml_prompt=raw_xml,
             is_off_topic=False,
             prepared=long_prepared,
         )
         assert len(packed) <= 1450 and len(packed.encode("utf-8")) <= 1900
         assert packed.endswith("</tin_nhan_khach>")
+        # Nhánh cắt thật sự đã chạy (không còn nguyên vẹn toàn bộ nội dung chính sách 700+ ký tự)
+        assert len(packed) >= 900
+        assert "<don_nhap>" in packed and "</don_nhap>" in packed
+        assert "<san_pham>" in packed and "</san_pham>" in packed
         for tag in ("lich_su", "ngu_canh_phien", "don_nhap", "san_pham", "chinh_sach", "tin_nhan_khach"):
             assert packed.count(f"<{tag}>") == packed.count(f"</{tag}>"), f"Unbalanced <{tag}> in:\n{packed}"

@@ -1398,11 +1398,13 @@ async def test_gd2_order_and_handoff_fixes(
 
 @pytest.mark.asyncio
 async def test_expired_complaint_with_question_mark_is_detected(tmp_path):
-    """Câu than giao hàng hết hạn có dấu '?' vẫn phải nhận là sự cố hết hạn; câu hỏi cách nhận biết vẫn trả lời bình thường."""
+    """Câu than giao hàng hết hạn có dấu '?' vẫn phải nhận là sự cố hết hạn; câu hỏi cách nhận biết/giả định vẫn trả lời bình thường."""
     from app.mvp_engine import detect_issue_kind
 
     assert detect_issue_kind("Sao giao hàng hết hạn vậy?") == "expired"
     assert detect_issue_kind("Làm sao nhận biết hàng hết hạn?") is None
+    assert detect_issue_kind("Nếu nhận hàng hết hạn thì sao?") is None
+    assert detect_issue_kind("Shop có giao hàng hết hạn không?") is None
     app = create_app(Settings(
         _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
         LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"),
