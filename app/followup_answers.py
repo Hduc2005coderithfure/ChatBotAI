@@ -226,8 +226,13 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
     if more and not explicit_elder and current and all(group_of(c) in ("rong_nho", "thach", "baby_joy", "kids_single", "kids_multi") for c in current):
         return None
     intro = explicit_elder and bool(re.search(r"\b(?:co (?:san pham|loai|mon|dong|gi)|goi y|tu van)\b", n))
+    # "Ông bà uống ngọt được" / "không kiêng ngọt": gợi ý dòng có đường phèn, bỏ dòng không đường.
+    sweet_ok = bool(re.search(r"\b(?:uong|an|dung) (?:do )?ngot (?:duoc|binh thuong)\b|\bkhong (?:can )?kieng (?:ngot|duong)\b", n))
+    # "Đặt (thêm) cho ông bà" chưa nêu món: tư vấn món cho ông bà, không cộng thêm món đang có trong giỏ.
+    order_for = explicit_elder and bool(re.search(r"\b(?:dat|mua|lay)(?: them)? (?:cho|bieu|tang) (?:ong ba|cha me|bo me|ba me)\b", n)) and (
+        bool(re.search(r"\b(?:them|nua)\b", n)) or not context_codes(ctx))
     # Các câu đa điều kiện / tên SKU cụ thể vẫn do luồng hiện có xử lý; câu hỏi nối sau bám nhu cầu.
-    if not (more or correction or superlative or (
+    if not (more or correction or superlative or sweet_ok or (order_for and not catalog.extract_explicit_codes(message)) or (
         intro and not catalog.extract_explicit_codes(message)
         and not re.search(r"\b(?:dong trung|duong phen|tu vi|isomalt|khong duong|kieng|bieu|tang|hop qua|gia bao nhieu)\b", n)
         and parse_budget(message) == (None, None)
@@ -248,6 +253,8 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
             and (high is None or p["price_vnd"] <= high)
             and (not gift or normalize_vn(p["unit"]).startswith("hop qua"))
             and (not sugar or p["product_code"] in ("DT-YKD70", "DT-YKD70HQ"))]
+    if sweet_ok:
+        pool = [p for p in pool if p["product_code"] not in ("DT-YKD70", "DT-YKD70HQ")]
 
     scope = [needs.get("recipient"), needs.get("purpose"), needs.get("dietary"), low, high]
     if scope != ctx.get("elder_browse_scope"):
@@ -301,12 +308,14 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
             if cheaper:
                 ctx["elder_browse_seen"] = sorted(seen | {x["product_code"] for x in cheaper})
                 return _list_answer("elder_more", "Dạ, các lựa chọn rẻ hơn là:", cheaper, "Anh/chị muốn xem chi tiết loại nào ạ?")
+    if not picks and sweet_ok and pool:
+        return _list_answer("elder_more", "Dạ ông bà uống ngọt được thì hợp các dòng có đường phèn:", pool[:4], "Anh/chị muốn xem chi tiết loại nào ạ?")
     if not picks:
         ctx["elder_browse_seen"] = sorted(seen)
         return CuratedAnswer("elder_more", "Dạ em đã giới thiệu hết lựa chọn yến chưng phù hợp với nhu cầu hiện tại của ông bà. Anh/chị muốn xem lại loại nào hoặc đổi ngân sách ạ?", image_mode="none")
     ctx["elder_browse_seen"] = sorted(seen | {p["product_code"] for p in picks})
     head = "Dạ, em gợi ý thêm các dòng yến chưng cho ông bà:" if more or correction else "Dạ, anh/chị có thể tham khảo các dòng yến chưng cho ông bà:"
-    tail = "Ông bà có cần kiêng ngọt không ạ?" if not (more or correction) and needs.get("dietary") is None else "Anh/chị muốn xem chi tiết loại nào ạ?"
+    tail = "Ông bà có cần kiêng ngọt không ạ?" if not (more or correction) and needs.get("dietary") is None and not sweet_ok else "Anh/chị muốn xem chi tiết loại nào ạ?"
     return _list_answer("elder_more" if more or correction else "elder_intro", head, picks, tail)
 
 
@@ -605,7 +614,11 @@ def match_followup(
             return _more(ctx, catalog, show_all=True)
         return None
     if _has(n, *_DETAIL_PHRASES) and not _has(n, *_DETAIL_BLOCKERS):
-        return _detail(ctx, catalog)
+        got = _detail(ctx, catalog)
+        # Khách muốn tìm hiểu thêm: kèm trang web của shop.
+        if got and re.search(r"\b(?:tim hieu (?:them|ky|chi tiet)|biet (?:them|nhieu hon)|chi tiet hon|thong tin day du)\b", n):
+            got = __import__("dataclasses").replace(got, reply=got.reply + " Anh/chị xem thêm tại https://sieuthidt.com/ nhé.")
+        return got
     if len(words) <= 7:
         ans = _format(n, ctx, catalog)
         if ans is not None:

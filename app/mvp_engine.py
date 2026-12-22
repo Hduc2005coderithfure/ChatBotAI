@@ -690,6 +690,9 @@ def detect_complaint_kind(message: str) -> str | None:
     if re.search(r"\b(?:giao|nhan|gui|hang|don|sao|bi) (?:\w+ ){0,3}?thieu\b(?! (?:mau|chat|gi|thong tin|bao nhieu))|\bthieu (?:\d+|hang|hoai|mat)\b", n) and not re.search(r"\bcon thieu\b", n):
         return "missing"
     if re.search(r"\bgiao (?:\w+ ){0,3}?(?:sai|nham|lon)\b|\bnhan (?:\w+ ){0,2}?(?:sai|nham)\b|\bsai (?:vi|loai|mon|hang|mau|san pham)\b|\bdat (?:\w+ ){1,6}?(?:lai giao|ma giao|ma lai giao|giao lai thanh)\b", n):
+        # "Sai sản phẩm rồi, tôi muốn loại khác" khi đang chọn món: khách chỉnh lời gợi ý, không phải hàng giao nhầm.
+        if not re.search(r"\b(?:giao|nhan|ship|shipper|mo hop|khui|gui toi|gui den)\b", n) and re.search(r"\b(?:muon|lay|chon|doi sang|can|tim|hoi)\b", n):
+            return None
         return "wrong"
     received = bool(re.search(r"\b(?:nhan|giao|ship|van chuyen|hang|mo hop|khui)\b", n))
     broken = bool(re.search(r"\b(?:vỡ|bể|nứt|móp|rách|hỏng)\b", low)) or (
@@ -3177,6 +3180,12 @@ class MvpBusinessEngine:
                 meant = [p for p in meant if _draft_pack_kind(str(p["product_name"])) in kinds][:1]
             if len(meant) == 1 and meant[0]["product_code"] not in cart:
                 old = ctx.get("talk_focus") if ctx.get("talk_focus") in cart else list(cart)[-1]
+                # Khách đổi loại mà không nói quy cách: giữ quy cách của món bị thay (hộp quà -> hộp quà).
+                old_p = catalog.get_by_code(old)
+                if old_p and not re.search(r"\b(?:hu|hop|loc|khay|goi|tui|chen)\b", n) and product_kind(meant[0]) != (kind := product_kind(old_p)):
+                    sib = sibling_products(meant[0], kind, catalog)
+                    if len(sib) == 1:
+                        meant = sib
                 add, remove = {meant[0]["product_code"]: cart[old]}, [old]
                 changes["explicit"] = True
         bare = re.fullmatch(r"(\d{1,2})(?: (?:nhe|nha|di|em|anh|chi|thoi|cai|ok|do))*", n)
@@ -3328,7 +3337,9 @@ class MvpBusinessEngine:
             left = {str(i["product_code"]) for i in (draft or {}).get("items") or []}
             if remove:
                 gone = ", ".join(str((catalog.get_by_code(c) or {}).get("product_name") or c) for c in remove)
-                result["reply"] = f"Dạ em đã bỏ {gone} khỏi đơn. {result['reply']}" if left else f"Dạ em đã bỏ {gone} khỏi đơn rồi ạ. Anh/chị muốn chọn món khác thì nhắn em nhé."
+                rest = re.sub(r"^Dạ em đã ghi nhận:\s*", "", result["reply"])
+                joined = f"Dạ em đã bỏ {gone} khỏi đơn và ghi nhận: {rest}" if rest != result["reply"] else f"Dạ em đã bỏ {gone} khỏi đơn. {result['reply']}"
+                result["reply"] = joined if left else f"Dạ em đã bỏ {gone} khỏi đơn rồi ạ. Anh/chị muốn chọn món khác thì nhắn em nhé."
             if asked and wants and (add or remove) or (asked or clear) and (name or addr or phone):
                 found = None
                 extra = second_part("", draft)

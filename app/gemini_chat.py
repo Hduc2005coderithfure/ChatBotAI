@@ -824,6 +824,9 @@ async def apply_validated_llm_output(
     reply = sanitize_plain_text_reply(str(parsed.get("reply") or ""))
     if not reply:
         return None
+    # AI không được nói sai về hệ thống ("không lưu thông tin đơn trước"): xin lại thông tin nhận hàng gọn gàng.
+    if re.search(r"không (?:lưu|lưu trữ|ghi nhớ)(?: lại)? (?:được )?thông tin", reply, re.IGNORECASE):
+        reply = "Dạ em chưa thấy thông tin nhận hàng của mình trong đơn này ạ. Mình nhắn giúp em họ tên, số điện thoại và địa chỉ nhận hàng để em ghi đơn nhé."
 
     intent = str(parsed.get("intent") or "consult").strip().lower()
     if intent not in ("consult", "draft_update", "handoff_create"):
@@ -1103,8 +1106,15 @@ async def apply_validated_llm_output(
             if explicit_in_msg and code not in explicit_in_msg and code not in existing_draft_codes:
                 continue
             validated_items.append((prod, qty))
+        # Khách không nói số lượng thì AI không được tự cộng/sửa số món đang có trong giỏ ("đặt thêm cho ông bà").
+        n_qty = re.sub(r"\b(?:ong ba|bo me|ba me|cha me|ba noi|ba ngoai)\b", " ", normalize_vn(user_message))
+        if not re.search(r"\d|\b(?:mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|chuc)\b", n_qty):
+            validated_items = [(p, q) for p, q in validated_items if str(p.get("product_code") or "").upper() not in existing_draft_codes]
 
         prop_name = str(prop.get("customer_name") or "").strip() or det_name or None
+        # Từ xưng hô ("ông bà", "bố mẹ", "con") không phải họ tên người nhận.
+        if prop_name and re.fullmatch(r"(?:cho )?(?:ong ba|ong|ba|bo me|cha me|ba me|bo|me|con|be|ban|chau|anh|chi|em)(?: (?:minh|toi|em|nha))?", normalize_vn(prop_name)):
+            prop_name = None
         prop_phone_raw = str(prop.get("customer_phone") or "").strip() or None
         valid_phone: str | None = None
         invalid_phone: str | None = None

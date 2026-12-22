@@ -3031,6 +3031,18 @@ def match_product_line_showcase(
         if asks_hop != asks_tui:
             return None
 
+    # Khách nêu đúng một hãng (DTNest / KhaNest): chỉ liệt kê quy cách của hãng đó.
+    brand_prefix = None
+    if re.search(r"\bdt ?nest\b", slang_norm) and not re.search(r"\bkha ?nest\b", slang_norm):
+        brand_prefix = "DT-"
+    elif re.search(r"\bkha ?nest\b", slang_norm) and not re.search(r"\bdt ?nest\b", slang_norm):
+        brand_prefix = "KN-"
+    if brand_prefix:
+        kept = [(label, [(c, t) for c, t in pairs if c.startswith(brand_prefix)]) for label, pairs in matched_def["groups"]]
+        kept = [(label, pairs) for label, pairs in kept if pairs]
+        if kept and len(kept) < len(matched_def["groups"]) or sum(len(x[1]) for x in kept) < sum(len(x[1]) for x in matched_def["groups"]):
+            matched_def = {**matched_def, "groups": kept}
+
     total_variants = 0
     for _, code_pairs in matched_def["groups"]:
         for code, _ in code_pairs:

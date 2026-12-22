@@ -1542,7 +1542,22 @@ def _r_budget_summary(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer 
 
 
 # Thứ tự quan trọng: luật an toàn/y tế và luật cụ thể trước, luật chung (ngân sách, bảng giá) sau.
+WEBSITE = "https://sieuthidt.com/"
+_WEBSITE_RE = re.compile(
+    r"\b(?:website|web|trang (?:web|chu|chinh thuc)|xem (?:them|chi tiet|day du) (?:o dau|thong tin|san pham|tren mang)|tim hieu (?:them|ky hon|chi tiet)"
+    r"|biet (?:them|nhieu hon|chi tiet hon)|thong tin (?:chi tiet|day du) (?:hon|o dau)|link (?:san pham|shop|web))\b"
+)
+
+
+def _r_website(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Khách muốn tìm hiểu thêm: đưa trang web của shop."""
+    if not _WEBSITE_RE.search(n) or re.search(r"\b(?:gia|bao nhieu|dat|mua|ship|giao)\b", n):
+        return None
+    return CuratedAnswer("website", f"Dạ anh/chị xem đầy đủ sản phẩm và thông tin của Siêu thị DT tại {WEBSITE} ạ. Cần em tư vấn món nào cứ nhắn em nhé.", image_mode="none")
+
+
 _RULES: list[Callable[..., CuratedAnswer | None]] = [
+    _r_website,
     _r_unrelated,
     _r_fever,
     _r_pregnant,

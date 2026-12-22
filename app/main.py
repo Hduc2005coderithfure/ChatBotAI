@@ -464,6 +464,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     # Câu hỏi chính sách chung vẫn trả lời nhanh dù tin nhắn có từ như "nhận hàng", "thanh toán"
     _CURATED_RULES_OK_AFTER_ORDER = frozenset({"cod", "certificates", "contact", "unrelated"})
 
+    _DRAFT_BROWSE_RE = re.compile(
+        r"\b(?:cho (?:ong ba|bo me|cha me|ba me|nguoi gia|nguoi lon tuoi|be|con)|co (?:nhung )?(?:loai|mau|san pham|mon) (?:nao|gi)"
+        r"|(?:loai|mau|san pham|mon) khac|goi y|tu van|ngot (?:duoc|binh thuong)|kieng ngot)\b"
+    )
+    _DRAFT_OP_RE = re.compile(
+        r"\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu|loc|khay|goi|tui|cai|phan)\b|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
+    )
+
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
     ) -> dict[str, Any] | None:
@@ -488,7 +496,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     "draft_order": active_draft, "images": [], "integration_mode": "curated_answer:promo_draft_discount",
                     "brain_tier": "TIER_1_INSTANT",
                 }
-            return None
+            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
+            nd = normalize_vn(user_msg)
+            if not (_DRAFT_BROWSE_RE.search(nd) and not _DRAFT_OP_RE.search(nd)):
+                return None
         catalog = sheets.load_catalog()
         ctx = await engine._load_ctx(session_id, catalog)
         if ctx.get("pending_choice_order"):
@@ -596,7 +607,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "reference_id": None,
             "session_id": session_id,
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-            "draft_order": None,
+            "draft_order": active_draft,
             "images": build_curated_images(ans, catalog),
             **({"quick_replies": [
                 {"label": "Xem thêm yến cho ông bà", "message": "Còn loại khác không"},

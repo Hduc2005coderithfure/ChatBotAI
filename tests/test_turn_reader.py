@@ -1237,6 +1237,13 @@ FIFTY_GUESTS = [
     (["Nhóm em cần 12 hộp rong nho Okinawa loại 5 gói.", "Món đó có quà tặng gì riêng không?"], {"DT-RH100": 12}, "tặng 1 gói zip", "Hộp quà"),
     (["thố yến tươi 800g giá gì?", "Tôi bàn với gia đình trước, đừng lên đơn."], {}, "cứ nhắn em", "đường phèn"),
     (["Thạch thanh rong nho có bao nhiêu calo?"], {}, None, "40"),
+    # Phiên Messenger thật 22/12: giỏ đã có món, khách hỏi cho ông bà / đính chính / sai sản phẩm.
+    (["Biếu đồng nghiệp", "Lấy hộp 240k đó, 2 hộp nhé", "Đặt thêm cho ông bà nữa"], {"KN-YDP70HQ": 2}, "ông bà", "ghi nhận tên"),
+    (["Biếu đồng nghiệp", "Lấy hộp 240k đó, 2 hộp nhé", "Không phải, ông bà mua loại khác, ông bà uống ngọt được"], {"KN-YDP70HQ": 2}, "đường phèn", "kiêng ngọt không"),
+    (["Biếu đồng nghiệp", "Lấy hộp 240k đó, 2 hộp nhé", "Sai sản phẩm rồi, tôi muốn loại đường phèn DTNest cơ"], {"DT-YDP70HQ": 2}, "khỏi đơn và ghi nhận", "giao nhầm"),
+    (["Yến chưng đường phèn DTNest"], {}, "DTNest", "KhaNest"),
+    (["Yến chưng đường phèn DTNest", "Tôi muốn tìm hiểu thêm về sản phẩm này"], {}, "sieuthidt.com", "KhaNest"),
+    (["Shop có website không"], {}, "https://sieuthidt.com/", None),
     (["Yến chưng đông trùng hạ thảo DT-YDT70 hàm lượng tổ yến bao nhiêu % và giá bao nhiêu?"], {}, "35%", None),
     (["1 gói rong nho tách nước 100g DT-RT100 giá bao nhiêu và ngâm ra được bao nhiêu gam rong tươi?"], {}, "70.000đ", None),
     (["Mỗi hũ yến chưng đường phèn 70ml chứa chính xác bao nhiêu calo (kcal) và thành phần của Baby Joy vị dâu BJVD gồm những gì?"], {}, "kiểm tra lại với bộ phận kho", None),
