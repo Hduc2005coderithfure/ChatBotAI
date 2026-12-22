@@ -4214,7 +4214,7 @@ class MvpBusinessEngine:
         result.update(reply=f"Dạ em chưa hiểu rõ ý mình, anh/chị nói lại giúp em nhé ạ. {step}", images=[], integration_mode="curated_answer:talk_ask_again")
         result.pop("quick_replies", None)
 
-    async def try_handle_flow5_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
+    async def try_handle_flow5_turn(self, session_id: str, message: str, *, prefer_qwen: bool = False) -> dict[str, Any] | None:
         """CSKH tự phục vụ và bổ sung phiếu đúng phiên; không nhầm với đặt hàng."""
         from app.curated_answers import match_flow5_policy
         from app.catalog_lookup import build_contextual_quick_replies
@@ -4267,12 +4267,14 @@ class MvpBusinessEngine:
             care["flow5_pending"] = False
             saved_id = result["reference_id"]
             await answer(reply, new_topic)
-            result.update(reply=f"Dạ {(reply if reply.startswith("SĐT") else reply[0].lower() + reply[1:])} Mã hỗ trợ: {saved_id}.", images=[],
-                          integration_mode="curated_answer:flow5_" + new_topic)
+            result.update(reply=f"Dạ {(reply if reply.startswith('SĐT') else reply[0].lower() + reply[1:])} Mã hỗ trợ: {saved_id}.", images=[],
+              integration_mode="curated_answer:flow5_" + new_topic)
             return result
 
         # Không chuyển khi khách từ chối, và không coi câu phủ định là yêu cầu mới.
-        if has(r"\b(?:chi (?:muon )?hoi|chua can gap|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu"):
+        if has(r"\b(?:thong bao|bao loi|bao doi)\b") and has(r"doi tra|hang (?:loi|giao sai)") and has(r"muon nhat|bao lau|may gio|bao nhieu gio|thoi han"):
+            return await answer("Mình báo lỗi trong vòng 48 giờ kể từ khi nhận hàng", "return_deadline")
+        if has(r"\b(?:chi (?:muon )?hoi (?:thong tin|chinh sach)(?: thoi)?|chua can gap|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu"):
             care["flow5_pending"] = False
             care["await_contact"] = False
             ctx["pending_support_id"] = None
@@ -4303,8 +4305,10 @@ class MvpBusinessEngine:
         # HSD là luồng xác minh ảnh: chưa tạo phiếu khi chưa thấy bằng chứng.
         # Các lượt không gửi được ảnh/chuyển chủ đề để bộ xử lý HSD hiện hữu xử lý.
         if ctx.get("awaiting_expiry_photo"):
-            if has(r"khong (?:chup|gui)(?: duoc)? anh|khong co anh|hu camera|vut vo") or (_STAFF_RE.search(n) and not has(r"khong can|chua can|chi hoi")):
+            if has(r"khong (?:chup|gui)(?: duoc)? anh|khong co anh|hu camera|vut vo"):
                 return await make_ticket("Không sao, mình ghi lại hạn dùng nếu đọc được và gửi mã đơn hoặc SĐT để CSKH kiểm tra. Tạm ngưng sử dụng sản phẩm nhé.", new_topic="expiry_photo")
+            if _STAFF_RE.search(n) and not has(r"khong can|chua can|chi hoi"):
+                return await make_ticket("Em ghi nhận sản phẩm nghi hết hạn. Mình tạm ngưng sử dụng, gửi ảnh nhãn/nắp hũ kèm mã đơn hoặc số điện thoại để CSKH kiểm tra nhé.", new_topic="expiry_photo")
             return None
         if detect_expiry_complaint_text(message):
             ctx["awaiting_expiry_photo"] = True
@@ -4318,7 +4322,7 @@ class MvpBusinessEngine:
         if has(r"in logo|logo rieng") and has(r"chiet khau si|gia si|hoa don do|hoa don vat"):
             care["flow5_pending"] = True
             return await answer(
-                "Giá sỉ, quy cách in logo riêng và thủ tục VAT cần Phòng Kinh doanh xác nhận theo số lượng và thông tin doanh nghiệp. Mình có muốn chuyển nhân viên để nhận báo giá cụ thể không?",
+                "Giá sỉ, in logo riêng và thủ tục VAT chưa có mức niêm yết cố định; Phòng Kinh doanh xác nhận theo số lượng và thông tin doanh nghiệp. Mình đồng ý để em kết nối nhân viên hỗ trợ nhận báo giá cụ thể không?",
                 "wholesale", state="CONSULT_SUGGEST_HANDOFF",
             )
 
@@ -4367,7 +4371,16 @@ class MvpBusinessEngine:
             if topic == "kcal":
                 return await make_ticket("Em ghi nhận yêu cầu kiểm tra số kcal của sản phẩm vừa hỏi. Mình cho em xin SĐT liên hệ nhé.", "USER_REQUEST", "kcal")
             if asked or detect_complaint_kind(message) or _ANGRY_RE.search(n) or is_inappropriate_or_abusive_message(message):
-                return await make_ticket("Em chuyển nhân viên theo yêu cầu. Mình bổ sung vấn đề và SĐT nếu tiện nhé.", "USER_REQUEST", "staff_request")
+                return await make_ticket("Em chuyển nhân viên theo yêu cầu. Mình bổ sung vấn đề và số điện thoại (SĐT) nếu tiện nhé.", "USER_REQUEST", "staff_request")
+            # Giữ tuyến Qwen/hậu kiểm của nhóm trưởng cho yêu cầu gặp người lần đầu.
+            # Các câu có ngữ cảnh hoặc khiếu nại thật đã được xử lý ở trên.
+            if (prefer_qwen and not topic and not row
+                    and re.fullmatch(r"(?:(?:cho|nho)(?: minh| toi| em| anh| chi)?|(?:minh|toi|em|anh|chi) muon) gap nhan vien(?: voi| nhe| a)?", n)):
+                care["flow5_pending"] = True
+                care["flow5_topic"] = "staff_request"
+                ctx["care"] = care
+                await self._save_ctx(session_id, ctx)
+                return None
             care["flow5_pending"] = True
             return await answer("Được, mình cần hỗ trợ về sản phẩm hay đơn hàng ạ? Cho em biết vấn đề và SĐT nếu tiện; mình vẫn có thể trao đổi qua chat", "staff_request")
         if has(r"muon lam dai ly|hop tac dai ly|lam dai ly phan phoi"):
@@ -4381,6 +4394,9 @@ class MvpBusinessEngine:
         if asked and not row and re.fullmatch(r"(?:dong y|ok|oke|vang|duoc|chuyen giup toi)(?: a| nhe)?", n):
             return await make_ticket("Em đã ghi nhận yêu cầu hỗ trợ. Mình bổ sung nội dung và SĐT nếu tiện nhé.", "USER_REQUEST", "staff_request")
         # Không nuốt các lượt bổ sung số điện thoại cho phiếu thật; P0 xử lý.
+        # Yêu cầu báo giá cụ thể của doanh nghiệp khác với hỏi giá tham khảo.
+        if is_wholesale_request(message) and has(r"\b(?:co quan|cong ty|doanh nghiep|cua hang|dai ly)\b") and has(r"\b(?:can|muon|yeu cau) bao gia si\b"):
+            return None  # nhánh direct_turn tạo phiếu cho Phòng Kinh doanh
         matched = match_flow5_policy(n, topic)
         # Câu hỏi gộp calo và thành phần sản phẩm khác cần bộ tư vấn đầy đủ.
         if matched and matched[0] == "kcal" and has(r"thanh phan") and has(r"baby joy"):

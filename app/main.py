@@ -1006,7 +1006,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         # SĐT/mã đơn bổ sung cho phiếu CSKH phải được định tuyến trước mọi bộ đọc đơn hàng.
         if action == "chat" and not has_uploaded_image and not is_mock_n8n_transport:
-            flow5 = await request.app.state.mvp_engine.try_handle_flow5_turn(session_id, user_msg)
+            flow5 = await request.app.state.mvp_engine.try_handle_flow5_turn(
+                session_id, user_msg,
+                prefer_qwen=bool(qwen_chat_ref is not None and qwen_chat_ref.is_available
+                                 and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or has_injected_qwen_mock)),
+            )
             if flow5 is not None:
                 flow5["brain_tier"] = classify_response_brain_tier(flow5["business_state"], flow5["integration_mode"])
                 # Không gợi ý mua hàng trong câu hỏi CSKH.
