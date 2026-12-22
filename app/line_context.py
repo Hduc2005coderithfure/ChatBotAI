@@ -25,6 +25,7 @@ _GREETING_PREFIX_RE = re.compile(
     r"(?:xin\s+)?(?:chào|chao)(?:\s+(?:shop|bạn|ban|ad|admin|em|chị|chi|anh|cả nhà|ca nha))?"
     r"|(?:hi|hello|helo|alo)(?:\s+(?:shop|ad|admin|bạn|ban|em))?"
     r"|(?:shop|ad|admin)\s+(?:ơi|oi|ới)"
+    r"|(?:ok\s+)?(?:cảm\s+ơn|cam\s+on|thanks?)(?:\s+(?:shop|em|bạn|ban|ad))?"
     r")\s*[,.!:;~\-]+\s*",
     re.IGNORECASE,
 )
@@ -129,6 +130,7 @@ def _unit_norm(p: dict[str, Any]) -> str:
 
 
 def _detect_line(n: str, topic: str | None) -> str | None:
+    n = re.sub(r" ngoai (?:(?:loai|vi|dong) )?(?:baby joy|babyjoy|rong nho|yen|thach|che|khong duong|duong phen|tu vi|dong trung)(?= )", " ", n)
     if _has(n, "sua yen"):
         return "sua_yen"
     if _has(n, "nuoc trai cay", "baby joy", "babyjoy"):
@@ -327,8 +329,8 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
                 product_codes=["KN-YDP70L6", "DT-YDP70C"],
             )
 
-    # "còn DTNest thì sao?"
-    if _has(n, "dtnest") and _has(n, "thi sao", "con dtnest", "co nhung loai") and not named and not audience and not _has(n, "khanest"):
+    # "còn DTNest thì sao?", "các loại yến chưng hũ 70ml của DTNest"
+    if _has(n, "dtnest") and _has(n, "thi sao", "con dtnest", "co nhung loai", "cac loai", "nhung loai") and not named and not audience and not _has(n, "khanest"):
         dp, kd, yk = _vnd(catalog, "DT-YDP70"), _vnd(catalog, "DT-YKD70"), _vnd(catalog, "DT-YK70")
         tv, dt, hq = _vnd(catalog, "DT-YTV70"), _vnd(catalog, "DT-YDT70"), _vnd(catalog, "DT-YDP70HQ")
         if dp and dp == kd and yk and tv and dt and hq:
@@ -374,9 +376,9 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
                 f"- DTNest đông trùng, hộp xanh hoàng gia: {blue}\nAnh/chị biếu ai để em chọn giúp ạ?",
                 product_codes=["KN-YDP70HQ", "DT-YTV70HQ", "DT-YDT70HQ"],
             )
-        single_line = active and len({_jar_of(c) for c in active}) == 1 and not _has(n, "yen", "nhung", "cac", "thoi")
+        single_line = active and len({_jar_of(c) for c in active}) == 1 and not _has(n, "yen", "nhung", "cac", "thoi", "danh sach", "nhom")
         lines = giftbox_price_lines(catalog)
-        if lines and not single_line and re.search(r" (?:gia hop qua|hop qua thoi|bang gia hop qua|nhung hop qua|cac hop qua|xem hop qua|hop qua yen gia|hop qua gia|hop qua yen co) ", n):
+        if lines and not single_line and re.search(r" (?:gia hop qua|hop qua thoi|bang gia hop qua|danh sach hop qua|nhom hop qua|nhung hop qua|cac hop qua|xem hop qua|hop qua yen gia|hop qua gia|hop qua yen co|hop qua yen 6 hu) ", n):
             che = [catalog.get_by_code(c) for c in ("CYH2", "CYH4", "HCYTT")]
             prices = [p["price_vnd"] for p in che if p and p.get("in_stock")]
             tail = f"Hộp chè yến: {fmt_vnd(min(prices))}–{fmt_vnd(max(prices))}. " if prices else ""
