@@ -1402,6 +1402,9 @@ async def test_expired_complaint_with_question_mark_is_detected(tmp_path):
     from app.mvp_engine import detect_issue_kind
 
     assert detect_issue_kind("Sao giao hàng hết hạn vậy?") == "expired"
+    assert detect_issue_kind("Shop giao cho em lô hàng hết hạn") == "expired"
+    assert detect_issue_kind("Hàng nhận được có 2 hũ hết hạn") == "expired"
+    assert detect_issue_kind("Giao hàng hết hạn rồi, có được đổi không?") == "expired"
     assert detect_issue_kind("Làm sao nhận biết hàng hết hạn?") is None
     assert detect_issue_kind("Nếu nhận hàng hết hạn thì sao?") is None
     assert detect_issue_kind("Shop có giao hàng hết hạn không?") is None

@@ -660,7 +660,7 @@ def detect_issue_kind(message: str) -> str | None:
         return "seal"
     if (
         not re.search(
-            r"\b(?:lam sao|nhan biet|dau hieu|cach (?:xem|kiem tra)|neu|lo|gia su|thi sao|duoc doi|chinh sach|co (?:\w+ ){0,3}?(?:het|qua) (?:han|date)|co (?:\w+ ){0,2}?giao (?:\w+ ){0,2}?(?:het|qua) (?:han|date))\b",
+            r"\b(?:lam sao|nhan biet|dau hieu|cach (?:xem|kiem tra))\b|^(?:neu|gia su|lo nhu)\b|\bco giao (?:\w+ ){0,3}?(?:het|qua) (?:han|date)\b",
             n,
         )
         and re.search(r"\b(?:het|qua) (?:han|date)\b|\bhan (?:\w+ ){0,4}?thang truoc\b|\bhan (?:\w+ ){0,3}?(?:da qua|qua roi)\b", n)
