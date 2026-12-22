@@ -1274,6 +1274,21 @@ FIFTY_GUESTS = [
     (["Yến chưng DTNest đường phèn", "Mình hỏi riêng danh sách Hộp quà yến 6 hũ các vị và giá ấy, không hỏi so sánh hũ lẻ"], {}, "tứ vị (6 hũ): 320.000đ", None),
     (["Cho mình xem các loại yến chưng hũ 70ml của DTNest kèm giá"], {}, "Yến chưng đông trùng hạ thảo 70ml: 60.000đ", "KhaNest"),
     (["Còn hộp quà nào cao hơn 250k chút, tầm dưới 300k không?"], {}, "290.000đ", "240.000đ"),
+    (["Baby Joy vị việt quất", "Có hàng không shop?"], {}, "tạm hết hàng", "kiểm tra lại"),
+    (["Cần mua quà biếu đối tác VIP ngân sách tầm 500k đến hơn 1 triệu, shop gợi ý giúp"], {}, "600.000đ", "240.000đ"),
+    (["Tầm 200k đến 300k bên mình có những hộp quà nào vậy?"], {}, "DTNest Hộp 2 chè yến: 250.000đ", "380.000đ"),
+    (["Mình hỏi thêm là còn hộp quà nào cao hơn 250k chút, tầm dưới 300k không?"], {}, "cao hơn 250.000đ và dưới 300.000đ", "250.001đ"),
+    (["Cho mình xem các loại yến hũ lẻ dưới 50k với shop"], {}, "Canxi 70ml: 38.000đ", "60.000đ"),
+    (["yen chung dtnes duog phen bnhiu 1 hu z shop", "loai do co hop qua 6 hu ko?",
+      "ý mình là loại hộp quà khác rẻ hơn 290k cơ, như KhaNest hộp quà hay hộp chè yến 2 chén á, giá bao nhiêu?"],
+     {}, "KhaNest Hộp quà yến chưng đường phèn (6 hũ): 240.000đ", "rẻ nhất là"),
+    (["KhaNest không có yến trẻ em à shop? Thôi cho mình xin website xem thêm sản phẩm"], {}, "Canxi 70ml: 38.000đ", "Rong nho"),
+    (["DTNest có những dòng nào", "Ủa sao bảo không có tứ vị, đông trùng, không đường và yến trẻ em? Trên web sieuthidt.com có mà? Cho mình link web luôn"],
+     {}, "DTNest - Yến chưng dành cho trẻ em 70ml: 46.000đ", "KhaNest"),
+    (["Rồi, vậy ngoài thố 800g ra bên shop có yến chưng hũ nhỏ 70ml nào để mua dùng thử không? Cho mình xin link web luôn"], {}, "KhaNest Yến chưng đường phèn 70ml: 37.000đ", "1.200.000đ"),
+    (["Cho mình xem các loại yến hũ lẻ dưới 50k với shop", "Cái thứ hai với cái thứ ba đều 45k, khác nhau gì và hàm lượng tổ yến bao nhiêu phần trăm?"],
+     {}, "(30%)", "38.000đ"),
+    (["vậy loại nào rẻ hơn hộp 290k đó? tầm 200-250k thôi ấy"], {}, "KhaNest Hộp quà yến chưng đường phèn (6 hũ): 240.000đ", "110.000đ"),
 ]
 
 

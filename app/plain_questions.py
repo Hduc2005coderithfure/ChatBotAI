@@ -199,6 +199,9 @@ def plain_answer(
             return "Dạ để ngăn mát được 12 tháng, nơi thoáng mát được 6 tháng ạ. Mở rồi thì khóa kín miệng túi.", ok
     if has("calo|kcal|may gam|bao nhieu (?:gam|g|gram|mg)"):
         return MISS, missing
+    if about and not about.get("in_stock") and has("co hang|con hang|het hang|co san|con ban") and not has("ngay|bao gio|khi nao|giao|ship|kho"):
+        # Món đang xem đã hết hàng: nói rõ thay vì câu thiếu dữ liệu (món đang bán để luồng cũ trả lời)
+        return f"Dạ {name} đang tạm hết hàng ạ.", ok
     if code == "DT-YT800" and has("may nguoi|may phan|bao nhieu (?:phan|nguoi|lan)|chia"):
         return f"Dạ mỗi lần dùng 70–100g, một thố 800g ({fmt_vnd(int(about['price_vnd']))}) được khoảng 8–11 phần ạ.", ok
     if has("ml|mi li|dung tich") and "70ml" in str((jar or {}).get("product_name") or ""):

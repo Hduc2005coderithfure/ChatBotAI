@@ -208,7 +208,7 @@ def _match_price_point(message: str, catalog: Any, ctx: dict[str, Any]) -> Curat
     unit = next((u for w, u in _PRICE_UNITS.items() if _has(n, w)), None)
     confirm = _has(n, "dung khong", "dung ko", "dung k", "phai khong", "phai ko", "dung chu")
     which = _has(n, "hay", "loai nao", "la loai gi")
-    if not unit or not (confirm or which) or order_like(n) or _has(n, "duoi", "tren", "tam", "khoang", "khong qua", "toi da"):
+    if not unit or not (confirm or which) or order_like(n) or _has(n, "duoi", "tren", "tam", "khoang", "khong qua", "toi da", "re hon", "thap hon", "dat hon", "cao hon", "mac hon"):
         return None
     hits = [
         p for p in catalog.products
@@ -378,7 +378,7 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
             )
         single_line = active and len({_jar_of(c) for c in active}) == 1 and not _has(n, "yen", "nhung", "cac", "thoi", "danh sach", "nhom")
         lines = giftbox_price_lines(catalog)
-        if lines and not single_line and re.search(r" (?:gia hop qua|hop qua thoi|bang gia hop qua|danh sach hop qua|nhom hop qua|nhung hop qua|cac hop qua|xem hop qua|hop qua yen gia|hop qua gia|hop qua yen co|hop qua yen 6 hu) ", n):
+        if lines and not single_line and not re.search(r"\b(?:tam|duoi|tren|khoang|tu) \d+ ?(?:k|nghin|ngan|tr|trieu)?\b", n) and re.search(r" (?:gia hop qua|hop qua thoi|bang gia hop qua|danh sach hop qua|nhom hop qua|nhung hop qua|cac hop qua|xem hop qua|hop qua yen gia|hop qua gia|hop qua yen co|hop qua yen 6 hu) ", n):
             che = [catalog.get_by_code(c) for c in ("CYH2", "CYH4", "HCYTT")]
             prices = [p["price_vnd"] for p in che if p and p.get("in_stock")]
             tail = f"Hộp chè yến: {fmt_vnd(min(prices))}–{fmt_vnd(max(prices))}. " if prices else ""
@@ -716,7 +716,7 @@ def _match(
                 others = ", ".join(_short(q).split("(")[-1].rstrip(")") for q in prods)
                 return CuratedAnswer(
                     "line_baby_joy_flavor",
-                    f"Dạ, {_short(p)} tạm hết hàng ạ. Hiện có các vị: {others}, cùng giá {fmt_vnd(prods[0]['price_vnd'])}/hộp ạ.",
+                    f"Dạ, {_short(p)} giá {fmt_vnd(p['price_vnd'])}/hộp, đang tạm hết hàng ạ. Hiện có các vị: {others}, cùng giá {fmt_vnd(prods[0]['price_vnd'])}/hộp ạ.",
                     product_codes=[q["product_code"] for q in prods[:3]],
                 )
             if any(c in n for c in _ORDER_CUES):

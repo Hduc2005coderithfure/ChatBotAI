@@ -117,12 +117,27 @@ _AMOUNT = r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(k|nghìn|nghin|ngàn|ngan|tr|triệu|
 def parse_budget(message: str) -> tuple[int | None, int | None]:
     """Trả về (giá thấp nhất, giá cao nhất) khách nêu; None nếu không nêu."""
     low = message.lower()
-    m = re.search(r"(?:từ|khoảng|tầm|trong khoảng|cỡ)\s*" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*" + _AMOUNT, low)
+    m = re.search(r"(?:từ|khoảng|tầm|trong khoảng|cỡ)\s*" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT, low)
     if m:
         a = _parse_amount(m.group(1), m.group(2))
-        b = _parse_amount(m.group(3), m.group(4))
+        b = _parse_amount(m.group(4), m.group(5))
         if a and b:
+            if m.group(3):  # "tầm 500k đến hơn 1 triệu": chỉ có mức sàn
+                return min(a, b), None
             return min(a, b), max(a, b)
+    # "cao hơn 250k chút, tầm dưới 300k": có cả mức sàn và mức trần
+    m = re.search(r"(trên|cao hơn|đắt hơn|mắc hơn|lớn hơn|từ)\s*" + _AMOUNT + r".*?(?:dưới|không quá|tối đa|chưa tới|chưa đến)\s*" + _AMOUNT, low)
+    if m:
+        a = _parse_amount(m.group(2), m.group(3))
+        b = _parse_amount(m.group(4), m.group(5))
+        if a and b and a < b:
+            return (a if m.group(1) == "từ" else a + 1), b
+    # "rẻ hơn hộp 290k": mức trần thấp hơn giá khách nêu
+    m = re.search(r"(?:rẻ hơn|thấp hơn)\s*(?:hộp|loại|mức|giá)?\s*" + _AMOUNT, low)
+    if m and m.group(2) or (m and re.search(r"\d{3}", m.group(1))):
+        b = _parse_amount(m.group(1), m.group(2))
+        if b:
+            return None, b - 1
     m = re.search(r"(?:từ|trên|cao hơn|đắt hơn|mắc hơn|lớn hơn)\s*" + _AMOUNT + r"\s*(?:trở lên|đổ lên|trở đi)?", low)
     if m and re.search(r"trở lên|đổ lên|trở đi|(?:trên|cao hơn|đắt hơn|mắc hơn|lớn hơn)\s*\d", low):
         a = _parse_amount(m.group(1), m.group(2))
@@ -599,22 +614,26 @@ def _r_budget(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
             return False
         if line_pred is not None:
             return line_pred(p)
-        if not kids and _is_kids(p):
+        if not kids and _is_kids(p) and not _has(n, "cac loai", "nhung loai", "liet ke", "tat ca"):
             return False
         if gift:
             u = normalize_vn(p["unit"])
             if _has(n, "che"):
                 return u.startswith("hop") and "che" in normalize_vn(p["product_name"])
             if low is not None and high is not None:
-                return _is_yen_giftbox6(p)
+                return _is_yen_giftbox6(p) or (u.startswith("hop qua") and "che" in normalize_vn(p["product_name"]) and not _has(n, "6 hu"))
             return _is_gift(p)
         return True
 
     items = sorted([p for p in catalog.products if ok(p)], key=lambda p: p["price_vnd"])
     if not items:
         return None
-    pick = _spread_pick(items, 3) if (low is not None) else items[:3]
-    if low is not None and high is not None:
+    # Khách xin xem "các loại"/hỏi hộp quà theo khoảng giá: liệt kê đủ (tối đa 6), không chỉ 3 mẫu
+    full_list = (gift and low is not None and high is not None) or _has(n, "cac loai", "nhung loai", "cac mau", "nhung mau", "liet ke", "tat ca")
+    pick = items[:6] if full_list else (_spread_pick(items, 3) if (low is not None) else items[:3])
+    if low is not None and high is not None and low % 1000 == 1:
+        head = f"Dạ, cao hơn {fmt_vnd(low - 1)} và dưới {fmt_vnd(high)} có:"
+    elif low is not None and high is not None:
         head = f"Dạ, tầm {fmt_vnd(low)} đến {fmt_vnd(high)} có:"
     elif low is not None:
         head = f"Dạ, trên {fmt_vnd(low - 1)} có:" if low % 1000 == 1 else f"Dạ, từ {fmt_vnd(low)} có:"
@@ -623,11 +642,24 @@ def _r_budget(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if _has(n, "may bay", "xach tay"):
         body_head = head[3:].strip()
         head = "Dạ hũ yến 70ml và rong nho đều xách tay lên máy bay nội địa được ạ. " + body_head[:1].upper() + body_head[1:]
+    below: dict[str, Any] | None = None
     if (_has(n, "may bay", "xach tay") and _has(n, "dac san", "rong nho")) or (_has(n, "hop qua yen") and _has(n, "rong nho")):
         if (rh := catalog.get_by_code("DT-RH240")) and rh.get("in_stock") and rh not in pick and (high is None or rh["price_vnd"] <= high):
-            pick = [rh, *pick]
-    lines = "\n".join(f"- {p['product_name'].replace(' - ', ' ')}: {fmt_vnd(p['price_vnd'])}" for p in pick)
+            if low is not None and rh["price_vnd"] < low:
+                below = rh  # rẻ hơn mức sàn: nêu riêng, không xếp vào khoảng giá
+            else:
+                pick = [rh, *pick]
+    def _label(p: dict[str, Any]) -> str:
+        name = p["product_name"].replace(" - ", " ")
+        if not (full_list and gift):
+            return name
+        return re.sub(r" cao cấp(?: Premium)? \(.*?\)", "", name).replace("Hộp quà yến chưng ", "hộp quà ").replace("Hộp quà yến ", "hộp quà ")
+
+    lines = "\n".join(f"- {_label(p)}: {fmt_vnd(p['price_vnd'])}" for p in pick)
     tail = "\nAnh/chị muốn xem mẫu nào ạ?" if gift else ""
+    if below is not None:
+        lines += f"\nRong nho hộp 12 gói thì {fmt_vnd(below['price_vnd'])}, thấp hơn mức này ạ."
+        pick = [*pick, below]
     return CuratedAnswer("budget", f"{head}\n{lines}{tail}", product_codes=[p["product_code"] for p in pick])
 
 
@@ -1621,8 +1653,44 @@ def _r_website(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     return CuratedAnswer("website", f"Dạ anh/chị xem đầy đủ sản phẩm và thông tin của Siêu thị DT tại {WEBSITE} ạ. Cần em tư vấn món nào cứ nhắn em nhé.", image_mode="none")
 
 
+def _r_gift_cheaper_than(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """"hộp quà khác rẻ hơn 290k": liệt kê hộp quà (yến 6 hũ, chè yến) rẻ hơn mức khách nêu, gần mức đó trước."""
+    if not (_has(n, "hop qua", "hop che", "qua bieu") or re.search(r"\b(?:re|thap) hon (?:cai )?hop\b", n)) or not re.search(r"\b(?:re|thap) hon\b", n):
+        return None
+    low, high = parse_budget(raw)
+    if high is None:
+        return None
+    items = [
+        p for p in catalog.products
+        if p.get("in_stock") and int(p["price_vnd"]) <= high and (low is None or int(p["price_vnd"]) >= low)
+        and (_is_yen_giftbox6(p) or (normalize_vn(p["unit"]).startswith("hop qua") and "che" in normalize_vn(p["product_name"])))
+        and (_has(n, "be", "tre em", "cho con") or not _is_kids(p))
+    ]
+    if not items:
+        return None
+    items = sorted(items, key=lambda p: -int(p["price_vnd"]))[:4]
+    lines = "\n".join(f"- {p['product_name'].replace(' - ', ' ')}: {fmt_vnd(p['price_vnd'])}" for p in items)
+    head = f"tầm {fmt_vnd(low)} đến {fmt_vnd(high)}" if low is not None else f"rẻ hơn {fmt_vnd(high + 1)}"
+    return CuratedAnswer("gift_cheaper_than", f"Dạ hộp quà {head} có:\n{lines}\nAnh/chị chọn hộp nào ạ?", product_codes=[p["product_code"] for p in items])
+
+
+def _r_small_jar_try(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """"Ngoài thố 800g có hũ nhỏ 70ml nào dùng thử không": liệt kê hũ 70ml người lớn, rẻ trước."""
+    if not _has(n, "hu nho", "hu 70ml", "70ml", "hu le") or not _has(n, "dung thu", "mua thu", "an thu", "uong thu", "thu truoc"):
+        return None
+    if not _has(n, "nao", "loai", "co khong", "co ko", "co k") or _has(n, "khanest", "dtnest", "be", "tre em", "cho con", "khong duong", "tieu duong", "tu vi", "dong trung"):
+        return None
+    jars = [p for c in ("KN-YDP70", "DT-YDP70", "DT-YKD70", "DT-YTV70", "DT-YDT70") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+    if len(jars) < 2:
+        return None
+    lines = "\n".join(f"- {p['product_name'].replace(' - ', ' ')}: {fmt_vnd(p['price_vnd'])}" for p in jars)
+    return CuratedAnswer("small_jar_try", f"Dạ có hũ 70ml mua lẻ dùng thử ạ:\n{lines}\nAnh/chị thích ngọt thanh hay kiêng đường ạ?", product_codes=[p["product_code"] for p in jars])
+
+
 _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_website,
+    _r_small_jar_try,
+    _r_gift_cheaper_than,
     _r_unrelated,
     _r_fever,
     _r_pregnant,

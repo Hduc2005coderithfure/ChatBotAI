@@ -1721,7 +1721,11 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         return ans("check_goods", f"Dạ được ạ, mình mở hàng kiểm tra trước rồi mới trả tiền nhé. {step}")
     # "Hộp quà yến 6 hũ có những loại giá nào", "nhóm Hộp quà yến 6 hũ giá sao", "danh sách hộp quà yến 6 hũ"
     if has(r"hop qua") and has(r"yen") and not lines and not attrs.get("brand") and not attrs.get("price") and not items and has(r"danh sach|nhom|nhung loai|cac vi|gia sao|gia nao|loai nao"):
+        from app.curated_answers import _r_list_by_pack
         from app.line_context import giftbox_price_lines
+        # Luật liệt kê theo quy cách đã có tên đủ từng hộp: dùng trước, tránh 2 kiểu câu cho cùng một ý
+        if (full := _r_list_by_pack(f" {normalize_vn(message)} ".replace(" khanet ", " khanest ").replace(" dtnes ", " dtnest "), message, catalog)) is not None:
+            return full
         glines = giftbox_price_lines(catalog)
         if glines:
             return ans("giftbox_list", "Dạ hộp quà yến 6 hũ gồm:\n" + "\n".join(glines) + "\nAnh/chị quan tâm loại nào ạ?", ["KN-YDP70HQ", "DT-YDP70HQ", "DT-YKD70HQ", "DT-YTV70HQ", "DT-YDT70HQ"])
@@ -1880,6 +1884,12 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         if other:
             codes = [str(p["product_code"]) for p in other]
             return ans("brand_lacks", f"Dạ {_BRAND_NAMES.get(normalize_vn(str(attrs['brand'])).replace(' ', ''), 'hãng đó')} chưa có loại này ạ. Bên em có:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", codes)
+    # "KhaNest không có yến trẻ em à?": hãng có dòng đó thì nói có và liệt kê hũ lẻ
+    if attrs.get("brand") and len(lines) == 1 and has(r"khong (?:co|ban)") and has(r"a|anh|ha|ak|ah|sao") and not items:
+        have = [p for p in find_products({"brand": attrs["brand"], "lines": lines}, catalog) if p.get("in_stock") and product_kind(p) == "hu"][:3]
+        if have:
+            codes = [str(p["product_code"]) for p in have]
+            return ans("brand_has", f"Dạ có ạ, {_BRAND_NAMES.get(normalize_vn(str(attrs['brand'])).replace(' ', ''), 'bên em')} có:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", codes)
     if has(r"tinh (?:la|nhu) \d+ (?:san pham|mon|hu)") and has("khay|loc|hop"):
         return ans("pack_as_one", "Dạ một khay, một lốc hay một hộp tính là 1 sản phẩm ạ. Ưu đãi nhóm trẻ em cần từ 3 sản phẩm thì mới giảm 20.000đ nhé.")
     # Đang có đơn mà hỏi giá món khác: trả giá đúng món đó, không báo lại món trong đơn
@@ -2161,6 +2171,11 @@ def talk_answer(
                 got = [p for p in got if phrase_attrs(talk_norm(str(p["product_name"])), set()).get("lines") == twin][:1] or got  # "37 với 45 khác gì": cùng dòng đường phèn
             if len(got) >= 1 and got[0] not in pair and (one or len(got) == 1 or phrase_attrs(seg, prices).get("lines")):
                 pair.append(got[0])
+        if (same := re.search(r"\b(?:deu|cung gia|cung) p(\d{4,7})\b", n)) and refs and any(int(p["price_vnd"]) != int(same.group(1)) for p in pair):
+            # "Cái thứ hai với cái thứ ba đều 45k": giá khách nêu đáng tin hơn số thứ tự
+            alt = [p for c in refs if (p := catalog.get_by_code(c)) and int(p["price_vnd"]) == int(same.group(1))]
+            if len(alt) >= 2:
+                pair = alt[:2]
         if len(pair) < 2 and has("cai|loai") and len(refs) == 2:
             pair = [catalog.get_by_code(c) for c in refs]
         if len(pair) >= 2:
@@ -2181,7 +2196,7 @@ def talk_answer(
 
     # ----- Hỏi món rẻ nhất / đắt nhất -----
     extreme = -1 if _DEAR_RE.search(n) or has(r"dat tien|mac tien") and has(r"don|mon|loai|cai") else 1 if _CHEAP_RE.search(n) else 0
-    if extreme and not clause_quantity(n) and not has(r"sao|mac qua|dat qua|giam|cho khac|o dau|ship"):
+    if extreme and not clause_quantity(n) and not has(r"sao|mac qua|dat qua|giam|cho khac|o dau|ship") and not re.search(r"\b(?:re|thap) hon (?:hop |loai |muc |gia )?(?:p)?\d", n):
         pool = [p for p in find_products({k: v for k, v in attrs.items() if k != "price"}, catalog) if p.get("in_stock")] if attrs.get("lines") or attrs.get("brand") else []
         pool = pool or [p for c in refs if (p := catalog.get_by_code(c)) and len(refs) > 1]
         if attrs.get("kind"):
@@ -2614,9 +2629,13 @@ def lines_price_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
             lines.append("tre em")
         brand = {"brand": attrs["brand"]} if attrs.get("brand") else {}
         picks: list[dict[str, Any]] = []
-        for ln in lines:  # "DTNest tứ vị, đông trùng, không đường giá bao nhiêu": mỗi dòng một hũ
+        for ln in sorted(lines, key=lambda x: x == "tre em"):  # "DTNest tứ vị, đông trùng, không đường giá bao nhiêu": mỗi dòng một hũ
             hits = [p for p in find_products({"lines": [ln], **brand}, catalog) if p.get("in_stock") and product_kind(p) == "hu"]
-            picks += [p for p in hits[: 2 if ln == "tre em" else 1] if p not in picks]
+            seen_brands = {str(p["product_code"]).split("-")[0] for p in picks}
+            if ln == "tre em" and not brand and len(seen_brands) == 1:
+                # Các dòng kia cùng một hãng (vd tứ vị, đông trùng chỉ DTNest có): yến trẻ em lấy đúng hãng đó
+                hits = [p for p in hits if str(p["product_code"]).split("-")[0] in seen_brands] or hits
+            picks += [p for p in hits[: 1 if (ln == "tre em" and seen_brands) else 2 if ln == "tre em" else 1] if p not in picks]
         if len(picks) >= 2:
             codes = [str(p["product_code"]) for p in picks]
             return CuratedAnswer(rule="talk_lines_price", reply=f"Dạ giá 1 hũ từng dòng ạ:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", product_codes=codes, image_mode="products")
@@ -2878,9 +2897,20 @@ def split_multi_questions(message: str) -> list[str]:
     out: list[str] = []
     for idx, part in enumerate(expanded):
         c = _strip_clause_lead(part) if idx > 0 else part.strip()
+        nc_part = normalize_vn(c).strip()
+        if out and (_BARE_TAIL_RE.match(nc_part) or (re.match(r"^(?:tam|khoang|duoi|tren|tu|chi|toi da|ngan sach)\b", nc_part) and re.search(r"\d", nc_part) and len(nc_part.split()) <= 8 and not re.search(r"\b(?:nao|gi|khong|bao nhieu|sao)\b", nc_part))):
+            # "..., như KhaNest hộp quà hay hộp chè 2 chén, giá bao nhiêu?": đuôi hỏi giá thuộc vế trước
+            out[-1] = out[-1].rstrip(" ,.") + ", " + c
+            continue
         if len(normalize_vn(c).split()) >= 2:
             out.append(c)
     return out[:3] if len(out) >= 2 else []
+
+
+_BARE_TAIL_RE = re.compile(
+    r"^(?:vay |the |con |thi )?(?:gia (?:bao nhieu|ra sao|the nao|sao)|bao nhieu(?: tien)?|nhieu tien|bnhieu|bnhiu)"
+    r"(?: (?:a|vay|z|shop|ban|nhi|the|ha))*$"
+)
 
 
 def _strip_followup_tail(reply: str) -> str:
@@ -2927,6 +2957,8 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
             norm_rep = normalize_vn(rep)
             if any(norm_rep in normalize_vn(p) for p in parts):
                 continue
+            if "tam het hang" in norm_rep and len(norm_rep.split()) < 25 and any("tam het hang" in normalize_vn(p) for p in parts):
+                continue  # vế trước đã báo tạm hết hàng: không nhắc lại
             # Rút gọn "Dạ, " / "Dạ " mở đầu vế sau cho tự nhiên
             rep_clean = re.sub(r"^Dạ[,:]?\s+", "", rep)
             if rep_clean and rep_clean[0].islower():
