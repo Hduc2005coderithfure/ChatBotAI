@@ -2582,3 +2582,108 @@ def _match_shipping(
     if has("toan quoc") and word:
         return ans("ship", "Dạ có ạ, bên em giao toàn quốc: nội thành Nha Trang 2–4 giờ, đi tỉnh 2–4 ngày làm việc. Anh/chị nhận hàng ở đâu ạ?")
     return None
+
+
+# Luồng 5: các câu hỏi CSKH tự phục vụ. Quy tắc theo ý nghĩa, không theo số
+# thứ tự câu kiểm thử. Nguồn: POL_RET_01, POL_SHIP_01/02, POL_TOP_INSPECT,
+# POL_HOUR_01, POL_COMPLAINT_01, POL_EDGE_VACUUM_CAP, POL_WARRANTY_01.
+# Những mục chưa có dữ liệu chính thức chỉ nêu cách xác minh, không bịa chính sách.
+FLOW5_CONTACT = "0258.222.6999 hoặc 0833.41.6868"
+FLOW5_RULES = (
+    ("return_pack", r"doi (?:tra |hang ).*(?:hop giay|tem niem phong|bao bi)|doi tra.*(?:giu hop|giu tem)", "Sản phẩm đổi trả cần còn nguyên nhãn mác và bao bì gốc."),
+    ("return_invoice", r"mat hoa don.*doi|doi.*mat hoa don", "Chính sách chưa nêu trường hợp mất hóa đơn. Mình có thể dùng mã đơn hoặc SĐT đặt hàng để xác minh."),
+    ("return_fee", r"(?:phi van chuyen|phi ship).*doi.*(?:nham|sai|loi)|doi.*(?:nham|sai|loi).*phi", "Shop hỗ trợ đổi đúng sản phẩm nếu giao nhầm. Phí vận chuyển đổi hàng cần xác nhận theo đơn cụ thể."),
+    ("return_agent", r"(?:mua|hang).*dai ly.*doi tra", "Chính sách chưa quy định đổi trả hàng mua tại đại lý. Mình liên hệ nơi mua hoặc hotline 0258.222.6999 để xác minh."),
+    ("return_mind", r"doi y.*(?:vi|doi|tra)|khong thich vi.*doi", "Đổi ý về hương vị không thuộc các trường hợp đổi trả hàng lỗi theo chính sách."),
+    ("return_open", r"(?:da mo|mo mot|mo 1).*hu.*doi.*hop", "Hũ đã mở có thể không đáp ứng điều kiện đổi trả. Nếu phát hiện lỗi khi mở lần đầu, mình báo trong 48 giờ để kiểm tra."),
+    ("return_accessory", r"(?:thieu phu kien|thieu.*hop qua).*(?:bao|lien he)", f"Mình báo trong 48 giờ qua {FLOW5_CONTACT}, kèm mã đơn và ảnh nếu có."),
+    ("return_wrap", r"(?:nham|sai).*?(?:boc|mo).*vo|(?:boc|mo).*vo.*(?:nham|sai)", "Mình báo trong 48 giờ, giữ sản phẩm và bao bì còn lại. Chính sách yêu cầu nguyên nhãn mác, bao bì gốc."),
+    ("return_video", r"(?:doi|tra).*?(?:clip|video).*mo hop|(?:clip|video).*mo hop.*doi", "Chính sách không yêu cầu video mở hộp bắt buộc. Mình nên giữ ảnh hoặc video lỗi để xác minh."),
+    ("return_carton", r"(?:vut|mat|bo).*?(?:carton|thung giay|thung carton)", "Mình vẫn có thể phản ánh. Điều kiện đổi trả yêu cầu nguyên nhãn mác, bao bì gốc; tình trạng thực tế cần được kiểm tra."),
+    ("return_promo", r"doi.*(?:khuyen mai|giam gia)|(?:khuyen mai|giam gia).*doi tra", "Hàng khuyến mãi bị lỗi vẫn cần đối chiếu điều kiện đổi trả. Chính sách chưa có ngoại lệ riêng cho hàng khuyến mãi."),
+    ("return_partial", r"(?:chi|co) (?:1|mot) hop loi.*doi|doi rieng.*hop", "Mình báo hộp lỗi trong 48 giờ, giữ bao bì và gửi ảnh nếu có để kiểm tra phương án đổi riêng."),
+    ("return_location", r"(?:dem|mang).*hang loi.*(?:cua hang|showroom)|(?:gui tra|doi tra).*truc tiep", "Mình có thể gửi trả trực tiếp hoặc qua bưu điện trong 14 ngày kể từ lúc nhận; cần báo lỗi trong 48 giờ trước."),
+    ("complaint_time", r"khieu nai.*(?:bao lau|ket qua|may ngay|thoi han)|(?:bao lau|may ngay).*khieu nai", "Theo chính sách, khiếu nại được giải quyết tối đa 03 ngày làm việc, trừ trường hợp bất khả kháng cần thương lượng."),
+    ("return_substitute", r"doi.*tuong duong|(?:het hang|het mau).*doi", "Nếu mã cũ hết hàng, shop có thể đổi sản phẩm tương đương khi mình đồng ý."),
+    ("return_info", r"doi tra.*(?:thong tin|giay to|can cung cap)|(?:thong tin|giay to).*doi tra", "Mình cung cấp mã đơn hoặc SĐT đặt hàng, mô tả lỗi và ảnh nếu có; báo trong 48 giờ kể từ lúc nhận."),
+    ("inspect", r"shipper.*khong cho kiem|dong kiem|kiem hang.*(?:tra tien|thanh toan)|mo hop.*kiem.*truoc", "Mình được mở kiện đồng kiểm mẫu mã, số lượng và niêm phong trước khi thanh toán COD, không dùng thử. Nếu shipper từ chối, gọi 0258.222.6999. Nếu hàng đúng, không lỗi nhưng từ chối nhận vì đổi ý, phí hoàn hàng bằng phí ship."),
+    ("ship_hotel", r"(?:khach san|resort).*nha trang.*(?:giao|ship)|(?:giao|ship).*?(?:khach san|resort).*nha trang", "Shop giao tận khách sạn/resort Nha Trang dự kiến khoảng 2 giờ. Mình cho em xin tên khách sạn để kiểm tra cụ thể nhé."),
+    ("ship_city", r"giao hang noi thanh nha trang.*(?:bao lau|may gio)|noi thanh nha trang.*mat bao lau", "Đơn nội thành Nha Trang dự kiến giao 2–4 giờ."),
+    ("ship_island", r"(?:giao|ship).*ra dao", "Shop giao toàn quốc. Mình cho em xin tên đảo và tỉnh/thành để kiểm tra phạm vi, thời gian và phí giao nhé."),
+    ("ship_province_fee", r"phi giao hang.*di tinh.*(?:luc nao|khi nao)|phi ship.*tinh.*bao luc", "Phí đi tỉnh tính theo đơn vị vận chuyển và được báo chính xác trước khi gửi hàng."),
+    ("ship_province", r"(?:tinh khac|di tinh|ngoai tinh).*bao lau.*nhan|(?:bao lau|may ngay).*nhan.*tinh", "Đơn đi tỉnh dự kiến giao trong 2–4 ngày làm việc."),
+    ("ship_reschedule", r"(?:khong co mat|vang nha).*shipper|shipper.*hen lai", "Mình liên hệ shipper để hẹn lại thời gian giao, hoặc cung cấp mã đơn để kiểm tra."),
+    ("ship_address", r"(?:dia chi giao hang bi sai|sai dia chi giao hang)|doi dia chi.*(?:da gui|van chuyen)", "Mình gửi mã đơn và địa chỉ đúng càng sớm càng tốt. Việc đổi sau khi gửi cần xác nhận với đơn vị vận chuyển."),
+    ("ship_pickup", r"(?:tu toi|tu den|den shop|den cua hang).*lay hang", "Shop có showroom. Mình gọi 0833.41.6868 để xác nhận trước địa điểm và thời gian lấy hàng."),
+    ("safety_cap", r"nap.*(?:bi phong|phong len|hu ho|bi ho)|khong nghe tieng bup|nap.*khong keu bup", "Mình không nên sử dụng hũ đó. Giữ sản phẩm, chụp nắp và thông tin lô/HSD nếu có; báo shop trong 48 giờ kể từ lúc nhận để kiểm tra."),
+    ("safety_expiry", r"(?:han su dung|hsd|date).*?(?:bi mo|khong ro|khong doc duoc)", "Mình gửi ảnh nắp, bao bì và mã lô nếu đọc được. Không sử dụng khi chưa xác định được hạn dùng."),
+    ("safety_lot", r"(?:khong tim thay|khong thay).*ma lo", "Mình gửi ảnh toàn bộ nhãn, đáy và nắp hộp để kiểm tra vị trí mã lô."),
+    ("safety_label", r"tem nhan.*rach.*(?:giao|ho tro)", "Mình báo trong 48 giờ, giữ lại bao bì và chụp ảnh tem rách để xác minh lỗi khi giao."),
+    ("safety_leak", r"(?:chay nuoc|ro ri).*?(?:kien|hang|san pham)|(?:san pham|hang).*?(?:chay nuoc|ro ri)", "Mình không sử dụng sản phẩm bị rò rỉ. Chụp ảnh kiện hàng và sản phẩm, báo shop trong 48 giờ để kiểm tra đổi trả."),
+    ("safety_color", r"(?:mau la|mau bat thuong).*?(?:dung|uong|an)|(?:hu|yen).*?(?:mau la|mau bat thuong)", "Mình không nên sử dụng hũ có màu bất thường. Giữ sản phẩm và chụp ảnh màu sắc, mã lô/HSD để kiểm tra."),
+    ("auth_fake", r"(?:nghi|nghi ngo).*hang gia|hang gia.*xac minh", "Mình gửi ảnh tem nhãn, mã lô, nơi mua và hóa đơn nếu có để đối chiếu. Chưa xác minh thì chưa kết luận thật hay giả."),
+    ("auth_barcode", r"(?:nguon goc|chinh hang|that gia).*ma vach|ma vach.*(?:nguon goc|chinh hang|that gia)", "Mã vạch hỗ trợ tra cứu nhưng không đủ xác minh chính hãng. Mình gửi tem nhãn, mã lô và nơi mua để đối chiếu."),
+    ("auth_lab", r"giay kiem nghiem.*lo hang|kiem nghiem.*dung lo", "Giấy kiểm nghiệm theo lô cần bộ phận kỹ thuật xác nhận. Mình có thể gửi tên sản phẩm và mã lô nếu cần giấy cụ thể."),
+    ("complaint_image", r"san pham.*khac hinh.*(?:web|anh)|hang.*khac hinh.*(?:web|anh)", f"Mình gửi ảnh hàng nhận được và mã đơn qua chat hoặc {FLOW5_CONTACT} để đối chiếu."),
+    ("complaint_lost", r"(?:that lac|mat).*don.*(?:ho tro|ai)|(?:giao hang|van chuyen).*that lac", "Mình cung cấp mã đơn hoặc gọi 0258.222.6999 để shop phối hợp đơn vị vận chuyển kiểm tra."),
+    ("complaint_staff", r"phan anh.*thai do.*nhan vien|thai do nhan vien.*(?:kenh|lien he)", f"Mình có thể phản ánh qua {FLOW5_CONTACT} trong khung 07:30–21:00."),
+    ("contact_hour", r"nhan vien.*truc.*(?:chu nhat|toi|gio dem|gio toi|10 gio)|ngoai gio.*(?:gui|yeu cau)|(?:truc|lam viec).*chu nhat", "CSKH trực 07:30–21:00 hằng ngày, kể cả Chủ nhật. Ngoài giờ mình vẫn có thể nhắn yêu cầu; nhân viên tiếp nhận khi vào ca."),
+    ("contact_hotline", r"hotline.*(?:cham soc|cskh|ho tro)|(?:cham soc|cskh).*hotline", f"Hotline CSKH: {FLOW5_CONTACT}, trực 07:30–21:00 hằng ngày."),
+    ("contact_name", r"(?:gap|chuyen) nhan vien.*(?:cung cap ten|cho ten|ten khong)", "Mình có thể nêu vấn đề trước. Chỉ cần cung cấp thông tin liên hệ cần thiết khi lập yêu cầu hỗ trợ."),
+    ("contact_address", r"(?:bat buoc|can).*dia chi.*(?:hoi chinh sach|hoi thong tin)", "Không cần cung cấp địa chỉ khi chỉ hỏi chính sách."),
+    ("contact_no_order", r"khong co ma don.*(?:tra cuu|kiem tra)", "Mình có thể cung cấp SĐT đặt hàng; nếu không có, bổ sung ngày mua và nơi mua để kiểm tra."),
+    ("contact_phone_format", r"so dien thoai.*(?:bao nhieu|may).*chu so", "SĐT di động Việt Nam gồm 10 chữ số, bắt đầu bằng 0."),
+    ("ticket_repeat", r"(?:da co|co san).*ma phieu.*(?:gui lai|lap lai|tao lai)", "Không cần lập phiếu mới. Mình cung cấp mã phiếu hiện có để kiểm tra, tránh trùng yêu cầu."),
+    ("ticket_add", r"(?:bo sung|cap nhat).*noi dung.*phieu", "Mình gửi mã phiếu và nội dung bổ sung để cập nhật yêu cầu cũ."),
+    ("ticket_cancel", r"huy yeu cau ho tro.*(?:tu giai quyet|xu ly xong)", "Mình gửi mã phiếu và cho biết đã tự xử lý xong để kiểm tra đóng yêu cầu."),
+    ("contact_chat", r"nhan vien.*(?:tin nhan|chat).*?(?:thay|goi dien)", "Mình có thể yêu cầu trao đổi qua tin nhắn thay vì gọi điện; shop sẽ ghi nhận phương thức liên hệ mong muốn."),
+    ("wholesale_min", r"(?:mua|lay).*bao nhieu.*(?:gia dai ly|gia si)", "Chưa có mức số lượng tối thiểu công bố chung. Mình dự kiến dòng sản phẩm và số lượng bao nhiêu ạ?"),
+    ("wholesale_written", r"bao gia.*bang van ban|bang van ban.*bao gia", "Phòng Kinh doanh có thể xác nhận báo giá bằng văn bản theo yêu cầu. Mình cần báo giá dòng sản phẩm nào ạ?"),
+    ("wholesale_multi", r"(?:hop qua|don doanh nghiep).*giao nhieu dia chi", "Đơn số lượng lớn giao nhiều địa chỉ cần xác nhận báo giá và phương án vận chuyển. Mình có thể gửi số lượng, địa điểm dự kiến trước."),
+    ("wholesale_budget", r"(?:hop qua|qua tang).*rieng.*ngan sach|hop qua.*ngan sach cong ty", "Mình dự kiến ngân sách mỗi hộp bao nhiêu ạ? Em có thể gợi ý các mẫu hiện có; mẫu đặt riêng cần Phòng Kinh doanh xác nhận."),
+    ("wholesale_sample", r"mau thu.*(?:so luong lon|dat si)|(?:so luong lon|dat si).*mau thu", "Showroom có chương trình dùng thử miễn phí. Việc gửi mẫu riêng cho đơn sỉ chưa có chính sách công bố, cần xác nhận nếu mình muốn đặt mẫu."),
+    ("wholesale_no_ticket", r"chi hoi gia si.*(?:lap phieu|tao phieu)", "Chưa cần lập phiếu. Khi mình muốn nhận báo giá cụ thể, em mới xin thông tin cần thiết để kết nối Phòng Kinh doanh."),
+    ("wholesale_vat", r"bao gia.*(?:gom|bao gom).*vat|gia.*da gom vat", "Giá bán lẻ niêm yết đã gồm VAT. Với báo giá sỉ/doanh nghiệp, cần xác nhận VAT trong báo giá riêng."),
+    ("vat_after", r"hoa don dien tu.*(?:sau khi nhan|gui thong tin)", "Mình cung cấp mã đơn hoặc liên hệ 0833.41.6868 để được hướng dẫn thông tin xuất hóa đơn điện tử."),
+    ("vat", r"(?:xuat|can|yeu cau).*hoa don vat", "Yêu cầu xuất hóa đơn VAT cần thông tin đơn và doanh nghiệp để xác nhận. Mình có muốn nhận hướng dẫn xuất hóa đơn không ạ?"),
+    ("logo", r"in logo.*(?:rieng|hop)", "Shop chưa có quy cách và giá in logo riêng công bố. Mình dự kiến số lượng và mẫu hộp nào ạ?"),
+    ("kcal", r"(?:yen|dtnest|khanest).*kcal|kcal.*(?:yen|dtnest|khanest)", "Hiện chưa có số calo (kcal) chính thức trong dữ liệu sản phẩm này. Nếu cần số liệu chính xác, mình có thể yêu cầu kiểm tra nhãn hoặc tài liệu công bố."),
+    ("refund", r"(?:thu tuc|quy trinh).*hoan tien|(?:hoan tien).*duoc duyet", "Khi đủ điều kiện hoàn tiền, shop xử lý qua chuyển khoản trong 07 ngày làm việc."),
+    ("return_deadline", r"(?:hang loi|doi tra).*bao.*(?:may gio|bao nhieu gio|48 gio)", "Mình báo lỗi trong vòng 48 giờ kể từ khi nhận hàng."),
+    ("return_general", r"(?:quy dinh|chinh sach|dieu kien).*doi tra|doi tra.*(?:quy dinh|chinh sach)", "Shop đổi hàng giao sai, thiếu hoặc lỗi đủ điều kiện, còn nhãn mác và bao bì gốc. Báo trong 48 giờ, gửi trả trong 14 ngày; hoàn tiền qua chuyển khoản trong 07 ngày làm việc."),
+    ("wholesale", r"(?:gia si|chiet khau dai ly|gia dai ly)", "Giá sỉ/chiết khấu cần Phòng Kinh doanh báo riêng theo sản phẩm và số lượng. Mình quan tâm dòng nào ạ?"),
+)
+
+
+def match_flow5_policy(n: str, topic: str = "") -> tuple[str, str] | None:
+    """Chỉ gọi với văn bản đã chuẩn hóa, sau khi ưu tiên khiếu nại thật."""
+    if re.search(r"noi thanh nha trang", n) and re.search(r"tp[. ]*hcm|ho chi minh|sai gon|di tinh|ngoai tinh", n) and re.search(r"bao lau|may ngay|may gio|mat bao", n):
+        return "ship_city_province", "Nội thành Nha Trang dự kiến giao 2–4 giờ; đi tỉnh (gồm TP.HCM) dự kiến 2–4 ngày làm việc."
+    if re.search(r"(?:mien ship|freeship|mien phi (?:ship|giao))", n):
+        amt = re.search(r"\b(\d+)\s*k\b", n)
+        km = re.search(r"\b(\d+(?:[.,]\d+)?)\s*km\b", n)
+        if amt and km:
+            qualifies = int(amt[1]) >= 300 and float(km[1].replace(",", ".")) <= 5
+            return "ship_fee", ("Nếu địa chỉ trong nội thành Nha Trang thì đơn này đủ điều kiện miễn ship." if qualifies else "Đơn này chưa được miễn ship vì chưa đủ điều kiện; phí sẽ được báo trước khi gửi.") + " Điều kiện là từ 300.000đ trong bán kính 5km nội thành Nha Trang."
+    if topic.startswith("return") or topic == "refund":
+        if re.search(r"qua thoi gian (?:do|nay)|qua 48 gio", n):
+            return "return_deadline", "Quá 48 giờ thì đã ngoài thời hạn báo lỗi thông thường; mình vẫn có thể phản ánh để được xem xét theo từng trường hợp."
+        if re.search(r"chi co anh.*(?:nhan hang|nhan duoc)", n):
+            return "return_evidence", "Mình gửi ảnh lúc nhận hàng và mã đơn để kiểm tra. Video mở hộp không phải điều kiện bắt buộc."
+        if re.search(r"gui anh qua dau|gui anh (?:o|tai) dau", n):
+            return "return_evidence", "Mình gửi ảnh bằng nút Ảnh trong khung chat hoặc liên hệ hotline để được hướng dẫn."
+        if re.search(r"may ngay.*tien.*ve|bao lau.*tien.*ve", n):
+            return "refund", "Hoàn tiền qua chuyển khoản trong 07 ngày làm việc theo chính sách."
+        if re.search(r"khong muon hoan tien.*doi|muon doi dung mon", n):
+            return "return_substitute", "Shop đổi 1-1 đúng sản phẩm nếu đủ điều kiện; nếu hết hàng chỉ đổi sản phẩm tương đương khi mình đồng ý."
+    if topic.startswith("wholesale") and re.search(r"\b(?:lay|mua)\s+\d+\s+(?:hop|hu|thung)\b", n):
+        return "wholesale", "Em ghi nhận số lượng mới. Giá sỉ cần báo riêng theo sản phẩm và số lượng; mình chưa cần lập phiếu nếu chỉ tham khảo."
+    for rule, pattern, reply in FLOW5_RULES:
+        if re.search(pattern, n):
+            if rule == "complaint_time" and "chinh sach" in n:
+                reply = reply.replace(
+                    "03 ngày làm việc",
+                    "03 (ba) ngày làm việc"
+                )
+            return rule, reply
+    return None

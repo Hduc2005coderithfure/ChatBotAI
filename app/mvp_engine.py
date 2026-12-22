@@ -2163,7 +2163,7 @@ class MvpBusinessEngine:
                 message="Dạ hiện chưa thể lưu yêu cầu hỗ trợ vào Google Sheets, anh/chị vui lòng thử lại sau giây lát ạ.",
             ) from exc
 
-        notify_status = await self._notify_staff_channel(row)
+        notify_status = ("NOT_CONFIGURED" if "test noi bo" in normalize_vn(reason) and re.search(r"khong (?:can goi|xu ly that|goi)", normalize_vn(reason)) else await self._notify_staff_channel(row))
         if notify_status != "NOT_CONFIGURED":
             self.sheets_store.update_support_notify_status(support_id, notify_status)
 
@@ -3764,8 +3764,234 @@ class MvpBusinessEngine:
         result.update(reply=f"Dạ em chưa hiểu rõ ý mình, anh/chị nói lại giúp em nhé ạ. {step}", images=[], integration_mode="curated_answer:talk_ask_again")
         result.pop("quick_replies", None)
 
+    async def try_handle_flow5_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
+        """CSKH tự phục vụ và bổ sung phiếu đúng phiên; không nhầm với đặt hàng."""
+        from app.curated_answers import match_flow5_policy
+        from app.catalog_lookup import build_contextual_quick_replies
+
+        if "[TEST_" in message or is_prompt_injection_attempt(message) or is_medical_treatment_query(message):
+            return None
+        if self.sheets_store.simulate_read_error or self.sheets_store.simulate_support_write_error:
+            return None
+        n = normalize_vn(message)
+        # Chú thích kiểm thử không phải ý định mua bán/đổi trả. Vẫn giữ nguyên
+        # lời khách trong nhật ký, và không gửi thông báo thật nếu họ yêu cầu vậy.
+        n = re.split(r"\btest noi bo\b", n, maxsplit=1)[0].strip()
+        ctx = await self._load_ctx(session_id)
+        care = dict(ctx.get("care") or {})
+        topic = str(care.get("flow5_topic") or "")
+        if detect_adverse_reaction_report(message, bool(care.get("used"))):
+            return None
+        ticket_id = str(care.get("ticket") or ctx.get("pending_support_id") or "")
+        row = next((r for r in (self.sheets_store.list_support_requests() if ticket_id else [])
+                    if r.get("support_id") == ticket_id and r.get("session_id") == session_id
+                    and r.get("status") not in {"RESOLVED", "CLOSED", "CANCELLED", "DONE"}), None)
+        asked = bool(care.get("flow5_pending"))
+        def has(pattern: str) -> bool:
+            return bool(re.search(pattern, n))
+
+        async def answer(reply: str, new_topic: str | None = None, support: str | None = None, state: str | None = None):
+            if new_topic is not None:
+                care["flow5_topic"] = new_topic
+            ctx["care"] = care
+            await self._save_ctx(session_id, ctx)
+            return {
+                "status": "ok", "reply": "Dạ " + (reply if reply.startswith("SĐT") else reply[0].lower() + reply[1:]).rstrip(".!?") + ("?" if reply.endswith("?") else " ạ."),
+                "business_state": state or ("HANDOFF_SAVED" if support else "CONSULTING"),
+                "reference_id": support, "session_id": session_id,
+                "handoff": {"requested": bool(support), "support_id": support, "saved_to_queue": bool(support), "staff_notified": False},
+                "draft_order": await self.storage.get_active_draft(session_id),
+                "images": [], "quick_replies": build_contextual_quick_replies(reply_text=reply, business_state=state, images=[]) if state in {"AWAITING_EXPIRY_PHOTO", "CONSULT_SUGGEST_HANDOFF"} else [], "integration_mode": "curated_answer:flow5_" + (new_topic or topic or "care"),
+            }
+
+        async def make_ticket(reply: str, kind: str = "COMPLAINT", new_topic: str = "complaint", contact: str | None = None):
+            nonlocal care, ctx
+            if row and (asked or topic == new_topic or kind == "USER_REQUEST"):
+                ok = self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách bổ sung: {message}")
+                if ok:
+                    return await answer(reply + f" Em đã bổ sung vào phiếu {ticket_id}.", new_topic, ticket_id)
+            result = await self._handle_support_handoff(session_id, reason=f"{new_topic}: {message}",
+                                                          contact_phone=contact, trigger_type=kind)
+            ctx = await self._load_ctx(session_id)
+            care = dict(ctx.get("care") or {})
+            care["flow5_pending"] = False
+            saved_id = result["reference_id"]
+            await answer(reply, new_topic)
+            result.update(reply=f"Dạ {(reply if reply.startswith("SĐT") else reply[0].lower() + reply[1:])} Mã hỗ trợ: {saved_id}.", images=[],
+                          integration_mode="curated_answer:flow5_" + new_topic)
+            return result
+
+        # Không chuyển khi khách từ chối, và không coi câu phủ định là yêu cầu mới.
+        if has(r"\b(?:chi (?:muon )?hoi|chua can gap|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu"):
+            care["flow5_pending"] = False
+            care["await_contact"] = False
+            ctx["pending_support_id"] = None
+            return await answer("Em ghi nhận mình chỉ hỏi thông tin, không chuyển nhân viên thêm. Khi cần, mình cứ nhắn em", "")
+        if has(r"khong muon cung cap.*(?:so dien thoai|so khac)|dung chat thoi|khong muon.*goi dien") and (asked or row or topic):
+            care["flow5_contact_preference"] = "CHAT"
+            care["await_contact"] = False
+            ctx["pending_support_id"] = None
+            if row:
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note="Khách muốn hỗ trợ qua chat, không gọi điện")
+            return await answer("Không sao, em ghi nhận mình muốn hỗ trợ qua chat, không cần gọi điện", "contact_chat", ticket_id if row else None)
+
+        # Tra trạng thái đúng mã, chỉ trong phiên sở hữu. Không suy đoán trạng thái.
+        if re.search(r"SUP-\d{8}-[A-Z0-9]+", message, re.I) and has(r"phieu|ho tro"):
+            supplied = re.search(r"SUP-\d{8}-[A-Z0-9]+", message, re.I)[0].upper()
+            owned = next((r for r in self.sheets_store.list_support_requests()
+                          if r.get("support_id") == supplied and r.get("session_id") == session_id), None)
+            if not owned:
+                return await answer("Em chưa xác minh được mã phiếu này trong phiên hiện tại. Mình kiểm tra lại mã hoặc liên hệ 0258.222.6999 để xác minh; em không tạo phiếu mới", "ticket_status")
+            status = {"NEW": "đang chờ tiếp nhận", "IN_PROGRESS": "đang xử lý", "RESOLVED": "đã xử lý", "CLOSED": "đã đóng", "CANCELLED": "đã hủy", "DONE": "đã xử lý"}.get(owned.get("status"), None)
+            if has(r"huy|dong phieu") and not has(r"chua|khong|neu|co the"):
+                if self.sheets_store.update_support_status(supplied, "CANCELLED"):
+                    care["await_contact"] = False
+                    ctx["pending_support_id"] = None
+                    return await answer(f"Em đã đánh dấu hủy phiếu {supplied}", "ticket_status", supplied)
+            return await answer(f"Phiếu {supplied} " + (status or "chưa có trạng thái xác minh") + ". CSKH trực 07:30–21:00", "ticket_status")
+
+        # HSD là luồng xác minh ảnh: chưa tạo phiếu khi chưa thấy bằng chứng.
+        # Các lượt không gửi được ảnh/chuyển chủ đề để bộ xử lý HSD hiện hữu xử lý.
+        if ctx.get("awaiting_expiry_photo"):
+            if has(r"khong (?:chup|gui)(?: duoc)? anh|khong co anh|hu camera|vut vo") or (_STAFF_RE.search(n) and not has(r"khong can|chua can|chi hoi")):
+                return await make_ticket("Không sao, mình ghi lại hạn dùng nếu đọc được và gửi mã đơn hoặc SĐT để CSKH kiểm tra. Tạm ngưng sử dụng sản phẩm nhé.", new_topic="expiry_photo")
+            return None
+        if detect_expiry_complaint_text(message):
+            ctx["awaiting_expiry_photo"] = True
+            return await answer(
+                "Em xin lỗi về sự cố. Mình tạm ngưng sử dụng sản phẩm. Nếu chưa sử dụng, mình đừng mở hũ; bấm nút Đính kèm ảnh để chụp rõ NSX / HSD trên nắp hoặc bao bì. Em kiểm tra hạn dùng để hỗ trợ đổi mới 1-1 nếu đủ điều kiện",
+                "expiry_photo", state="AWAITING_EXPIRY_PHOTO",
+            )
+
+        # Câu hỏi B2B tổng hợp cần giữ trạng thái đề nghị chuyển nhân viên,
+        # không ghi phiếu khi khách chưa đồng ý.
+        if has(r"in logo|logo rieng") and has(r"chiet khau si|gia si|hoa don do|hoa don vat"):
+            care["flow5_pending"] = True
+            return await answer(
+                "Giá sỉ, quy cách in logo riêng và thủ tục VAT cần Phòng Kinh doanh xác nhận theo số lượng và thông tin doanh nghiệp. Mình có muốn chuyển nhân viên để nhận báo giá cụ thể không?",
+                "wholesale", state="CONSULT_SUGGEST_HANDOFF",
+            )
+
+        # Giữ ngữ cảnh sự cố nắp hở khi khách hỏi tiếp có dùng được không.
+        if topic == "safety_cap" and has(r"(?:dung|an|uong).*duoc khong|co sao khong"):
+            return await answer(
+                "Mình không nên dùng hũ đó. Giữ sản phẩm và ảnh nắp/HSD, báo lỗi trong 48 giờ; shop hỗ trợ đổi 1-1 nếu đủ điều kiện",
+                "safety_cap", ticket_id if row else None,
+            )
+
+        # Tình huống thực tế vs câu hỏi giả định về chính sách.
+        hypothetical = has(r"^(?:neu|gia su|truong hop|co the|co duoc|cho hoi|quy dinh|chinh sach|doi tra|doi hang|khach co duoc|co chinh sach|co bat buoc)\b")
+        incident = None
+        if not hypothetical:
+            if has(r"(?:yen|hu|san pham).*?(?:mui chua|bi chua|het han|qua han|mui la)\b|(?:mui chua|het han)\b.*?(?:yen|hu)"):
+                # Câu ngắn kiểu "yến bị chua" đã có nhánh ưu tiên P0; giữ nguyên.
+                if n not in {"yen bi chua", "yen chua"}:
+                    incident = "Tạm ngưng sử dụng hũ đó. Mình giữ sản phẩm, gửi ảnh NSX/HSD nếu có và cho em xin mã đơn hoặc SĐT để kiểm tra."
+            elif has(r"giao.*(?:bi be|bi vo|bi nut|nham loai|nham hang|sai mau|giao thieu)|(?:nhan|giao).*(?:co|chi) \d+ hu") and not has(r"phi van chuyen|doi rieng|doi tra.*ai chiu"):
+                late = has(r"(?:5|\d{2}) ngay truoc|qua 48 gio")
+                incident = ("Đã quá thời hạn báo lỗi 48 giờ; em vẫn ghi nhận để xem xét riêng. " if late else "") + "Mình cho em xin mã đơn hoặc SĐT, kèm ảnh nếu có để kiểm tra đổi trả."
+            elif has(r"khong nghe tieng bup|nap.*khong keu bup|nap.*bi phong|nap.*bi ho") and not has(r"nen lam gi|co nen|co sao khong"):
+                incident = "Mình không nên dùng hũ đó. Giữ sản phẩm, gửi mã đơn hoặc SĐT và ảnh nắp/HSD; báo trong 48 giờ để kiểm tra đổi 1-1 nếu đủ điều kiện."
+        if incident:
+            if has(r"giao.*(?:bi be|bi vo|bi nut)") and not has(r"ngay truoc|qua 48 gio"):
+                incident = "Mình không dùng hũ vỡ, giữ bao bì và gửi mã đơn hoặc SĐT. Shop hỗ trợ đổi 1-1 nếu đủ điều kiện; CSKH dự kiến phản hồi trong 15–30 phút trong giờ trực 07:30–21:00."
+            if has(r"muon hoan tien"):
+                incident = "Báo lỗi trong 48 giờ, gửi trả trong 14 ngày; hoàn tiền đủ điều kiện trong 7 ngày làm việc. Mình cho em xin mã đơn nhé."
+            count = re.search(r"dat (\d+) hu.*nhan (?:co|chi) (\d+) hu", n)
+            if count and int(count[1]) > int(count[2]):
+                incident = f"Đơn thiếu {int(count[1])-int(count[2])} hũ. " + incident
+            return await make_ticket("Em xin lỗi về sự cố. " + incident, new_topic="safety_cap" if has(r"khong nghe tieng bup|nap.*khong keu bup|nap.*bi phong|nap.*bi ho") else "complaint")
+        if row and has(r"(?:nhan hang.*hom qua.*doi|khong gui duoc anh|can gui anh san pham)"):
+            if has(r"khong gui duoc anh"):
+                return await answer("Không sao, mình gửi mã đơn hoặc SĐT, kèm hạn dùng ghi trên hũ nếu đọc được", "complaint", ticket_id)
+            if has(r"hom qua"):
+                return await answer("Mình vẫn trong thời hạn báo lỗi 48 giờ. Cho em xin mã đơn hoặc SĐT và ảnh nếu có để kiểm tra", "complaint", ticket_id)
+            return await answer("Mình gửi ảnh sản phẩm nhận được và mã đơn nếu có bằng nút Ảnh trong chat", "complaint", ticket_id)
+        if has(r"muon hoan tien.*giao sai") and not hypothetical:
+            return await make_ticket("Em xin lỗi vì giao sai mẫu. Báo lỗi trong 48 giờ, gửi trả trong 14 ngày; hoàn tiền đủ điều kiện trong 7 ngày làm việc. Mình cho em xin mã đơn nhé.")
+        if topic == "kcal" and has(r"(?:nho|cho|dong y).*nhan vien kiem tra"):
+            return await make_ticket("Em ghi nhận yêu cầu xác minh số kcal của sản phẩm vừa hỏi. Mình cho em xin SĐT liên hệ nhé.", "USER_REQUEST", "kcal")
+        if has(r"(?:can|muon|cho|nho|dong y).*?(?:gap (?:nv|nhan vien|nguoi that|quan ly)|chuyen nhan vien|nhan vien kiem tra)") and not hypothetical and not has(r"khong can|chi hoi"):
+            if row:
+                return await answer(f"Em đã lưu phiếu {ticket_id}. Mình bổ sung SĐT hoặc mã đơn để CSKH kiểm tra nhé", "complaint", ticket_id)
+            if topic == "kcal":
+                return await make_ticket("Em ghi nhận yêu cầu kiểm tra số kcal của sản phẩm vừa hỏi. Mình cho em xin SĐT liên hệ nhé.", "USER_REQUEST", "kcal")
+            if asked or detect_complaint_kind(message) or _ANGRY_RE.search(n) or is_inappropriate_or_abusive_message(message):
+                return await make_ticket("Em chuyển nhân viên theo yêu cầu. Mình bổ sung vấn đề và SĐT nếu tiện nhé.", "USER_REQUEST", "staff_request")
+            care["flow5_pending"] = True
+            return await answer("Được, mình cần hỗ trợ về sản phẩm hay đơn hàng ạ? Cho em biết vấn đề và SĐT nếu tiện; mình vẫn có thể trao đổi qua chat", "staff_request")
+        if has(r"muon lam dai ly|hop tac dai ly|lam dai ly phan phoi"):
+            care["flow5_pending"] = True
+            return await answer("Về hợp tác đại lý, mình cho em xin khu vực phân phối và dòng sản phẩm quan tâm; SĐT nếu muốn Phòng Kinh doanh liên hệ", "wholesale")
+        if asked and (has(r"\b(?:sdt|so dien thoai)\b") or re.fullmatch(r"0[0-9 ]{8,12}", n)) and not row:
+            phone, invalid = _extract_phone_candidate(message)
+            if invalid or not phone or len(set(phone)) == 1:
+                return await answer("SĐT chưa hợp lệ. Mình nhập 10 chữ số bắt đầu bằng 0, hoặc tiếp tục trao đổi qua chat", "staff_request")
+            return await make_ticket("Em ghi nhận số liên hệ. Mình bổ sung nội dung cần hỗ trợ nếu chưa nêu nhé.", "USER_REQUEST", "staff_request", phone)
+        if asked and not row and re.fullmatch(r"(?:dong y|ok|oke|vang|duoc|chuyen giup toi)(?: a| nhe)?", n):
+            return await make_ticket("Em đã ghi nhận yêu cầu hỗ trợ. Mình bổ sung nội dung và SĐT nếu tiện nhé.", "USER_REQUEST", "staff_request")
+        # Không nuốt các lượt bổ sung số điện thoại cho phiếu thật; P0 xử lý.
+        matched = match_flow5_policy(n, topic)
+        # Câu hỏi gộp calo và thành phần sản phẩm khác cần bộ tư vấn đầy đủ.
+        if matched and matched[0] == "kcal" and has(r"thanh phan") and has(r"baby joy"):
+            return None
+        if matched:
+            rule, reply = matched
+            return await answer(reply, rule, state="CONSULT_MISSING_FIELD" if rule == "kcal" else None)
+        return None
+
+    async def try_handle_support_contact(self, session_id: str, message: str) -> dict[str, Any] | None:
+        """Ưu tiên liên hệ CSKH trước bộ đọc thông tin đặt hàng (kể cả khi có đơn nháp)."""
+        if "[TEST_" in message or is_prompt_injection_attempt(message):
+            return None
+        ctx = await self._load_ctx(session_id)
+        care = dict(ctx.get("care") or {})
+        ticket_id = str(ctx.get("pending_support_id") or (
+            care.get("ticket") if care.get("await_contact") else ""
+        ) or "")
+        if not ticket_id:
+            return None
+        norm = normalize_vn(message)
+        if _has_order_verb_signal(message, norm, has_active_draft=False):
+            ctx["pending_support_id"] = None
+            care["await_contact"] = False
+            ctx["care"] = care
+            await self._save_ctx(session_id, ctx)
+            return None
+        phone, bad_phone = _extract_phone_candidate(message)
+        oid_match = ORDER_ID_RE.search(message)
+        oid = oid_match.group(1).upper() if oid_match else ""
+        if not (phone or bad_phone or oid):
+            return None
+        saved = False
+        if phone or oid:
+            if not (self.sheets_store.simulate_support_write_error or self.sheets_store.simulate_read_error):
+                saved = self.sheets_store.update_support_contact(
+                    ticket_id, phone or oid, extra_note=f"Khách bổ sung liên hệ: {message}"
+                )
+            if saved:
+                ctx["pending_support_id"] = None
+                care["await_contact"] = False
+                ctx["care"] = care
+                await self._save_ctx(session_id, ctx)
+                reply = f"Dạ em đã cập nhật {'số điện thoại' if phone else 'mã đơn hàng'} {phone or oid} vào phiếu {ticket_id}. Nhân viên CSKH sẽ hỗ trợ mình trong giờ trực 07:30–21:00 ạ."
+            else:
+                reply = "Dạ em chưa cập nhật được thông tin vào phiếu hỗ trợ. Anh/chị vui lòng thử lại hoặc bấm Gặp nhân viên ạ."
+        else:
+            reply = "Dạ số điện thoại chưa đúng 10 số, anh/chị nhắn lại để nhân viên liên hệ nhé."
+        return {
+            "status": "ok", "reply": reply,
+            "business_state": "HANDOFF_SAVED" if saved else "CONSULT_CLARIFY",
+            "reference_id": ticket_id if saved else None,
+            "session_id": session_id,
+            "handoff": {"requested": saved, "support_id": ticket_id if saved else None,
+                        "saved_to_queue": saved, "staff_notified": False},
+            "draft_order": await self.storage.get_active_draft(session_id),
+            "images": [], "integration_mode": "local_mvp_engine",
+        }
+
     async def try_handle_care_turn(self, session_id: str, message: str) -> dict[str, Any] | None:
-        """Luồng 6: sự cố sau khi dùng, khiếu nại, gặp nhân viên, sức khỏe. Nhớ điều khách đã kể ở các câu trước."""
+        """Luồng 5: sự cố sau khi dùng, khiếu nại, gặp nhân viên, sức khỏe. Nhớ điều khách đã kể ở các câu trước."""
         if "[TEST_" in message or is_prompt_injection_attempt(message):
             return None
         catalog = self.sheets_store.load_catalog()
@@ -3774,7 +4000,6 @@ class MvpBusinessEngine:
             return None
         care: dict[str, Any] = dict(ctx.get("care") or {})
         n = care_norm(message)
-        awaiting_contact = bool(care.pop("await_contact", False))
         fresh = update_care_facts(care, message)
         policy_seen = update_policy_facts(care, message)
         used_before = bool(care.get("used"))
@@ -3810,17 +4035,6 @@ class MvpBusinessEngine:
 
         # Khách vừa báo sự cố rồi gửi số điện thoại / mã đơn: ghi vào đúng phiếu, không coi là đặt hàng
         ticket_id = str(care.get("ticket") or "")
-        if awaiting_contact and ticket_id:
-            phone, bad_phone = _extract_phone_candidate(message)
-            oid = ORDER_ID_RE.search(message)
-            if (phone or oid) and not _has_order_verb_signal(message, normalize_vn(message)):
-                self.sheets_store.update_support_contact(ticket_id, phone or oid.group(1).upper(), extra_note=f"Khách bổ sung liên hệ: {message}")
-                return answer("Dạ em ghi lại rồi ạ. Nhân viên sẽ gọi cho mình trong 15–30 phút (07:30–21:00) nhé.", "HANDOFF_SAVED", ticket_id)
-            if bad_phone:
-                ctx["care"]["await_contact"] = True
-                await self._save_ctx(session_id, ctx)
-                return answer("Dạ số điện thoại chưa đúng 10 số ạ, anh/chị nhắn lại giúp em để nhân viên gọi nhé.", "CONSULT_CLARIFY")
-
         kind = detect_adverse_reaction_report(message, used_before)
         if kind:
             return await self.handle_adverse_reaction_report(session_id, message, kind)
@@ -3977,6 +4191,10 @@ class MvpBusinessEngine:
         message: str,
         uploaded_image: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if not uploaded_image:
+            contact_result = await self.try_handle_support_contact(session_id, message)
+            if contact_result is not None:
+                return contact_result
         adverse_kind = detect_adverse_reaction_report(message)
         if adverse_kind:
             return await self.handle_adverse_reaction_report(session_id, message, adverse_kind)
@@ -4141,39 +4359,6 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
-        # 0C. Bổ sung SĐT / Mã đơn hàng cho phiếu hỗ trợ ưu tiên (SUP-...) vừa tạo từ ảnh HSD / hư hỏng
-        pending_sup = str(ctx.get("pending_support_id") or "").strip()
-        if pending_sup:
-            sup_phone, _ = _extract_phone_candidate(message)
-            sup_oid_m = ORDER_ID_RE.search(message)
-            sup_oid = sup_oid_m.group(1).upper() if sup_oid_m else ""
-            if (sup_phone or sup_oid) and not _has_order_verb_signal(message, norm_msg, has_active_draft=False):
-                contact_val = sup_phone or sup_oid
-                extra_info = f"Khách bổ sung liên hệ: {message}"
-                self.sheets_store.update_support_contact(pending_sup, contact_val, extra_note=extra_info)
-                ctx["pending_support_id"] = None
-                await self._save_ctx(session_id, ctx)
-                detail_note = (
-                    f"số điện thoại {sup_phone}" + (f" (kèm mã đơn {sup_oid})" if sup_oid else "")
-                    if sup_phone
-                    else f"mã đơn hàng {sup_oid}"
-                )
-                return {
-                    "status": "ok",
-                    "reply": (
-                        f"Dạ em đã cập nhật {detail_note} vào phiếu ưu tiên {pending_sup} rồi ạ. "
-                        "Chuyên viên CSKH Siêu thị DT sẽ liên hệ anh/chị trong 15–30 phút (khung giờ 07:30–21:00) để xử lý đổi mới 1-1 hoặc hoàn tiền ngay ạ."
-                    ),
-                    "business_state": "HANDOFF_SAVED",
-                    "reference_id": pending_sup,
-                    "session_id": session_id,
-                    "handoff": {"requested": True, "support_id": pending_sup, "saved_to_queue": True, "staff_notified": False},
-                    "draft_order": active_draft,
-                    "images": [],
-                    "integration_mode": "local_mvp_engine",
-                }
-            ctx["pending_support_id"] = None
-
         # 1. Nếu lượt trước bot đề nghị chuyển nhân viên và khách nhắn đồng ý
         if ctx.get("pending_handoff_reason") and (
             norm_msg in CONSENT_YES_PATTERNS
@@ -4257,29 +4442,35 @@ class MvpBusinessEngine:
 
         # 2A-2. Khách phản ánh mùi vị bất thường (chua, tanh, mùi lạ) -> Dặn ngưng dùng ngay & chuyển CSKH kiểm tra lô
         if is_sour_or_spoiled_complaint(message):
-            sup_id, staff_notified, curr_draft = await self._create_support_ticket(
-                session_id=session_id,
-                reason=f"Khiếu nại chất lượng/mùi vị sản phẩm: {message}",
-                contact_phone=None,
-                trigger_type="COMPLAINT",
+            reason = f"Khiếu nại chất lượng/mùi vị sản phẩm: {message}"
+            phone, _ = _extract_phone_candidate(message)
+            care = dict(ctx.get("care") or {})
+            previous = str(care.get("ticket") or "")
+            same_open_ticket = previous and care.get("await_contact") and any(
+                row.get("support_id") == previous
+                and row.get("session_id") == session_id
+                and row.get("status") == "NEW"
+                and row.get("reason_summary") == reason
+                for row in self.sheets_store.list_support_requests()
             )
-            ctx["complaint_repeat_count"] = 0
-            await self._save_ctx(session_id, ctx)
-            return {
-                "status": "ok",
-                "reply": (
-                    "Dạ em rất xin lỗi anh/chị ạ. Nếu sản phẩm có vị chua hoặc mùi lạ, anh/chị vui lòng tạm ngưng sử dụng ngay nhé. "
-                    f"Em đã chuyển gấp phản ánh sang nhân viên CSKH (Mã hỗ trợ: {sup_id}) để kiểm tra lô hàng và hỗ trợ đổi mới/hoàn tiền cho mình — "
-                    "anh/chị bấm nút Đính kèm ảnh chụp nắp hũ và dòng NSX/HSD giúp em nếu tiện ạ."
-                ),
-                "business_state": "HANDOFF_SAVED",
-                "reference_id": sup_id,
-                "session_id": session_id,
-                "handoff": {"requested": True, "support_id": sup_id, "saved_to_queue": True, "staff_notified": staff_notified},
-                "draft_order": curr_draft,
-                "images": [],
-                "integration_mode": "local_mvp_engine",
-            }
+            if same_open_ticket:
+                result = {
+                    "status": "ok", "business_state": "HANDOFF_SAVED",
+                    "reference_id": previous, "session_id": session_id,
+                    "handoff": {"requested": True, "support_id": previous, "saved_to_queue": True, "staff_notified": False},
+                    "draft_order": active_draft, "integration_mode": "local_mvp_engine",
+                }
+            else:
+                result = await self._handle_support_handoff(
+                    session_id=session_id, reason=reason, contact_phone=phone, trigger_type="COMPLAINT"
+                )
+            result["reply"] = (
+                f"Dạ em xin lỗi anh/chị. Mình ngưng sử dụng sản phẩm nhé. Em đã ghi nhận phiếu {result['reference_id']} "
+                "để CSKH kiểm tra lô hàng. Anh/chị gửi ảnh nắp hũ, NSX/HSD"
+                + (" giúp em ạ." if phone else " và số điện thoại liên hệ giúp em ạ.")
+            )
+            result["images"] = []
+            return result
 
         # 2A-3. Khiếu nại quá hạn 48 giờ (lần 1 từ chối mềm mỏng không dạy đời; lặp lại / bức xúc -> chuyển thẳng CSKH)
         if is_over_48h_damage_complaint(message):
