@@ -1321,13 +1321,14 @@ GD2_ORDER_AND_HANDOFF_FIXES = [
         ["đã ghi nhận", "chữa"],
     ),
     (
+        # duc chốt 22/12/2026: hộp quà không nói hãng thì ghi luôn KhaNest, nhắc mẫu DTNest để khách đổi
         "B3-13",
         ["cho mik 2 hop yen dg phen"],
-        {},
+        {"KN-YDP70HQ": 2},
         None,
         [0],
-        ["KhaNest", "240.000đ", "DTNest", "290.000đ"],
-        ["đã ghi nhận"],
+        ["đã ghi nhận", "KhaNest", "480.000đ", "DTNest", "290.000đ"],
+        ["chọn hãng nào"],
     ),
     (
         "B3-31",
