@@ -232,7 +232,7 @@ def extract_voucher_action_from_message(
     if m:
         candidate = m.group(1).strip().upper()
         # Tránh bắt nhầm từ tiếng Việt thông thường sau chữ 'mã' (VD: 'mã hàng', 'mã đơn', 'mã sản')
-        ignore_words = {"HANG", "DON", "SAN", "PHAM", "VACH", "SO", "THUE", "QR", "COD"}
+        ignore_words = {"HANG", "DON", "SAN", "PHAM", "VACH", "SO", "THUE", "QR", "COD", "KHONG", "KO", "CHUA", "NAO", "GI", "NHIEU", "LUON", "NHE", "NHA", "HONG", "DAU", "NAY"}
         if candidate not in ignore_words and not candidate.startswith(("DT-", "KN-", "KS-", "SUP-")):
             return candidate, False
 

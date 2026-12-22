@@ -13,6 +13,8 @@
     products: [],
     orders: [],
     supports: [],
+    alerts: [],
+    dataSync: null,
     promotions: [],
     promoFilter: "all",
     promoSelectedTargets: new Set(),
@@ -159,10 +161,43 @@
       data.system.orchestrator_mode === "n8n_webhook"
         ? "Đang chạy qua n8n và Gemini"
         : "Đang chạy bộ não tại máy";
+    const bm = data.brain_metrics || {};
+    const hitSuffix = bm.total_turns > 0 ? " · Local " + bm.local_hit_rate_pct + "%" : "";
     if ($("engine-pill-text")) {
-      $("engine-pill-text").textContent = modeTxt;
+      $("engine-pill-text").textContent = modeTxt + hitSuffix;
     } else if ($("engine-pill")) {
-      $("engine-pill").textContent = modeTxt;
+      $("engine-pill").textContent = modeTxt + hitSuffix;
+    }
+
+    const supPill = $("pill-urgent-support");
+    if (supPill) {
+      const openSup = Number(m.open_support_count || 0);
+      if ($("pill-urgent-support-count")) $("pill-urgent-support-count").textContent = openSup;
+      supPill.classList.toggle("hidden", openSup <= 0);
+      supPill.classList.toggle("is-danger", openSup > 0);
+    }
+
+    const alertPill = $("pill-ai-alerts");
+    if (alertPill) {
+      const alertCnt = Number(m.ai_alert_count || 0);
+      if ($("pill-ai-alerts-count")) $("pill-ai-alerts-count").textContent = alertCnt;
+      alertPill.classList.toggle("hidden", alertCnt <= 0);
+      alertPill.classList.toggle("is-warn", alertCnt > 0);
+    }
+
+    const syncBadge = $("catalog-sync-badge");
+    if (syncBadge) {
+      const inSync = m.catalog_in_sync !== false;
+      const diffCnt = Number(m.catalog_diff_count || 0);
+      syncBadge.className = "pill " + (inSync ? "pill-green" : "pill-amber");
+      syncBadge.textContent = inSync ? "Dữ liệu gốc: Khớp 0 lệch" : "Dữ liệu gốc: Lệch " + diffCnt + " mục";
+    }
+
+    const pendingBadge = $("orders-pending-sync-badge");
+    if (pendingBadge) {
+      const pCnt = Number(m.pending_sync_orders_count || 0);
+      pendingBadge.className = "pill " + (pCnt > 0 ? "pill-red" : "pill-green");
+      pendingBadge.textContent = pCnt > 0 ? pCnt + " đơn chờ đồng bộ Sheets" : "Đơn Sheets: Đã đồng bộ hết";
     }
   }
 
@@ -832,14 +867,65 @@
 
   // ==================== TAB 4: ĐƠN HÀNG & HỖ TRỢ ====================
   async function loadOrdersAndSupport() {
-    const [ordRes, supRes] = await Promise.all([
+    const [ordRes, supRes, alertRes, syncRes] = await Promise.all([
       api("/api/v1/admin/orders"),
       api("/api/v1/admin/support"),
+      api("/api/v1/admin/alerts"),
+      api("/api/v1/admin/data-sync"),
     ]);
     state.orders = ordRes.orders || [];
     state.supports = supRes.support_requests || [];
+    state.alerts = alertRes.items || [];
+    state.dataSync = syncRes || null;
     renderOrdersTable();
     renderSupportTable();
+    renderAiAlertsTable();
+    renderDataSyncSummary();
+  }
+
+  function renderDataSyncSummary() {
+    if (!state.dataSync) return;
+    const cat = state.dataSync.catalog || {};
+    const syncBadge = $("catalog-sync-badge");
+    if (syncBadge) {
+      const inSync = cat.in_sync !== false;
+      syncBadge.className = "pill " + (inSync ? "pill-green" : "pill-amber");
+      syncBadge.textContent = inSync
+        ? "Dữ liệu gốc (seed ↔ runtime): Khớp 0 lệch"
+        : "Dữ liệu gốc: Lệch " + (cat.total_diffs || 0) + " mục";
+    }
+    const pendingBadge = $("orders-pending-sync-badge");
+    if (pendingBadge) {
+      const pCnt = Number(state.dataSync.pending_sync_orders_count || 0);
+      pendingBadge.className = "pill " + (pCnt > 0 ? "pill-red" : "pill-green");
+      pendingBadge.textContent = pCnt > 0 ? pCnt + " đơn chờ đồng bộ Sheets" : "Đơn Sheets: Đã đồng bộ hết";
+    }
+  }
+
+  function renderAiAlertsTable() {
+    const tb = $("ai-alerts-tbody");
+    if (!tb) return;
+    const badge = $("ai-alerts-total-badge");
+    if (badge) {
+      badge.className = "pill " + (state.alerts.length ? "pill-amber" : "pill-green");
+      badge.textContent = state.alerts.length + " cảnh báo";
+    }
+    tb.innerHTML = "";
+    if (!state.alerts.length) {
+      tb.innerHTML = '<tr><td colspan="6" class="muted-text" style="text-align:center;padding:16px;">Chưa có cảnh báo AI bận hoặc lỗi kết nối nào.</td></tr>';
+      return;
+    }
+    state.alerts.forEach(function (a) {
+      const tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td>" + formatTime(a.at) + "</td>" +
+        '<td><span class="pill pill-amber">' + escapeHtml(a.source || "ai") + "</span></td>" +
+        "<td><code>" + escapeHtml(a.code || "") + "</code></td>" +
+        "<td style='max-width:260px;font-size:0.78rem;'>" + escapeHtml(a.detail || "") + "</td>" +
+        "<td><code>" + escapeHtml(a.session || "—") + "</code></td>" +
+        "<td style='max-width:220px;font-size:0.78rem;'>" + escapeHtml(a.question || "") + "</td>";
+      tb.appendChild(tr);
+    });
   }
 
   function renderOrdersTable() {
@@ -852,12 +938,14 @@
     const statuses = ["NEW", "CONFIRMED", "SHIPPING", "COMPLETED", "CANCELLED"];
     state.orders.forEach(function (o) {
       const curr = (o.order_status || "NEW").toUpperCase();
+      const syncSt = (o.sheet_sync_status || "SYNCED").toUpperCase();
+      const syncCls = syncSt === "SYNCED" ? "pill-green" : "pill-red";
       const opts = statuses
         .map((st) => '<option value="' + st + '"' + (st === curr ? " selected" : "") + ">" + st + "</option>")
         .join("");
       const tr = document.createElement("tr");
       tr.innerHTML =
-        "<td><strong><code>" + escapeHtml(o.order_id) + "</code></strong></td>" +
+        "<td><strong><code>" + escapeHtml(o.order_id) + "</code></strong><div style='margin-top:4px;'><span class='pill " + syncCls + "'>" + escapeHtml(syncSt) + "</span></div></td>" +
         "<td>" + formatTime(o.created_at) + "</td>" +
         "<td><strong>" + escapeHtml(o.customer_name) + "</strong><br/>" + escapeHtml(o.customer_phone) + "</td>" +
         "<td>" + escapeHtml(o.shipping_address) + "</td>" +
@@ -902,8 +990,13 @@
           '" target="_blank" rel="noopener" class="pill pill-green" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">Xem ảnh đối chứng</a></div>'
         : "";
       const tr = document.createElement("tr");
+      const isUrgentOpen = curr !== "RESOLVED" && String(s.support_id || "").toUpperCase().startsWith("SUP-");
+      if (isUrgentOpen) {
+        tr.classList.add("sup-row-urgent");
+      }
+      const urgentTag = isUrgentOpen ? '<div style="margin-top:4px;"><span class="pill pill-red">Khẩn · Chưa xử lý</span></div>' : "";
       tr.innerHTML =
-        "<td><strong><code>" + escapeHtml(s.support_id) + "</code></strong></td>" +
+        "<td><strong><code>" + escapeHtml(s.support_id) + "</code></strong>" + urgentTag + "</td>" +
         "<td>" + formatTime(s.created_at) + "</td>" +
         '<td><span class="pill pill-amber">' + escapeHtml(s.trigger_type) + "</span></td>" +
         "<td>" + escapeHtml(s.customer_contact || "—") + "</td>" +
@@ -1742,6 +1835,59 @@
     await refreshAll();
     showToast("Đã làm mới dữ liệu quản trị.");
   });
+
+  if ($("pill-urgent-support")) {
+    $("pill-urgent-support").addEventListener("click", async function () {
+      switchTab("orders");
+      await loadOrdersAndSupport();
+      const supTbl = $("support-tbody");
+      if (supTbl) supTbl.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }
+
+  if ($("pill-ai-alerts")) {
+    $("pill-ai-alerts").addEventListener("click", async function () {
+      switchTab("orders");
+      await loadOrdersAndSupport();
+      const panel = $("ai-alerts-panel");
+      if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  if ($("btn-retry-sync-orders")) {
+    $("btn-retry-sync-orders").addEventListener("click", async function () {
+      try {
+        const res = await api("/api/v1/admin/orders/retry-sync", { method: "POST", timeoutMs: 25000 });
+        if (res.attempted === 0) {
+          showToast("Không có đơn hàng nào đang chờ đồng bộ Google Sheets.");
+        } else if (res.synced > 0) {
+          showToast("Đã đồng bộ thành công " + res.synced + "/" + res.attempted + " đơn lên Google Sheets.");
+        } else {
+          showToast("Chưa đồng bộ được (" + (res.reason || "lỗi kết nối") + "), đã giữ trạng thái chờ thử lại.");
+        }
+        await Promise.all([loadOrdersAndSupport(), loadOverview()]);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
+
+  if ($("btn-reconcile-data-sync")) {
+    $("btn-reconcile-data-sync").addEventListener("click", async function () {
+      try {
+        const res = await api("/api/v1/admin/data-sync/reconcile", { method: "POST", timeoutMs: 15000 });
+        const diffs = (res.catalog && res.catalog.total_diffs) || 0;
+        showToast(
+          diffs === 0
+            ? "Đã đồng bộ nguồn dữ liệu gốc (seed → runtime): 0 dòng lệch."
+            : "Đã chạy đồng bộ, còn " + diffs + " mục lệch cần kiểm tra."
+        );
+        await Promise.all([loadOrdersAndSupport(), loadOverview()]);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  }
 
   async function refreshAll() {
     try {

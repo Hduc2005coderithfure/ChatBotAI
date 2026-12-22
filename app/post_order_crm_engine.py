@@ -31,6 +31,16 @@ from app.storage import UNSHIPPED_EDITABLE_ORDER_STATUSES, now_iso_vn
 
 ORDER_ID_EXTRACT_RE = re.compile(r"\b(DT-\d{8}-[A-Z0-9]{4,8})\b", re.IGNORECASE)
 VALID_PHONE_10_RE = re.compile(r"(?<!\d)(0\d{9})(?!\d)")
+_PHONE_84_RE = re.compile(r"(?<![\d+])\+?84(\d{9})(?!\d)")
+
+
+def find_valid_phone(message: str) -> str | None:
+    """SĐT bắt đầu bằng 0 hoặc 84/+84; luôn trả dạng 10 số bắt đầu bằng 0."""
+    m = VALID_PHONE_10_RE.search(message or "")
+    if m:
+        return m.group(1)
+    m84 = _PHONE_84_RE.search(message or "")
+    return "0" + m84.group(1) if m84 else None
 
 OFFICIAL_BANK_TRANSFER_INFO = (
     "Ngân hàng Vietcombank CN Khánh Hòa – STK: 56766666678 – Chủ TK: Công ty Cổ phần DT Food"
@@ -60,6 +70,12 @@ _UNDO_TRIGGER_RE = re.compile(
 _POST_CONFIRM_YES_RE = re.compile(
     r"\b(?:xac nhan cap nhat|xac nhan huy don|xac nhan doi|dong y sua|dong y huy|ok sua luon|ok huy luon|ok cap nhat|dung roi sua giup|xac nhan sua)\b"
 )
+# "đúng rồi hủy giúp mình", "ừ hủy đi", "ok đổi luôn": đáp lại câu bot vừa hỏi xác nhận
+_POST_CONFIRM_YES_LOOSE_RE = re.compile(
+    r"^(?:(?:da|vang|u|uh|um|ok|oke|okay|dung|dung roi|chinh xac|co|duoc|dong y|xac nhan|vay|roi|ua|a) )+(?:(?:huy|sua|doi|cap nhat|lam) )?(?:(?:don|dia chi|luon|di|giup|gium|nhe|nha|minh|em|a|ak|shop|cho|anh|chi) ?)*$"
+    r"|^(?:huy|sua|doi|cap nhat) (?:don )?(?:luon|di|giup|gium|nhe|nha)(?: \w+){0,3}$"
+)
+_POST_CONFIRM_NEG_RE = re.compile(r"\b(?:khong|ko|chua|khoan|dung huy|thoi|giu)\b")
 _POST_CONFIRM_NO_RE = re.compile(
     r"\b(?:giu nguyen don|giu lai don|giu dia chi cu|thoi khong sua|thoi khong huy|khong huy nua|khong doi nua|huy thao tac)\b"
 )
@@ -340,9 +356,13 @@ def _extract_new_address_for_post_order(message: str) -> str | None:
         re.IGNORECASE,
     )
     if m:
-        cand = m.group(1).strip(" .,;-")
+        cand = re.sub(r"\s*\((?:đơn|don)\s+[A-Za-z0-9-]+\)", "", m.group(1)).strip(" .,;-")
+        cand = re.sub(r"^(?:địa chỉ|dia chi)(?:\s+(?:mới|moi|nhận hàng|giao hàng))?\s*(?:là|la|:)\s*", "", cand, flags=re.IGNORECASE).strip(" .,;-")
         cand = re.sub(r"\s+(?:giúp|nhé|nha|ạ|với)(?:\s+(?:mình|anh|chị|em|ạ|nhé|nha))*$", "", cand, flags=re.IGNORECASE).strip(" .,;-")
-        if len(cand) >= 5:
+        if len(cand) >= 5 and not re.fullmatch(
+            r"(?:giao|nhan|gui|ship)(?: hang)?|(?:giao|nhan) hang(?: moi)?|moi|khac|(?:dia chi )?(?:nhan|giao) hang|(?:dia chi )?(?:moi|khac)|cai khac",
+            normalize_vn(cand),
+        ):
             return cand
     return None
 
@@ -762,6 +782,24 @@ async def try_handle_post_order_turn(
                     "integration_mode": "local_mvp_engine",
                 }
 
+        # 2A-2. Bot vừa xin SĐT/địa chỉ mới cho đơn đã chốt: tin kế tiếp chỉ cần gửi đúng thông tin đó
+        if p_action in ("AWAIT_NEW_PHONE", "AWAIT_NEW_ADDR") and pending.get("order_id"):
+            oid_w = str(pending["order_id"])
+            if p_action == "AWAIT_NEW_PHONE":
+                ph_new = find_valid_phone(message)
+                synth = f"đổi sđt sang {ph_new} (đơn {oid_w})" if ph_new else ""
+            else:
+                addr_like = len(message.strip()) >= 8 and "?" not in message and (
+                    re.search(r"\d", message) or re.search(r"\b(?:phuong|quan|huyen|duong|xa|thi tran|thanh pho|tinh|tp|ap|thon|khom)\b", raw_norm)
+                )
+                synth = f"đổi địa chỉ sang {message.strip()} (đơn {oid_w})" if addr_like else ""
+            ctx["pending_post_order_confirm"] = None
+            await mvp_engine._save_ctx(session_id, ctx)
+            return await try_handle_post_order_turn(
+                session_id=session_id, message=synth or message, ctx=ctx, catalog=catalog, promotions=promotions,
+                storage=storage, sheets_store=sheets_store, mvp_engine=mvp_engine,
+            )
+
         # 2B. Khách bấm Từ chối / Giữ nguyên đơn cũ ở bước xác nhận 1 bước
         if _POST_CONFIRM_NO_RE.search(raw_norm) or raw_norm in ("khong", "thoi", "giu nguyen"):
             oid_keep = str(pending.get("order_id") or "")
@@ -782,6 +820,7 @@ async def try_handle_post_order_turn(
         # 2C. Khách bấm Đồng ý / Xác nhận ở bước xác nhận 1 bước
         is_yes = bool(
             _POST_CONFIRM_YES_RE.search(raw_norm)
+            or (_POST_CONFIRM_YES_LOOSE_RE.match(raw_norm) and not _POST_CONFIRM_NEG_RE.search(raw_norm))
             or raw_norm in ("dong y", "ok", "oke", "vang", "dung", "dung roi", "xac nhan", "co", "sua luon", "huy luon")
         )
         if is_yes and pending.get("order_id"):
@@ -1180,8 +1219,7 @@ async def try_handle_post_order_turn(
         return {
             "status": "ok",
             "reply": (
-                f"{probe_prefix}Dạ đơn hàng {oid} ({public_items_text(target_order.get('items'), target_order['items_summary'])} – Tổng {_fmt_vnd(target_order['total_vnd'])}) "
-                "hiện chưa xuất kho. Anh/chị xác nhận muốn hủy đơn hàng này đúng không ạ?"
+                f"{probe_prefix}{'Anh/chị' if probe_prefix else 'Dạ anh/chị'} xác nhận muốn hủy đơn hàng {oid} ({public_items_text(target_order.get('items'), target_order['items_summary'])} – Tổng {_fmt_vnd(target_order['total_vnd'])}) đúng không ạ?"
             ),
             "business_state": "POST_ORDER_AWAIT_CONFIRM",
             "reference_id": oid,
@@ -1368,14 +1406,15 @@ async def try_handle_post_order_turn(
 
     # D. ĐỔI SĐT HOẶC ĐỊA CHỈ NHẬN HÀNG
     if wants_phone_edit or wants_addr_edit:
-        m_phone = VALID_PHONE_10_RE.search(message)
-        new_phone = m_phone.group(1) if m_phone else None
+        new_phone = find_valid_phone(message)
         new_addr = _extract_new_address_for_post_order(message) if wants_addr_edit else None
 
         if wants_phone_edit and not new_phone and not wants_addr_edit:
+            ctx["pending_post_order_confirm"] = {"action": "AWAIT_NEW_PHONE", "order_id": oid}
+            await mvp_engine._save_ctx(session_id, ctx)
             return {
                 "status": "ok",
-                "reply": f"Dạ đơn {oid} vẫn chưa xuất kho ạ. Anh/chị nhắn giúp em số điện thoại mới đủ 10 chữ số (ví dụ: Đổi SĐT sang 0905123456) để em cập nhật ngay nhé!",
+                "reply": f"Dạ đơn {oid} vẫn chưa xuất kho ạ. Anh/chị nhắn giúp em số điện thoại mới (bắt đầu bằng 0 hoặc 84, ví dụ: Đổi SĐT sang 0905123456) để em cập nhật ngay nhé!",
                 "business_state": "CONSULTING",
                 "reference_id": oid,
                 "session_id": session_id,
@@ -1385,6 +1424,8 @@ async def try_handle_post_order_turn(
                 "integration_mode": "local_mvp_engine",
             }
         if wants_addr_edit and not new_addr and not new_phone:
+            ctx["pending_post_order_confirm"] = {"action": "AWAIT_NEW_ADDR", "order_id": oid}
+            await mvp_engine._save_ctx(session_id, ctx)
             return {
                 "status": "ok",
                 "reply": f"Dạ đơn {oid} vẫn chưa xuất kho ạ. Anh/chị nhắn giúp em địa chỉ nhận hàng mới chi tiết (kèm quận/huyện, tỉnh/thành) để em cập nhật ngay nhé!",

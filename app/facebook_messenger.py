@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.config import Settings
+from app.catalog_lookup import normalize_vn
 from app.mvp_engine import format_vnd
 from app.sanitizer import hash_session_token, short_session_id
 
@@ -116,11 +118,17 @@ def drop_cached_fb_attachment_id(token: str, image_url: str) -> None:
                 pass
 
 
-def verify_fb_signature(raw_body: bytes, signature_header: str | None, app_secret: str) -> bool:
+def verify_fb_signature(
+    raw_body: bytes,
+    signature_header: str | None,
+    app_secret: str,
+    *,
+    require_secret: bool = False,
+) -> bool:
     """Xác thực chữ ký HMAC-SHA256 từ Meta (X-Hub-Signature-256: sha256=...)."""
     secret = (app_secret or "").strip()
     if not secret:
-        return True
+        return not require_secret
     if not signature_header or not signature_header.startswith("sha256="):
         return False
     expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
@@ -188,6 +196,9 @@ def parse_facebook_webhook_events(payload: dict[str, Any]) -> list[dict[str, Any
                             "image_urls": image_urls,
                         }
                     )
+                elif any(str((att.get("payload") or {}).get("sticker_id") or "") in FB_LIKE_STICKERS for att in raw_atts if isinstance(att, dict)):
+                    # Nút like của Messenger đến dưới dạng ảnh nhãn dán: coi như khách nhắn "👍"
+                    events.append({"psid": sender_id, "page_id": page_id, "mid": mid, "kind": "text", "text": "👍", "payload": None, "image_urls": []})
                 elif raw_atts:
                     events.append(
                         {
@@ -268,6 +279,29 @@ async def ensure_facebook_session(
     return session_id
 
 
+FB_LIKE_STICKERS = {"369239263222822", "369239343222814", "369239383222810"}
+_CONFIRM_ASK = "Nhắn 'ok' hoặc bấm like là em chốt đơn"
+_AGREE_RE = re.compile(
+    r"(?:(?:da|vang|uh|u|um|ok|oke|okie|okela|dong y|duoc|dung roi|dung|chuan|chuan roi|nhat tri|chot|chot don|chot luon|dat luon|xac nhan|len don|like)\b ?)+"
+    r"(?:(?:di|nha|nhe|a|em|e|shop|luon|roi|ban|minh|giup|gium) ?)*"
+)
+
+
+def is_messenger_agree(text: str) -> bool:
+    """Khách đồng ý chốt: bấm like, "ok", "đồng ý", "đúng rồi"... Có thêm nội dung khác thì không tính."""
+    raw = str(text or "").strip()
+    if raw and not re.sub(r"[\s👍👌\U0001F3FB-\U0001F3FF\uFE0F]", "", raw):
+        return True
+    n = re.sub(r"[^a-z0-9 ]+", " ", normalize_vn(raw))
+    return "?" not in raw and bool(_AGREE_RE.fullmatch(re.sub(r"\s+", " ", n).strip()))
+
+
+def last_reply_asked_confirm(history: list[dict[str, Any]]) -> bool:
+    """Chỉ chốt khi câu bot ngay trước là câu đưa đơn đủ thông tin và hỏi chốt."""
+    last = next((t for t in reversed(history or []) if t.get("role") == "assistant"), None)
+    return bool(last) and (str(last.get("business_state") or "") in ("DRAFT_READY", "READY_TO_CONFIRM", "PRICE_CHANGED") or "Xác nhận đặt hàng" in str(last.get("content") or ""))
+
+
 def _format_draft_summary_for_messenger(draft: dict[str, Any]) -> str:
     """Hiển thị thẻ tóm tắt đơn nháp trực tiếp bằng văn bản rõ ràng trên Messenger."""
     lines = [f"📋 TÓM TẮT ĐƠN NHÁP (v{draft.get('version', 1)}):"]
@@ -298,7 +332,7 @@ def _format_draft_summary_for_messenger(draft: dict[str, Any]) -> str:
     else:
         lines.append(f"• Tạm tính: {format_vnd(subtotal_val)}")
     if draft.get("status") == "READY_TO_CONFIRM":
-        lines.append("👉 Bấm nút [✅ Xác nhận đặt hàng] bên dưới (hoặc nhắn 'Xác nhận đặt hàng') để chốt đơn nhé ạ!")
+        lines.append(f"👉 {_CONFIRM_ASK} cho anh/chị nhé.")
     return "\n".join(lines)
 
 
@@ -516,6 +550,11 @@ def build_messenger_outbound_messages(
     reply_text = str(result.get("reply") or "").strip()
     reply_text = reply_text.replace("trên thẻ đơn nháp bên dưới", "trong phần tóm tắt đơn nháp bên dưới")
     reply_text = reply_text.replace("bên dưới để xem phóng to", "đính kèm")
+    # Messenger không có thẻ đơn nháp: khách nhắn ok hoặc bấm like là chốt
+    reply_text = re.sub(
+        r"(?:Để đảm bảo an toàn và chốt đơn chính thức, )?(?:Anh/chị|anh/chị|Mình|mình|Anh|anh|Chị|chị) (?:vui lòng )?(?:(?:kiểm tra|xem) lại đơn(?: nháp)?(?: hiển thị trên giao diện)?,? (?:rồi|và) )?bấm (?:nút )?'Xác nhận đặt hàng'[^.!\n]*[.!]?",
+        "Đúng thông tin thì mình nhắn 'ok' hoặc bấm like, em chốt đơn luôn nhé.", reply_text,
+    )
     reply_text = reply_text.replace(
         "bấm nút Đính kèm ảnh bên dưới khung chat",
         "chụp và gửi ảnh trực tiếp vào khung chat Messenger",

@@ -255,6 +255,18 @@ _ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+def spell_money(message: str) -> str:
+    """Tiền nói miệng thành số: "3 trăm" -> "300k", "trăm rưỡi" -> "150k", "1 xị" -> "100k", "từ 200 đến 300k" -> "từ 200k đến 300k"."""
+    t = unicodedata.normalize("NFC", message or "")
+    t = re.sub(r"(?i)\b(?:(\d|một|mot|hai|ba|bốn|bon|năm|nam) )?xị\b", lambda m: f"{_HUNDREDS.get((m.group(1) or '1').lower(), 1)}00k", t)
+    t = re.sub(r"(?i)\b(?:(\d|một|hai|ba|bốn|năm|sáu|bảy|tám|chín) )?trăm rưỡi\b", lambda m: f"{_HUNDREDS.get((m.group(1) or '1').lower(), 1)}50k", t)
+    t = re.sub(r"(?i)\b(\d) ?(?:trăm|tram)(?: ?(?:k|nghìn|ngàn|nghin|ngan|đồng))?\b(?! ?(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|gam|gram|g|ml|hu|hop|loc|goi|\d))", r"\g<1>00k", t)
+    return re.sub(r"(?i)\b(\d{2,3})(?= ?(?:đến|tới|den|toi|-) ?\d{2,3} ?(?:k|nghìn|ngàn)\b)", r"\1k", t)
+
+
+_HUNDREDS = {**{str(i): i for i in range(1, 10)}, "một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
+
+
 def fix_order_typos(message: str) -> str:
     """Sửa lỗi gõ và viết tắt phổ biến trong câu đặt hàng trước khi mọi tầng xử lý đọc câu.
 
@@ -263,7 +275,7 @@ def fix_order_typos(message: str) -> str:
     text = unicodedata.normalize("NFC", message or "")
     if not text or re.search(r"\d{8,}|https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
         return message
-    out = text
+    out = spell_money(text)
     for pattern, repl in _ORDER_TYPO_RULES:
         out = pattern.sub(repl, out)
     out = re.sub(
@@ -2824,7 +2836,7 @@ def build_friendly_recipient_and_need_question(
             return "Anh/chị muốn mua dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
     yen_like = all(normalize_vn(str(p.get("unit") or "")).startswith(("hu", "loc", "khay", "hop qua")) for p in shown)
     if yen_like and all(_is_gift_box_unit(p) for p in shown):
-        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?"
+        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?" if len(shown) > 1 or not re.search(r"\b(?:tam|khoang|duoi|tren|toi da|co|cam)\b.*\d+ ?(?:k|nghin|ngan|tram|trieu|tr|000)\b", normalize_vn(user_message or "")) else ""
     if yen_like and "loc" in norm_q.split():
         has_loc = False
         for p in shown:
@@ -3342,7 +3354,7 @@ def build_contextual_quick_replies(
 # Product browsing: complete requests only, never starts a draft.
 _BROWSE_ITEM = '(?:san pham|mon|loai|mat hang|mau|dong|lua chon)'
 _BROWSE_MORE = f'(?:con |co |con co |xem |doi |them )?(?:(?:{_BROWSE_ITEM} )?(?:nao |gi )?khac(?: nua)?|{_BROWSE_ITEM} nao nua|gi nua|nua|them|xem them(?: {_BROWSE_ITEM})?|them {_BROWSE_ITEM}|tiep|re hon|(?:{_BROWSE_ITEM} )?(?:nao )?re hon)'
-_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
+_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: {_BROWSE_ITEM})?(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co ban (?:nhung )?gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
 _BROWSE_ORDER = {'dau': 1, 'dau tien': 1, 'nhat': 1, 'mot': 1, 'hai': 2, 'ba': 3, 'bon': 4, 'tu': 4}
 _BROWSE_REF = f'(?:{_BROWSE_ITEM} |cai |hang )?(?:(?:thu |so )?(?:[1-9]|dau tien|dau|nhat|mot|hai|ba|bon|tu)|cuoi cung|cuoi|nay|do|ay)'
 _BROWSE_ASK = '(?:gia|bao nhieu|bao nhieu tien|gia bao nhieu(?: tien)?|gia sao|thanh phan|cach dung|dung the nao|bao quan|quy cach|hinh|anh|chi tiet|thong tin|con hang|co gi|nhu the nao|thi sao)'
@@ -3356,7 +3368,7 @@ def _browse_clean(message):
     s = re.sub('^(?:cho |gui |xem |goi y |gioi thieu )+(?:(?:mot |1 )?vai )?(?=(?:san pham|loai|mon|mau) khac\\b)', '', s)
     s = re.sub('\\b(?:ko|k|khong|hong|khum|kh)\\b', 'khong', s)
     s = re.sub('\\b(?:bn|bnhiu|nhieu tien)\\b', 'bao nhieu tien', s) if 'bao nhieu' not in s else s
-    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
+    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a|vay|the|ne))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
 
 def _browse_price(p):
     return f"{p['price_vnd']:,}".replace(',', '.') + 'đ/' + p['unit']

@@ -469,7 +469,7 @@ def _read_one(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore
     if keep:  # "tứ vị bớt còn 1": đặt lại số lượng món đang có
         n = n[:keep.start()] + 'con ' + keep[1] + n[keep.end():]
         n = re.sub(r'\b(?:bot|giam) ?', '', n)
-    buying = bool(re.search(r"\b(?:lay|mua|dat|them|cho|bot|bo|xoa|sua|doi|thu|khoi)\b|\bcung \d", n)) or bool(re.search(r'^(?!.*\b(?:loai|hop|tu|so|luc|ngay) \d+$).*\b(?:hu|hop|loc|khay|goi|tui|chen|le) (?:\w+ )?\d{1,3}$|^(?:vi )?(?:dau|xoai|vai|dua luoi) \d{1,2}$|^\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen|tho)(?: (?:nha|nhe|di|em|luon|a))*$|^(?!.*\brong nho (?:\w+ )?(?:5|12) goi)[a-z].*\b\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen)$', n)) or bool(re.search(r'\bplease\b', raw))
+    buying = bool(re.search(r"\b(?:lay|mua|dat|them|cho|bot|bo|xoa|sua|doi|(?<!muon )thu|khoi)\b|\bcung \d", n)) or bool(re.search(r'^(?!.*\b(?:loai|hop|tu|so|luc|ngay) \d+$).*\b(?:hu|hop|loc|khay|goi|tui|chen|le) (?:\w+ )?\d{1,3}$|^(?:vi )?(?:dau|xoai|vai|dua luoi) \d{1,2}$|^\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen|tho)(?: (?:nha|nhe|di|em|luon|a))*$|^(?!.*\brong nho (?:\w+ )?(?:5|12) goi)[a-z].*\b\d{1,3} (?:hu|hop|loc|khay|goi|tui|chen)$', n)) or bool(re.search(r'\bplease\b', raw))
     if question and not price_question and not asks_item:
         return None
     if not question and re.search(r'\bdoi\b.*\b(?:sang|qua|thanh)\b', n):
@@ -837,6 +837,34 @@ def quoted_items(message: str) -> str | None:
 
 
 _UNIT_WORDS = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui|chen)"
+
+
+_ORDER_REWRITES: tuple[tuple[str, str], ...] = (
+    (r"\b(?:kg|ko|k|hok) ?(?:dg|đg)\b", "không đường"), (r"\b(?:dg|đg) (?:phen|phèn)\b", "đường phèn"), (r"(?<=\d )hq\b", "hộp quà"),
+    (r"(?<=\d )(?=phan [^\W\d]+ [^\W\d]+\s*,)", "đường "),  # "49 Phan Đình Phùng,": số nhà, không phải 49 phần
+    (r"^(?:nhóm|bên|nhà|lớp|công ty)? ?(?:em|mình|anh|chị|tôi) cần (?=\d{1,2} (?:hộp|hũ|lốc|khay|gói|túi|chén) )", "đặt "),
+    (r"^(chốt)(?: đơn)?, không thêm [^,.;\d]{2,25}$", r"\1"),
+    (r"\b(?:ngại|sợ|ngán|ngai|so|hạn chế đồ|han che do) (?:ngọt|ngot)\b", "kiêng ngọt"),
+    (r"\byến chưng DTNest (?:dành )?cho (?:bé|trẻ em|trẻ)\b", "DTNest - Yến chưng dành cho trẻ em 70ml"),
+    (r"\bhộp (?:hai|2) chén chè yến\b", "hộp 2 chè yến cao cấp"), (r"^(?:(?:bên|em|mình|anh|chị|tôi|shop|cho|xem) )*(?:cần|xem|hỏi) hộp chè (?:yến )?premium\b.*$", "Hộp chè yến cao cấp Premium giá bao nhiêu"),
+    (r"^g(?:iá)? (500|1000|100)(?: ?g)? (?:bn|nhiu|bao nhiêu)\b.*$", r"túi \1g giá bao nhiêu"),
+    (r"^(?:để )?(?:em|mình|anh|chị|tôi) gửi tên trước[,:]?\s*", "tên em là "),
+    (r"^((?:đặt|lấy|mua|chốt) \d{1,2} [^;]{5,60}), ?cod\s*[;,](?=.*\d{9})", r"\1,"),
+    (r"\bkha ?nes\b", "KhaNest"), (r"\bthi[kc]\b", "thích"), (r"(?<=\d)mil\b", "ml"), (r"\b(hộp thạch[^,.;]{0,40}?) 15 cây\b", r"\1"), (r"\b(hộp thạch[^,.;]{0,40}?) 12 gói\b", r"\1"),
+    (r"[,.;]?\s*(?:và )?(?:áp|tính|dùng)(?: luôn)? (?:ưu đãi|khuyến mãi)(?: theo)?(?: combo)?(?: giúp| cho)?(?: mình| em)?(?: nhé| nha| ạ| với)*(?=\s*[.!]?$)", ""),
+    (r"\bnhận (?:tại|ở)(?= (?:số |số nhà )?\d+\w*(?:/\d+\w*)* )", "địa chỉ"),
+    (r"\b(đổi|sửa|chuyển)(?: lại)? (?:sang|thành|qua) (?=(?:số |số nhà )?\d+\w*(?:/\d+\w*)* (?!(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|cái|món|phần|đường phèn)\b)[^,]{2,40},[^\n]*(?:phường|quận|xã|huyện|thành phố|tp|tỉnh|nha trang|khánh hòa))", r"\1 địa chỉ thành "),
+    (r"^(.+?)[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)\s*(?:và|,)\s*(chưa (?:gửi|chốt|đặt|xác nhận))\s*([.!]?)$", r"\2, \1\3"),
+    (r"[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)", ""),
+)
+
+
+def tidy_order(message: str) -> str:
+    """Viết tắt và quy cách dễ làm đọc nhầm số lượng, địa chỉ: đưa về cách nói chuẩn trước khi mọi lớp đọc câu."""
+    out = message
+    for pat, rep in _ORDER_REWRITES:
+        out = re.sub(pat, rep, out, flags=re.IGNORECASE)
+    return out.strip() or message
 
 
 def tidy_message(message: str) -> str:
