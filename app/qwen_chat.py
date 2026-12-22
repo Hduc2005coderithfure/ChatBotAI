@@ -283,17 +283,35 @@ class DirectQwenChatClient:
         tail = f"<tin_nhan_khach>\n{clean_msg}\n</tin_nhan_khach>"
         parts.append(tail)
         joined = "\n".join(parts)
-        # Giữ siêu gọn <= 1450 ký tự (~1.85KB UTF-8) để CPU llama.cpp tại ai.upbase.vn trả nhanh dưới ngưỡng 90s
+        # Giữ siêu gọn <= 1450 ký tự (~1.85KB UTF-8) bằng cách rút gọn từng dòng/khối nguyên vẹn, không cắt ngang thẻ XML
         max_chars = 1450
         max_bytes = 1900
         if len(joined) > max_chars or len(joined.encode("utf-8")) > max_bytes:
-            body_prefix = "\n".join(parts[:-1])
-            while body_prefix and (
-                len(body_prefix) + 1 + len(tail) > max_chars
-                or len((body_prefix + "\n" + tail).encode("utf-8")) > max_bytes
-            ):
-                body_prefix = body_prefix[:-40].rstrip()
-            joined = (body_prefix + "\n" + tail) if body_prefix else tail
+            prefix_blocks = list(parts[:-1])
+
+            def _fits(blocks: list[str]) -> bool:
+                cand = ("\n".join(blocks) + "\n" + tail) if blocks else tail
+                return len(cand) <= max_chars and len(cand.encode("utf-8")) <= max_bytes
+
+            # Ưu tiên cắt bớt nội dung bên trong thẻ dài nhất (giữ nguyên thẻ mở/đóng XML), rồi mới bỏ khối ít quan trọng
+            while prefix_blocks and not _fits(prefix_blocks):
+                trimmed_any = False
+                for idx in range(len(prefix_blocks) - 1, -1, -1):
+                    blk = prefix_blocks[idx]
+                    lines = blk.splitlines()
+                    if len(lines) >= 3 and lines[0].startswith("<") and lines[-1].startswith("</"):
+                        open_tag, inner, close_tag = lines[0], lines[1:-1], lines[-1]
+                        if len(inner) > 1:
+                            prefix_blocks[idx] = "\n".join([open_tag, *inner[:-1], close_tag])
+                            trimmed_any = True
+                            break
+                        if len(inner[0]) > 80:
+                            prefix_blocks[idx] = "\n".join([open_tag, inner[0][:-40].rstrip(), close_tag])
+                            trimmed_any = True
+                            break
+                if not trimmed_any:
+                    prefix_blocks.pop(0)
+            joined = ("\n".join(prefix_blocks) + "\n" + tail) if prefix_blocks else tail
         return joined
 
     async def _call_qwen_json(

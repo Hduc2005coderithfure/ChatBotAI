@@ -658,7 +658,7 @@ def detect_issue_kind(message: str) -> str | None:
         return "missing"
     if re.search(r"\bnap (?:\w+ ){0,3}?bung\b|\bbung nap\b", n):
         return "seal"
-    if not re.search(r"\b(?:lam sao|nhan biet|dau hieu|cach (?:xem|kiem tra))\b", n) and "?" not in (message or "") and re.search(r"\b(?:het|qua) (?:han|date)\b|\bhan (?:\w+ ){0,4}?thang truoc\b|\bhan (?:\w+ ){0,3}?(?:da qua|qua roi)\b", n) and re.search(r"\b(?:giao|nhan(?! biet)|tren (?:nap|hop|hu|vo)|hang|gui)\b", n):
+    if not re.search(r"\b(?:lam sao|nhan biet|dau hieu|cach (?:xem|kiem tra))\b", n) and re.search(r"\b(?:het|qua) (?:han|date)\b|\bhan (?:\w+ ){0,4}?thang truoc\b|\bhan (?:\w+ ){0,3}?(?:da qua|qua roi)\b", n) and re.search(r"\b(?:giao|nhan(?! biet)|tren (?:nap|hop|hu|vo)|hang|gui)\b", n):
         return "expired"
     return None
 
@@ -4222,6 +4222,24 @@ class MvpBusinessEngine:
             return None
         wholesale = is_wholesale_request(message)
         wholesale_vat = wholesale and bool(re.search(r"\b(?:vat|hoa don|in logo)\b", n))
+        if wholesale_vat and not wants_staff and not issue:
+            ctx["pending_handoff_reason"] = f"Đơn sỉ / in logo / VAT: {message}"
+            ctx["care"] = {**care, "issue": "si"}
+            await self._save_ctx(session_id, ctx)
+            return {
+                "status": "ok",
+                "reply": (
+                    "Dạ bảng chiết khấu sỉ, in logo và thủ tục xuất hóa đơn VAT chưa có mức niêm yết cố định trên khung chat ạ. "
+                    "Em xin phép kiểm tra lại với Phòng Kinh doanh và mời kết nối nhân viên hỗ trợ trực tiếp — anh/chị đồng ý để em chuyển nhân viên liên hệ mình nhé?"
+                ),
+                "business_state": "CONSULT_SUGGEST_HANDOFF",
+                "reference_id": None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": await self.storage.get_active_draft(session_id),
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
         kind = issue or detect_complaint_kind(message)
         if issue == "expired" and not wants_staff:
             care["issue"] = issue  # lớp hạn dùng sẽ xin ảnh; lát nữa khách đòi gặp người thì chuyển ngay
@@ -4255,11 +4273,6 @@ class MvpBusinessEngine:
         if care.get("ticket_kind") != "health" and (issue or wholesale or wants_staff and (kind or ready)):
             if issue:
                 reply = _ISSUE_REPLIES.get(issue) or _COMPLAINT_REPLIES[issue]
-            elif wholesale_vat:
-                reply = (
-                    "Dạ bảng chiết khấu sỉ, in logo và xuất hóa đơn VAT chưa có mức niêm yết cố định trên khung chat ạ. "
-                    "Em đã chuyển phiếu sang Phòng Kinh doanh, anh/chị cho em xin tên và số điện thoại để nhân viên liên hệ ngay nhé."
-                )
             elif wholesale:
                 reply = "Dạ đơn sỉ và hợp đồng do Phòng Kinh doanh báo giá riêng ạ, em đã chuyển nhân viên. Anh/chị cho em tên và số điện thoại để bên em gọi lại nhé."
             elif kind == "wrong" and (wrong_desc := _wrong_item_summary(message)):
@@ -4299,8 +4312,6 @@ class MvpBusinessEngine:
                 note = "Khách hỏi giá sỉ/hợp đồng" if wholesale else "Khiếu nại khách hàng" if kind else "Khách cần gặp nhân viên"
                 res = await self._handle_support_handoff(session_id=session_id, reason=f"{note}: {message}", contact_phone=None, trigger_type=trigger)
             res.update(reply=reply or res.get("reply") or _COMPLAINT_REPLIES[kind or "other"], images=[])
-            if wholesale_vat:
-                res["business_state"] = "CONSULT_SUGGEST_HANDOFF"
             return res
         found = match_guard_answer(message, catalog)
         seen = [str(c) for c in ctx.get("last_product_codes") or []]

@@ -951,3 +951,90 @@ async def test_gd2_b5_12_price_fixed_not_overwritten_and_b4_32_gemini_single_tic
             ).json()
             assert r_t3["handoff"]["support_id"] == sup_id
             assert len(sheets.list_support_requests()) == tickets_before + 1
+
+
+@pytest.mark.asyncio
+async def test_question_during_active_draft_not_hijacked_as_contact_and_qwen_xml_wellformed(tmp_path: Path):
+    """Câu hỏi bảo quản/thành phần khi đang có giỏ nháp không bị ép thành draft_update; nén XML Qwen không cắt ngang thẻ."""
+    sheets_dir = _prepare_runtime_sheets(tmp_path)
+    shutil.copy2(BASE_DIR / "seed" / "Promotions.csv", sheets_dir / "Promotions.csv")
+    settings = Settings(
+        ORCHESTRATOR_MODE="auto",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "draft_q.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(sheets_dir),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+        SESSION_SECRET_KEY="draft-question-xml-check-secret-key-32ch",
+        QWEN_ENABLED=True,
+        QWEN_API_BASE_URL="https://ai.upbase.vn/v1/chat/completions",
+        QWEN_API_KEY="pai_mock_upbase_xml_test_key_123456",
+        GEMINI_API_KEY="",
+    )
+
+    def qwen_reply(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Dạ hộp quà bảo quản nơi khô ráo, tránh nắng trực tiếp dưới 30 độ C ạ."}}]},
+        )
+
+    app = create_app(custom_settings=settings)
+    async with app.router.lifespan_context(app):
+        qwen = DirectQwenChatClient(
+            settings,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(qwen_reply)),
+        )
+        catalog = app.state.sheets_store.load_catalog()
+        storage = app.state.storage
+        engine = app.state.mvp_engine
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            sess = (await client.post("/api/v1/sessions", json={"reset": True})).json()
+            sid = sess["session_id"]
+            draft_res = (
+                await client.post(
+                    "/api/v1/chat/messages",
+                    json={"message": "Cho mình đặt 1 hộp quà KhaNest đường phèn 6 hũ."},
+                )
+            ).json()
+            active_draft = draft_res.get("draft_order")
+            assert active_draft and active_draft.get("items")
+
+        res = await qwen.generate_chat_turn(
+            session_id=sid,
+            user_message="Hộp này bảo quản ở đâu cho tốt vậy?",
+            catalog=catalog,
+            storage=storage,
+            mvp_engine=engine,
+            ctx={"active_product_codes": ["KN-YDP70HQ"]},
+            active_draft=active_draft,
+        )
+        assert res is not None
+        assert res["business_state"] == "CONSULTING"
+        assert "khô ráo" in res["reply"].lower()
+        updated_draft = await storage.get_active_draft(sid)
+        assert not (updated_draft or {}).get("customer_name")
+        assert not (updated_draft or {}).get("shipping_address")
+
+        # Kiểm tra cắt XML giữ nguyên cặp thẻ mở/đóng khi đầu vào rất dài
+        long_prepared = {
+            "turn_guidance": ["Hướng dẫn rất dài " * 20],
+            "history": [{"role": "user", "content": "Lịch sử dài " * 25}] * 4,
+            "session_ctx_xml": "<ngu_canh_phien>\nđang xem yến\n</ngu_canh_phien>",
+            "products_for_prompt": [catalog.get_by_code("DT-YDP70"), catalog.get_by_code("KN-YDP70")],
+            "policies_for_prompt": [
+                {"policy_id": "POL_TEST", "title": "Chính sách thử", "content": "Nội dung chính sách rất dài " * 40}
+            ],
+            "promotions_xml": "",
+            "draft_order": active_draft,
+            "is_off_topic": False,
+        }
+        packed = qwen._build_upbase_question_payload(
+            user_message="Hộp này bảo quản ở đâu?",
+            user_xml_prompt="",
+            is_off_topic=False,
+            prepared=long_prepared,
+        )
+        assert len(packed) <= 1450 and len(packed.encode("utf-8")) <= 1900
+        assert packed.endswith("</tin_nhan_khach>")
+        for tag in ("lich_su", "ngu_canh_phien", "don_nhap", "san_pham", "chinh_sach", "tin_nhan_khach"):
+            assert packed.count(f"<{tag}>") == packed.count(f"</{tag}>"), f"Unbalanced <{tag}> in:\n{packed}"

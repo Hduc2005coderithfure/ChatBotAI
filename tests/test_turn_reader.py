@@ -1355,9 +1355,9 @@ GD2_ORDER_AND_HANDOFF_FIXES = [
         ],
         {},
         None,
-        [1],
-        ["Phòng Kinh doanh", "VAT", "chưa có mức niêm yết cố định", "tên và số điện thoại"],
-        ["liên hệ mình nhé?"],
+        [0],
+        ["Phòng Kinh doanh", "VAT", "chưa có mức niêm yết cố định", "kết nối nhân viên hỗ trợ"],
+        [],
     ),
 ]
 
@@ -1394,3 +1394,22 @@ async def test_gd2_order_and_handoff_fixes(
             assert needle in result["reply"], f"{case_id}: missing {needle!r} in {result['reply']!r}"
         for bad in must_not_have:
             assert bad not in result["reply"], f"{case_id}: unexpected {bad!r} in {result['reply']!r}"
+
+
+@pytest.mark.asyncio
+async def test_expired_complaint_with_question_mark_is_detected(tmp_path):
+    """Câu than giao hàng hết hạn có dấu '?' vẫn phải nhận là sự cố hết hạn; câu hỏi cách nhận biết vẫn trả lời bình thường."""
+    from app.mvp_engine import detect_issue_kind
+
+    assert detect_issue_kind("Sao giao hàng hết hạn vậy?") == "expired"
+    assert detect_issue_kind("Làm sao nhận biết hàng hết hạn?") is None
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        res = (await client.post("/api/v1/chat/messages", json={"message": "Sao giao hàng hết hạn vậy?"})).json()
+        assert res["business_state"] == "AWAITING_EXPIRY_PHOTO", res
+        assert "ảnh" in res["reply"].lower() or "hạn" in res["reply"].lower()

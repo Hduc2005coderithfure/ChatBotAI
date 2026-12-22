@@ -559,10 +559,11 @@ async def prepare_llm_turn_context(
             products_for_prompt = []
         elif is_saffron_q:
             ytv = catalog.get_by_code("DT-YTV70")
-            if ytv and ytv.get("in_stock", True):
+            ytv_price_val = int(ytv["price_vnd"]) if (ytv and ytv.get("price_vnd") is not None) else 0
+            if ytv and ytv.get("in_stock", True) and ytv_price_val > 0:
                 products_for_prompt = [ytv]
                 saffron_single_alt_code = "DT-YTV70"
-                price_txt = _format_vnd_simple(int(ytv.get("price_vnd") or 50000))
+                price_txt = _format_vnd_simple(ytv_price_val)
                 turn_guidance_parts.append(
                     f"SẢN PHẨM CHƯA KINH DOANH (SAFFRON): Câu đầu tiên BẮT BUỘC nói rõ Siêu thị DT hiện chưa kinh doanh saffron, không tự thêm thông tin về saffron; "
                     f"sau đó chỉ gợi ý ĐÚNG 1 món thay thế gần nhu cầu món thơm dễ dùng là {ytv['product_name']} ({price_txt}/hũ, 4 vị thảo mộc tự nhiên thơm bùi), "
@@ -1057,7 +1058,14 @@ async def apply_validated_llm_output(
 
     # 3. Nhánh cập nhật đơn nháp + Rào chắn bảo toàn đơn nháp (B3-38) — tính giá 100% từ Products.csv
     det_name, det_valid_phone, det_invalid_phone, det_addr = (None, None, None, None)
-    if active_draft and active_draft.get("items"):
+    norm_u_contact = normalize_vn(user_message)
+    is_contact_question = ("?" in user_message) or bool(
+        re.search(
+            r"\b(?:bao nhieu|may|the nao|ra sao|co khong|duoc khong|thanh phan|bao quan|han su dung|cach dung|o dau|khi nao|bao lau)\b",
+            norm_u_contact,
+        )
+    )
+    if active_draft and active_draft.get("items") and not is_contact_question:
         det_name, det_valid_phone, det_invalid_phone, det_addr = _extract_deterministic_contact(user_message)
         if intent != "draft_update" and any((det_name, det_valid_phone, det_invalid_phone, det_addr)):
             intent = "draft_update"
@@ -1142,13 +1150,15 @@ async def apply_validated_llm_output(
     # 4. Nhánh tư vấn / hỏi đáp thông thường (consult) + các lớp hậu kiểm nghiệp vụ
     norm_rep = normalize_vn(reply)
 
-    # 4A. Hậu kiểm B5-16 (Saffron -> đúng 1 món thay thế DT-YTV70 50.000đ, cấm đông trùng / sữa yến)
+    # 4A. Hậu kiểm B5-16 (Saffron -> đúng 1 món thay thế từ catalog, không tự đặt giá mặc định)
     if saffron_alt_code:
         ytv = catalog.get_by_code(saffron_alt_code)
-        if ytv:
-            ytv_price = _format_vnd_simple(int(ytv.get("price_vnd") or 50000))
+        ytv_price_val = int(ytv["price_vnd"]) if (ytv and ytv.get("price_vnd") is not None) else 0
+        if ytv and ytv_price_val > 0:
+            ytv_price = _format_vnd_simple(ytv_price_val)
+            ytv_k = f"{ytv_price_val // 1000}k"
             says_not_sold = any(k in norm_rep for k in ("chua kinh doanh", "khong kinh doanh", "chua ban", "khong ban"))
-            recommends_ytv = ("tu vi" in norm_rep) and (ytv_price.replace("đ", "") in reply or "50.000" in reply or "50k" in norm_rep)
+            recommends_ytv = ("tu vi" in norm_rep) and (ytv_price.replace("đ", "") in reply or ytv_k in norm_rep)
             mentions_wrong_alt = any(bad in norm_rep for bad in ("dong trung", "sua yen", "rong nho"))
             if not (says_not_sold and recommends_ytv) or mentions_wrong_alt:
                 reply = (
