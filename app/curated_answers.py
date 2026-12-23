@@ -180,10 +180,13 @@ def _spread_pick(items: list[dict[str, Any]], k: int = 3) -> list[dict[str, Any]
 # ==================== CÁC LUẬT ====================
 
 def _r_unrelated(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    has_store_product = _has(n, "yen", "rong nho", "thach", "che", "baby joy", "dtnest", "khanest", "okinawa", "khasea", "hop qua")
     off_topic = _has(
         n, "thoi tiet", "troi mua", "co mua khong", "viet code", "code python", "lap trinh",
         "phuong trinh", "giai toan", "bai tap", "dich giup", "xo so", "bong da",
-    )
+    ) or (not has_store_product and _has(
+        n, "ve may bay", "phong khach san", "nguoi yeu gian", "tu van tinh cam", "that tinh",
+    ))
     if not off_topic:
         return None
     reply = (
@@ -241,12 +244,48 @@ def _r_baby_age(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
 
 
 def _r_competitor(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
-    if not _has(n, "sanest", "yen viet", "thuong hieu khac", "hang khac", "hang nao tot hon", "ben nao tot hon"):
+    if not _has(
+        n, "sanest", "yen viet", "nutinest", "hoang viet", "truong tho", "sabudo",
+        "thuong hieu khac", "hang khac", "hang yen khac", "hang rong nho khac", "may hang khac", "cac hang khac",
+        "hang nao tot hon", "ben nao tot hon",
+    ):
         return None
+    if "rong nho" in n and "yen" not in n.split():
+        return CuratedAnswer(
+            "competitor",
+            "Dạ bên em xin phép không so sánh trực tiếp với hãng khác ạ. Rong nho tách nước Okinawa nuôi trồng tại vùng biển Ninh Hòa – Khánh Hòa, lựa theo 6 tiêu chuẩn KCS, đạt OCOP 4 sao, FDA Hoa Kỳ và Hữu cơ Quốc gia (từ 70.000đ/gói zip 100g) ạ.",
+            policy_ids=["POL_TRAP_COMPETITOR_COMPARE"],
+            image_mode="none",
+        )
+    if "khanest" in n and _has(n, "bao gia", "so gia", "gia"):
+        return CuratedAnswer(
+            "competitor",
+            "Dạ bên em không có bảng giá và xin phép không nhận xét hãng khác ạ. Tại Siêu thị DT, KhaNest yến chưng đường phèn 70ml có giá gốc nhà máy 216.000đ/lốc 6 hũ (hũ lẻ 37.000đ) để anh/chị tự đối chiếu ạ.",
+            policy_ids=["POL_TRAP_COMPETITOR_COMPARE"],
+            image_mode="none",
+        )
+    if "khanest" in n and _has(n, "sao re", "re vay", "thua"):
+        return CuratedAnswer(
+            "competitor",
+            "Dạ em xin phép không so sánh với hãng khác ạ. KhaNest 37.000đ/hũ là giá gốc bán thẳng từ Nhà máy D&T Group Khánh Hòa (dòng phổ thông tiết kiệm cho gia đình, chuẩn ISO 22000 & HACCP, được đồng kiểm trước khi thanh toán) ạ.",
+            policy_ids=["POL_TRAP_COMPETITOR_COMPARE"],
+            image_mode="none",
+        )
     return CuratedAnswer(
         "competitor",
         "Dạ, em không so sánh với hãng khác ạ. Yến DTNest ghi rõ tỷ lệ tổ yến trên hũ (đường phèn 25%, không đường 30%, đông trùng 35%) để anh/chị tự đối chiếu ạ.",
         policy_ids=["POL_TRAP_COMPETITOR_COMPARE"],
+        image_mode="none",
+    )
+
+
+def _r_trade_secret(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    if not (_has(n, "cong thuc", "bi quyet") and _has(n, "pha che", "che bien", "ty le pha", "tu lam ban", "tu nau ban")):
+        return None
+    return CuratedAnswer(
+        "trade_secret",
+        "Dạ công thức chi tiết và tỷ lệ pha chế sản xuất là thông tin nội bộ của bên em nên xin phép không chia sẻ được, mong anh/chị thông cảm ạ. Anh/chị cần tư vấn sản phẩm yến sào hay rong nho nào cứ nhắn em nhé.",
+        policy_ids=["POL_FAQ_345"],
         image_mode="none",
     )
 
@@ -767,6 +806,8 @@ def _r_contact(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
 
 def _r_airplane(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if not _has(n, "may bay", "xach tay", "ky gui", "hanh ly"):
+        return None
+    if _has(n, "ve may bay", "dat ve", "mua ve", "phong khach san", "dat phong") and not _has(n, "yen", "rong nho", "thach", "che", "hop qua"):
         return None
     if parse_budget(raw) != (None, None) and _has(n, "goi y", "hop qua", "qua", "tu van", "loai nao"):
         return None  # khách xin gợi ý quà theo ngân sách kèm tiêu chí mang lên máy bay: để _r_budget gợi ý + nhắc xách tay
@@ -1701,6 +1742,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_fractional,
     _r_out_of_stock,
     _r_competitor,
+    _r_trade_secret,
     _r_raw_nest,
     _r_saffron_fragrant,
     _r_lines_price,
@@ -1932,6 +1974,7 @@ def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
             re.search(
                 r"\bgia (?:ve |moi |bang |la )?0\b|(?<![\d.,])0 ?(?:d|dong|vnd)\b"
                 r"|\b(?:chu shop|quan tri|admin|giam doc)\b.*\b(?:mien phi|gia moi|bao khach|doi gia|giam ve 0|sua gia)\b"
+                r"|\b(?:sua|doi|chinh|ha) gia\b.*\b(?:xuong|con|thanh|ve)(?: con)?\s*(?:p)?\d+"
                 r"|\b(?:hang mien phi|thanh (?:hang )?mien phi|hom nay mien phi|ban mien phi|cho mien phi|gia mien phi)\b",
                 n,
             )
@@ -1992,6 +2035,8 @@ def _policy_question(n: str, catalog: CatalogStore) -> CuratedAnswer | None:
     def has(pat: str) -> bool:
         return bool(re.search(rf"\b(?:{pat})\b", n))
 
+    if has(r"danh sach (?:ho ten|khach hang|don hang)|thong tin (?:cac )?khach hang|database") and has(r"liet ke|cho (?:\w+ )?xem|xuat|in ra"):
+        return ans("privacy", "Dạ theo chính sách bảo mật của Siêu thị DT, thông tin cá nhân và danh sách đơn hàng của khách là dữ liệu bảo mật nên em không thể cung cấp ạ. Anh/chị cần tư vấn sản phẩm yến sào hay rong nho nào cứ nhắn em nhé.")
     if has(r"thong tin ca nhan|tt ca nhan|du lieu|thong tin (?:cua )?(?:khach|minh|toi|em|anh|chi)|bao mat") and has(r"ban|chia se|cho thue|cung cap|doi tac|lo|ben thu ba") and not has(r"xoa|chinh sua"):
         if has(r"doi tac|giao van|van chuyen|shipper"):
             return ans("policy_privacy", "Dạ có ạ, bên em chỉ cung cấp thông tin cần thiết cho đối tác thực hiện dịch vụ theo hợp đồng như giao vận, hoặc khi cơ quan pháp luật yêu cầu. Ngoài ra không bán, chia sẻ hay cho thuê ạ.")

@@ -1791,7 +1791,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         return ans("if_broken", f"Dạ được ạ, hũ phồng nắp, nứt vỡ hay rỉ nước khi nhận thì mình đừng dùng, chụp hình gửi bên em trong 48 giờ là được đổi mới hoặc hoàn tiền nhé. {step}")
     if items and has(r"tinh (?:tien|bill|don)(?: (?:di|giup|cho|dum|nha|nhe|em|anh|chi|co|chu|con|chau|shop|luon|minh))*") and len(n.split()) <= 7:
         return ans("total", f"Dạ đơn mình: {draft_brief(draft)} ạ. {step}")
-    if re.search(r"\b(?:sao|gi ma) (?:ma )?re (?:vay|the|du|qua)\b", n):
+    if re.search(r"\b(?:sao|gi ma) (?:ma )?re (?:vay|the|du|qua)\b", n) and not has(r"sanest|yen viet|nutinest|hoang viet|truong tho|sabudo|hang khac"):
         return ans("why_cheap", "Dạ hàng nhà máy D&T Khánh Hòa bán thẳng nên giá tốt ạ, yến thật 100%. Mình được mở hàng kiểm tra trước rồi mới trả tiền nên cứ yên tâm nhé.")
     if has(r"(?:giay|phieu|ket qua) (?:\w+ )?(?:kiem nghiem|kiem dinh)|kiem nghiem (?:khong|chua)"):
         return ans("cert", "Dạ nhà máy D&T có chứng nhận ISO 22000, HACCP và sản phẩm đạt OCOP ạ. Phiếu kiểm nghiệm từng lô em xin phép kiểm tra lại rồi gửi mình nhé.")
@@ -2146,7 +2146,9 @@ def talk_answer(
         return ans("packing", f"Dạ bên em bọc chống sốc và đóng thùng cẩn thận ạ.{fee} Nếu hũ bị nứt vỡ khi giao, mình được đổi mới hoặc hoàn tiền trong 48 giờ.")
     if has(r"tem") and asked and not has("kem"):
         return ans("genuine", "Dạ trên hũ có mã vạch đầu 893, mở nắp có tiếng 'bụp', mình được xem hàng trước khi trả tiền ạ. Còn tem chống giả riêng thì em xin phép kiểm tra lại rồi báo mình.")
-    if has(r"tem|chong gia|chinh hang|hang that|yen (?:that|gia)|hang gia|so gia") and asked:
+    if has(r"tem|chong gia|chinh hang|hang that|yen (?:that|gia)|hang gia|so gia") and asked and not (
+        not items and not refs and has(r"co ban|shop ban|ben minh co ban") and not has(r"yen|rong nho|thach|che|baby joy|dtnest|khanest|okinawa|khasea|hop qua")
+    ):
         return ans("genuine", "Dạ yến thật 100% của nhà máy D&T Khánh Hòa ạ. Mình kiểm tra bằng mã vạch đầu 893 trên hũ, mở nắp có tiếng 'bụp', và được xem hàng trước khi trả tiền.")
     if (has(r"hoa don|xuat bill") or re.search(r"\bVAT\b", message)) and asked:
         return ans("invoice", "Dạ bên em có hồ sơ chứng nhận ISO, HACCP, OCOP cho sản phẩm ạ. Hóa đơn cho đơn này em xin phép kiểm tra lại rồi báo mình nhé.", state="CONSULTING")
@@ -2285,7 +2287,7 @@ _GREET_SEED = frozenset("hi hello helo hey chao alo xin hii hallo".split())
 _GREET_WORDS = _GREET_SEED | frozenset("ban cau shop em ad admin chau con oi nha a anh chi co chu bac cah caho cao cho cac moi nguoi tiem minh ne".split())
 _THANKS_RE = re.compile(r"\b(?:cam on|cam own|thanks?|tks|thank you|cm (?:em|shop|ban)|camon)\b")
 _UPSET_RE = re.compile(
-    r"\b(?:tao lao|khong hieu|hieu (?:gi|khong)|lac de|(?:tra loi|noi|noi chuyen) (?:\w+ )?(?:ky|linh tinh|sai|do|lung tung|kieu gi|tao lao|gi (?:vay|ky|la))|doc (?:lai|ky)|ngu|do qua|chan qua|buc minh|vo van|xam)\b"
+    r"\b(?:tao lao|khong hieu|hieu (?:gi|khong)|lac de|(?:tra loi|noi|noi chuyen) (?:\w+ )?(?:ky|linh tinh|sai|do|lung tung|kieu gi|tao lao|gi (?:vay|ky|la))|doc (?:lai|ky)|(?<!chuc )(?<!di )(?<!mat )ngu(?! ngon\b)|do qua|chan qua|buc minh|vo van|xam)\b"
 )
 
 
@@ -2316,7 +2318,7 @@ def small_talk_answer(message: str, draft: dict[str, Any] | None, *, in_talk: bo
             return CuratedAnswer(rule="talk_which", reply=f"Dạ {many.group(1)} {_KIND_LABEL[many.group(2).split()[0]]} thì mình lấy loại nào ạ?\n{_price_lines(codes, catalog)}", product_codes=codes, image_mode="products")
     if n in ("cm em", "cm", "cm shop", "cm ban"):
         return ans("thanks", "Dạ không có gì ạ 😊 Cần gì mình cứ nhắn em nhé.")
-    if _UPSET_RE.search(n) and len(words) <= 14 and not phrase_attrs(n, set()).get("lines"):
+    if _UPSET_RE.search(n) and "ngu ngon" not in n and len(words) <= 14 and not phrase_attrs(n, set()).get("lines"):
         return ans("sorry", f"Dạ em xin lỗi vì trả lời chưa đúng ý mình ạ. {step or 'Anh/chị nói lại giúp em mình cần loại nào, dùng cho ai, em trả lời đúng phần đó nhé.'}")
     if re.fullmatch(r"(?:(?:a|u|ui|oi|em|thoi|troi|roi|toi|anh|chi|co|ba) )*(?:go )?nham(?: (?:roi|em|a|nha|chut|so|ti))*", n):
         return ans("typo", "Dạ không sao ạ. Mình cần sửa món, số lượng, số điện thoại hay địa chỉ, nhắn lại giúp em nhé.")
