@@ -26,6 +26,10 @@ _CONTEXT_RULES_CACHE: dict[str, Any] = {"mtime": -1.0, "path": "", "data": None}
 DEFAULT_SLANG_MAP: dict[str, str] = {
     "bn": "bao nhieu tien",
     "bnhiu": "bao nhieu tien",
+    "bnh": "bao nhieu tien",
+    "khanet": "khanest",
+    "dtnes": "dtnest",
+    "duog": "duong",
     "bnhieu": "bao nhieu tien",
     "nhiu": "nhieu",
     "ko": "khong",
@@ -423,6 +427,17 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
         high = _parse_money_token(range_re.group(3), u2)
         if low is not None and high is not None:
             return (min(low, high), max(low, high))
+
+    # "cao hơn 250k chút, tầm dưới 300k": có cả mức sàn và mức trần
+    both_re = re.search(
+        r"\b(?:tren|cao hon|lon hon|nhinh)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b.*?\b(?:duoi|toi da|khong qua|nho hon)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
+        norm,
+    )
+    if both_re and (both_re.group(2) or both_re.group(4)):
+        low = _parse_money_token(both_re.group(1), both_re.group(2) or both_re.group(4) or "")
+        high = _parse_money_token(both_re.group(3), both_re.group(4) or both_re.group(2) or "")
+        if low is not None and high is not None and low < high:
+            return (low, high)
 
     trailing_max_re = re.search(
         r"(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\s*(?:do lai|tro xuong|quay dau)",
@@ -3030,6 +3045,18 @@ def match_product_line_showcase(
         asks_tui = bool(re.search(r"\btui\b", slang_norm))
         if asks_hop != asks_tui:
             return None
+
+    # Khách nêu đúng một hãng (DTNest / KhaNest): chỉ liệt kê quy cách của hãng đó.
+    brand_prefix = None
+    if re.search(r"\bdt ?nest\b", slang_norm) and not re.search(r"\bkha ?nest\b", slang_norm):
+        brand_prefix = "DT-"
+    elif re.search(r"\bkha ?nest\b", slang_norm) and not re.search(r"\bdt ?nest\b", slang_norm):
+        brand_prefix = "KN-"
+    if brand_prefix:
+        kept = [(label, [(c, t) for c, t in pairs if c.startswith(brand_prefix)]) for label, pairs in matched_def["groups"]]
+        kept = [(label, pairs) for label, pairs in kept if pairs]
+        if kept and len(kept) < len(matched_def["groups"]) or sum(len(x[1]) for x in kept) < sum(len(x[1]) for x in matched_def["groups"]):
+            matched_def = {**matched_def, "groups": kept}
 
     total_variants = 0
     for _, code_pairs in matched_def["groups"]:

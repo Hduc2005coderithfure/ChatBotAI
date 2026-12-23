@@ -412,6 +412,22 @@ async def test_boxed_order_asks_when_unclear_then_keeps_quantity(shop):
     assert items(boxed) == {"KN-YDP70HQ": 2} and "290.000đ" in boxed["reply"]
     assert items(await say(shop, "đổi sang DTNest")) == {"DT-YDP70HQ": 2}
 
+    # Cách đặt khác (cho mình, mình lấy, thêm, chỉ nói số lượng, viết tắt) cũng ghi luôn KhaNest (duc chốt 22/12/2026)
+    for order in (
+        "cho mình 2 hộp yến đường phèn",
+        "mình lấy 2 hộp yến đường phèn",
+        "cho chị 2 hộp yến đường phèn nhé",
+        "thêm 2 hộp yến đường phèn",
+        "2 hộp yến đường phèn",
+        "cho mik 2 hop yen dg phen",
+    ):
+        await shop.post("/api/v1/sessions", json={"reset": True})
+        boxed = await say(shop, order)
+        assert items(boxed) == {"KN-YDP70HQ": 2} and "290.000đ" in boxed["reply"], (order, boxed["reply"])
+    # Hỏi giá thì chỉ báo giá, chưa ghi giỏ
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    assert items(await say(shop, "2 hộp yến đường phèn bao nhiêu")) == {}
+
     # Khách hỏi sang chuyện khác thì lệnh đặt chờ bị bỏ, không tự lên đơn về sau
     await shop.post("/api/v1/sessions", json={"reset": True})
     await say(shop, "đặt 2 hũ yến đường phèn")

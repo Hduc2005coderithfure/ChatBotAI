@@ -1186,7 +1186,7 @@ async def test_browse_pages_do_not_repeat_products(tmp_path):
 OWNER_NOTES = [
     # Ghi chú của chủ shop trong báo cáo hành trình khách: (các tin, có trong câu cuối, không có trong câu cuối)
     (["yến chưng là cái gì vậy shop", "ăn có tốt không"], "Thành phần gồm", "kiểm tra lại"),
-    (["yến chưng là cái gì vậy shop", "loại nào dễ ăn nhất"], "đều dễ ăn như nhau", "45.000đ"),
+    (["yến chưng là cái gì vậy shop", "loại nào dễ ăn nhất"], "chưa có số liệu", "45.000đ"),
     (["cho mình 2 hũ yến không đường DTNest", "ship về Hà Nội mất bao lâu", "phí ship bao nhiêu"], "nhân viên báo", "cho em xin"),
     (["cho mình 2 hũ yến không đường DTNest", "phí ship về Hà Nội bao nhiêu", "vậy chốt luôn"], "cho em xin họ tên", "xxx"),
     (["con mình 2 tuổi ăn yến được không", "có loại riêng cho bé không"], "38.000đ", "mấy tuổi"),
@@ -1237,9 +1237,58 @@ FIFTY_GUESTS = [
     (["Nhóm em cần 12 hộp rong nho Okinawa loại 5 gói.", "Món đó có quà tặng gì riêng không?"], {"DT-RH100": 12}, "tặng 1 gói zip", "Hộp quà"),
     (["thố yến tươi 800g giá gì?", "Tôi bàn với gia đình trước, đừng lên đơn."], {}, "cứ nhắn em", "đường phèn"),
     (["Thạch thanh rong nho có bao nhiêu calo?"], {}, None, "40"),
+    # Phiên Messenger thật 22/12: giỏ đã có món, khách hỏi cho ông bà / đính chính / sai sản phẩm.
+    (["Biếu đồng nghiệp", "Lấy hộp 240k đó, 2 hộp nhé", "Đặt thêm cho ông bà nữa"], {"KN-YDP70HQ": 2}, "ông bà", "ghi nhận tên"),
+    (["Biếu đồng nghiệp", "Lấy hộp 240k đó, 2 hộp nhé", "Không phải, ông bà mua loại khác, ông bà uống ngọt được"], {"KN-YDP70HQ": 2}, "đường phèn", "kiêng ngọt không"),
+    (["Biếu đồng nghiệp", "Lấy hộp 240k đó, 2 hộp nhé", "Sai sản phẩm rồi, tôi muốn loại đường phèn DTNest cơ"], {"DT-YDP70HQ": 2}, "khỏi đơn và ghi nhận", "giao nhầm"),
+    (["Yến chưng đường phèn DTNest"], {}, "DTNest", "KhaNest"),
+    (["Yến chưng đường phèn DTNest", "Tôi muốn tìm hiểu thêm về sản phẩm này"], {}, "sieuthidt.com", "KhaNest"),
+    (["Shop có website không"], {}, "https://sieuthidt.com/", None),
+    # Antigravity 30 khách 22/12: hỏi kèm xin link, quy cách "6 hũ", món chưa kinh doanh, hỏi giá không lên đơn.
+    (["Hộp quà DTNest đường phèn 6 hũ giá bao nhiêu? Cho mình xin link web luôn nha"], {}, "290.000đ", "1.740.000đ"),
+    (["Lốc 6 hũ KhaNest đường phèn thì bao nhiêu? Cho mình xin link web xem thêm nha"], {}, "sieuthidt.com", None),
+    (["shop có bán yến sào hồng sâm collagen hay nước yến lon DTNest không"], {}, "chưa kinh doanh", "đúng rồi"),
+    (["khanest duong phen bnh 1 hu vay shop"], {}, "37.000đ", "ghi nhận"),
+    (["thố yến tươi 800g giá bao nhiêu", "Một thố 800g ăn được khoảng mấy lần vậy shop? Có loại yến hũ nhỏ nào rẻ hơn để mình mua dùng thử trước không?"], {}, None, "ghi nhận"),
+    (["mẹ tôi bị tiểu đường, nên dùng yến nào", "khanest có loại không đường không"], {}, "KhaNest chưa có", "hãng đó"),
+    (["mẹ tôi bị tiểu đường, nên dùng yến nào", "tôi muốn biết thêm thông tin về shop"], {}, "sieuthidt.com", "Thành phần"),
     (["Yến chưng đông trùng hạ thảo DT-YDT70 hàm lượng tổ yến bao nhiêu % và giá bao nhiêu?"], {}, "35%", None),
     (["1 gói rong nho tách nước 100g DT-RT100 giá bao nhiêu và ngâm ra được bao nhiêu gam rong tươi?"], {}, "70.000đ", None),
     (["Mỗi hũ yến chưng đường phèn 70ml chứa chính xác bao nhiêu calo (kcal) và thành phần của Baby Joy vị dâu BJVD gồm những gì?"], {}, "kiểm tra lại với bộ phận kho", None),
+    # Codex chấm lại 22/12: sai dữ liệu gốc.
+    (["Cho mình xem yến không đường", "Vậy tóm lại loại không đường có bán lốc 6 hũ không hay chỉ có hộp quà thôi?"], {}, "chưa có lốc", "Dạ có ạ"),
+    (["Yến trẻ em KhaNest Taurine với Canxi khác nhau sao"], {}, "cùng giá 38.000đ", "thành phần và giá"),
+    (["Rong nho Okinawa có những loại nào", "Vậy gói zip 100g (70k) với hộp 5 gói 100g (85k) khác nhau chỗ nào vậy shop?"], {}, "chỉ khác cách đóng gói", "thành phần"),
+    (["Rong nho bao nhiêu calo? Thạch rong nho có ăn giảm cân eat clean được không, bao nhiêu calo?"], {}, "40–45 kcal", None),
+    (["Bé 4 tuổi ngày dùng mấy hũ sữa yến? Loại sữa yến này có khay không hay chỉ bán hũ lẻ?"], {}, "230.000đ", "46.000đ"),
+    (["Mua 3 hộp quà yến hoặc 4 gói rong nho có được khuyến mãi gì không shop?"], {}, "Gói zip Rong nho 100g", "chè yến"),
+    (["Còn dòng DTNest tứ vị, đông trùng, không đường thì giá bao nhiêu 1 hũ? Có loại nào cho trẻ em không?"], {}, "Yến chưng đường phèn tứ vị 70ml: 50.000đ", "KhaNest"),
+    (["Shop liệt kê giùm mình các dòng yến chưng sẵn kèm giá luôn được không, như KhaNest với DTNest ấy"], {}, "Yến chưng đông trùng hạ thảo 70ml: 60.000đ", None),
+    (["Yến trẻ em KhaNest có mấy loại"], {}, "Canxi", "đường phèn 70ml"),
+    (["Hộp quà yến đông trùng 380k có sẵn túi xách không shop? Còn hộp quà tứ vị giá bao nhiêu?"], {}, None, "giá 1 hũ"),
+    (["Bên shop có bán tổ yến thô nguyên tổ chưa nhặt lông hay yến tinh chế khô 100g không?", "Thế còn yến sào hồng sâm collagen hay nước yến lon DTNest thì sao?", "Ok cảm ơn, mà shop có bán yến sào hồng sâm collagen hay nước yến lon DTNest không, trả lời giúp mình nha"], {}, "yến hồng sâm", "nhân viên hỗ trợ"),
+    # 16 lượt còn rơi xuống Gemini (22/12): để lớp tại máy trả lời
+    (["khanet voi dtnes khac j nhau vay shop, sao gia chenh nhau nhiu the"], {}, "chênh 8.000đ", None),
+    (["yen chung dtnes duog phen bnhiu 1 hu z shop"], {}, "45.000đ", "ghi nhận"),
+    (["Cho mình xem danh sách hộp quà yến 6 hũ các vị và giá"], {}, "đông trùng hạ thảo (6 hũ): 380.000đ", None),
+    (["Yến chưng DTNest đường phèn", "Mình hỏi riêng danh sách Hộp quà yến 6 hũ các vị và giá ấy, không hỏi so sánh hũ lẻ"], {}, "tứ vị (6 hũ): 320.000đ", None),
+    (["Cho mình xem các loại yến chưng hũ 70ml của DTNest kèm giá"], {}, "Yến chưng đông trùng hạ thảo 70ml: 60.000đ", "KhaNest"),
+    (["Còn hộp quà nào cao hơn 250k chút, tầm dưới 300k không?"], {}, "290.000đ", "240.000đ"),
+    (["Baby Joy vị việt quất", "Có hàng không shop?"], {}, "tạm hết hàng", "kiểm tra lại"),
+    (["Cần mua quà biếu đối tác VIP ngân sách tầm 500k đến hơn 1 triệu, shop gợi ý giúp"], {}, "600.000đ", "240.000đ"),
+    (["Tầm 200k đến 300k bên mình có những hộp quà nào vậy?"], {}, "DTNest Hộp 2 chè yến: 250.000đ", "380.000đ"),
+    (["Mình hỏi thêm là còn hộp quà nào cao hơn 250k chút, tầm dưới 300k không?"], {}, "cao hơn 250.000đ và dưới 300.000đ", "250.001đ"),
+    (["Cho mình xem các loại yến hũ lẻ dưới 50k với shop"], {}, "Canxi 70ml: 38.000đ", "60.000đ"),
+    (["yen chung dtnes duog phen bnhiu 1 hu z shop", "loai do co hop qua 6 hu ko?",
+      "ý mình là loại hộp quà khác rẻ hơn 290k cơ, như KhaNest hộp quà hay hộp chè yến 2 chén á, giá bao nhiêu?"],
+     {}, "KhaNest Hộp quà yến chưng đường phèn (6 hũ): 240.000đ", "rẻ nhất là"),
+    (["KhaNest không có yến trẻ em à shop? Thôi cho mình xin website xem thêm sản phẩm"], {}, "Canxi 70ml: 38.000đ", "Rong nho"),
+    (["DTNest có những dòng nào", "Ủa sao bảo không có tứ vị, đông trùng, không đường và yến trẻ em? Trên web sieuthidt.com có mà? Cho mình link web luôn"],
+     {}, "DTNest - Yến chưng dành cho trẻ em 70ml: 46.000đ", "KhaNest"),
+    (["Rồi, vậy ngoài thố 800g ra bên shop có yến chưng hũ nhỏ 70ml nào để mua dùng thử không? Cho mình xin link web luôn"], {}, "KhaNest Yến chưng đường phèn 70ml: 37.000đ", "1.200.000đ"),
+    (["Cho mình xem các loại yến hũ lẻ dưới 50k với shop", "Cái thứ hai với cái thứ ba đều 45k, khác nhau gì và hàm lượng tổ yến bao nhiêu phần trăm?"],
+     {}, "(30%)", "38.000đ"),
+    (["vậy loại nào rẻ hơn hộp 290k đó? tầm 200-250k thôi ấy"], {}, "KhaNest Hộp quà yến chưng đường phèn (6 hũ): 240.000đ", "110.000đ"),
 ]
 
 
@@ -1272,13 +1321,14 @@ GD2_ORDER_AND_HANDOFF_FIXES = [
         ["đã ghi nhận", "chữa"],
     ),
     (
+        # duc chốt 22/12/2026: hộp quà không nói hãng thì ghi luôn KhaNest, nhắc mẫu DTNest để khách đổi
         "B3-13",
         ["cho mik 2 hop yen dg phen"],
-        {},
+        {"KN-YDP70HQ": 2},
         None,
         [0],
-        ["KhaNest", "240.000đ", "DTNest", "290.000đ"],
-        ["đã ghi nhận"],
+        ["đã ghi nhận", "KhaNest", "480.000đ", "DTNest", "290.000đ"],
+        ["chọn hãng nào"],
     ),
     (
         "B3-31",
@@ -1427,3 +1477,49 @@ async def test_expired_complaint_with_question_mark_is_detected(tmp_path):
         res = (await client.post("/api/v1/chat/messages", json={"message": "Sao giao hàng hết hạn vậy?"})).json()
         assert res["business_state"] == "AWAITING_EXPIRY_PHOTO", res
         assert "ảnh" in res["reply"].lower() or "hạn" in res["reply"].lower()
+
+
+MULTI_INTENT_CASES = [
+    # (case_id, turns, must_have_list, must_not_have_list)
+    ("P05-T2", ["Mình muốn tìm yến không đường cho ông bà bị tiểu đường", "Loại không đường này có lốc 6 hũ không shop? Với đường Isomalt là gì vậy?"], ["chưa có lốc", "Isomalt"], ["ghi nhận"]),
+    ("P05-T5", ["Mình muốn tìm yến không đường cho ông bà bị tiểu đường", "Ok cảm ơn shop, vậy tóm lại hũ lẻ không đường giá bao nhiêu và hàm lượng yến bao nhiêu phần trăm?"], ["45.000đ", "30%"], []),
+    ("P06-T2", ["shop có chè tổ yến không cho mình xem các loại", "Cái thứ hai gồm những vị gì? Còn cái thứ tư khác cái thứ ba sao?"], ["1 rong nho, 1 ngũ vị", "600.000đ", "480.000đ"], []),
+    ("P06-T3", ["shop có chè tổ yến không cho mình xem các loại", "Không phải, mình hỏi hộp 2 chén gồm những vị gì, với hộp 4 chén thường với Premium khác nhau sao?"], ["Rong nho", "Ngũ vị", "600.000đ", "480.000đ"], []),
+    ("P07-T2", ["Shop có rong nho tách nước không? Có những loại nào vậy?", "Gói zip 100g với hộp 5 gói khác gì nhau? Cách ngâm sao cho giòn không tanh?"], ["70.000đ", "85.000đ", "nước đá lạnh"], []),
+    ("P07-T3", ["Shop có rong nho tách nước không? Có những loại nào vậy?", "Còn gói zip 100g với hộp 5 gói khác nhau chỗ nào? Khasea với Okinawa khác nhau sao?"], ["5 gói nhỏ 20g", "OCOP 4 sao", "Khasea"], []),
+    ("P07-T5", ["Shop có rong nho tách nước không? Có những loại nào vậy?", "Ok vậy hộp 12 gói 240g giá bao nhiêu? Nếu mua 4 hộp rong nho có tặng gì không?"], ["190.000đ", "tặng ngay 1 Gói zip"], []),
+    ("P08-T4", ["ben shop co thach rong nho cho be an vat ko?", "Còn những vị Baby Joy khác là vị gì? Thạch mềm 4 vị khác thạch thanh 3 vị sao?"], ["Dâu", "216.000đ", "70.000đ"], []),
+    ("P10-T2", ["co yen cho be 2t bieng an ko shop", "Mình vừa nói bé 2 tuổi rồi mà shop. Bé 2 tuổi ngày uống mấy hũ? Loại nào tiết kiệm nhất?"], ["1/2", "38.000đ"], []),
+    ("P10-T3", ["co yen cho be 2t bieng an ko shop", "KhaNest trẻ em 38k loại Taurine Lysine với Canxi khác gì nhau? Có lốc 6 hũ không?"], ["Taurine", "Canxi", "228.000đ"], []),
+    ("P12-T3", ["Tìm yến cho ông bà 75 tuổi bị tiểu đường dùng hằng ngày", "Hộp quà không đường 290k có kèm túi xách không? Nếu mua 3 hộp quà có được ưu đãi gì không?"], ["túi xách", "tặng kèm"], []),
+    ("P13-T4", ["Hộp quà yến đông trùng 380k có sẵn túi xách không shop? Còn hộp quà tứ vị giá bao nhiêu?"], ["túi xách", "320.000đ"], ["giá 1 hũ"]),
+    ("P16-T4", ["Mình ăn chay trường và đang eat clean giảm cân, bên shop có món nào ăn được không?", "Cho mình hỏi riêng hộp rong nho 12 gói (240g) giá bao nhiêu, và bảo quản được mấy tháng?"], ["190.000đ", "6 tháng", "12 tháng"], []),
+    ("P18-T3", ["Tầm 200k đến 300k bên mình có những hộp quà nào vậy?", "Còn hộp quà yến cho ông bà tầm dưới 300k thì chọn hộp nào? Có giảm khi mua 3 hộp không?"], ["290.000đ", "giảm 5%"], []),
+    ("P20-T2", ["cho minh xin bang gia cac san pham ben shop voi", "Mình muốn xem nhóm Hộp quà yến 6 hũ và nhóm Chè tổ yến chi tiết hơn, có nước trái cây yến sào gì không?"], ["240.000đ", "Chè tổ yến", "Baby Joy"], []),
+    ("P21-T4", ["Shop có nước trái cây yến sào Baby Joy vị việt quất không?", "Trong 4 vị Baby Joy đó có thể cho bé 3 tuổi uống mỗi ngày không? Ngoài Baby Joy còn thạch rong nho nào cho bé không?"], ["kiểm tra lại với bộ phận kho/kỹ thuật", "Thạch rong nho", "216.000đ"], []),
+    ("P25-T4", ["Hủy đơn nháp đi shop! Rồi trả lời giúp mình: shop có mã giảm giá hay voucher nào không, với đơn bao nhiêu thì freeship?"], ["chưa có đơn nháp", "ưu đãi", "300.000đ"], ["DTFOOD10", "KHACHMOI20"]),
+    ("P26-T1", ["Cho bé ăn yến chưng thường xuyên có bị dậy thì sớm không shop? Với nên chọn sữa yến hay yến chưng trẻ em?"], ["dậy thì sớm", "Sữa yến", "60.000đ", "38.000đ"], []),
+    ("P28-T3", ["Bên shop có chứng nhận an toàn thực phẩm hay FDA gì không? Với cho mình hỏi loại yến chưng nào của DTNest đắt nhất?"], ["FDA", "1.200.000đ"], []),
+    ("P29-T4", ["Shop có giao tận khách sạn đường Trần Phú Nha Trang trong 2 tiếng không? Với hộp quà yến 6 hũ có những loại giá nào?"], ["2 giờ", "240.000đ", "380.000đ"], []),
+    ("P30-T4", ["Ngoài rong nho ra còn sản phẩm nào ăn vặt từ rong nho không shop? Với dịch vụ ghi thiệp chúc mừng bỏ kèm hộp quà shop có không?"], ["Thạch", "Chè Yến Rong nho", "kiểm tra lại với bộ phận kho/kỹ thuật"], ["Chè Yến Ngũ vị"]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_id,turns,must_have,must_not_have", MULTI_INTENT_CASES, ids=[c[0] for c in MULTI_INTENT_CASES])
+async def test_multi_intent_questions(tmp_path, case_id, turns, must_have, must_not_have):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "t.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False, RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        for text in turns:
+            result = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+        reply = result["reply"].replace(" đến ", "–")
+        assert not ((result.get("draft_order") or {}).get("items") or []), f"{case_id}: should not create draft | {reply}"
+        for needle in must_have:
+            assert needle in reply, f"{case_id}: missing {needle!r} in:\n{reply}"
+        for bad in must_not_have:
+            assert bad not in reply, f"{case_id}: unexpected {bad!r} in:\n{reply}"

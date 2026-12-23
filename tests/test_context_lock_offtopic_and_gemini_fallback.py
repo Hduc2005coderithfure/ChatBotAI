@@ -368,3 +368,74 @@ async def test_n8n_busy_fallback_reply_switches_to_direct_gemini(tmp_path: Path)
             assert data["by_source"].get("n8n", 0) >= 1
             assert data["items"][0]["source"] == "n8n"
             assert data["items"][0]["code"] == "UPSTREAM_ERROR"
+
+
+def _seed_catalog():
+    import csv
+
+    from app.catalog_lookup import CatalogStore
+
+    rows = list(csv.DictReader(open(Path(__file__).resolve().parents[1] / "seed" / "Products.csv", encoding="utf-8")))
+    for r in rows:
+        r["price_vnd"], r["in_stock"] = int(r["price_vnd"]), r["in_stock"] == "TRUE"
+    return CatalogStore(products=rows)
+
+
+def test_gemini_sees_full_catalog_and_wrong_claims_are_caught():
+    """Gemini chỉ thấy 6 món nên hay nói "KhaNest chỉ có đường phèn": đưa đủ danh mục và bỏ câu nói sai."""
+    from app.gemini_chat import contradicts_catalog, full_catalog_block
+
+    catalog = _seed_catalog()
+    block = full_catalog_block(catalog)
+    assert "(44 mã" in block and "KN-YKC70 |" in block and "BJVVQ" in block and "HẾT HÀNG" in block
+    assert contradicts_catalog("Dạ KhaNest chỉ có dòng đường phèn ạ.", catalog)
+    assert contradicts_catalog("Dạ dòng không đường chưa có loại hũ lẻ ạ.", catalog)
+    assert contradicts_catalog("- KhaNest - Yến chưng đường phèn 70ml: 40.000đ", catalog)
+    assert contradicts_catalog("DT-YDP70 giá 50.000đ ạ", catalog)
+    assert not contradicts_catalog("- KhaNest - Yến chưng đường phèn 70ml: 37.000đ/hũ", catalog)
+    assert not contradicts_catalog("2 hộp KhaNest - Hộp quà yến chưng đường phèn (6 hũ) là 480.000đ", catalog)
+    assert not contradicts_catalog("Dạ đơn từ 300.000đ được miễn phí giao nội thành ạ.", catalog)
+
+
+@pytest.mark.asyncio
+async def test_gemini_wrong_catalog_claim_falls_back_to_local(tmp_path: Path):
+    """Gemini trả "KhaNest chỉ có đường phèn": không gửi câu đó cho khách, dùng lớp tại máy."""
+    settings = Settings(
+        _env_file=None,
+        ORCHESTRATOR_MODE="n8n",
+        SESSION_SECRET_KEY="test-gemini-wrong-claim-key-32-bytes!!",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "claim.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        N8N_WEBHOOK_URL="http://127.0.0.1:5678/webhook/website-mvp",
+        GEMINI_API_KEY="test-injected-gemini-key",
+        GEMINI_DIRECT_FALLBACK_ENABLED=True,
+        QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=60,
+    )
+    app = create_app(settings)
+
+    def _n8n_down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("n8n tắt")
+
+    seen_prompt: list[str] = []
+
+    def _gemini_wrong(request: httpx.Request) -> httpx.Response:
+        seen_prompt.append(request.content.decode("utf-8"))
+        fake_json = {"intent": "consult", "reply": "Dạ KhaNest chỉ có dòng yến đường phèn thôi ạ.", "referenced_codes": [],
+                     "referenced_policy_ids": [], "draft_proposal": None, "handoff_reason": None}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(fake_json, ensure_ascii=False)}]}}]})
+
+    async with app.router.lifespan_context(app):
+        await app.state.n8n_client.close()
+        app.state.n8n_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_n8n_down))
+        await app.state.gemini_chat.close()
+        app.state.gemini_chat = DirectGeminiChatClient(app.state.settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(_gemini_wrong)))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            await client.post("/api/v1/sessions", json={"reset": True})
+            for text in ("Mình muốn mua mấy xị quà mang về quê biếu nhạc phụ gọn nhẹ", "KhaNest có những loại nào vậy"):
+                if text.startswith("KhaNest"):
+                    assert "DANH MỤC ĐẦY ĐỦ (44 mã" in seen_prompt[-1]
+                body = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+                assert "chỉ có dòng yến đường phèn" not in body["reply"], body["reply"]
+                assert body["integration_mode"] != "gemini_direct_api", body

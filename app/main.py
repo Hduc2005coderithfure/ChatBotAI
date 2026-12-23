@@ -31,7 +31,18 @@ from app.brain_tiers import (
     try_tier1_instant_brain,
 )
 from app.config import Settings, get_settings
-from app.followup_answers import draft_brief, codes_mentioned_in_reply, context_codes, match_elder_consultation, match_followup, remember_budget, resolve_order_unit
+from app.followup_answers import (
+    clean_question_noise,
+    codes_mentioned_in_reply,
+    context_codes,
+    draft_brief,
+    match_elder_consultation,
+    match_followup,
+    merge_multi_replies,
+    remember_budget,
+    resolve_order_unit,
+    split_multi_questions,
+)
 from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
@@ -490,6 +501,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     # Câu hỏi chính sách chung vẫn trả lời nhanh dù tin nhắn có từ như "nhận hàng", "thanh toán"
     _CURATED_RULES_OK_AFTER_ORDER = frozenset({"cod", "certificates", "contact", "unrelated"})
 
+    _DRAFT_BROWSE_RE = re.compile(
+        r"\b(?:cho (?:ong ba|bo me|cha me|ba me|nguoi gia|nguoi lon tuoi|be|con)|co (?:nhung )?(?:loai|mau|san pham|mon) (?:nao|gi)"
+        r"|(?:loai|mau|san pham|mon) khac|goi y|tu van|ngot (?:duoc|binh thuong)|kieng ngot)\b"
+    )
+    _DRAFT_OP_RE = re.compile(
+        r"\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu|loc|khay|goi|tui|cai|phan)\b|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
+    )
+
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
     ) -> dict[str, Any] | None:
@@ -514,7 +533,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     "draft_order": active_draft, "images": [], "integration_mode": "curated_answer:promo_draft_discount",
                     "brain_tier": "TIER_1_INSTANT",
                 }
-            return None
+            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
+            nd = normalize_vn(user_msg)
+            if not (_DRAFT_BROWSE_RE.search(nd) and not _DRAFT_OP_RE.search(nd)):
+                return None
         catalog = sheets.load_catalog()
         ctx = await engine._load_ctx(session_id, catalog)
         if ctx.get("pending_choice_order"):
@@ -603,7 +625,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return None
         if ans.product_codes:
             ctx["active_product_codes"] = list(ans.product_codes[:3])
-            ctx["last_product_codes"] = list(ans.product_codes[:3])
+            ctx["last_product_codes"] = list(ans.product_codes[:6])
             ctx["talk_focus"] = ans.product_codes[0] if len(ans.product_codes) == 1 else None
             ctx["shown_codes"] = list(dict.fromkeys(list(ans.product_codes) + list(ctx.get("shown_codes") or [])))[:12]
         if "bổ sung giúp em địa chỉ" in ans.reply:
@@ -622,7 +644,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "reference_id": None,
             "session_id": session_id,
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-            "draft_order": None,
+            "draft_order": active_draft,
             "images": build_curated_images(ans, catalog),
             **({"quick_replies": [
                 {"label": "Xem thêm yến cho ông bà", "message": "Còn loại khác không"},
@@ -679,7 +701,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ctx = await engine._load_ctx(session_id, catalog)
         draft = await request.app.state.storage.get_active_draft(session_id)
         if shown := listed_products(str(result.get("reply") or ""), catalog):
-            ctx["talk_list"] = shown
+            lpc = list(ctx.get("last_product_codes") or [])
+            ctx["talk_list"] = lpc if str(result.get("integration_mode") or "").startswith("curated_answer:") and len(lpc) > len(shown) else shown
             await engine._save_ctx(session_id, ctx)
         code, said = named_product(message, ctx, draft, catalog)
         listed = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
@@ -734,6 +757,81 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             await engine._save_ctx(session_id, ctx)
 
     async def dispatch_action(
+        request: Request,
+        action: str,
+        session_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        message = str((payload or {}).get("message") or "") if isinstance(payload, dict) else ""
+        has_img = bool(isinstance(payload, dict) and payload.get("uploaded_image"))
+        n8n_http = getattr(request.app.state.n8n_client, "_client", None)
+        is_mock_n8n = bool(
+            n8n_http is not None
+            and not isinstance(getattr(n8n_http, "_transport", None), httpx.AsyncHTTPTransport)
+        )
+        can_multi = (
+            action == "chat" and message and not has_img and not is_mock_n8n
+            and not request.app.state.sheets_store.simulate_read_error
+            and not is_prompt_injection_attempt(message)
+            and not is_inappropriate_or_abusive_message(message)
+            and not is_customer_complaint(message)
+            and not detect_expiry_complaint_text(message)
+            and not is_sour_or_spoiled_complaint(message)
+            and not is_over_48h_damage_complaint(message)
+            and not detect_adverse_reaction_report(message)
+        )
+        result: dict[str, Any] | None = None
+        if can_multi:
+            active_draft = await request.app.state.storage.get_active_draft(session_id)
+            ctx_pre = await request.app.state.mvp_engine._load_ctx(session_id)
+            declined_handoff = bool(re.search(r"\b(?:khong can|thoi khong|dung) chuyen nhan vien\b", normalize_vn(message)))
+            if declined_handoff and ctx_pre.get("pending_handoff_reason"):
+                ctx_pre["pending_handoff_reason"] = None
+                await request.app.state.mvp_engine._save_ctx(session_id, ctx_pre)
+            busy_ctx = any(
+                ctx_pre.get(k)
+                for k in (
+                    "pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo",
+                    "awaiting_profile_confirmation", "pending_choice_order", "pending_voucher_code",
+                    "pending_handoff_reason",
+                )
+            )
+            clauses = split_multi_questions(message) if not busy_ctx else []
+            first_is_cancel = bool(clauses and is_cancel_order_or_shipping_request(clauses[0]))
+            if clauses and (not (active_draft or {}).get("items") or first_is_cancel):
+                saved_talk_list = list(ctx_pre.get("talk_list") or [])
+                saved_last_codes = list(ctx_pre.get("last_product_codes") or [])
+                sub_results: list[dict[str, Any]] = []
+                for idx, clause in enumerate(clauses):
+                    if idx > 0 and (saved_talk_list or saved_last_codes) and re.search(r"\b(?:thu (?:nhat|hai|ba|tu|1|2|3|4)|dau tien|cuoi cung)\b", normalize_vn(clause)):
+                        c_now = await request.app.state.mvp_engine._load_ctx(session_id)
+                        if saved_talk_list:
+                            c_now["talk_list"] = saved_talk_list
+                        if saved_last_codes:
+                            c_now["last_product_codes"] = saved_last_codes
+                            c_now["active_product_codes"] = saved_last_codes[:3]
+                        await request.app.state.mvp_engine._save_ctx(session_id, c_now)
+                    sub = await _dispatch_action_main(request, action, session_id, {**payload, "message": clause})
+                    if isinstance(sub, dict):
+                        sub_results.append(sub)
+                if sub_results:
+                    result = merge_multi_replies(sub_results, message)
+            elif not busy_ctx and not (active_draft or {}).get("items"):
+                cleaned_single = clean_question_noise(message)
+                if cleaned_single != message:
+                    payload = {**payload, "message": cleaned_single}
+        if result is None:
+            result = await _dispatch_action_main(request, action, session_id, payload)
+        # Khách xin link/website (kể cả kèm câu hỏi khác): trả lời ý chính rồi gắn link trang web của shop.
+        if (
+            action == "chat" and message and isinstance(result, dict) and result.get("reply")
+            and "sieuthidt.com" not in str(result["reply"])
+            and re.search(r"\b(?:link|website|web|trang web|dia chi web)\b", normalize_vn(message))
+        ):
+            result["reply"] = str(result["reply"]).rstrip() + "\nMình xem thêm tại https://sieuthidt.com/ nhé."
+        return result
+
+    async def _dispatch_action_main(
         request: Request,
         action: str,
         session_id: str,

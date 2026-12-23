@@ -6,6 +6,12 @@ Trong cấu hình hiện tại, `ORCHESTRATOR_MODE=local`, nên tin nhắn đư�
 
 Nguồn tri thức local là `data/sheets/Products.csv` và `data/sheets/Policies_FAQ.csv`. Bộ dữ liệu đang có 44 sản phẩm và 13 chủ đề chính sách/FAQ. Local engine tải lại catalog khi xử lý tin nhắn, vì vậy chỉnh dữ liệu runtime có hiệu lực ở các lượt sau mà không cần huấn luyện mô hình.
 
+## Khi bật Gemini (`ORCHESTRATOR_MODE=n8n`, cập nhật 22/12/2026)
+
+- Lớp tại máy trả lời trước: câu trả lời mẫu, lớp hiểu hội thoại (kể cả liệt kê dòng, so sánh, tư vấn theo người dùng) và bộ đọc câu tại máy. Gemini chỉ nhận những câu các lớp này không khớp.
+- Prompt gửi Gemini có thêm **danh mục đầy đủ** (mã, tên, giá, quy cách của mọi sản phẩm) ngoài vài sản phẩm tìm được, để Gemini không suy ra sai "chỉ có", "không có" (`full_catalog_block` trong `app/gemini_chat.py`; Qwen không nhận khối này để khỏi chậm thêm).
+- Câu Gemini trả về bị bỏ nếu tự khẳng định "chỉ có", "duy nhất", "không có loại…" hoặc nêu giá lệch với đúng món nó nhắc (`contradicts_catalog`). Khi bị bỏ, hệ thống thử Qwen rồi dùng engine tại máy.
+
 ## Phần vừa nâng cấp
 
 `app/catalog_lookup.py` nay bổ sung lớp mở rộng câu hỏi trước khi tìm dữ liệu:

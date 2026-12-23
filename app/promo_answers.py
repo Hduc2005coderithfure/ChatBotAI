@@ -101,6 +101,16 @@ def _scoped_promos_for(message: str, ctx: dict[str, Any], catalog: Any, live: li
     scoped = [p for p in live if p["scope_type"] != "ALL"]
     if not scoped:
         return [], []
+    parts = [x for x in re.split(r"\b(?:hoac|hay la|va|voi|con)\b|,", normalize_vn(message)) if _PRODUCT_NOUN_RE.search(x)]
+    if len(parts) >= 2:  # "mua 3 hộp quà yến hoặc 4 gói rong nho": ưu đãi của từng món
+        got: list[dict[str, Any]] = []
+        got_prods: list[dict[str, Any]] = []
+        for part in parts:
+            ps, pr = _scoped_promos_for(part, {}, catalog, live)
+            got += [x for x in ps if x not in got]
+            got_prods += [x for x in pr if x not in got_prods]
+        if len(got) >= 2:
+            return got, got_prods
     ranked: list[dict[str, Any]] = []
     if catalog is not None and _PRODUCT_NOUN_RE.search(normalize_vn(message)):
         try:
@@ -281,7 +291,7 @@ def match_promo_answer(
                     + "\n".join(lines)
                 )
                 return reply(text, "promo_code_hidden")
-        text = "Dạ shop có ưu đãi theo đơn hàng, em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ."
+        text = "Dạ bên em không gửi mã giảm giá/voucher qua chat, nhưng shop có ưu đãi theo đơn hàng, em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ."
         if order_promos:
             text += " Ví dụ " + ", ".join(f"đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos[:2]) + " ạ."
         return reply(text, "promo_code_hidden")
@@ -313,7 +323,16 @@ def match_promo_answer(
                 price = int(prods[0]["price_vnd"])
                 if str(prods[0].get("product_code") or "").upper() in p["target_codes"]:
                     off = _discount_amount(p, price)
-                    line = f"{prods[0]['product_name']} ({_vnd(price)}) được {_discount_text(p)}, còn {_vnd(price - off)}"
+                    best_ord = max((op for op in order_promos if price >= op["min_subtotal_vnd"]), key=lambda op: _discount_amount(op, price), default=None)
+                    ord_off = _discount_amount(best_ord, price) if best_ord else 0
+                    if best_ord and ord_off > off:
+                        line = (
+                            f"{prods[0]['product_name']} ({_vnd(price)}) được {_discount_text(p)} còn {_vnd(price - off)}; "
+                            f"ngoài ra đơn từ {_vnd(best_ord['min_subtotal_vnd'])} {_discount_text(best_ord)}, "
+                            f"giảm {_vnd(ord_off)} còn {_vnd(price - ord_off)} (áp mức lợi hơn, không cộng dồn)"
+                        )
+                    else:
+                        line = f"{prods[0]['product_name']} ({_vnd(price)}) được {_discount_text(p)}, còn {_vnd(price - off)}"
             lines.append(line)
         ask = "Anh/chị lấy mấy ạ?" if any(p["promo_type"] == "PRODUCT_DISCOUNT" for p in scoped) else "Anh/chị chọn loại nào để em lên đơn ạ?"
         codes = [str(prods[0].get("product_code"))] if prods else []
