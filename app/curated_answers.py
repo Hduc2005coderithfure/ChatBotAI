@@ -497,7 +497,7 @@ def _r_storage_unopened(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswe
     asks_unopened = _has(n, "chua khui", "chua mo", "chua mo nap", "tu lanh")
     if not ((asks_preservative or asks_unopened) and _has(n, "yen", "hu")):
         return None
-    if _has(n, "da mo", "mo nap roi", "mo roi", "uong chua het", "uong do", "an do"):
+    if _has(n, "da mo", "mo nap roi", "mo roi", "uong chua het", "uong do", "an do", "ngan da", "tu dong", "dong da", "cap dong"):
         return None
     asks_hsd = _has(n, "han su dung", "hsd", "de duoc bao lau", "bao lau", "date")
     reply = "Dạ, hũ yến không dùng chất bảo quản. Chưa khui" if asks_preservative else "Dạ, hũ yến chưa khui"
@@ -508,6 +508,8 @@ def _r_storage_unopened(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswe
 
 
 def _r_storage_opened(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    if _has(n, "chua mo", "chua khui", "ngan da", "tu dong", "dong da", "cap dong"):
+        return None
     if not (_has(n, "mo nap", "da mo", "mo roi", "uong chua het", "uong do", "an chua het", "con du") and _has(n, "bao quan", "de duoc", "bao lau", "de tu lanh")):
         return None
     if _has(n, "rong nho", "rong"):
@@ -692,6 +694,8 @@ def _r_damage_policy(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer |
         n, "thi sao", "doi", "doi khong", "den", "hoan tien", "tra lai", "lo", "nho", "co sao khong", "lam sao"
     )
     if not asks_damage and not (_has(n, "neu", "lo nhu", "truong hop") and _has(n, "be vo", "bi vo", "nut", "bup", "ho nap", "bi hong", "moc")):
+        return None
+    if re.search(r"\b(?:tu lam|so y|lo tay|lam roi|va dap)\b", n):
         return None
     return CuratedAnswer(
         "damage_policy",
@@ -2422,7 +2426,7 @@ def update_policy_facts(care: dict[str, Any], message: str) -> set[str]:
     elif re.search(r"\bchua (?:mo|khui)\b|\bnguyen (?:goi|hu|hop)\b", n):
         care.pop("p_open", None)
     ret = None
-    if re.search(r"\btu (?:lam |tay |minh )?(?:\w+ )?(?:roi|vo|be)\b|\b(?:toi|minh|con|be|chau|lo) (?:\w+ ){0,2}?lam (?:roi|vo|be|rot)\b", n):
+    if re.search(r"\btu (?:lam |tay |minh )?(?:\w+ )?(?:roi|vo|be|nut)\b|\b(?:toi|minh|con|be|chau|lo|so y|lo tay) (?:\w+ ){0,3}?lam (?:roi|vo|be|rot|nut)\b|\bva dap\b.*?\b(?:nut|vo|be)\b", n):
         ret = "self"
     elif re.search(r"\bkhong (?:bi )?loi\b|\bdoi y\b|\bkhong thich\b|\bkhong ung\b", n):
         ret = "nofault"
@@ -2732,7 +2736,8 @@ def match_policy_answer(
                 return ans("cert", "Dạ có 5 sản phẩm yến đạt OCOP 3 sao tỉnh Khánh Hòa ạ.")
             return ans("cert", "Dạ rong nho tách nước Okinawa đạt OCOP 4 sao, 5 sản phẩm yến đạt OCOP 3 sao tỉnh Khánh Hòa ạ.")
         if wants_code and cert != "ocop":
-            return ans("cert", next(text for k, _, text in _CERTS if k == cert))
+            extra_copy = " Nếu cần bản sao giấy chứng nhận riêng từng mã sản phẩm, anh/chị nhắn em chuyển nhân viên hỗ trợ ạ." if has("ban sao|giay chung nhan|tung ma|rieng") else ""
+            return ans("cert", next(text for k, _, text in _CERTS if k == cert) + extra_copy)
 
     # ---- Bảo quản, hạn dùng ----
     food = str(care.get("p_food") or "")
@@ -2813,7 +2818,7 @@ def _match_shipping(
     purchase_or_receive = has("dat|nhan") or (has("mua") and not re.search(r"\bmưa\b", message.lower()))
     if has(
         "may bay|ky gui|xach tay|nuoc ngoai|hai quan|don (?:cua|hang cua|so|dt)|(?:chua|khong) thay (?:toi|giao|nhan)"
-        "|chua (?:toi|giao|nhan)|uong|doi tra|mo cua|dong cua|hoan"
+        "|chua (?:toi|giao|nhan)|uong|doi tra|mo cua|dong cua|hoan|tham quan|dung thu"
     ):
         return None
     if _ORDER_QTY_RE.search(n) and has("dat|lay|mua|chot|them|doi"):
@@ -2966,7 +2971,7 @@ FLOW5_RULES = (
     ("return_promo", r"doi.*(?:khuyen mai|giam gia)|(?:khuyen mai|giam gia).*doi tra", 'Hàng khuyến mãi bị lỗi vẫn cần đối chiếu điều kiện đổi trả; chính sách chưa có ngoại lệ riêng cho hàng khuyến mãi ạ.'),
     ("return_partial", r"(?:chi|co) (?:1|mot) hop loi.*doi|doi rieng.*hop", 'Anh/chị báo hộp lỗi trong 48 giờ, giữ bao bì và gửi ảnh nếu có để CSKH kiểm tra phương án đổi riêng hộp đó ạ.'),
     ("return_location", r"(?:dem|mang).*hang loi.*(?:cua hang|showroom)|(?:gui tra|doi tra).*truc tiep", 'được gửi trả trực tiếp hoặc qua bưu điện trong 14 ngày kể từ khi nhận hàng, nhưng cần báo tình trạng lỗi trong 48 giờ trước ạ.'),
-    ("complaint_time", r"khieu nai.*(?:bao lau|ket qua|may ngay|thoi han)|(?:bao lau|may ngay).*khieu nai", "Theo chính sách, khiếu nại được giải quyết tối đa 03 ngày làm việc, trừ trường hợp bất khả kháng cần thương lượng."),
+    ("complaint_time", r"khieu nai.*(?:bao lau|ket qua|may ngay|bao nhieu ngay|thoi han)|(?:bao lau|may ngay|bao nhieu ngay).*khieu nai", "Theo chính sách, khiếu nại được giải quyết tối đa 03 ngày làm việc, trừ trường hợp bất khả kháng cần thương lượng."),
     ("return_substitute", r"doi.*tuong duong|(?:het hang|het mau).*doi", 'có. Nếu sản phẩm cũ hết hàng, bên em có thể đổi sản phẩm tương đương khi mình đồng ý ạ.'),
     ("return_info", r"doi tra.*(?:thong tin|giay to|can cung cap)|(?:thong tin|giay to).*doi tra", 'anh/chị cho em xin mã đơn hoặc số điện thoại đặt hàng, mô tả lỗi và ảnh sản phẩm nếu có. Vui lòng báo trong 48 giờ kể từ khi nhận hàng ạ.'),
     ("inspect_return_fee", r"\b(?:khong ung|doi y|khong thich)\b.*\b(?:dong kiem|dung don|khong loi|phi hoan)\b|\bdong kiem\b.*\b(?:khong ung|doi y|khong thich)\b", "Nếu hàng đúng đơn, không lỗi nhưng mình từ chối nhận vì đổi ý, phí hoàn hàng tương đương phí ship."),
@@ -3013,7 +3018,13 @@ FLOW5_RULES = (
     ("vat_after", r"hoa don dien tu.*(?:sau khi nhan|gui thong tin)", 'Anh/chị liên hệ Phòng Kinh doanh hoặc CSKH qua 0833.41.6868, cung cấp mã đơn để được hướng dẫn xuất hóa đơn điện tử ạ.'),
     ("vat", r"(?:xuat|can|yeu cau).*hoa don vat", 'Yêu cầu VAT cho doanh nghiệp cần Phòng Kinh doanh xác nhận theo đơn. Anh/chị muốn nhân viên liên hệ để hỗ trợ không ạ?'),
     ("logo", r"in logo.*(?:rieng|hop)", 'Yêu cầu in logo cần Phòng Kinh doanh xác nhận số lượng, báo giá và quy cách. Anh/chị có muốn em kết nối nhân viên không ạ?'),
+    ("tour_factory", r"(?:dang ky|doan).*(?:tham quan|ghe tham).*(?:nha may|xuong)|tham quan.*nha may.*dung thu.*mien phi", "Nhà máy D&T Group có đón đoàn tham quan thực tế qua hành lang kính một chiều và dùng thử miễn phí yến chưng, thạch rong nho, rong nho tươi tại Showroom. Để đặt lịch, anh/chị liên hệ 0833.41.6868 hoặc nhắn em kết nối nhân viên nhé."),
+    ("vip_points", r"tich diem|thanh vien vip", "hiện chính sách tích điểm thành viên VIP đổi quà chưa có thông tin niêm yết trên hệ thống. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."),
+    ("rongnho_sauce", r"sot me rang|goi sot.*rong nho|rong nho.*goi sot", "bảng thông tin sản phẩm chưa ghi rõ bên trong hộp rong nho tách nước có tặng kèm sẵn gói sốt mè rang hay không. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."),
+    ("return_jar", r"thu doi vo hu|vo hu thuy tinh", "hiện hệ thống chưa có thông tin về chương trình thu đổi vỏ hũ thủy tinh tại showroom ạ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."),
+    ("rongnho_spoiled", r"(?:nhan biet|dau hieu|phan biet).*rong nho.*(?:hong|hu)|rong nho.*(?:bi hong|hu).*nhan biet", "hiện tài liệu sản phẩm chưa liệt kê dấu hiệu cảm quan nhận biết rong nho hỏng ngoài kiểm tra hạn sử dụng (6 tháng nơi thoáng mát, 12 tháng ngăn mát) và bảo quản đúng hướng dẫn. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."),
     ("kcal", r"(?:yen|dtnest|khanest).*kcal|kcal.*(?:yen|dtnest|khanest)", 'Hiện chưa có số calo (kcal) chính thức của sản phẩm này. Anh/chị muốn em nhờ nhân viên kiểm tra nhãn hoặc tài liệu công bố không ạ?'),
+    ("freezer_storage", r"^(?!.*rong nho).*(?:\b(?:yen|hu|che|thach|sua yen|baby joy)\b.*\b(?:ngan da|tu dong|cap dong)\b|\b(?:ngan da|tu dong|cap dong)\b.*\b(?:yen|hu|che|thach|sua yen|baby joy)\b)", "hiện tài liệu sản phẩm chỉ hướng dẫn bảo quản nơi khô ráo, thoáng mát (sau khi mở nắp giữ lạnh 4–8°C), chưa có hướng dẫn bảo quản ngăn đá. Thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."),
     ("refund", r"(?:thu tuc|quy trinh).*hoan tien|(?:hoan tien).*duoc duyet", 'sau khi được duyệt hoàn tiền, bên em xử lý qua chuyển khoản trong 07 ngày làm việc. CSKH sẽ hướng dẫn thông tin cần cung cấp ạ.'),
     ("return_deadline", r"(?:hang loi|doi tra).*bao.*(?:may gio|bao nhieu gio|48 gio)", 'báo lỗi trong vòng 48 giờ kể từ khi nhận hàng ạ.'),
     ("return_general", r"(?:quy dinh|chinh sach|dieu kien).*doi tra|doi tra.*(?:quy dinh|chinh sach)", 'Shop hỗ trợ đổi 1-1 hàng giao sai, thiếu hoặc lỗi còn nhãn mác, bao bì gốc. Báo trong 48 giờ, gửi trả trong 14 ngày kể từ lúc nhận; hoàn tiền qua chuyển khoản trong 07 ngày làm việc kể từ khi nhận yêu cầu.'),

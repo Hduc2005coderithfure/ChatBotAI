@@ -1857,7 +1857,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         return ans("greet", "Dạ em chào anh/chị ạ 😊 Anh/chị đang tìm yến cho nhà dùng hay làm quà biếu ạ?")
     if items and re.fullmatch(r"(?:(?:cho|em|shop|chi|anh|co|ba|toi|muon|giup|sai|roi) )*(?:sua|doi)(?: lai)? dia chi(?: (?:moi|khac|giao|nhan|hang|nha|nhe|di|em|shop|giup|co|chi|anh|voi|a))*", n):
         return ans("ask_addr", "Dạ anh/chị gửi em địa chỉ mới đầy đủ số nhà, tên đường và tỉnh thành, em sửa lại cho mình ngay ạ.")
-    if has(r"chuyen khoan|\w+ tra (?:tien )?truoc|tra (?:tien )?truoc") and has(r"duoc khong|cach|cho (?:\w+ )?xin|muon|the nao") and not has(r"khong (?:can |muon )?chuyen khoan|chua chuyen|khong can|hoan|nhan hang|tien mat|ranh|khong (?:biet|co|xai)"):
+    if has(r"chuyen khoan|\w+ tra (?:tien )?truoc|tra (?:tien )?truoc") and has(r"duoc khong|cach|cho (?:\w+ )?xin|muon|the nao") and not has(r"khong (?:can |muon )?chuyen khoan|chua chuyen|khong can|hoan|nhan hang|tien mat|ranh|khong (?:biet|co|xai)|so tai khoan|stk"):
         return ans("prepay", f"Dạ được ạ, mình chuyển khoản trước vào tài khoản Công ty Cổ phần DT Food thì người nhận không phải trả tiền hàng nữa. Nhân viên gọi xác nhận đơn sẽ gửi số tài khoản cho mình nhé. {step}")
     if has(r"(?:gui|giao) thang (?:cho|toi|den|ve)") and len(n.split()) <= 14 and has(r"khong|chu|ha") and not has(r"nuoc ngoai|my|uc|nhat|han quoc|quoc te|si|dai ly|tau|dao|san bay"):
         return ans("ship_direct", f"Dạ được ạ, bên em giao thẳng tới người nhận ở xa. {step or 'Anh/chị chọn món rồi cho em tên, số điện thoại và địa chỉ người nhận nhé.'}")
@@ -2833,8 +2833,8 @@ def _split_one_sentence(sent: str) -> list[str]:
             and not re.search(r"\b(?:tam|khoang)\s+\d+", nr)
         ):
             return [left, right]
-    # Tách theo " và " không dấu phẩy khi 2 vế hỏi 2 thuộc tính khác nhau (vd: giá bao nhiêu và hàm lượng % / bảo quản / freeship)
-    m_va = re.search(r"\s+và\s+(?=(?:hàm\s+lượng|phần\s+trăm|bảo\s+quản|đơn\s+bao\s+nhiêu|freeship|free\s*ship|dịch\s+vụ\s+ghi\s+thiệp)\b)", s, flags=re.IGNORECASE)
+    # Tách theo " và " không dấu phẩy khi 2 vế hỏi 2 thuộc tính khác nhau (vd: giá bao nhiêu và hàm lượng % / bảo quản / freeship / đi tỉnh)
+    m_va = re.search(r"\s+và\s+(?=(?:hàm\s+lượng|phần\s+trăm|bảo\s+quản|đơn\s+bao\s+nhiêu|freeship|free\s*ship|dịch\s+vụ\s+ghi\s+thiệp|(?:đặt\s+hàng\s+)?đi\s+tỉnh)\b)", s, flags=re.IGNORECASE)
     if m_va:
         left, right = s[: m_va.start()].strip(), s[m_va.end():].strip()
         nl = normalize_vn(left)
@@ -2879,6 +2879,10 @@ def split_multi_questions(message: str) -> list[str]:
     # Giữ nguyên câu tuyên bố ngắn trước câu hỏi (vd "Mình vừa nói bé 2 tuổi rồi mà shop. Bé 2 tuổi ngày uống mấy hũ?")
     expanded: list[str] = []
     for p in raw_parts:
+        # Chú thích kiểm thử sau dấu hỏi không phải một ý hỏi độc lập.
+        # Chỉ bỏ khỏi danh sách vế; tin nhắn gốc vẫn được xử lý và lưu nguyên văn.
+        if re.match(r"^test noi bo\b", normalize_vn(p)):
+            continue
         if _is_pure_web_clause(p):
             continue
         expanded.extend(_split_one_sentence(p))

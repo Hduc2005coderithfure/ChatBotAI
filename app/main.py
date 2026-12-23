@@ -826,6 +826,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if (
             action == "chat" and message and isinstance(result, dict) and result.get("reply")
             and "sieuthidt.com" not in str(result["reply"])
+            and not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_")
             and re.search(r"\b(?:link|website|web|trang web|dia chi web)\b", normalize_vn(message))
         ):
             result["reply"] = str(result["reply"]).rstrip() + "\nMình xem thêm tại https://sieuthidt.com/ nhé."

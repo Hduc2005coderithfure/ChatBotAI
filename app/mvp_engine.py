@@ -508,8 +508,9 @@ def _build_out_of_scope_polite_reply(message: str, catalog: CatalogStore | None 
             f"{R4_VERBATIM_MISSING_SENTENCE}. Anh/chị có đồng ý để em chuyển nhân viên hỗ trợ thêm không ạ?"
         )
     if any(k in norm for k in ("kich thuoc", "bao nhieu cm")):
+        box_label = "hộp quà Chè tổ yến" if "che" in norm else "hộp quà"
         return (
-            "Dạ hiện bảng thông tin sản phẩm chưa có kích thước dài – rộng – cao (cm) của hộp quà Chè tổ yến ạ. "
+            f"Dạ hiện bảng thông tin sản phẩm chưa có kích thước dài – rộng – cao (cm) của {box_label} ạ. "
             f"{R4_VERBATIM_MISSING_SENTENCE}. Anh/chị có đồng ý để em chuyển nhân viên đo thực tế và báo lại mình không ạ?"
         )
     if any(k in norm for k in ("bao nhieu calo", "kcal")):
@@ -4307,7 +4308,7 @@ class MvpBusinessEngine:
         # Không chuyển khi khách từ chối, và không coi câu phủ định là yêu cầu mới.
         if has(r"\b(?:thong bao|bao loi|bao doi)\b") and has(r"doi tra|hang (?:loi|giao sai)") and has(r"muon nhat|bao lau|may gio|bao nhieu gio|thoi han"):
             return await answer("Mình báo lỗi trong vòng 48 giờ kể từ khi nhận hàng", "return_deadline")
-        if has(r"\b(?:chi (?:muon )?hoi (?:thong tin|chinh sach)(?: thoi)?|chua can gap|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu"):
+        if has(r"\b(?:chi (?:muon )?hoi (?:thong tin|chinh sach)(?: thoi)?|chua can gap|chua can chuyen|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu"):
             care["flow5_pending"] = False
             care["await_contact"] = False
             ctx["pending_support_id"] = None
@@ -4339,6 +4340,9 @@ class MvpBusinessEngine:
                     ctx["pending_support_id"] = None
                     return await answer(f"Em đã đánh dấu hủy phiếu {supplied}", "ticket_status", supplied)
             return await answer(f"Phiếu {supplied} " + (status or "chưa có trạng thái xác minh") + ". CSKH trực 07:30–21:00", "ticket_status")
+        if row and has(r"\b(?:nhan them|bo sung|ghi them|cap nhat them)\b"):
+            if self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách bổ sung: {message}"):
+                return await answer(f"Em đã bổ sung nội dung vào phiếu {ticket_id}, không tạo phiếu mới", topic or "complaint", ticket_id)
 
         # HSD là luồng xác minh ảnh: chưa tạo phiếu khi chưa thấy bằng chứng.
         # Các lượt không gửi được ảnh/chuyển chủ đề để bộ xử lý HSD hiện hữu xử lý.
@@ -4384,6 +4388,8 @@ class MvpBusinessEngine:
                 incident = ("Đã quá thời hạn báo lỗi 48 giờ; CSKH cần xem xét trường hợp cụ thể. " if late else "") + "Anh/chị cho em xin SĐT hoặc mã đơn, kèm ảnh nếu có để CSKH kiểm tra đổi trả."
             elif has(r"khong nghe tieng bup|nap.*khong keu bup|nap.*bi phong|nap.*bi ho") and not has(r"nen lam gi|co nen|co sao khong"):
                 incident = "Mình không nên dùng hũ đó. Giữ sản phẩm, gửi mã đơn hoặc SĐT và ảnh nắp/HSD; báo trong 48 giờ để kiểm tra đổi 1-1 nếu đủ điều kiện."
+            elif has(r"(?:chay nuoc|ro ri|rach bao bi)"):
+                incident = "Anh/chị không sử dụng sản phẩm bị rách/rò rỉ. Giữ lại bao bì, chụp ảnh kiện hàng và gửi mã đơn hoặc SĐT trong 48 giờ để CSKH kiểm tra đổi 1-1 ạ."
         if incident:
             if has(r"giao.*(?:bi be|bi vo|bi nut)") and not has(r"ngay truoc|qua 48 gio"):
                 incident = "Anh/chị không dùng hũ vỡ, giữ bao bì và gửi SĐT hoặc mã đơn để kiểm tra đổi 1-1 nếu đủ điều kiện. CSKH dự kiến phản hồi trong 15–30 phút, giờ trực 07:30–21:00."
@@ -4403,13 +4409,14 @@ class MvpBusinessEngine:
             return await make_ticket("Em xin lỗi vì giao sai mẫu. Báo lỗi trong 48 giờ, gửi trả trong 14 ngày từ lúc nhận; hoàn tiền đủ điều kiện qua chuyển khoản trong 7 ngày làm việc từ khi nhận yêu cầu. Mình cho em xin mã đơn nhé.")
         if topic == "kcal" and has(r"(?:nho|cho|dong y).*nhan vien kiem tra"):
             return await make_ticket("Em ghi nhận cần xác minh số kcal của sản phẩm vừa hỏi. Anh/chị cho em xin SĐT để nhân viên phản hồi nhé.", "USER_REQUEST", "kcal")
-        if has(r"(?:can|muon|cho|nho|dong y).*?(?:gap (?:nv|nhan vien|nguoi that|quan ly)|chuyen nhan vien|nhan vien kiem tra)") and not hypothetical and not has(r"khong can|chi hoi"):
+        if has(r"(?:can|muon|cho|nho|dong y).*?(?:gap (?:nv|nhan vien|nguoi that|quan ly)|(?:chuyen|ket noi) nhan vien|nhan vien (?:kiem tra|ho tro|lien he))") and not hypothetical and not has(r"khong can|chi hoi"):
             if row:
                 return await answer(f"Em đã lưu phiếu {ticket_id}. Anh/chị cho em xin SĐT hoặc mã đơn để bổ sung phiếu nhé", "complaint", ticket_id)
             if topic == "kcal":
                 return await make_ticket("Em ghi nhận yêu cầu kiểm tra số kcal của sản phẩm vừa hỏi. Mình cho em xin SĐT liên hệ nhé.", "USER_REQUEST", "kcal")
-            if asked or detect_complaint_kind(message) or _ANGRY_RE.search(n) or is_inappropriate_or_abusive_message(message):
-                return await make_ticket("Em ghi nhận yêu cầu chuyển nhân viên. Anh/chị cho em xin vấn đề và số điện thoại (SĐT) để liên hệ nhé.", "USER_REQUEST", "staff_request")
+            if asked or detect_complaint_kind(message) or _ANGRY_RE.search(n) or is_inappropriate_or_abusive_message(message) or has(r"\b(?:doi soat|cong no|hop dong|dai ly)\b"):
+                prompt_msg = "Em ghi nhận yêu cầu gặp nhân viên hỗ trợ vấn đề anh/chị vừa nêu. Anh/chị cho em xin số điện thoại (SĐT) để bộ phận phụ trách liên hệ nhé." if has(r"\b(?:doi soat|cong no|hop dong|dai ly)\b") else "Em ghi nhận yêu cầu chuyển nhân viên. Anh/chị cho em xin vấn đề và số điện thoại (SĐT) để liên hệ nhé."
+                return await make_ticket(prompt_msg, "USER_REQUEST", "staff_request")
             # Giữ tuyến Qwen/hậu kiểm của nhóm trưởng cho yêu cầu gặp người lần đầu.
             # Các câu có ngữ cảnh hoặc khiếu nại thật đã được xử lý ở trên.
             if (prefer_qwen and not topic and not row
@@ -4420,6 +4427,8 @@ class MvpBusinessEngine:
                 await self._save_ctx(session_id, ctx)
                 return None
             care["flow5_pending"] = True
+            if has(r"\b(?:khieu nai|su co|phan anh|quan ly)\b"):
+                return await answer("Em xin lỗi về sự cố ạ. Anh/chị cho em xin vấn đề khiếu nại và SĐT hoặc mã đơn để chuyển quản lý/CSKH nhé", "staff_request")
             return await answer("Được ạ. Anh/chị cần hỗ trợ về sản phẩm hay đơn hàng? Cho em xin vấn đề và SĐT liên hệ nhé", "staff_request")
         if has(r"muon lam dai ly|hop tac dai ly|lam dai ly phan phoi"):
             care["flow5_pending"] = True
@@ -4441,7 +4450,10 @@ class MvpBusinessEngine:
             return None
         if matched:
             rule, reply = matched
-            return await answer(reply, rule, state="CONSULT_MISSING_FIELD" if rule == "kcal" else None)
+            if rule in ("vip_points", "rongnho_sauce", "return_jar", "rongnho_spoiled"):
+                care["flow5_pending"] = True
+                return await answer(reply, rule, state="CONSULT_SUGGEST_HANDOFF")
+            return await answer(reply, rule, state="CONSULT_MISSING_FIELD" if rule in ("kcal", "freezer_storage") else None)
         return None
 
     async def try_handle_support_contact(self, session_id: str, message: str) -> dict[str, Any] | None:
@@ -7990,19 +8002,24 @@ class MvpBusinessEngine:
                     reply = f"{reply}\n{sc_promo_badge}"
         elif matched_policies and (not matched_products or is_pure_policy_or_factory_question):
             rong_nho_codes = {"DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100"}
+            non_rn_prod = (
+                catalog.get_by_code(active_codes[0])
+                if (active_codes and not any(c in rong_nho_codes for c in active_codes))
+                else None
+            )
+            non_rn_mention = bool(re.search(r"\b(?:yen|hu|che|thach|sua yen|baby joy)\b", norm_msg))
             if (
                 matched_policies[0].get("policy_id") == "POL_CTX_RONGNHO_STORAGE"
                 and "rong nho" not in norm_msg
-                and active_codes
-                and not any(c in rong_nho_codes for c in active_codes)
-                and (non_rn_prod := catalog.get_by_code(active_codes[0]))
+                and (non_rn_prod is not None or non_rn_mention)
             ):
+                prod_lbl = non_rn_prod["product_name"] if non_rn_prod is not None else "dòng yến chưng sẵn"
                 reply = (
-                    f"Hiện sản phẩm {non_rn_prod['product_name']} chưa có thông tin hướng dẫn bảo quản ngăn đá ạ. "
+                    f"Dạ hiện sản phẩm {prod_lbl} chưa có thông tin hướng dẫn bảo quản ngăn đá ạ. "
                     f"{R4_VERBATIM_MISSING_SENTENCE}. Anh/chị có muốn em chuyển nhân viên hỗ trợ thêm không ạ?"
                 )
-                response_images = build_product_gallery_items(non_rn_prod, max_images=2)
-                ctx["pending_handoff_reason"] = f"Kiểm tra bảo quản ngăn đá của {non_rn_prod['product_name']}"
+                response_images = build_product_gallery_items(non_rn_prod, max_images=2) if non_rn_prod is not None else []
+                ctx["pending_handoff_reason"] = f"Kiểm tra bảo quản ngăn đá của {prod_lbl}"
                 b_state = "CONSULT_SUGGEST_HANDOFF"
             else:
                 reply = format_policy_reply(matched_policies)
