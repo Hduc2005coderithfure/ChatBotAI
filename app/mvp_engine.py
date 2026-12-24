@@ -740,12 +740,12 @@ def detect_complaint_kind(message: str) -> str | None:
 _COMPLAINT_REPLIES = {
     "missing": "Dạ em xin lỗi anh/chị vì giao thiếu hàng ạ, em đã báo nhân viên kiểm tra. Anh/chị cho em mã đơn hoặc số điện thoại đặt hàng và món bị thiếu để bên em giao bù nhé. Bên em nhận báo trong 48 giờ, gửi trả trong 14 ngày, hoàn tiền trong 07 ngày làm việc ạ.",
     "wrong": "Dạ em xin lỗi vì giao nhầm ạ, em đã báo nhân viên. Anh/chị giữ nguyên hàng, cho em mã đơn hoặc số điện thoại, bên em đổi đúng loại cho mình nhé. Bên em nhận báo trong 48 giờ, gửi trả trong 14 ngày, hoàn tiền trong 07 ngày làm việc ạ.",
-    "broken": "Dạ em xin lỗi anh/chị ạ. Bên em đổi mới 1-1 hoặc hoàn tiền, anh/chị giữ nguyên bao bì và gửi em hình chụp cùng mã đơn nhé. Hũ vỡ nắp mình đừng dùng ạ. Bên em nhận báo trong 48 giờ từ lúc nhận. Nhân viên sẽ gọi lại trong 15–30 phút (07:30–21:00).",
+    "broken": "Dạ em xin lỗi anh/chị ạ. Bên em đổi mới 1-1 hoặc hoàn tiền, anh/chị giữ nguyên bao bì và gửi em hình chụp cùng mã đơn nhé. Hũ vỡ nắp mình đừng dùng ạ. Bên em nhận báo trong 48 giờ từ lúc nhận. Nhân viên sẽ gọi lại trong giờ làm việc (07:30–21:00).",
     "torn": "Dạ em xin lỗi anh/chị ạ. Hộp rách, móp do giao hàng thì bên em đổi 1-1, anh/chị gửi em hình chụp và mã đơn nhé. Bên em nhận báo trong 48 giờ, gửi trả trong 14 ngày, hoàn tiền trong 07 ngày làm việc ạ.",
     "seal": "Dạ anh/chị không nên dùng hũ đó, có thể nắp đã hở ạ. Mình chụp hình nắp gửi em, bên em đổi 1-1 hoặc hoàn tiền trong 48 giờ từ lúc nhận ạ.",
     "abnormal": "Dạ em xin lỗi anh/chị ạ. Thấy mùi lạ hay bất thường thì mình đừng dùng nhé. Anh/chị chụp sản phẩm và dòng hạn dùng gửi em để bên em kiểm tra, đổi hàng cho mình ạ.",
     "late": "Dạ em xin lỗi vì giao trễ ạ, em đã báo nhân viên kiểm tra. Anh/chị cho em mã đơn hoặc số điện thoại đặt hàng nhé. Mình muốn hủy đơn cũng được ạ.",
-    "other": "Dạ em xin lỗi anh/chị ạ, em đã báo nhân viên xử lý. Anh/chị cho em mã đơn hoặc số điện thoại, nhân viên sẽ gọi lại trong 15–30 phút (07:30–21:00) nhé.",
+    "other": "Dạ em xin lỗi anh/chị ạ, em đã báo nhân viên xử lý. Anh/chị cho em mã đơn hoặc số điện thoại, nhân viên sẽ gọi lại trong giờ làm việc (07:30–21:00) nhé.",
 }
 
 
@@ -2602,9 +2602,9 @@ class MvpBusinessEngine:
                 ctx["pending_support_id"] = None if valid_phone else sup_id
                 await self._save_ctx(session_id, ctx)
                 contact_cta = (
-                    f"Chuyên viên CSKH sẽ liên hệ qua số {valid_phone} trong 15–30 phút (07:30–21:00) ạ."
+                    f"Chuyên viên CSKH sẽ liên hệ qua số {valid_phone} trong giờ làm việc (07:30–21:00) ạ."
                     if valid_phone
-                    else "Anh/chị nhắn giúp em số điện thoại hoặc mã đơn hàng để chuyên viên CSKH gọi hỗ trợ đổi mới 1-1 hoặc hoàn tiền trong 15–30 phút (07:30–21:00) nhé ạ."
+                    else "Anh/chị nhắn giúp em số điện thoại hoặc mã đơn hàng để chuyên viên CSKH gọi hỗ trợ đổi mới 1-1 hoặc hoàn tiền trong giờ làm việc (07:30–21:00) nhé ạ."
                 )
                 return {
                     "status": "ok",
@@ -2649,9 +2649,9 @@ class MvpBusinessEngine:
             ctx["pending_support_id"] = None if valid_phone else sup_id
             await self._save_ctx(session_id, ctx)
             contact_cta = (
-                f"Chuyên viên CSKH sẽ gọi số {valid_phone} trong 15–30 phút (07:30–21:00) để đổi mới ngay ạ."
+                f"Chuyên viên CSKH sẽ gọi số {valid_phone} trong giờ làm việc (07:30–21:00) để đổi mới ngay ạ."
                 if valid_phone
-                else "Anh/chị nhắn giúp em số điện thoại hoặc mã đơn hàng để chuyên viên CSKH gọi hỗ trợ trong 15–30 phút (07:30–21:00) ạ."
+                else "Anh/chị nhắn giúp em số điện thoại hoặc mã đơn hàng để chuyên viên CSKH gọi hỗ trợ trong giờ làm việc (07:30–21:00) ạ."
             )
             return {
                 "status": "ok",
@@ -2708,9 +2708,9 @@ class MvpBusinessEngine:
                 ctx["pending_support_id"] = None if valid_phone else sup_id
                 await self._save_ctx(session_id, ctx)
                 contact_cta = (
-                    f"Chuyên viên CSKH sẽ liên hệ số {valid_phone} trong 15–30 phút (07:30–21:00) để xử lý ngay ạ."
+                    f"Chuyên viên CSKH sẽ liên hệ số {valid_phone} trong giờ làm việc (07:30–21:00) để xử lý ngay ạ."
                     if valid_phone
-                    else "Anh/chị cho em xin số điện thoại hoặc mã đơn hàng để chuyên viên CSKH gọi xử lý trong 15–30 phút (07:30–21:00) ạ."
+                    else "Anh/chị cho em xin số điện thoại hoặc mã đơn hàng để chuyên viên CSKH gọi xử lý trong giờ làm việc (07:30–21:00) ạ."
                 )
                 return {
                     "status": "ok",
@@ -2746,9 +2746,9 @@ class MvpBusinessEngine:
                 ctx["pending_support_id"] = None if valid_phone else sup_id
                 await self._save_ctx(session_id, ctx)
                 contact_cta = (
-                    f"Chuyên viên CSKH sẽ liên hệ số {valid_phone} trong 15–30 phút (07:30–21:00) ạ."
+                    f"Chuyên viên CSKH sẽ liên hệ số {valid_phone} trong giờ làm việc (07:30–21:00) ạ."
                     if valid_phone
-                    else "Anh/chị nhắn giúp em số điện thoại hoặc mã đơn hàng để CSKH liên hệ trong 15–30 phút (07:30–21:00) nhé ạ."
+                    else "Anh/chị nhắn giúp em số điện thoại hoặc mã đơn hàng để CSKH liên hệ trong giờ làm việc (07:30–21:00) nhé ạ."
                 )
                 return {
                     "status": "ok",
@@ -4690,7 +4690,7 @@ class MvpBusinessEngine:
                 ctx["care"] = {**care, "await_contact": not given_phone}
                 await self._save_ctx(session_id, ctx)
                 if given_phone:
-                    reply = "Dạ em ghi lại rồi ạ. Nhân viên sẽ gọi cho mình trong 15–30 phút (07:30–21:00) nhé."
+                    reply = "Dạ em ghi lại rồi ạ. Nhân viên sẽ gọi cho mình trong giờ làm việc (07:30–21:00) nhé."
                 elif kind and care.get("complaint") and not wants_staff:
                     reply = _COMPLAINT_REPLIES.get(kind) or reply
                 res = {
@@ -4707,7 +4707,7 @@ class MvpBusinessEngine:
                 res = await self._handle_support_handoff(session_id=session_id, reason=f"{note}: {message}", contact_phone=_extract_phone_candidate(message)[0], trigger_type=trigger)
             res.update(reply=reply or res.get("reply") or _COMPLAINT_REPLIES[kind or "other"], images=[])
             if _extract_phone_candidate(message)[0] and re.search(r"cho em (?:mã đơn hoặc )?số điện thoại", res["reply"]):
-                res["reply"] = "Dạ em đã chuyển nhân viên và ghi lại số của mình ạ. Nhân viên sẽ gọi cho mình trong 15–30 phút (07:30–21:00) nhé."
+                res["reply"] = "Dạ em đã chuyển nhân viên và ghi lại số của mình ạ. Nhân viên sẽ gọi cho mình trong giờ làm việc (07:30–21:00) nhé."
             return res
         found = match_guard_answer(message, catalog)
         seen = [str(c) for c in ctx.get("last_product_codes") or []]
@@ -4796,7 +4796,7 @@ class MvpBusinessEngine:
             oid = ORDER_ID_RE.search(message)
             if (phone or oid) and not _has_order_verb_signal(message, normalize_vn(message)):
                 self.sheets_store.update_support_contact(ticket_id, phone or oid.group(1).upper(), extra_note=f"Khách bổ sung liên hệ: {message}")
-                return answer("Dạ em ghi lại rồi ạ. Nhân viên sẽ gọi cho mình trong 15–30 phút (07:30–21:00) nhé.", "HANDOFF_SAVED", ticket_id)
+                return answer("Dạ em ghi lại rồi ạ. Nhân viên sẽ gọi cho mình trong giờ làm việc (07:30–21:00) nhé.", "HANDOFF_SAVED", ticket_id)
             if bad_phone:
                 ctx["care"]["await_contact"] = True
                 await self._save_ctx(session_id, ctx)
@@ -5149,7 +5149,7 @@ class MvpBusinessEngine:
                     "status": "ok",
                     "reply": (
                         f"Dạ em đã cập nhật {detail_note} vào phiếu ưu tiên {pending_sup} rồi ạ. "
-                        "Chuyên viên CSKH Siêu thị DT sẽ liên hệ anh/chị trong 15–30 phút (khung giờ 07:30–21:00) để xử lý đổi mới 1-1 hoặc hoàn tiền ngay ạ."
+                        "Chuyên viên CSKH Siêu thị DT sẽ liên hệ anh/chị trong giờ làm việc (07:30–21:00) để xử lý đổi mới 1-1 hoặc hoàn tiền ngay ạ."
                     ),
                     "business_state": "HANDOFF_SAVED",
                     "reference_id": pending_sup,
