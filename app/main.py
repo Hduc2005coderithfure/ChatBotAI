@@ -483,6 +483,54 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         r"\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu|loc|khay|goi|tui|cai|phan)\b|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
     )
 
+    # Đang có giỏ mà khách hỏi ưu đãi của chính giỏ đó ("có được tặng gì", "đủ mốc giảm 30k không", "có tính combo bé khỏe không")
+    _DRAFT_PROMO_ASK_RE = re.compile(
+        r"\b(?:(?:duoc|co) tang (?:gi|kem|them)|tang (?:gi|kem gi)|qua tang|combo|moc giam|du moc|duoc giam (?:gi|khong|ko|k)|co (?:uu dai|khuyen mai|giam) (?:gi|khong|ko|k))\b"
+    )
+    _ASKING_RE = re.compile(r"\?|\b(?:khong|ko|k|hong|chua|gi|sao|nao|nhi|a|chu)\s*$")
+
+    def _draft_promo_reply(draft: dict[str, Any], nd: str, promos: list[dict[str, Any]]) -> str:
+        applied = list(draft.get("applied_promotions") or [])
+        after = int(draft.get("subtotal_after_discount_vnd") or draft.get("subtotal_vnd") or 0)
+        money = lambda v: f"{int(v):,}".replace(",", ".") + "đ"
+        named = None
+        if m := re.search(r"\bcombo ((?:\w+ ){0,2}\w+)", nd):
+            want = set(m.group(1).split()) - {"khong", "ko", "k", "nay", "do", "kia", "a", "nhi", "chu", "khoe"} | ({"khoe"} if "khoe" in m.group(1) else set())
+            named = next((p for p in promos if want and want <= set(normalize_vn(str(p.get("title") or "")).split())), None)
+        if named and not any(a.get("promo_id") == named.get("promo_id") for a in applied):
+            cond = str(named.get("title") or "").split(":", 1)[-1].strip()
+            got = "; đơn đang được " + "; ".join(
+                str(a.get("gift_summary") or "").lower() or f"giảm {money(a.get('discount_vnd') or 0)}" for a in applied
+            ) if applied else ""
+            return f"Dạ giỏ mình chưa đủ điều kiện {str(named.get('title')).split(':')[0].strip()} ạ ({cond}){got}."
+        if not applied:
+            hint = f" {draft['upsell_hint']}" if draft.get("upsell_hint") else ""
+            brief = draft_brief(draft).replace(", tạm tính ", ". Tạm tính: ")
+            return f"Dạ đơn nháp hiện có: {brief}. Đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ.{hint}"
+        parts = []
+        for a in applied:
+            title = str(a.get("title") or "")
+            if int(a.get("discount_vnd") or 0) > 0:
+                parts.append(f"giảm {money(a['discount_vnd'])} ({title})")
+            if a.get("gift_summary"):
+                parts.append(f"{str(a['gift_summary'])[0].lower()}{str(a['gift_summary'])[1:]} ({title})" if not int(a.get("discount_vnd") or 0) else str(a["gift_summary"]).lower())
+        return f"Dạ có ạ, đơn mình đang được {'; '.join(parts)}. Tạm tính còn {money(after)} (chưa gồm phí giao) ạ."
+
+    def _draft_promo_answer(sheets: Any, session_id: str, user_msg: str, draft: dict[str, Any] | None) -> dict[str, Any] | None:
+        nd = normalize_vn(user_msg)
+        if not (draft or {}).get("items") or not _DRAFT_PROMO_ASK_RE.search(nd) or not _ASKING_RE.search(nd) or re.search(r"\b(?:lay|them|bot|bo|doi|chot|dat)\b", nd):
+            return None
+        if re.search(r"\b(?:mon|loai|cai|hop|goi|hu|loc|khay|san pham) (?:do|nay|ay|kia)\b|\brieng\b", nd):
+            return None  # "món đó có quà tặng gì riêng không": hỏi ưu đãi của một món, lớp cũ trả theo món
+        promos_now = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
+        return {
+            "status": "ok", "reply": _draft_promo_reply(draft, nd, promos_now), "business_state": "CONSULTING", "reference_id": None,
+            "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": draft, "images": [], "integration_mode": "curated_answer:promo_draft_status",
+            "brain_tier": "TIER_1_INSTANT",
+        }
+
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
     ) -> dict[str, Any] | None:
@@ -507,8 +555,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     "draft_order": active_draft, "images": [], "integration_mode": "curated_answer:promo_draft_discount",
                     "brain_tier": "TIER_1_INSTANT",
                 }
-            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
             nd = normalize_vn(user_msg)
+            if (promo_now := _draft_promo_answer(sheets, session_id, user_msg, active_draft)) is not None:
+                return promo_now
+            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
             if not (_DRAFT_BROWSE_RE.search(nd) and not _DRAFT_OP_RE.search(nd)):
                 return None
         catalog = sheets.load_catalog()
@@ -1122,6 +1172,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if direct is not None:
                 direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
                 return _enrich_bot_result(direct, original_message)
+            if not post_order_local_route and (
+                promo_now := _draft_promo_answer(request.app.state.sheets_store, session_id, original_message, await request.app.state.storage.get_active_draft(session_id))
+            ) is not None:
+                return _enrich_bot_result(promo_now, original_message)
             if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
                 if reading_reply is not None:

@@ -2090,6 +2090,17 @@ def talk_answer(
         part = [i for i in items if qty and int(i["qty"]) == qty and (not named or str(i["product_code"]) in [p["product_code"] for p in named])]
         if len(part) == 1 and len(items) > 1:
             return ans("line_total", f"Dạ {qty} {_KIND_LABEL[product_kind(catalog.get_by_code(str(part[0]['product_code'])))]} {part[0]['product_name']} là {fmt_vnd(qty * int(part[0]['unit_price_vnd']))} ạ.")
+        mine = [i for i in items if str(i["product_code"]) in {p["product_code"] for p in named}]
+        if not mine and len(items) > 1 and (kind := re.search(r"\b(hop|loc|khay|chen|goi|tui|tho|hu)\b(?: qua)? (?:\w+ )?(?:do|ay|nay|kia)\b", n)):
+            # "2 hộp quà đó bao nhiêu tiền": chỉ món trong giỏ theo quy cách
+            mine = [i for i in items if (got := catalog.get_by_code(str(i["product_code"]))) and product_kind(got) == kind[1]]
+            mine = mine if len(mine) == 1 else []
+        if len(items) > 1 and len(mine) == 1 and not has(r"tong|het|tat ca|ca don|cong lai|thanh tien|ca (?:gio|hai|ba)"):
+            # "khay sữa yến đó nhiêu tiền á": hỏi giá một món trong giỏ, không phải tổng đơn
+            got = catalog.get_by_code(str(mine[0]["product_code"]))
+            q = int(mine[0]["qty"])
+            if got:
+                return ans("line_total", f"Dạ {got['product_name']} giá {_per(got)} ạ" + (f", {q} {_KIND_LABEL[product_kind(got)]} là {fmt_vnd(q * int(got['price_vnd']))}." if q > 1 else "."), [got["product_code"]])
         if items and (not named or about and about["product_code"] in cart) and not has(r"loai|mau|gia"):
             return ans("total", f"Dạ đơn nháp hiện có: {draft_brief(draft).replace(', tạm tính ', '. Tạm tính: ')}. {draft_next_step(draft)}")
         if qty and about and quote:

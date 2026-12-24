@@ -291,3 +291,68 @@ def test_cart_combo_and_storage_questions_are_shop_questions():
 
     for text in ("giỏ này có tính combo bé khỏe không", "chưa mở thì để ngoài được bao lâu nhỉ", "hai khay có đủ mốc giảm 30k không"):
         assert classify_message_domain(text) == "in_domain", text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,cart,needles", [
+    (["lấy 2 hộp Okinawa 100g loại 5 gói với 2 gói zip Okinawa 100g nha", "mua hai hộp hai gói vậy có được tặng gì ko"],
+     {"DT-RH100": 2, "DT-RT100": 2}, ["tặng 1", "Gói zip 100g"]),
+    (["cho anh 2 khay đường phèn DTNest", "hai khay có đủ mốc giảm 30k không"], {"DT-YDP70C": 2}, ["giảm 30.000đ", "478.000đ"]),
+    (["cho chị 2 hũ lẻ KhaNest canxi và 1 khay 4 hũ sữa yến DTNest", "giỏ này có tính combo bé khỏe không"],
+     {"KN-YKC70": 2, "DT-STK70C4": 1}, ["Combo Bé Khỏe", "20.000đ"]),
+    (["lấy 2 hộp quà yến đường phèn DTNest", "có combo quà biếu không"], {"DT-YDP70HQ": 2}, ["chưa đủ điều kiện Combo Quà Biếu"]),
+    (["lấy 2 hộp Okinawa 100g loại 5 gói với 2 gói zip Okinawa 100g nha", "chưa mở thì để ngoài được bao lâu nhỉ"],
+     {"DT-RH100": 2, "DT-RT100": 2}, ["6 tháng", "12 tháng"]),
+    (["cho mình 2 hộp yến đường phèn để biếu nha", "hũ chưa khui thì date được mấy tháng"], {"KN-YDP70HQ": 2}, ["12 đến 24 tháng"]),
+    (["lấy 2 hộp rong nho 240g 12 gói", "mở kiện kiểm có đúng hộp 12 gói được chứ"], {"DT-RH240": 2}, ["đồng kiểm", "đủ số lượng"]),
+    (["cho mình 2 hộp quà yến tứ vị DTNest", "gửi đi tỉnh có bọc hộp cho khỏi móp không em"], {"DT-YTV70HQ": 2}, ["chống sốc"]),
+])
+async def test_side_questions_with_a_cart_answer_the_question_and_keep_the_cart(tmp_path, turns, cart, needles):
+    got, replies = await _chat(tmp_path, turns)
+    assert got == cart, got
+    assert all(x in replies[-1] for x in needles), replies[-1]
+
+
+@pytest.mark.asyncio
+async def test_shipping_fee_request_does_not_overwrite_the_address(tmp_path):
+    async def steps(shop):
+        await shop.say("lấy 1 hộp quà yến đường phèn DTNest với 1 chén chè ngũ vị, giao Test Nguyễn Tâm, 0900000424, 24 Nguyễn Văn Cừ, Cần Thơ nha")
+        reply = await shop.say("giao xuống Cần Thơ shop báo ship trước giúp nha")
+        assert "báo trước" in reply and shop.draft.get("shipping_address", "").startswith("24 Nguyễn Văn Cừ"), (reply, shop.draft.get("shipping_address"))
+    await _with_shop(tmp_path, steps)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,needles", [
+    (["dtnes cho e 1 lốc yến trẻ em với 2 khay màng co đường phèn", "thêm 1 khay 4 hũ sữa yến trẻ em DTNest nữa nha", "khay sữa yến đó nhiêu tiền á"],
+     ["Sữa yến dành cho trẻ em (4 hũ)", "230.000đ"]),
+    (["cho mình 2 hộp quà yến đường phèn DTNest và 1 lốc trẻ em DTNest", "2 hộp quà đó bao nhiêu tiền"], ["Hộp quà yến chưng đường phèn", "580.000đ"]),
+    (["cho mình 2 hộp quà yến đường phèn DTNest và 1 lốc trẻ em DTNest", "lốc đó giá sao"], ["Lốc yến chưng dành cho trẻ em", "276.000đ"]),
+    (["hũ lẻ DTNest đường phèn với không đường giá sao shop", "lấy chị 3 hũ loại 45k nha", "không đường nha, cho ba chị",
+      "thêm 1 hũ loại đường phèn vừa báo nữa", "ktra giùm chị loại nào 3 hũ ấy"], ["3 hũ trong đơn là DTNest - Yến chưng không đường 70ml"]),
+])
+async def test_asking_about_one_item_in_the_cart_names_that_item(tmp_path, turns, needles):
+    _, replies = await _chat(tmp_path, turns)
+    assert all(x in replies[-1] for x in needles), replies[-1]
+
+
+@pytest.mark.asyncio
+async def test_contact_info_after_a_voucher_and_a_shipping_question_is_confirmed(tmp_path):
+    _, replies = await _chat(tmp_path, ["lấy chị 3 hộp quà DTNest đường phèn", "chị có mã DTFOOD10, cộng thêm với combo được không",
+                                        "gửi đi tỉnh có bọc hộp cho khỏi móp không em", "chị gửi Test Nguyễn Nga, 0900000417, 38 Lê Duẩn, Đà Nẵng nha"])
+    assert "Test Nguyễn Nga" in replies[-1] and "38 Lê Duẩn" in replies[-1] and "Lưu ý ưu đãi" not in replies[-1], replies[-1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order,ask,needle", [
+    ("đặt 2 hộp rong nho Okinawa 100g 5 gói, gửi Test Nguyễn Ngọc, 0900000453, 12 Trần Phú, Nha Trang", "đơn này phí ship sao shop?", "dưới 300.000đ"),
+    ("lấy 2 hộp quà DTNest đường phèn, gửi Test Lan, 0900000111, 5 Lê Duẩn, Đà Nẵng", "phí ship đơn của mình bao nhiêu vậy", "giao về Đà Nẵng"),
+    ("lấy 2 hộp quà DTNest đường phèn, gửi Test Lan, 0900000111, 5 Lê Thánh Tôn, Nha Trang", "đơn này ship bao nhiêu", "miễn phí giao nội thành Nha Trang"),
+])
+async def test_ship_fee_of_a_confirmed_order_uses_its_total_and_address(tmp_path, order, ask, needle):
+    async def steps(shop):
+        await shop.say(order)
+        await shop.confirm()
+        reply = await shop.say(ask)
+        assert needle in reply and "bổ sung" not in reply, reply
+    await _with_shop(tmp_path, steps)

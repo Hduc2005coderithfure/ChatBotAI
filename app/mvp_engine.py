@@ -1501,6 +1501,12 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
                 out["items"], out["edited"] = keep, True
                 continue
             return None
+        if not re.search(r"\d", clean) and re.search(
+            r"\b(?:bao (?:ship|phi|gia|truoc)|phi (?:ship|giao|van chuyen)|ship (?:bao nhieu|truoc)|bao lau|may ngay|mat may|duoc khong|co duoc|co boc|boc (?:hop|chong))\b", normalize_vn(clean)
+        ):
+            out["rest"].append(seg)  # "giao xuống Cần Thơ shop báo ship trước giúp nha": hỏi phí giao, không phải địa chỉ mới
+            in_addr = False
+            continue
         lead = _ADDR_LEAD_RE.match(clean)
         body = clean[lead.end():] if lead else clean
         if _ADDR_START_RE.match(body) and not _ITEM_UNIT_RE.search(norm):
@@ -3679,6 +3685,16 @@ class MvpBusinessEngine:
             return None  # so cỡ: lớp cũ chọn theo đúng quy cách và dòng đang xem
         if (draft or {}).get("items") and not reading.cart_ops and re.search(r"\b(?:tong|tat ca|het)\b.*\b(?:bao nhieu|nhieu)\b|\btong (?:tien|don|cong)\b", n):
             return None  # hỏi tổng giỏ: lớp cũ cộng tiền từ đơn nháp
+        pointed = re.search(r"\b(hop|loc|khay|chen|goi|tui|tho|hu)\b(?: qua)? (?:\w+ )?(?:do|ay|nay|kia)\b", n)
+        if pointed and len((draft or {}).get("items") or []) > 1 and not reading.cart_ops and re.search(r"\b(?:bao nhieu|nhieu tien|gia)\b", n):
+            # "2 hộp quà đó bao nhiêu tiền", "lốc đó giá sao": hỏi giá đúng món trong giỏ có quy cách đó
+            mine = [(p, int(i["qty"])) for i in draft["items"] if (p := catalog.get_by_code(str(i["product_code"]))) and product_kind(p) == pointed[1]]
+            if len(mine) == 1:
+                p, q = mine[0]
+                text = f"Dạ {p['product_name']} giá {format_vnd(p['price_vnd'])}/{unit_word(p)} ạ" + (f", {q} {unit_word(p)} là {format_vnd(q * int(p['price_vnd']))}." if q > 1 else ".")
+                ctx["talk_focus"], ctx["last_product_codes"] = p["product_code"], [p["product_code"]]
+                await self._save_ctx(session_id, ctx)
+                return self._plain_talk(session_id, text, draft)
         recap = (draft or {}).get("items") and not reading.cart_ops and re.search(r"\b(?:nhac|doc|xem|coi|kiem tra) lai\b.*\bdon\b", n)
         if not reading.not_sold and re.search(r"\brong nho tuoi\b", n):
             reading = replace(reading, not_sold="rong nho tươi")  # danh mục chỉ có rong nho tách nước
@@ -4095,6 +4111,19 @@ class MvpBusinessEngine:
         live = [o for o in orders if str(o.get("order_status") or "") != "CANCELLED"]
         ctx = await self._load_ctx(session_id)
         pend = ctx.get("pending_post_order_confirm")
+        if live and not has_draft and re.search(r"\bdon\b", n) and re.search(r"\b(?:phi (?:ship|giao|van chuyen)|tien ship|cuoc (?:ship|giao)|ship (?:bao nhieu|sao|the nao|tinh sao|nhieu))\b", n):
+            # "đơn này phí ship sao shop?": tính theo đúng tổng tiền và địa chỉ của đơn đã chốt (POL_SHIP_02)
+            last = live[0]
+            total = int(float(last.get("total_vnd") or 0))
+            loc = extract_shipping_location_info(str(last.get("shipping_address") or ""))
+            head = f"Dạ đơn {last.get('order_id')} ({format_vnd(total)})"
+            if loc and loc["zone"] == "provincial":
+                text = f"Dạ đơn {last.get('order_id')} giao về {loc['label']} nên phí ship tính theo đơn vị vận chuyển, bên em báo chính xác trước khi gửi ạ."
+            elif total >= 300000:
+                text = f"{head} được miễn phí giao nội thành Nha Trang trong bán kính 5km ạ. Xa hơn 5km thì bên em báo phí trước khi gửi."
+            else:
+                text = f"{head} dưới 300.000đ nên phí ship tính theo đơn vị vận chuyển, bên em báo chính xác trước khi gửi ạ."
+            return put(text, "local_mvp_engine")
         # Đơn nháp mới sau khi đã đặt đơn: dùng lại thông tin nhận hàng của đơn vừa chốt trong phiên này
         if has_draft and orders and reply.startswith("Dạ em đã ghi nhận:") and not any(draft.get(k) for k in ("customer_name", "customer_phone", "shipping_address")):
             last = orders[0]
@@ -4194,6 +4223,14 @@ class MvpBusinessEngine:
                         return put(f"Dạ bên em có hũ lẻ 70ml để mình dùng thử ạ:\n{lines}\nMình lấy mấy hũ loại nào ạ?", "local_mvp_engine")
                 except Exception:
                     pass
+            which = re.search(r"\b(\d{1,2}|mot|hai|ba|bon|nam|sau) (hop|loc|khay|chen|goi|tui|tho|hu)\b", n)
+            if has_draft and which and re.search(r"\b(?:loai|mon|vi|cai) (?:nao|gi)\b", n) and not re.search(r"\b(?:them|lay|dat|mua|doi|bo|chot|con hang)\b", n):
+                # "ktra giùm chị loại nào 3 hũ ấy": hỏi món nào trong giỏ có số lượng đó
+                q = int(which[1]) if which[1].isdigit() else ["mot", "hai", "ba", "bon", "nam", "sau"].index(which[1]) + 1
+                catalog_now = self.sheets_store.load_catalog()
+                mine = [i for i in draft["items"] if int(i["qty"]) == q and product_kind(catalog_now.get_by_code(str(i["product_code"])) or {}) == which[2]]
+                if len(mine) == 1:
+                    return put(f"Dạ {q} {which[0].split()[1].replace('hu', 'hũ').replace('hop', 'hộp').replace('loc', 'lốc').replace('goi', 'gói')} trong đơn là {mine[0]['product_name']} ạ.", "local_mvp_engine", "DRAFT_COLLECTING")
             if re.search(r"\b(?:gio|don) (?:cua )?(?:minh|toi|em|anh|chi)? ?(?:dang )?co gi(?: roi)?\b|\btrong gio co gi\b", n):
                 if has_draft:
                     return put(f"Dạ đơn nháp hiện có: {draft_brief(draft)}. {draft_next_step(draft)}", "local_mvp_engine", "DRAFT_COLLECTING")
@@ -4202,6 +4239,8 @@ class MvpBusinessEngine:
 
     async def _plain_question(self, session_id: str, message: str, n: str, reply: str, result: dict[str, Any], focus_before: str | None = None) -> bool:
         """Câu hỏi rõ ý mà câu trả lời lạc: trả đúng theo bảng sản phẩm, chính sách. Không đụng câu ghi đơn, chuyển nhân viên."""
+        if re.search(r"(?<!\d)(?:0|\+?84)\d{9}(?!\d)", re.sub(r"[ .-]", "", message)):
+            return False  # khách gửi số điện thoại, tên, địa chỉ: giữ câu xác nhận thông tin nhận hàng
         if str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_", "POST_ORDER")) or reply.startswith(("Dạ em đã ghi nhận", "Dạ vâng ạ")):
             return False
         if str(result.get("integration_mode") or "") in ("curated_answer:tho_800", "curated_answer:multi_intent"):
@@ -4239,6 +4278,8 @@ class MvpBusinessEngine:
             result.pop("quick_replies", None)
             return True
         code = ctx.get("talk_focus") or (seen[0] if len(seen) == 1 else None) or (items[0]["product_code"] if len(items) == 1 else None)
+        if not code and len(items) > 1 and len({infer_product_line_for_code(str(it["product_code"])) for it in items}) == 1:
+            code = items[0]["product_code"]  # giỏ nhiều món cùng một dòng (2 hộp + 2 gói rong nho): hỏi bảo quản là hỏi dòng đó
         if "sữa yến" in message.lower() and not str(code or "").startswith("DT-ST"):
             code = "DT-STK70"
         if code and (side := re.search(r"\bhang (dat|re) hon\b", n)) and code[:3] in ("KN-", "DT-"):
@@ -6990,7 +7031,8 @@ class MvpBusinessEngine:
             reply_parts.extend(warnings)
         if v_clear:
             reply_parts.append("Dạ em đã gỡ mã giảm giá khỏi đơn nháp theo yêu cầu của anh/chị ạ.")
-        if promo_eval["voucher_notice"]:
+        if promo_eval["voucher_notice"] and (v_turn or not (extracted_name or valid_phone or extracted_addr)):
+            # đã báo lúc khách nhập mã; lượt chỉ gửi thông tin nhận hàng thì không nhắc lại
             reply_parts.append(f"Lưu ý ưu đãi: {promo_eval['voucher_notice']}")
 
         honoree = f" cho anh/chị {customer_name}" if customer_name else ""
