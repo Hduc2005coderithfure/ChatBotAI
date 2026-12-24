@@ -2242,7 +2242,7 @@ def talk_answer(
         if has(r"han (?:su )?dung|hsd") and "tho" not in normalize_vn(name).split() and any(k in normalize_vn(name) for k in ("yen chung", "sua yen", "yen dong trung")):
             return ans("expiry", "Dạ yến hũ chưa mở dùng được 12–24 tháng tùy lô, ngày cụ thể in trên nắp hoặc bao bì ạ.", None)
         opened = not has(r"(?:chua|khong) (?:mo|khui|an|uong|dung)|con nguyen") and has(r"mo (?:nap|hu|ra|roi)|khui|an khong het|con thua|dang (?:an|uong) do|uong do|an do")
-        store = has(r"tu lanh|ngoai tu|de ngoai|cat (?:\w+ )?ngoai|de o ngoai|bao quan|cat (?:o )?dau|cat tu|de (?:o )?dau|de tu|ngan mat|ngan da|de duoc bao lau|cat (?:\w+ )?bao lau|cat duoc")
+        store = has(r"tu lanh|ngoai tu|de ngoai|bo (?:ra |vao |vo )?(?:ngoai|tu|ngan)|cat (?:\w+ )?ngoai|de o ngoai|bao quan|cat (?:o )?dau|cat tu|de (?:o )?dau|de tu|ngan mat|ngan da|de duoc bao lau|cat (?:\w+ )?bao lau|cat duoc")
         is_yen = any(k in normalize_vn(name) for k in ("yen chung", "sua yen", "che yen", "yen dong trung")) and "tho" not in normalize_vn(name).split()
         if (opened or store) and is_yen and not has(r"giao (?:ve|den|tan|hang|bao)|phi|ship|rong nho|thach"):
             if opened:

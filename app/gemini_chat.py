@@ -458,10 +458,29 @@ _AMOUNT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{3})+)\s*(?:đ|vnđ|vnd|đồ
 _MONEY_WORDS_RE = re.compile(r"(?<!\w)(?:giảm|còn|ưu đãi|tổng|tặng|phí|miễn phí|freeship|đơn từ|tạm tính|chênh|tiết kiệm)(?!\w)", re.IGNORECASE)
 
 
+_OUT_OF_STOCK_RE = re.compile(r"(?<!\w)(?:tạm hết|hết hàng|hết sạch|hết mẫu|ngừng bán|không còn hàng|đã hết)(?!\w)", re.IGNORECASE)
+# Hứa giờ giao cụ thể ("kịp 7h tối nay"): nguồn chỉ có mốc khoảng (2–4 giờ nội thành, 2–4 ngày đi tỉnh)
+_CLOCK_PROMISE_RE = re.compile(
+    r"(?<!\w)(?:kịp|trước|đúng)\s+\d{1,2}\s*(?:h|giờ)(?:\s*\d{2})?\s*(?:tối|chiều|sáng|trưa)?\s*(?:nay|mai)?(?!\w)"
+    r"|(?<!\w)\d{1,2}\s*(?:h|giờ)\s*(?:tối|chiều|sáng|trưa)\s*(?:nay|mai)(?!\w)|(?<!\w)kịp\s+(?:tối|chiều|trưa|sáng)\s+(?:nay|mai)(?!\w)",
+    re.IGNORECASE,
+)
+
+
 def contradicts_catalog(reply: str, catalog: CatalogStore) -> bool:
-    """Câu AI tự khẳng định "chỉ có", "không có loại..." hoặc nêu giá lệch với món nó nhắc tới."""
-    if _EXCLUSIVE_CLAIM_RE.search(reply):
+    """Câu AI tự khẳng định "chỉ có", "không có loại...", báo hết hàng món đang bán, hứa giờ giao cụ thể, hoặc nêu giá lệch với món nó nhắc tới."""
+    if _EXCLUSIVE_CLAIM_RE.search(reply) or _CLOCK_PROMISE_RE.search(reply):
         return True
+    if _OUT_OF_STOCK_RE.search(reply):
+        # Chỉ được báo hết hàng khi câu nêu đúng món đang hết trong danh mục
+        low_reply = normalize_vn(reply)
+        sold_out = [
+            p for p in catalog.products if not p.get("in_stock")
+            and (re.search(rf"(?<![\w-]){re.escape(str(p.get('product_code') or '#'))}(?![\w-])", reply, re.IGNORECASE)
+                 or normalize_vn(str(p.get("product_name") or "#")) in low_reply)
+        ]
+        if not sold_out:
+            return True
     for part in re.split(r"[\n;!?]+|\.(?:\s|$)", reply):
         amounts = [int(a.replace(".", "")) for a in _AMOUNT_RE.findall(part)]
         if len(amounts) != 1 or _MONEY_WORDS_RE.search(part):

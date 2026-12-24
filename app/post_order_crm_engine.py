@@ -108,14 +108,17 @@ _SWITCH_TO_COD_RE = re.compile(
 )
 
 _EDIT_PHONE_RE = re.compile(
-    r"\b(?:doi sdt|doi so dien thoai|sua sdt|sua so dien thoai|nhap nham so|nham sdt|nham so dien thoai|cap nhat sdt)\b"
+    r"\b(?:doi sdt|doi so dien thoai|sua sdt|sua so dien thoai|nhap nham so|nham sdt|nham so dien thoai|cap nhat sdt"
+    r"|(?:nhan|nhap|ghi|gui|de) (?:sai|nham|lon) (?:so|sdt)|sai (?:so dien thoai|sdt)|(?:so|sdt)(?: dien thoai)? dung (?:la|ne))\b"
 )
 _EDIT_ADDRESS_RE = re.compile(
     r"\b(?:doi dia chi|sua dia chi|cap nhat dia chi|nhap nham dia chi|giao qua dia chi|doi sang dia chi|giao sang|chuyen dia chi|doi noi nhan)\b"
 )
 
 _MODIFY_ORDER_ITEMS_RE = re.compile(
-    r"\b(?:doi sang|doi thanh|(?:doi|sua) don(?: hang)?(?: lai)? (?:thanh|sang)|doi vi|doi phan loai|doi mau|thay bang|sua don|tang len|tang so luong|giam xuong|giam con|giam so luong|bot di \d+|sua so luong)\b"
+    r"\b(?:doi sang|doi thanh|(?:doi|sua) don(?: hang)?(?: lai)? (?:thanh|sang)|doi vi|doi phan loai|doi mau|thay bang|sua don|tang len|tang so luong|giam xuong|giam con|giam so luong|bot di \d+|sua so luong"
+    r"|bo (?:\w+ ){1,6}?(?:ra|khoi don)|giu lai (?:\w+ ){1,6}?thoi|them (?:\w+ ){1,8}?vao don"
+    r"|(?:doi|chuyen) (?:giup |gium |cho minh |giup minh )?(?:sang|qua) (?:vi|loai|mau|hop|hu|loc))\b"
 )
 
 _ORDER_STATUS_CHECK_RE = re.compile(
@@ -350,6 +353,12 @@ def _extract_delivery_note_text(message: str) -> str:
 
 
 def _extract_new_address_for_post_order(message: str) -> str | None:
+    both = re.search(r"\b(?:đổi|sửa|chuyển)\s+(?:sang|thành|qua|về|lại)\s+(\d{1,4}[^,\n]*(?:,\s*[^,\n\d]{2,40}){0,3})", message, re.IGNORECASE)
+    if both and re.search(r"(?:địa chỉ|dia chi)", message, re.IGNORECASE):
+        cand = re.sub(r"[,\s]*(?:sđt|sdt|số|so)\b.*$", "", both.group(1), flags=re.IGNORECASE).strip(" .,;-")
+        cand = re.sub(r"\s+(?:giúp|nhé|nha|ạ|với)(?:\s+(?:mình|anh|chị|em|ạ|nhé|nha))*$", "", cand, flags=re.IGNORECASE).strip(" .,;-")
+        if len(cand) >= 8:
+            return cand
     m = re.search(
         r"(?:đổi địa chỉ(?:\s+nhận(?:\s+hàng)?)?(?:\s+sang|\s+thành|\s+về|\s+qua|\s+là)?|sửa địa chỉ(?:\s+sang|\s+thành|\s+là)?|cập nhật địa chỉ(?:\s+là)?|giao\s+(?:qua|sang|về|tới)(?:\s+địa\s+chỉ)?|đổi\s+nơi\s+nhận(?:\s+sang|\s+về)?)\s*[:\-]?\s*([^\n;?]{5,180})",
         message,
@@ -436,6 +445,52 @@ def _parse_post_order_items_modification(
         if err:
             return (None, err)
 
+    def _line(p: dict[str, Any], q: int) -> dict[str, Any]:
+        return {"product_code": p["product_code"], "product_name": p["product_name"], "qty": int(q), "unit_price_vnd": int(p["price_vnd"]),
+                "line_total_vnd": int(p["price_vnd"]) * int(q), "image_url": p.get("image_url")}
+
+    def _which(seg: str) -> int | None:
+        """Món trong đơn khớp đoạn khách nói ("hộp thạch thanh"): theo mã khớp, rồi theo số từ trùng tên."""
+        prod = _match_product_from_segment(seg, catalog)
+        for i, it in enumerate(current_items):
+            if prod and it["product_code"] == prod["product_code"]:
+                return i
+        words = set(normalize_vn(seg).split()) - {"hop", "hu", "loc", "khay", "goi", "tui", "chen", "cai", "mon", "luon", "di", "nha", "shop", "ra", "thoi"}
+        scores = [(len(words & set(normalize_vn(str(it.get("product_name") or "")).split())), i) for i, it in enumerate(current_items)]
+        scores.sort(reverse=True)
+        if scores and scores[0][0] >= 1 and (len(scores) == 1 or scores[0][0] > scores[1][0]):
+            return scores[0][1]
+        return None
+
+    # "bỏ hộp thạch thanh ra luôn", "giữ lại hộp chè 4 chén thôi": bỏ món khỏi đơn đã chốt
+    drop_m = re.search(r"\bbo (.+?) (?:ra|khoi don)\b", norm)
+    keep_m = re.search(r"\bgiu lai (.+?) thoi\b", norm)
+    if (drop_m or keep_m) and len(current_items) >= 2:
+        keep_idx = _which(keep_m.group(1)) if keep_m else None
+        drop_idx = _which(drop_m.group(1)) if drop_m else None
+        if keep_idx is not None and (drop_idx is None or drop_idx != keep_idx):
+            return ([dict(current_items[keep_idx])], None)
+        if drop_idx is not None:
+            return ([dict(x) for i, x in enumerate(current_items) if i != drop_idx], None)
+        return (None, "Dạ mình muốn bỏ món nào trong đơn ạ? Đơn đang có: " + ", ".join(f"{it['product_name']} x{it['qty']}" for it in current_items) + ".")
+
+    # "thêm 1 lốc trẻ em KhaNest canxi vào đơn vừa rồi": thêm món vào đơn đã chốt
+    add_m = re.search(r"(?:thêm|them)\s+(.+?)\s+(?:vào|vao)\s+(?:đơn|don)\b", message, re.IGNORECASE)
+    if add_m:
+        from app.mvp_engine import _extract_item_requests
+
+        found, err = _extract_item_requests("đặt " + add_m.group(1).strip(), catalog, [], False, None)
+        if found:
+            merged = [dict(x) for x in current_items]
+            for p, q in found:
+                hit = next((x for x in merged if x["product_code"] == p["product_code"]), None)
+                if hit:
+                    hit.update(_line(p, int(hit["qty"]) + int(q)))
+                else:
+                    merged.append(_line(p, q))
+            return (merged, None)
+        return (None, err or "Dạ mình muốn thêm món nào vào đơn ạ? Mình nhắn giúp em tên món và số lượng nhé.")
+
     # 1. Mẫu 'đổi [A] sang/thành [B]' hoặc 'đổi sang [B]'
     swap_m = re.search(
         r"(?:đổi|thay)\s+(?:từ\s+|món\s+|vị\s+|loại\s+)?(.*?)\s*(?:sang|thành|bằng|qua)\s+([^\n?]+)",
@@ -443,7 +498,7 @@ def _parse_post_order_items_modification(
         re.IGNORECASE,
     )
     # "đổi thành 2 hũ được không": chỉ đổi số lượng, cùng quy cách đang có trong đơn
-    qty_only = re.search(r"\b(?:doi|sua|chuyen)(?: (?:thanh|sang|lai|qua))* (\d{1,3}) ?(hu|hop|loc|khay|goi|tui|chen|tho|cai|phan)?(?: (?:duoc|dc|khong|ko|k|nhe|nha|a|di|giup|minh|em|shop|voi|cho))*$", norm.strip(" .!?"))
+    qty_only = re.search(r"\b(?:doi|sua|chuyen)(?: (?:thanh|sang|lai|qua))* (\d{1,3}) ?(hu|hop|loc|khay|goi|tui|chen|tho|cai|phan)?(?: (?:duoc|dc|khong|ko|k|nhe|nha|a|di|giup|minh|em|shop|voi|cho|gium|luon|nhen))*$", normalize_vn(re.split(r"[,.;!?]", message)[0]).strip())
     if qty_only and len(current_items) == 1:
         unit_word = normalize_vn(str((catalog.get_by_code(current_items[0]["product_code"]) or {}).get("unit") or "")).split()
         if qty_only.group(2) in (None, "cai", "phan") or (unit_word and unit_word[0] == qty_only.group(2)):
@@ -822,6 +877,9 @@ async def try_handle_post_order_turn(
             _POST_CONFIRM_YES_RE.search(raw_norm)
             or (_POST_CONFIRM_YES_LOOSE_RE.match(raw_norm) and not _POST_CONFIRM_NEG_RE.search(raw_norm))
             or raw_norm in ("dong y", "ok", "oke", "vang", "dung", "dung roi", "xac nhan", "co", "sua luon", "huy luon")
+            # "ok cảm ơn shop, để đợt sau mình đặt lại" khi bot vừa hỏi xác nhận hủy: đồng ý hủy
+            or p_action == "CONFIRM_CANCEL" and bool(re.match(r"(?:ok|oke|okay|u|uh|vang|da|duoc|dong y)\b", raw_norm))
+            and bool(re.search(r"\b(?:dot sau|lan sau|de sau|hom khac|dip khac)\b|\bdat lai\b", raw_norm)) and not _POST_CONFIRM_NEG_RE.search(raw_norm)
         )
         if is_yes and pending.get("order_id"):
             target_oid = str(pending["order_id"])

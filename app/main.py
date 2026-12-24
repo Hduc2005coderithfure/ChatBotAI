@@ -881,6 +881,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return locked, lock
 
     async def _try_turn_reader(request: Request, session_id: str, message: str) -> tuple[dict | None, str | None]:
+        customer_said = message  # câu khách gõ, giữ lại khi các bước dưới viết lại câu
         state = request.app.state
         reader = state.turn_reader
         started = time.monotonic()
@@ -1010,7 +1011,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if act == "cho_thong_tin":
                 return None, None
             reason = "answered"
-            result = await engine.answer_reading(session_id, message if state.settings.TURN_READER_ENABLED else reading.rewritten, reading, checked=not state.settings.TURN_READER_ENABLED)
+            result = await engine.answer_reading(session_id, message if state.settings.TURN_READER_ENABLED else reading.rewritten, reading, checked=not state.settings.TURN_READER_ENABLED, raw=customer_said)
             if result is not None:
                 if not state.settings.TURN_READER_ENABLED:
                     result["integration_mode"] = "local_mvp_engine"

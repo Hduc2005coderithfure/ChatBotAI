@@ -256,6 +256,8 @@ def order_in_focus(message: str, n: str, focus: dict[str, Any] | None, catalog: 
     """"chốt lốc đó một cái", "chốt 1 túi thui": khách đặt món vừa nói tới mà không gọi tên thì viết lại đủ tên món."""
     if not focus or not focus.get("in_stock") or "?" in message or re.search(r"\d{6,}|\bđừng\b", message.lower()):
         return None
+    if re.search(r"\b\d{2,3}(?:[.,]000| ?(?:k|nghin|ngan)\b)", normalize_vn(message)) or re.search(r"\bp\d{4,}\b", n):
+        return None  # "lấy 3 hũ loại 45k": khách chọn theo giá, để lớp sau so với danh sách vừa báo
     if not re.search(r"\b(?:chot|lay|dat|mua)\b", n) or re.search(
         r"\b(?:khong|ko|chua|cuoi|dau|thu|nua|huy|bo|doi|them|bot|neu|khac|moi|va|voi|bao nhieu|gia bao|yen|thach|rong|che|sua|baby|dtnest|khanest|okinawa|khasea|duong|premium|bieu|tang|thong tin|anh chuyen)\b", n
     ):

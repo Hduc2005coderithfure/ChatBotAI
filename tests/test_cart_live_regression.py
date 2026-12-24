@@ -313,7 +313,7 @@ async def test_luong4_followups_quantity_voucher_delivery_and_phone(shop):
     a = await say(shop, "đặt 1 hộp chè yến 4 chén")
     a = await say(shop, "mình có mã DTFOOD10")
     assert "DTFOOD10" not in a["reply"] and "ngoài chuyên môn" not in a["reply"]
-    assert a["draft_order"]["discount_vnd"] == 72000
+    assert a["draft_order"]["discount_vnd"] == 48000  # DTFOOD10 không cộng dồn: lấy mức lợi hơn (48.000đ > 24.000đ)
 
 
 @pytest.mark.asyncio
@@ -577,7 +577,7 @@ async def test_dtnest_for_kid_is_remembered(shop):
 
 @pytest.mark.asyncio
 async def test_typed_voucher_is_remembered_when_asking_discount(shop):
-    for amount, must in (("300k", "30.000đ"), ("1 triệu", "130.000đ"), ("100k", "200.000đ")):
+    for amount, must in (("300k", "30.000đ"), ("1 triệu", "80.000đ"), ("100k", "200.000đ")):  # DTFOOD10 không cộng dồn với ưu đãi đơn 1 triệu
         await shop.post("/api/v1/sessions", json={"reset": True})
         await say(shop, "mình có mã DTFOOD10")
         r = (await say(shop, f"đơn {amount} giảm bao nhiêu"))["reply"]
