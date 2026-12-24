@@ -453,6 +453,8 @@ async def test_choosing_a_new_order_after_the_question_makes_a_second_order(tmp_
     (["shop ơi mình mới nhận hàng mở ra thấy hũ bị bể 1 hũ rồi"], ["14 ngày", "07 ngày"], ["30 phút"]),
     (["mình mới nhận lốc yến mà kiểm lại thấy thiếu 1 hũ shop ơi"], ["giao bù"], ["món bị thiếu"]),
     # Vòng 7 (25/12/2026)
+    (["hũ lẻ DTNest đường phèn với không đường giá sao shop"], ["45.000đ"], ["mấy phần"]),
+    (["shop báo giá theo thứ tự cho mình nha, khay rồi tới lốc đường phèn DTNest"], ["254.000đ", "264.000đ"], ["mấy phần"]),
     (["cho mình 1 gói zip rong nho Okinawa 100g", "khanet duog fen hu le bn 1 hu"], ["37.000đ/hũ"], ["lấy mấy", "mua cho"]),
     (["cho em 1 túi thạch rong nho nửa ký, 2 chén chè yến rong nho", "vậy baby joy xoài nhiu 1 hộp"], ["Vị Xoài", "300.000đ"], ["Vị Dâu", "Vị Vải"]),
     (["baby joy vị việt quất còn ko"], ["tạm hết hàng", "Vị Dâu"], ["còn hàng không ạ", "Mình có muốn chọn"]),

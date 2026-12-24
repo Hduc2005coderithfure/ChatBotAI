@@ -4134,7 +4134,8 @@ class MvpBusinessEngine:
         only_price = re.search(r"\b(?:bao nhieu|bn|bnhieu|nhieu tien|gia (?:sao|bao|the nao|nhieu|ca)|gia\b|co (?:loc|hop|khay) \d+|may hu)", n) and not re.search(
             r"\b(?:lay|dat|mua|chot|them|ghi|cho (?:minh|chi|anh|em|toi|tui|mik) \d)\b(?! (?:\w+ ){0,2}?(?:gia|bao nhieu))", n)
         # Lần hỏi giá đầu tiên (chưa có giỏ) vẫn giữ một câu hỏi dẫn dắt theo thiết kế tư vấn
-        if only_price and (draft or {}).get("items") and not re.search(r"\d{6,}", re.sub(r"[\s.]", "", message)):
+        # Bảng giá nhiều món (khách hỏi giá vài loại) thì cũng chỉ báo giá
+        if only_price and ((draft or {}).get("items") or out.count("\n- ") >= 2) and not re.search(r"\d{6,}", re.sub(r"[\s.]", "", message)):
             tail_re = r"\s*(?:Mình|Anh|Chị|Anh/chị|Bạn)(?: mua cho [^?.]{0,60}?,)? (?:lấy|chọn) (?:món nào(?:,| và)? )?(?:mấy|bao nhiêu) [^?.\n]{0,40}\?\s*$"
             if re.search(tail_re, out) and len(re.sub(tail_re, "", out).split()) >= 5:
                 out = re.sub(tail_re, "", out).rstrip()
