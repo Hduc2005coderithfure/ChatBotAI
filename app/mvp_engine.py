@@ -5303,34 +5303,21 @@ class MvpBusinessEngine:
                 "integration_mode": "local_mvp_engine",
             }
 
-        # 2A-3. Khiếu nại quá hạn 48 giờ (lần 1 từ chối mềm mỏng không dạy đời; lặp lại / bức xúc -> chuyển thẳng CSKH)
+        # 2A-3. Khiếu nại quá hạn 48 giờ (duc chốt 25/12/2026): nói rõ chính sách, chuyển nhân viên tư vấn ngay
         if is_over_48h_damage_complaint(message):
-            repeat_cnt = int(ctx.get("complaint_repeat_count") or 0)
-            if repeat_cnt >= 1:
-                return await self._handle_support_handoff(
-                    session_id=session_id,
-                    reason=f"Khiếu nại khách hàng lặp lại (quá 48h): {message}",
-                    contact_phone=None,
-                    trigger_type="COMPLAINT",
-                )
-            ctx["complaint_repeat_count"] = repeat_cnt + 1
-            await self._save_ctx(session_id, ctx)
-            return {
-                "status": "ok",
-                "reply": (
-                    "Dạ em rất tiếc về sự cố sản phẩm bị hư hỏng ạ. Theo quy định của Siêu thị DT, thời hạn tiếp nhận "
-                    "đổi trả hoặc hoàn tiền với hàng nứt vỡ vận chuyển là trong vòng 48 giờ kể từ lúc nhận hàng, "
-                    "nên trường hợp đã quá thời hạn này bên em rất mong anh/chị thông cảm vì không thể áp dụng chính sách đổi trả được ạ. "
-                    "Nếu mình vẫn muốn, em chuyển nhân viên CSKH xem lại giúp nhé?"
-                ),
-                "business_state": "CONSULTING",
-                "reference_id": None,
-                "session_id": session_id,
-                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-                "draft_order": active_draft,
-                "images": [],
-                "integration_mode": "local_mvp_engine",
-            }
+            res = await self._handle_support_handoff(
+                session_id=session_id,
+                reason=f"Khiếu nại hàng bể vỡ quá 48 giờ: {message}",
+                contact_phone=None,
+                trigger_type="COMPLAINT",
+            )
+            sup_id = res.get("reference_id") or ""
+            res["reply"] = (
+                "Dạ em rất tiếc về sự cố này ạ. Theo chính sách, bên em chỉ nhận khiếu nại hàng nứt vỡ trong 48 giờ kể từ lúc nhận, "
+                "sau 48 giờ bên em không nhận khiếu nại đổi trả được. "
+                f"Em đã chuyển nhân viên tư vấn hỗ trợ thêm cho mình{f' (mã phiếu {sup_id})' if sup_id else ''} ạ."
+            )
+            return res
 
         # 2A-4. Khách tỏ thái độ bức xúc hoặc lặp lại yêu cầu khiếu nại sau khi đã được giải thích quy định 48h -> chuyển CSKH ngay
         if int(ctx.get("complaint_repeat_count") or 0) >= 1 and re.search(

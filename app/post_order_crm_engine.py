@@ -851,10 +851,17 @@ async def try_handle_post_order_turn(
             await mvp_engine._save_ctx(session_id, ctx)
             cmd = str(pending.get("probe_command") or "")
             if cmd:
-                return await try_handle_post_order_turn(
+                probe = await try_handle_post_order_turn(
                     session_id=session_id, message=cmd, ctx=ctx, catalog=catalog, promotions=promotions,
                     storage=storage, sheets_store=sheets_store, mvp_engine=mvp_engine,
                 )
+                # Khách đã chọn "đổi đơn" rồi: chỉ hỏi khách một lần, áp luôn thay vì hỏi xác nhận lần hai
+                if probe and (ctx.get("pending_post_order_confirm") or {}).get("action") in ("CONFIRM_PROBE_APPLY", "CONFIRM_REPRICE_ITEMS"):
+                    return await try_handle_post_order_turn(
+                        session_id=session_id, message="đúng rồi", ctx=ctx, catalog=catalog, promotions=promotions,
+                        storage=storage, sheets_store=sheets_store, mvp_engine=mvp_engine,
+                    ) or probe
+                return probe
             oid_r = str(pending.get("order_id") or "")
             return {
                 "status": "ok",

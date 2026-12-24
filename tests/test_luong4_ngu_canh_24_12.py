@@ -208,8 +208,10 @@ async def test_shipped_order_change_is_locked_and_late_damage_explains_48h(tmp_p
         reply = await shop.say("shop ơi đổi giúp sang vị khác, chuyển sang tứ vị được không?")
         assert "xuất kho" in reply and shop.order_items() == {"DT-YDP70HQ": 2}, reply
         await shop.set_status("COMPLETED")
+        before = shop.tickets()
         reply = await shop.say("shop ơi mình nhận hàng 3 ngày rồi mới mở ra thấy bể 1 hũ, đổi giúp mình được không?")
-        assert "48 giờ" in reply and not shop.draft, reply
+        assert "48 giờ" in reply and "không nhận khiếu nại" in reply and "nhân viên tư vấn" in reply and not shop.draft, reply
+        assert shop.tickets() == before + 1
     await _with_shop(tmp_path, steps)
 
 
@@ -404,8 +406,9 @@ async def test_same_item_right_after_confirm_asks_change_old_order_or_new_one(tm
         reply = await shop.say("lấy 2 hộp nhé")
         assert "đổi đơn này thành 2 x" in reply and "đặt thêm một đơn mới" in reply, reply
         assert shop.draft is None
-        await shop.say("Đổi đơn luôn")
-        await shop.say("ok")
+        # Đã hỏi khách một lần ("đổi đơn này hay đặt đơn mới"), khách chọn đổi thì áp luôn, không hỏi xác nhận lần hai
+        body = (await shop.client.post("/api/v1/chat/messages", json={"message": "Đổi đơn luôn"})).json()
+        assert "xác nhận" not in body["reply"].lower(), body["reply"]
         assert shop.order_items() == {"DT-YKD70HQ": 2}
         assert _session_order_rows(shop) == 1
     await _with_shop(tmp_path, steps)

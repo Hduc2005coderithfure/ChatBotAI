@@ -186,11 +186,11 @@ async def test_conv4_history_rongnho_photo_request_and_sensitive_complaints(loca
         assert len(b_img["images"]) >= 1
         assert "chưa hỗ trợ gửi" not in b_img["reply"].lower()
 
-        # 3. Khiếu nại quá 48h: lần 1 từ chối mềm đúng chính sách (không 'lần sau', không 'hệ thống'); lần 2 bức xúc -> chuyển CSKH ngay
+        # 3. Khiếu nại quá 48h (duc chốt 25/12/2026): nói rõ sau 48 giờ không nhận khiếu nại, chuyển nhân viên tư vấn ngay
         r_late1 = await client.post("/api/v1/chat/messages", json={"message": "Vỡ từ 5 ngày trước rồi"})
         b_late1 = r_late1.json()
-        assert b_late1["business_state"] == "CONSULTING"
-        assert "48 giờ" in b_late1["reply"]
+        assert b_late1["business_state"] == "HANDOFF_SAVED" and b_late1["reference_id"].startswith("SUP-")
+        assert "48 giờ" in b_late1["reply"] and "nhân viên tư vấn" in b_late1["reply"]
         assert "lần sau" not in b_late1["reply"].lower()
         assert "hệ thống" not in b_late1["reply"].lower()
 
