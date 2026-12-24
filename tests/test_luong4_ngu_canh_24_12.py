@@ -356,3 +356,69 @@ async def test_ship_fee_of_a_confirmed_order_uses_its_total_and_address(tmp_path
         reply = await shop.say(ask)
         assert needle in reply and "bổ sung" not in reply, reply
     await _with_shop(tmp_path, steps)
+
+
+async def _confirmed_gift_box(shop):
+    await shop.say("Cho mình đặt 1 DTNest - Hộp quà yến chưng không đường (6 hũ)")
+    await shop.say("Tên: Test Sửa Đơn, SĐT: 0900000111, Địa chỉ: 1 Hùng Vương, Nha Trang")
+    await shop.confirm()
+
+
+def _session_order_rows(shop) -> int:
+    return len([r for r in shop.rows("Orders.csv") if r.get("session_id") == shop.session_id])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change,then,items", [
+    ("cho mình đổi đơn thành 2 hộp nhé", "ok", {"DT-YKD70HQ": 2}),
+    ("Cho mình đổi đơn vừa đặt thành 2 hộp nhé", "ok", {"DT-YKD70HQ": 2}),
+    ("thêm 1 hộp nữa vào đơn nhé", "ok", {"DT-YKD70HQ": 2}),
+    # Khách chỉ nói vị: giữ hãng DTNest và quy cách hộp quà của đơn, không đổi sang hũ lẻ KhaNest
+    ("Tôi muốn đổi thành yến có đường", None, {"DT-YDP70HQ": 1}),
+])
+async def test_changing_a_confirmed_order_updates_that_order_not_a_new_one(tmp_path, change, then, items):
+    async def steps(shop):
+        await _confirmed_gift_box(shop)
+        await shop.say(change)
+        if then:
+            await shop.say(then)
+        assert shop.order_items() == items
+        assert _session_order_rows(shop) == 1
+    await _with_shop(tmp_path, steps)
+
+
+@pytest.mark.asyncio
+async def test_address_change_with_giao_thanh_keeps_only_the_address(tmp_path):
+    async def steps(shop):
+        await _confirmed_gift_box(shop)
+        await shop.say("Đổi địa chỉ giao thành 5 Hùng Vương, Nha Trang giúp mình")
+        assert shop.order()["shipping_address"] == "5 Hùng Vương, Nha Trang"
+        assert _session_order_rows(shop) == 1
+    await _with_shop(tmp_path, steps)
+
+
+@pytest.mark.asyncio
+async def test_same_item_right_after_confirm_asks_change_old_order_or_new_one(tmp_path):
+    async def steps(shop):
+        await _confirmed_gift_box(shop)
+        reply = await shop.say("lấy 2 hộp nhé")
+        assert "đổi đơn này thành 2 x" in reply and "đặt thêm một đơn mới" in reply, reply
+        assert shop.draft is None
+        await shop.say("Đổi đơn luôn")
+        await shop.say("ok")
+        assert shop.order_items() == {"DT-YKD70HQ": 2}
+        assert _session_order_rows(shop) == 1
+    await _with_shop(tmp_path, steps)
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_new_order_after_the_question_makes_a_second_order(tmp_path):
+    async def steps(shop):
+        await _confirmed_gift_box(shop)
+        await shop.say("lấy 2 hộp nhé")
+        reply = await shop.say("Đặt thêm đơn mới")
+        assert "dùng lại thông tin nhận hàng" in reply, reply
+        await shop.confirm()
+        assert _session_order_rows(shop) == 2
+        assert shop.order_items() == {"DT-YKD70HQ": 2}
+    await _with_shop(tmp_path, steps)

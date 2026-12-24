@@ -96,7 +96,7 @@ from app.sheets_store import (
     SheetsServiceUnavailableError,
     SheetsWriteUncertainTimeoutError,
 )
-from app.storage import VN_TZ, now_iso_vn
+from app.storage import UNSHIPPED_EDITABLE_ORDER_STATUSES, VN_TZ, now_iso_vn
 from app.vision_inspector import (
     analyze_customer_image_with_gemini,
     classify_expiry_status,
@@ -4126,6 +4126,44 @@ class MvpBusinessEngine:
             return put(text, "local_mvp_engine")
         # Đơn nháp mới sau khi đã đặt đơn: dùng lại thông tin nhận hàng của đơn vừa chốt trong phiên này
         if has_draft and orders and reply.startswith("Dạ em đã ghi nhận:") and not any(draft.get(k) for k in ("customer_name", "customer_phone", "shipping_address")):
+            # "lấy 2 hộp nhé" ngay sau khi chốt 1 hộp: hỏi đổi đơn cũ hay đặt thêm đơn mới, không tự tạo đơn thứ hai
+            unshipped = [o for o in live if str(o.get("order_status") or "").upper() in UNSHIPPED_EDITABLE_ORDER_STATUSES]
+            skip_once = bool(ctx.pop("reorder_choice_skip", None))
+            new_items = draft.get("items") or []
+            if unshipped and not skip_once and not re.search(r"\b(?:them|nua|moi|khac|rieng|lan nua)\b", n):
+                tgt = unshipped[0]
+                tgt_items = tgt.get("items") or []
+                if new_items and {str(i.get("product_code")) for i in new_items} <= {str(i.get("product_code")) for i in tgt_items}:
+                    await self.storage.cancel_active_draft(session_id)
+                    oid = str(tgt.get("order_id") or "")
+
+                    def _brief(items: list[dict[str, Any]]) -> str:
+                        return ", ".join(f"{int(i.get('qty') or 1)} x {i.get('product_name')}" for i in items)
+
+                    same = sorted((str(i.get("product_code")), int(i.get("qty") or 1)) for i in new_items) == sorted(
+                        (str(i.get("product_code")), int(i.get("qty") or 1)) for i in tgt_items
+                    )
+                    ctx["pending_post_order_confirm"] = {
+                        "action": "CONFIRM_PROBE_APPLY",
+                        "order_id": oid,
+                        "probe_command": None if same else "đổi đơn thành " + ", ".join(f"{int(i.get('qty') or 1)} x {i.get('product_code')}" for i in new_items),
+                        "reorder_message": message,
+                    }
+                    await self._save_ctx(session_id, ctx)
+                    if same:
+                        text = f"Dạ đơn {oid} đã có {_brief(tgt_items)} rồi ạ. Mình muốn đặt thêm một đơn mới giống vậy, hay muốn đổi đơn cũ ạ?"
+                    else:
+                        text = f"Dạ đơn {oid} ({_brief(tgt_items)}) đã chốt rồi ạ. Mình muốn đổi đơn này thành {_brief(new_items)}, hay đặt thêm một đơn mới ạ?"
+                    put(text, "local_mvp_engine", "POST_ORDER_AWAIT_CONFIRM")
+                    result["reference_id"] = oid
+                    result["draft_order"] = None
+                    result["quick_replies"] = [
+                        {"label": f"Đổi đơn {oid}", "message": f"Đổi đơn {oid}"},
+                        {"label": "Đặt thêm đơn mới", "message": "Đặt thêm đơn mới"},
+                    ]
+                    return True
+            if skip_once:
+                await self._save_ctx(session_id, ctx)
             last = orders[0]
             if last.get("customer_name") and last.get("customer_phone") and last.get("shipping_address"):
                 fresh = await self.storage.save_or_update_draft(

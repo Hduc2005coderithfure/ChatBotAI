@@ -90,7 +90,7 @@ from app.mvp_engine import (
     _extract_phone_candidate,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
-from app.post_order_crm_engine import has_post_order_signal
+from app.post_order_crm_engine import REORDER_NEW_CHOICE_RE, has_post_order_signal
 from app.promo_answers import match_promo_answer
 from app.diabetes_answers import match_diabetes_product_answer
 from app.line_context import match_line_context, strip_leading_greeting
@@ -1126,6 +1126,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             qwen_chat_ref is not None and getattr(qwen_chat_ref, "_injected_client", None) is not None
         )
 
+        # Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới": khách chọn đơn mới thì xử lý lại đúng câu đặt hàng lúc nãy
+        if action == "chat" and not has_uploaded_image and not request.app.state.sheets_store.simulate_read_error:
+            try:
+                re_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                re_pend = re_ctx.get("pending_post_order_confirm")
+                if isinstance(re_pend, dict) and re_pend.get("reorder_message") and REORDER_NEW_CHOICE_RE.search(normalize_vn(user_msg)):
+                    re_ctx["pending_post_order_confirm"] = None
+                    re_ctx["reorder_choice_skip"] = True
+                    await request.app.state.mvp_engine._save_ctx(session_id, re_ctx)
+                    user_msg = str(re_pend["reorder_message"])
+                    payload = {**payload, "message": user_msg}
+            except Exception as re_err:
+                logger.warning("Không đọc được lựa chọn đơn mới/đơn cũ | sess=%s err=%s", short_session_id(session_id), type(re_err).__name__)
+
         # Các yêu cầu sửa đơn đã chốt phải qua CRM cục bộ trước khi gửi sang AI/n8n.
         # Lượt xác nhận tiếp theo cũng giữ ở đây nhờ pending_post_order_confirm trong context.
         post_order_local_route = False
@@ -1672,6 +1686,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             session_id=session_id,
             payload=payload,
         )
+        if post_order_local_route and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE") and local_res.get("reference_id"):
+            # Đơn vừa sửa thành món khác: các câu tiếp theo ("hộp cỡ lớn", "2 hộp") nói về món mới trong đơn
+            try:
+                upd = await request.app.state.storage.get_confirmed_order_by_id(str(local_res["reference_id"]))
+                upd_codes = [str(it.get("product_code")) for it in (upd or {}).get("items") or [] if it.get("product_code")]
+                if upd_codes:
+                    f_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                    f_ctx["active_product_codes"] = upd_codes[:3]
+                    f_ctx["last_product_codes"] = upd_codes[:3]
+                    f_ctx["talk_focus"] = upd_codes[0] if len(upd_codes) == 1 else None
+                    f_line = infer_product_line_for_code(upd_codes[0])
+                    if f_line:
+                        f_ctx["active_product_line"] = f_line
+                    from app.line_context import LINES as _LC_LINES
+
+                    f_topic = next((k for k, (_lbl, codes) in _LC_LINES.items() if upd_codes[0] in codes and k != "khanest"), None)
+                    if f_topic:
+                        f_ctx["topic_line"] = f_topic
+                    await request.app.state.mvp_engine._save_ctx(session_id, f_ctx)
+            except Exception as focus_err:
+                logger.warning("Không cập nhật được món đang xem sau khi sửa đơn | sess=%s err=%s", short_session_id(session_id), type(focus_err).__name__)
         if (
             post_order_local_route
             and cfg.use_n8n_webhook
