@@ -2465,7 +2465,7 @@ _POLICY_TOPICS: tuple[tuple[str, str, str, str], ...] = (
     (r"\b(?:toi|dem|khuya|sau|ngoai gio)\b.*\b(?:nhan|dat|mua)\b.*\b(?:duoc|dc) (?:khong|ko|k)\b(?!.*\b(?:uong|an|giao|ship)\b)", "POL_CSKH_WORK_HOURS", "Đơn đặt sau 21:00",
      "Dạ được ạ, em hỗ trợ 24/7. Đơn đặt sau 21:00 thì nhân viên xác nhận đầu ca sáng hôm sau, từ 07:30 ạ."),
     (r"\b(?:khong|ko|k|het) (?:con )?(?:thich|ung|muon dung|muon lay|dung)\b.*\btra\b|\btra (?:lai |hang )*(?:vi|do) (?:khong|ko|k) (?:thich|ung|dung)\b", "POL_CTX_RETURN_CHANGE_MIND", "chưa có trong chính sách niêm yết",
-     "Dạ bên em đổi trả khi hàng lỗi, giao sai, báo trong 48 giờ ạ. Hàng không lỗi mà đổi ý thì chưa có chính sách, em xin phép hỏi lại rồi báo anh/chị ạ."),
+     "Dạ bên em đổi trả khi hàng lỗi, giao sai, báo trong 48 giờ ạ. Hàng không lỗi mà đổi ý thì chưa có chính sách, em xin phép hỏi lại rồi báo anh/chị ạ. Anh/chị có đồng ý để em chuyển nhân viên CSKH hỗ trợ không ạ?"),
     (r"\b(?:sang hay toi|toi hay sang|(?:luc nao|buoi nao|khi nao|gio nao)(?: \w+){0,2} (?:tot|hop ly|hap thu)\w*)\b", "POL_CTX_BEST_TIME", "trước bữa ăn sáng khoảng 20–30 phút",
      "Dạ hai lúc đều tốt ạ: sáng sớm trước bữa ăn 20–30 phút, hoặc tối trước khi ngủ 30–45 phút."),
     (r"\b(?:cao tuoi|nguoi gia|lon tuoi|ong ba)\b.*\b(?:may|bao nhieu) (?:hu|lo|lan)\b(?!.*\b(?:tien|gia)\b)", "POL_CTX_ELDERLY_DOSAGE", "1–2 hũ mỗi ngày",

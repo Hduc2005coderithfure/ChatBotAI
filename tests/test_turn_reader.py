@@ -980,7 +980,7 @@ async def test_after_order_followups(tmp_path, turns, has, hasnt):
     (["lấy 3 hũ yến chưng đông trùng", "xóa hết làm lại"], "chưa có món", "ngoài chuyên môn"),
     (["mình muốn mua quà cho bố mẹ", "có hộp quà nào không", "còn loại rẻ hơn không"], "rẻ hơn", "đã giới thiệu hết"),
     (["rong nho là cái gì vậy"], "rong biển", "Rong nho tách nước hữu cơ Okinawa và Khasea hiện có"),
-    (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "ghi người nhận là Hạnh nhé", "lấy 1 hũ yến không đường DTNest"], "bạn Hạnh", "mình Loan"),
+    (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "ghi người nhận là Hạnh nhé", "lấy 1 hũ yến không đường DTNest"], "anh/chị Hạnh", "mình Loan"),
     (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội"], "tên Loan,", "tên mình Loan"),
     (["lấy 2 hũ DTNest không đường", "thành phần của nó"], "Isomalt", "ghi nhận tên"),
     (["lấy 2 hũ DTNest không đường", "bảo quản"], "bảo quản", "ghi nhận địa chỉ"),

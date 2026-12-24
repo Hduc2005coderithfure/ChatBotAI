@@ -206,6 +206,25 @@ _SHELF_LINES: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
 )
 
 
+
+async def _sync_updated_order_to_sheet(request: Request, session_id: str, res: dict[str, Any]) -> None:
+    """Đơn đã chốt vừa sửa/hủy/hoàn tác: đẩy dòng mới lên Sheet qua n8n (khớp theo order_id, không thêm dòng).
+    Dùng session_id của chính đơn để n8n không báo lệch phiên khi khách sửa đơn cũ từ phiên mới."""
+    try:
+        updated_order = await request.app.state.storage.get_confirmed_order_by_id(str(res["reference_id"]))
+        if updated_order:
+            await request.app.state.n8n_client.dispatch(
+                action="sync_order_update",
+                session_id=str(updated_order.get("session_id") or session_id),
+                payload={"order_row": updated_order},
+            )
+    except Exception as sync_err:
+        logger.error(
+            "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
+            str(res.get("reference_id"))[:32],
+            type(sync_err).__name__,
+        )
+
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
     uploads_dir = _resolve_uploads_dir(settings, custom_settings)
@@ -485,7 +504,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     # Đang có giỏ mà khách hỏi ưu đãi của chính giỏ đó ("có được tặng gì", "đủ mốc giảm 30k không", "có tính combo bé khỏe không")
     _DRAFT_PROMO_ASK_RE = re.compile(
-        r"\b(?:(?:duoc|co) tang (?:gi|kem|them)|tang (?:gi|kem gi)|qua tang|combo|moc giam|du moc|duoc giam (?:gi|khong|ko|k)|co (?:uu dai|khuyen mai|giam) (?:gi|khong|ko|k))\b"
+        r"\b(?:(?:duoc|co) tang (?:gi|kem|them|qua)|tang (?:gi|kem gi)|qua tang|combo|moc giam|du moc|duoc giam (?:gi|khong|ko|k)|co (?:uu dai|khuyen mai|giam) (?:gi|khong|ko|k))\b"
     )
     _ASKING_RE = re.compile(r"\?|\b(?:khong|ko|k|hong|chua|gi|sao|nao|nhi|a|chu)\s*$")
 
@@ -514,11 +533,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 parts.append(f"giảm {money(a['discount_vnd'])} ({title})")
             if a.get("gift_summary"):
                 parts.append(f"{str(a['gift_summary'])[0].lower()}{str(a['gift_summary'])[1:]} ({title})" if not int(a.get("discount_vnd") or 0) else str(a["gift_summary"]).lower())
-        return f"Dạ có ạ, đơn mình đang được {'; '.join(parts)}. Tạm tính còn {money(after)} (chưa gồm phí giao) ạ."
+        before = int(draft.get("subtotal_vnd") or 0)
+        base = f"từ {money(before)} còn {money(after)}" if before > after else f"tạm tính còn {money(after)}"
+        return f"Dạ có ạ, đơn mình đang được {'; '.join(parts)}, {base} (chưa gồm phí giao) ạ."
 
     def _draft_promo_answer(sheets: Any, session_id: str, user_msg: str, draft: dict[str, Any] | None) -> dict[str, Any] | None:
         nd = normalize_vn(user_msg)
-        if not (draft or {}).get("items") or not _DRAFT_PROMO_ASK_RE.search(nd) or not _ASKING_RE.search(nd) or re.search(r"\b(?:lay|them|bot|bo|doi|chot|dat)\b", nd):
+        if not (draft or {}).get("items") or not _DRAFT_PROMO_ASK_RE.search(nd) or not ("?" in user_msg or _ASKING_RE.search(nd)) or re.search(r"\b(?:lay|them|bot|bo|doi|chot|dat)\b", nd):
             return None
         if re.search(r"\b(?:mon|loai|cai|hop|goi|hu|loc|khay|san pham) (?:do|nay|ay|kia)\b|\brieng\b", nd):
             return None  # "món đó có quà tặng gì riêng không": hỏi ưu đãi của một món, lớp cũ trả theo món
@@ -1235,6 +1256,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and is_cancel_order_or_shipping_request(user_msg)
         ):
             cancel_res = await request.app.state.mvp_engine.handle_cancel_draft(session_id, user_msg)
+            if (
+                cfg.use_n8n_webhook
+                and cancel_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
+                and cancel_res.get("reference_id")
+            ):
+                await _sync_updated_order_to_sheet(request, session_id, cancel_res)
             cancel_res["brain_tier"] = classify_response_brain_tier(
                 cancel_res.get("business_state", ""),
                 cancel_res.get("integration_mode", ""),
@@ -1714,22 +1741,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
             and local_res.get("reference_id")
         ):
-            try:
-                updated_order = await request.app.state.storage.get_confirmed_order_by_id(
-                    str(local_res["reference_id"])
-                )
-                if updated_order:
-                    await request.app.state.n8n_client.dispatch(
-                        action="sync_order_update",
-                        session_id=session_id,
-                        payload={"order_row": updated_order},
-                    )
-            except Exception as sync_err:
-                logger.error(
-                    "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
-                    str(local_res.get("reference_id"))[:32],
-                    type(sync_err).__name__,
-                )
+            await _sync_updated_order_to_sheet(request, session_id, local_res)
         local_res["brain_tier"] = classify_response_brain_tier(
             local_res.get("business_state", ""),
             local_res.get("integration_mode", ""),

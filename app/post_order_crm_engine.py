@@ -1719,8 +1719,9 @@ async def try_handle_post_order_turn(
                     "reply": (
                         f"Dạ nếu cập nhật đơn {oid} theo yêu cầu của anh/chị:\n"
                         f"- Hiện tại: {public_items_text(target_order['items'])} ({_fmt_vnd(old_total)})\n"
-                        f"- Sau khi đổi: {public_items_text(new_items)} ({_fmt_vnd(new_total)}, chưa gồm phí giao – {diff_txt}).\n"
-                        "Anh/chị xác nhận cập nhật đơn theo chi tiết mới này đúng không ạ?"
+                        f"- Sau khi đổi: {public_items_text(new_items)} ({_fmt_vnd(new_total)}, chưa gồm phí giao – {diff_txt})"
+                        + ("".join(f", tặng kèm {g.get('product_name')} x{g.get('qty', 1)}" for g in promo_eval.get("free_gifts") or [] if g.get("product_name")) + ".\n")
+                        + "Anh/chị xác nhận cập nhật đơn theo chi tiết mới này đúng không ạ?"
                     ),
                     "business_state": "POST_ORDER_AWAIT_CONFIRM",
                     "reference_id": oid,

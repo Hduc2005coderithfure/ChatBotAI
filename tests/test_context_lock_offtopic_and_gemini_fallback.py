@@ -123,7 +123,7 @@ async def test_conv2_and_conv3_filters_offtopic_greeting_and_budget_format_lock(
         # 1. Lời chào gọn 2 câu, không lặp chào 2 lần
         r_greet = await client.post("/api/v1/chat/messages", json={"message": "Chào shop"})
         rep_greet = r_greet.json()["reply"]
-        assert rep_greet.lower().count("chào bạn") == 1
+        assert rep_greet.lower().count("chào anh/chị") == 1  # shop gọi khách anh/chị, không gọi "bạn"
         assert len(rep_greet.split()) <= 55
 
         # 2. 'Tư vấn quà biếu ông bà kiêng ngọt dưới 300k' -> CHỈ gợi Isomalt (290k), CẤM chèn đường phèn / chè yến!
@@ -395,6 +395,9 @@ def test_gemini_sees_full_catalog_and_wrong_claims_are_caught():
     assert not contradicts_catalog("- KhaNest - Yến chưng đường phèn 70ml: 37.000đ/hũ", catalog)
     assert not contradicts_catalog("2 hộp KhaNest - Hộp quà yến chưng đường phèn (6 hũ) là 480.000đ", catalog)
     assert not contradicts_catalog("Dạ đơn từ 300.000đ được miễn phí giao nội thành ạ.", catalog)
+    # Hứa gọi lại sau N phút: không có trong chính sách (bỏ ngày 25/12/2026)
+    assert contradicts_catalog("Dạ nhân viên sẽ gọi lại cho anh/chị trong 15–30 phút ạ.", catalog)
+    assert not contradicts_catalog("Dạ nhân viên sẽ liên hệ mình trong giờ làm việc (07:30–21:00) ạ.", catalog)
 
 
 @pytest.mark.asyncio

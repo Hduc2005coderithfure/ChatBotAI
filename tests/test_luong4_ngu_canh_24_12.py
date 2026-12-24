@@ -437,10 +437,10 @@ async def test_choosing_a_new_order_after_the_question_makes_a_second_order(tmp_
     (["cho mình 2 hộp yến đường phèn để biếu nha", "mình nhận hàng trả tiền được chứ"], ["đồng kiểm"], []),
     # Khách chốt giữ giỏ thì vẫn xin thông tin nhận hàng
     (["cho anh 2 khay màng co đường phèn DTNest", "hai khay có đủ mốc giảm 30k không", "vậy cứ để nguyên hai khay cho anh"], ["họ tên"], []),
-    # Hỏi giá món đã có trong giỏ: không hỏi lại số lượng
-    (["cho mình 1 gói zip rong nho Okinawa 100g", "1 hũ đường phèn DTNest nữa", "goi do 70k dung k"], ["Đơn mình đang có 1 gói"], ["lấy mấy"]),
+    # Hỏi giá món đã có trong giỏ: trả lời giá, không hỏi lại số lượng, không nhắc lại giỏ
+    (["cho mình 1 gói zip rong nho Okinawa 100g", "1 hũ đường phèn DTNest nữa", "goi do 70k dung k"], ["70.000đ/gói"], ["lấy mấy", "Đơn mình đang có"]),
     # Hỏi giá món vừa bỏ khỏi giỏ
-    (["cho mình 1 hộp quà đường phèn DTNest", "bỏ hộp quà đi, lấy 2 hũ đường phèn DTNest", "cái hộp quà lúc nãy bao nhiêu tiền"], ["290.000đ/hộp", "x2"], ["gợi ý"]),
+    (["cho mình 1 hộp quà đường phèn DTNest", "bỏ hộp quà đi, lấy 2 hũ đường phèn DTNest", "cái hộp quà lúc nãy bao nhiêu tiền"], ["290.000đ/hộp"], ["gợi ý", "Đơn mình hiện có"]),
     # Hai quy cách trong giỏ cùng 6 hũ
     (["shop báo giá theo thứ tự cho mình nha, khay rồi tới lốc đường phèn DTNest", "lấy 1 cái thứ 2 nha", "cái đầu tiên lấy thêm 2 luôn", "lốc với khay đều 6 hũ hả"],
      ["lốc và khay đều 6 hũ"], ["món nào"]),
@@ -452,6 +452,17 @@ async def test_choosing_a_new_order_after_the_question_makes_a_second_order(tmp_
     # Không còn hứa gọi lại trong 15–30 phút
     (["shop ơi mình mới nhận hàng mở ra thấy hũ bị bể 1 hũ rồi"], ["14 ngày", "07 ngày"], ["30 phút"]),
     (["mình mới nhận lốc yến mà kiểm lại thấy thiếu 1 hũ shop ơi"], ["giao bù"], ["món bị thiếu"]),
+    # Vòng 7 (25/12/2026)
+    (["cho mình 1 gói zip rong nho Okinawa 100g", "khanet duog fen hu le bn 1 hu"], ["37.000đ/hũ"], ["lấy mấy", "mua cho"]),
+    (["cho em 1 túi thạch rong nho nửa ký, 2 chén chè yến rong nho", "vậy baby joy xoài nhiu 1 hộp"], ["Vị Xoài", "300.000đ"], ["Vị Dâu", "Vị Vải"]),
+    (["baby joy vị việt quất còn ko"], ["tạm hết hàng", "Vị Dâu"], ["còn hàng không ạ", "Mình có muốn chọn"]),
+    (["cho mình 3 hộp quà yến đường phèn DTNest", "3 hộp được ưu đãi gì em"], ["5%", "từ 870.000đ"], []),
+    (["cho anh 2 khay màng co đường phèn DTNest", "hai khay có đủ mốc giảm 30k không"], ["từ 508.000đ còn 478.000đ"], []),
+    (["lấy 2 hũ yến đường phèn DTNest", "Đơn này có được tặng quà?"], ["chưa đủ điều kiện ưu đãi"], ["gợi ý các mẫu"]),
+    (["lấy 2 hũ yến đường phèn DTNest", "Có xóa hết giỏ hàng được không?"], ["bỏ hết giỏ", "x2"], ["đã bỏ hết món"]),
+    (["lấy 1 hũ yến đường phèn DTNest", "Mình đặt đường phèn, không phải tứ vị nhé"], [], ["tứ vị 70ml x1"]),
+    (["lấy chị 3 hộp quà DTNest đường phèn", "chị gửi Test Nguyễn Nga, 0900000417, 38 Lê Duẩn, Đà Nẵng nha"], ["chị Test Nguyễn Nga"], ["2 đến 4 ngày", "bạn"]),
+    (["cho mình 1 hũ yến đường phèn DTNest, 2 hũ không đường DTNest", "1 hũ không đường nữa", "ktra giùm chị loại nào 3 hũ ấy"], ["không đường", "Ngoài ra đơn còn", "đường phèn 70ml x1"], []),
 ])
 async def test_remaining_luong4_replies(tmp_path, turns, must, must_not):
     _, replies = await _chat(tmp_path, turns)

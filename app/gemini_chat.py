@@ -462,7 +462,9 @@ _OUT_OF_STOCK_RE = re.compile(r"(?<!\w)(?:tạm hết|hết hàng|hết sạch|h
 # Hứa giờ giao cụ thể ("kịp 7h tối nay"): nguồn chỉ có mốc khoảng (2–4 giờ nội thành, 2–4 ngày đi tỉnh)
 _CLOCK_PROMISE_RE = re.compile(
     r"(?<!\w)(?:kịp|trước|đúng)\s+\d{1,2}\s*(?:h|giờ)(?:\s*\d{2})?\s*(?:tối|chiều|sáng|trưa)?\s*(?:nay|mai)?(?!\w)"
-    r"|(?<!\w)\d{1,2}\s*(?:h|giờ)\s*(?:tối|chiều|sáng|trưa)\s*(?:nay|mai)(?!\w)|(?<!\w)kịp\s+(?:tối|chiều|trưa|sáng)\s+(?:nay|mai)(?!\w)",
+    r"|(?<!\w)\d{1,2}\s*(?:h|giờ)\s*(?:tối|chiều|sáng|trưa)\s*(?:nay|mai)(?!\w)|(?<!\w)kịp\s+(?:tối|chiều|trưa|sáng)\s+(?:nay|mai)(?!\w)"
+    # Hứa nhân viên gọi lại sau N phút: chính sách không có mốc này (chủ shop bỏ ngày 25/12/2026)
+    r"|(?:gọi lại|liên hệ lại|phản hồi|liên hệ)\s+(?:[\w/]+\s+){0,3}?(?:trong(?: vòng)?|sau)\s+\d{1,3}(?:\s*[-–]\s*\d{1,3})?\s*phút",
     re.IGNORECASE,
 )
 
