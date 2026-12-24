@@ -284,13 +284,13 @@ async def test_cnv_cskh_scenarios_and_out_of_stock_alternatives(admin_mvp_app) -
         assert r_thx.json()["brain_tier"] == "TIER_1_INSTANT"
         assert "cảm ơn" in r_thx.json()["reply"].lower()
 
-        # 4. Khách khiếu nại hàng bể vỡ -> Xin lỗi + liên hệ trong giờ làm việc (không hứa số phút) + đổi mới 1-1
+        # 4. Khách khiếu nại hàng bể vỡ -> Xin lỗi + hạn báo 48 giờ (không hứa số phút gọi lại) + đổi mới 1-1
         r_comp = await cust_client.post("/api/v1/chat/messages", json={"message": "Shop ơi giao hàng bị bể vỡ nắp hũ yến rồi"})
         assert r_comp.status_code == 200
         d_comp = r_comp.json()
         assert d_comp["business_state"] == "HANDOFF_SAVED"
         assert "xin lỗi" in d_comp["reply"].lower()
-        assert "giờ làm việc" in d_comp["reply"] and "30 phút" not in d_comp["reply"]
+        assert "48 giờ" in d_comp["reply"] and "30 phút" not in d_comp["reply"]
         assert "1-1" in d_comp["reply"]
 
 

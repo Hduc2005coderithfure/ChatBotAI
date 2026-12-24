@@ -422,3 +422,62 @@ async def test_choosing_a_new_order_after_the_question_makes_a_second_order(tmp_
         assert _session_order_rows(shop) == 2
         assert shop.order_items() == {"DT-YKD70HQ": 2}
     await _with_shop(tmp_path, steps)
+
+
+# Sửa các câu còn chấm Tạm/Lỗi sau lần chấm 5 (25/12/2026)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,must,must_not", [
+    # Số giờ dùng sau khi mở theo đúng hướng dẫn của món: tứ vị 48 giờ, đông trùng 24–48 giờ
+    (["lấy mình 2 hũ tứ vị DTNest với 1 hũ đông trùng cùng hãng", "tứ vị chưa mở bỏ ngoài được ko"], ["48 giờ"], ["trong 24 giờ"]),
+    (["lấy mình 2 hũ tứ vị DTNest với 1 hũ đông trùng cùng hãng", "còn đông trùng mở rồi để ngăn mát được mấy tiếng"], ["24 đến 48 giờ"], []),
+    # Trả tiền khi nhận: nói rõ được đồng kiểm cùng shipper
+    (["cho mình 2 hộp yến đường phèn để biếu nha", "mình nhận hàng trả tiền được chứ"], ["đồng kiểm"], []),
+    # Khách chốt giữ giỏ thì vẫn xin thông tin nhận hàng
+    (["cho anh 2 khay màng co đường phèn DTNest", "hai khay có đủ mốc giảm 30k không", "vậy cứ để nguyên hai khay cho anh"], ["họ tên"], []),
+    # Hỏi giá món đã có trong giỏ: không hỏi lại số lượng
+    (["cho mình 1 gói zip rong nho Okinawa 100g", "1 hũ đường phèn DTNest nữa", "goi do 70k dung k"], ["Đơn mình đang có 1 gói"], ["lấy mấy"]),
+    # Hỏi giá món vừa bỏ khỏi giỏ
+    (["cho mình 1 hộp quà đường phèn DTNest", "bỏ hộp quà đi, lấy 2 hũ đường phèn DTNest", "cái hộp quà lúc nãy bao nhiêu tiền"], ["290.000đ/hộp", "x2"], ["gợi ý"]),
+    # Hai quy cách trong giỏ cùng 6 hũ
+    (["shop báo giá theo thứ tự cho mình nha, khay rồi tới lốc đường phèn DTNest", "lấy 1 cái thứ 2 nha", "cái đầu tiên lấy thêm 2 luôn", "lốc với khay đều 6 hũ hả"],
+     ["lốc và khay đều 6 hũ"], ["món nào"]),
+    # Gửi đủ thông tin nhận hàng: không chèn gợi ý mua thêm, không lặp số tiền sau giảm
+    (["Lấy 2 lốc đường phèn KhaNest, gửi Test Nguyễn Nam, 0900000416, 12 Trần Phú, Nha Trang nha"], ["Xác nhận đặt hàng"], ["Gợi ý ưu đãi"]),
+    (["cho mình 2 hộp quà yến tứ vị DTNest", "Test Nguyễn Nam, 0900000451, 18 Hùng Vương, Nha Trang"], ["Giảm 30.000đ"], ["tạm tính sau giảm"]),
+    # Đi tỉnh: phí ship tính theo đơn vị vận chuyển
+    (["lấy 1 hộp quà yến đường phèn DTNest", "giao xuống Cần Thơ shop báo ship trước giúp nha"], ["đơn vị vận chuyển"], []),
+    # Không còn hứa gọi lại trong 15–30 phút
+    (["shop ơi mình mới nhận hàng mở ra thấy hũ bị bể 1 hũ rồi"], ["14 ngày", "07 ngày"], ["30 phút"]),
+    (["mình mới nhận lốc yến mà kiểm lại thấy thiếu 1 hũ shop ơi"], ["giao bù"], ["món bị thiếu"]),
+])
+async def test_remaining_luong4_replies(tmp_path, turns, must, must_not):
+    _, replies = await _chat(tmp_path, turns)
+    last = replies[-1]
+    for text in must:
+        assert text in last, (text, last)
+    for text in must_not:
+        assert text not in last, (text, last)
+
+
+@pytest.mark.asyncio
+async def test_order_status_says_not_shipped_and_cancel_thanks(tmp_path):
+    async def steps(shop):
+        await shop.say("cho mình 2 lốc yến đường phèn KhaNest, Test Nguyễn Phúc, 0900000455, 25 Lý Tự Trọng, Nha Trang")
+        await shop.confirm()
+        reply = await shop.say("đơn mình tới đâu rồi shop, chừng nào giao?")
+        assert "chưa giao" in reply, reply
+        await shop.say("thôi nhà còn nhiều yến quá, hủy đơn giúp mình nha shop")
+        reply = await shop.say("ok cảm ơn shop nhiều, để đợt sau mình đặt lại")
+        assert "hủy thành công" in reply and "cảm ơn" in reply, reply
+    await _with_shop(tmp_path, steps)
+
+
+@pytest.mark.asyncio
+async def test_cancel_while_shipping_mentions_return_fee(tmp_path):
+    async def steps(shop):
+        await shop.say("cho mình 2 hộp quà yến đường phèn DTNest, gửi Test Nguyễn Quân, 0900000456, 30 Yersin, Nha Trang")
+        await shop.confirm()
+        await shop.set_status("SHIPPING")
+        reply = await shop.say("vậy hủy đơn giúp mình luôn đi")
+        assert "xuất kho" in reply and "phí hoàn hàng" in reply, reply
+    await _with_shop(tmp_path, steps)

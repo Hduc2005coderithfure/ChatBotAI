@@ -687,6 +687,8 @@ async def _locked_order_handoff_response(
         f"Em đã chuyển gấp yêu cầu của anh/chị kèm mã đơn {oid} sang nhân viên phụ trách (Mã phiếu: {sup_id}) "
         "để kiểm tra trực tiếp với bộ phận kho/vận chuyển và báo lại anh/chị ngay nhé ạ!"
     )
+    if st == "SHIPPING" and re.search(r"\b(?:huy|khong (?:nhan|lay|mua) nua|tu choi)\b", normalize_vn(user_request)):
+        handoff_res["reply"] += " Hàng đúng đơn, không lỗi mà mình từ chối nhận lúc giao thì chịu phí hoàn hàng bằng phí ship ạ."
     return handoff_res
 
 
@@ -974,7 +976,8 @@ async def try_handle_post_order_turn(
                     mutator_fn=_cancel_mut,
                     success_reply_builder=lambda u, _r: (
                         f"Dạ em đã hủy thành công đơn hàng {target_oid} trên hệ thống theo yêu cầu của anh/chị rồi ạ "
-                        "(nếu đổi ý ngay lập tức anh/chị có thể bấm Hoàn tác bên dưới). Khi nào muốn đặt mẫu khác anh/chị cứ nhắn em nhé!"
+                        "(nếu đổi ý ngay lập tức anh/chị có thể bấm Hoàn tác bên dưới). "
+                        + ("Em cảm ơn anh/chị, khi nào cần đặt lại anh/chị cứ nhắn em nhé!" if re.search(r"\b(?:cam on|thank|thanks|tks)\b", normalize_vn(message)) else "Khi nào muốn đặt mẫu khác anh/chị cứ nhắn em nhé!")
                     ),
                     allow_undo_button=True,
                 )
@@ -1199,7 +1202,10 @@ async def try_handle_post_order_turn(
                 if len(place.split()) > 4 or re.search(r"\d", place):
                     place = ""
                 eta = "giao nội thành Nha Trang khoảng 2–4 giờ" if local else f"{'về ' + place if place else 'giao đi tỉnh'} khoảng 2–4 ngày làm việc"
-                track = f"Dạ đơn của mình đã được ghi nhận, {eta} ạ. Đang giao tới đâu em xin phép kiểm tra rồi báo anh/chị nhé."
+                if latest["order_status"] in ("NEW", "CONFIRMED", "NEW_FACEBOOK"):
+                    track = f"Dạ đơn {latest['order_id']} bên em đã nhận, đang chuẩn bị và chưa giao ạ. Thời gian giao {eta.replace('giao ', '', 1)} ạ."
+                else:
+                    track = f"Dạ đơn của mình đã được ghi nhận, {eta} ạ. Đang giao tới đâu em xin phép kiểm tra rồi báo anh/chị nhé."
             return {
                 "status": "ok",
                 "reply": track,

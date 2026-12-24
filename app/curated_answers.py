@@ -2601,7 +2601,7 @@ def match_policy_answer(
         if not draft and "place" in seen and care.get("p_zone") == "city" and topic != "ship":
             place = str(care.get("p_place") or "")
             if re.fullmatch(r"(?:toi |minh |em )?o " + re.escape(normalize_vn(place)), n):
-                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship bên em báo trước khi gửi nhé.")
+                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship tính theo đơn vị vận chuyển, bên em báo trước khi gửi nhé.")
     if not asks and not (seen & {"place", "km", "hour"}):
         return None
     hypo = has(r"neu|lo|thi sao|truong hop|co (?:thuoc|duoc)|(?:doi|tra|hoan tien|hoan) (?:\w+ ){0,2}?(?:duoc|khong)")
@@ -2903,7 +2903,7 @@ def _match_shipping(
     if "?" not in message and not draft:
         if here and (re.fullmatch(r"(?:gui ra|gui ve|gui den) " + re.escape(normalize_vn(place)), n) or zone == "hotel" and re.fullmatch(r"(?:toi |minh |mik |em )?o (?:resort|khach san) nha trang", n)):
             if zone == "city":
-                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship bên em báo trước khi gửi nhé.")
+                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship tính theo đơn vị vận chuyển, bên em báo trước khi gửi nhé.")
             if zone == "hotel":
                 return ans("ship", f"Dạ bên em giao tận sảnh {place} ở Nha Trang trong 2 giờ ạ.")
         if "hour" in seen and re.fullmatch(r"(?:toi |minh |em )?dat luc \d+ ?(?:h|gio)", n):

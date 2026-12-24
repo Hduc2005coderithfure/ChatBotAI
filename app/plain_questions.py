@@ -165,7 +165,7 @@ def plain_answer(
         label = str(place.get("label") or "").strip()
         if place.get("zone") != "provincial":
             return "Dạ nội thành Nha Trang giao trong 2–4 giờ ạ. Đơn từ 300.000đ được miễn phí trong bán kính 5km.", ok
-        return f"Dạ được ạ, giao {('về ' + label) if label else 'đi tỉnh'} khoảng 2–4 ngày làm việc. Phí ship bên em báo trước khi gửi.", ok
+        return f"Dạ được ạ, giao {('về ' + label) if label else 'đi tỉnh'} khoảng 2–4 ngày làm việc. Phí ship tính theo đơn vị vận chuyển, bên em báo trước khi gửi.", ok
     if has("noi thanh") and not has("ngoai"):
         return "Dạ nội thành Nha Trang giao trong 2–4 giờ ạ. Đơn từ 300.000đ được miễn phí trong bán kính 5km.", ok
     if about and has("mien phi|freeship|free ship|mien ship"):
