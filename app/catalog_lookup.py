@@ -375,12 +375,13 @@ def normalize_vn(text: str) -> str:
 
 
 # Lỗi gõ hay gặp với tên hãng/dòng yến: "khanet duog fen", "dtnes", "dg phen"
-_TYPO_HINT = re.compile(r"\b(?:khanet|khanes|kanest|dtnes|dtnet|duog|duongg|dg|fen)\b")
+_TYPO_HINT = re.compile(r"\b(?:khanet|khanes|kanest|dtnes|dtnet|duog|duongg|dg|fen|yen phen)\b")
 _TYPOS = (
     (re.compile(r"\b(?:khanet|khanes|kanest)\b"), "khanest"),
     (re.compile(r"\b(?:dtnes|dtnet)\b"), "dtnest"),
     (re.compile(r"\b(?:duog|duongg)\b"), "duong"),
     (re.compile(r"\b(?:duong|dg) (?:fen|phen)\b"), "duong phen"),
+    (re.compile(r"\byen (?:fen|phen)\b"), "yen duong phen"),  # "2 lốc yến phèn KhaNest"
 )
 
 
@@ -961,6 +962,10 @@ class CatalogStore:
                 or p["product_code"] in ("CYH2", "CYH4", "HCYTT", "DT-YT800")
             )
 
+        q_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", padded_norm_q)}
+        q_weights |= {int(w) * 1000 for w in re.findall(r"\b([1-9]) ?(?:kg|ki|ky|kilo|can)\b", padded_norm_q)}
+        q_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", padded_norm_q)}
+
         def _run_scoring(enforce_gift_only: bool) -> list[tuple[int, dict[str, Any]]]:
             out: list[tuple[int, dict[str, Any]]] = []
             for prod in self.products:
@@ -990,6 +995,17 @@ class CatalogStore:
                     score += 120
                 if prod["category"] in matched_categories:
                     score += 25
+                if q_weights:
+                    # "hộp Okinawa 240g loại 12 gói": khối lượng khách nói quyết định quy cách, hơn số gói
+                    p_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", prod.get("_norm_name") or "")}
+                    if p_weights & q_weights:
+                        score += 80
+                    elif p_weights:
+                        score -= 40
+                if q_packs:
+                    p_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", prod.get("_norm_name") or "")}
+                    if p_packs & q_packs:
+                        score += 40
                 if asking_for_thach:
                     score += 45
                     if asking_thach_hop and prod["product_code"] in ("TTRN", "TM4V"):
