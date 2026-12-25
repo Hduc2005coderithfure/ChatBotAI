@@ -382,6 +382,7 @@ async def test_r1_r3_xml_n8n_webhook_payload_and_workflow_audit(tmp_path: Path):
 
     md_text = resolve_ai_training_file("system_prompt_facebook.md").read_text(encoding="utf-8")
     assert OFFICIAL_DT_SYSTEM_PROMPT in md_text
+    assert "trợ lý AI của Siêu thị DT" in OFFICIAL_DT_SYSTEM_PROMPT
 
     # 5. Kiểm định bất biến CSV & SQL schema
     # Đọc bản gốc seed/ (data/sheets/ chỉ có trên máy đã chạy server, không có trên GitHub/CI)
