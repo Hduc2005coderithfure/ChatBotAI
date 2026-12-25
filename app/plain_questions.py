@@ -111,6 +111,8 @@ def plain_answer(
     if has("xet nghiem|di nguyen|nhiem cheo|dat truoc|giu hang|ban giay|dau do|dong dau|co dau|bao gio (?:co|ve)|khi nao (?:co|ve)") and not has("tet"):
         return MISS, missing
     if has("hai quan|thong quan|kiem dich") or has("uc|my|nhat|han|nuoc ngoai") and has("bay|mang|may bay"):
+        if has("my|uc"):
+            return "Dạ mang lên máy bay đi nước ngoài thì rong nho Okinawa đạt chuẩn FDA dễ mang theo; riêng tổ yến cần kiểm tra quy định kiểm dịch hải quan từng nước (Mỹ, Úc kiểm soát chặt chế phẩm chim yến), em không dám bảo đảm hải quan cho qua ạ.", ok
         return "Dạ mang lên máy bay đi nước ngoài thì tổ yến cần kiểm tra quy định kiểm dịch của nước nhập cảnh ạ, em không dám bảo đảm hải quan cho qua.", ok
     if has("so quyet dinh|quyet dinh so") and "ocop" in recent:
         return "Dạ rong nho tách nước Okinawa đạt OCOP 4 sao theo QĐ 5004/QĐ-UBND ạ.", ok

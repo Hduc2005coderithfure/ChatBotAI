@@ -1217,9 +1217,12 @@ def _extract_phone_candidate(message: str) -> tuple[str | None, str | None]:
     if m84:
         return ("0" + m84.group(1), None)
 
-    # 2. Khớp cụm có nhãn SĐT / điện thoại (bắt cả SĐT sai 6 số, 11 số hoặc có chữ)
+    # 2. Khớp cụm có nhãn SĐT / điện thoại (bắt cả SĐT sai 6 số, 11 số hoặc có chữ; hỗ trợ "SĐT của mình là ...")
     labeled = re.search(
-        r"(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|phone)\s*(?:thành|thanh|sang|mới|moi|là|la|:|-)?\s*([A-Za-z0-9+.\-]{3,16})",
+        r"(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|phone)"
+        r"(?:\s+(?:liên hệ|lien he))?"
+        r"(?:\s+(?:của|cua)\s+(?:mình|minh|em|tôi|toi|anh|chị|chi|mik))?"
+        r"\s*(?:thành|thanh|sang|mới|moi|là|la|:|-)?\s*([A-Za-z0-9+.\-]{3,16})",
         message,
         re.IGNORECASE,
     )
@@ -1228,7 +1231,8 @@ def _extract_phone_candidate(message: str) -> tuple[str | None, str | None]:
         digits_only = re.sub(r"[\s.\-]", "", raw_attempt)
         if VALID_PHONE_RE.fullmatch(digits_only):
             return (digits_only, None)
-        return (None, raw_attempt)
+        if re.search(r"\d", raw_attempt):
+            return (None, raw_attempt)
 
     # 3. Chuỗi chỉ có chữ số dài 4–13 được xem là lần nhập SĐT, kể cả không bắt đầu bằng 0.
     # Chỉ xét một cụm số độc lập để không lấy số nhà/số lượng dính với chữ.
@@ -4790,7 +4794,7 @@ class MvpBusinessEngine:
         # Không chuyển khi khách từ chối, và không coi câu phủ định là yêu cầu mới.
         if has(r"\b(?:thong bao|bao loi|bao doi)\b") and has(r"doi tra|hang (?:loi|giao sai)") and has(r"muon nhat|bao lau|may gio|bao nhieu gio|thoi han"):
             return await answer("Mình báo lỗi trong vòng 48 giờ kể từ khi nhận hàng", "return_deadline")
-        if has(r"\b(?:chi (?:muon )?hoi (?:thong tin|chinh sach)(?: thoi)?|chua can gap|chua can chuyen|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu"):
+        if has(r"\b(?:chi (?:muon )?hoi (?:thong tin|chinh sach)(?: thoi)?|chua can gap|chua can chuyen|khong can chuyen|khong can ho tro nua|chua co khieu nai that)\b") and not has(r"gia si.*lap phieu|bat buoc|cung cap dia chi|can dia chi"):
             care["flow5_pending"] = False
             care["await_contact"] = False
             ctx["pending_support_id"] = None
@@ -5046,8 +5050,8 @@ class MvpBusinessEngine:
 
         # Các khiếu nại hàng lỗi sau giao hàng (STT 34 B3, 35 B3, 36 B3, 38 B3, 39 B3, 41 B3)
         if not hypothetical:
-            # Giao sai vị ("đặt tứ vị mà tem hai hũ đều ghi đường phèn")
-            if has(r"dat .*ma .*ghi|dat .*ma giao") and not has(r"lam an kieu"):
+            # Giao sai vị ("đặt tứ vị mà tem hai hũ đều ghi đường phèn"), không nuốt câu giao thiếu số lượng ("đặt 6 hũ mà giao tới chỉ có 5 hũ")
+            if has(r"dat .*ma .*ghi|dat .*ma giao") and not has(r"lam an kieu|(?:chi co|co) \d+ hu|thieu \d+ hu"):
                 oid_note = f" (đơn {last_oid})" if last_oid else ""
                 return await make_ticket(
                     f"Em xin lỗi vì sự cố giao sai vị{oid_note} ạ. Em đã ghi nhận đối chiếu món đã đặt; anh/chị gửi ảnh nhãn hũ và mã đơn nếu cần để CSKH hỗ trợ đổi đúng sản phẩm trong hạn 48 giờ nhé.",
@@ -5107,7 +5111,7 @@ class MvpBusinessEngine:
                 incident = "Anh/chị không dùng hũ vỡ, giữ bao bì và gửi SĐT hoặc mã đơn (báo trong 48 giờ) để kiểm tra đổi 1-1 nếu đủ điều kiện. CSKH sẽ liên hệ trong giờ làm việc 07:30–21:00."
             if has(r"muon hoan tien"):
                 incident = "Báo lỗi trong 48 giờ, gửi trả trong 14 ngày từ lúc nhận; hoàn tiền đủ điều kiện qua chuyển khoản trong 7 ngày làm việc từ khi nhận yêu cầu. Mình cho em xin mã đơn nhé."
-            count = re.search(r"dat (\d+) hu.*nhan (?:co|chi) (\d+) hu", n)
+            count = re.search(r"dat (\d+) hu.*(?:nhan|giao).*?(?:co|chi) (\d+) hu", n)
             if count and int(count[1]) > int(count[2]):
                 incident = f"Đơn giao thiếu {int(count[1])-int(count[2])} hũ. Anh/chị cho em xin SĐT hoặc mã đơn để CSKH kiểm tra nhé."
             return await make_ticket("Em xin lỗi về sự cố. " + incident, new_topic="safety_cap" if has(r"khong nghe tieng bup|nap.*khong keu bup|nap.*bi phong|nap.*bi ho") else "complaint")
