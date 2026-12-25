@@ -1535,7 +1535,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
                 ) else part
                 out["items"].append(part)
             continue
-        test_name = re.fullmatch(r"(?:(?:nhận|nhan|người nhận|nguoi nhan|tên|ten)\s+)?(TEST(?:\s+[A-Z0-9]{1,6}){0,3})", clean)
+        test_name = re.fullmatch(r"(?:(?:nhận|nhan|người nhận|nguoi nhan|tên|ten|(?:giao|gửi|gui|ship)\s+cho)\s+)?(TEST(?:\s+[A-Z0-9]{1,6}){0,3})", clean)
         if test_name:
             out["name"], in_addr = test_name.group(1), False  # tên thử "TEST L4 M10" của người kiểm thử
             continue

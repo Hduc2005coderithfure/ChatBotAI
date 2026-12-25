@@ -50,6 +50,8 @@ def test_split_reads_test_names_and_name_before_address():
     assert parts["items"] == ["gửi anh 2 hộp biếu DTNest đường phèn", "3 hũ lẻ DTNest đông trùng"]
     parts = _split_order_contact("gửi anh 2 hộp quà DTNest, TEST 9 địa chỉ 45 Nguyễn Trãi, Hà Nội, 0900000509")
     assert parts["name"] == "TEST 9" and parts["addr"] == "45 Nguyễn Trãi, Hà Nội"
+    parts = _split_order_contact("Mình lấy 1 hũ yến đường phèn KhaNest 70ml, giao cho TEST 9, 0900000609, 32 Trần Phú, Khánh Hòa")
+    assert parts["name"] == "TEST 9" and parts["phone"] == "0900000609"
 
 
 @pytest.mark.parametrize("message,expected", [
