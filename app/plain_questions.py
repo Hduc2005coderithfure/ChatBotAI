@@ -129,7 +129,11 @@ def plain_answer(
     if has("calo|kcal") and "thach" in n and re.search(r"\brong nho\b", re.sub(r"\bthach (?:thanh )?rong nho\b", " ", n)):
         return "Dạ, 100g rong nho tách nước khoảng 40–45 kcal, hợp ăn chay và Eat Clean ạ. Thạch rong nho dùng được cho người ăn chay, nhưng bảng sản phẩm chưa ghi calo cụ thể của thạch ạ.", ok
     if not rong and has("calo|kcal"):
-        return "Dạ, hiện bên em chưa có thông tin calo của sản phẩm này ạ.", missing
+        text = "Dạ hiện bên em chưa có thông tin calo của sản phẩm này"
+        # Để nhánh nhiều ý giữ thông tin của vế thành phần, giá hoặc bảo quản.
+        if has(r"(?:va|voi|con) (?:\w+ ){0,4}?(?:thanh phan|gia|bao quan|han su dung)"):
+            return f"{text} ạ.", missing
+        return f"{text}. {MISS}", missing
 
     # ----- Đổi trả, hoàn tiền -----
     returning = bool(re.search(r"\b(?:doi tra|hoan tien|doi 1.1|giao nham|giao sai|bi mop|bi be|bi vo|nut|hang loi|doi moi|tra lai)\b", recent)) or has("doi tra|hoan tien|tra hang|tra lai")
