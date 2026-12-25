@@ -221,6 +221,9 @@ def plain_answer(
     if code == "DT-YT800" and has("may nguoi|may phan|bao nhieu (?:phan|nguoi|lan)|chia"):
         return f"Dạ mỗi lần dùng 70–100g, một thố 800g ({fmt_vnd(int(about['price_vnd']))}) được khoảng 8–11 phần ạ.", ok
     if has("ml|mi li|dung tich") and "70ml" in str((jar or {}).get("product_name") or ""):
+        if has("gia|bao nhieu tien|nhieu tien|bn tien|bao tien") and jar and jar.get("price_vnd"):
+            # Hỏi cả giá lẫn dung tích: trả đủ hai ý
+            return f"Dạ {jar['product_name']} giá {fmt_vnd(int(jar['price_vnd']))}/hũ, mỗi hũ 70ml ạ.", ok
         return "Dạ mỗi hũ 70ml ạ.", ok
     if has("nguyen ban") and "duong phen" in nname:
         return (f"Dạ đúng ạ, {name} là dòng nguyên bản." if "tu vi" not in nname else f"Dạ {name} là dòng tứ vị ạ, không phải nguyên bản."), ok

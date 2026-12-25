@@ -2600,6 +2600,10 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     if (is_price or list_formats) and (len(set(flavors_asked)) >= 2 or asks(r"theo thu tu")):
         return None
     products = _consultation_products(n, catalog, refs, variants=list_formats)
+    # Hỏi giá 2 quy cách trong một câu ("lốc với hộp") mà chỉ tìm được ít món hơn: nhường cho luồng đọc nhiều món
+    packs_asked = {"hu" if k in ("hu le", "mot hu", "1 hu") else k for k in re.findall(r"\b(khay|loc|hop|hu le|mot hu|1 hu)\b", n)}
+    if is_price and len(packs_asked) >= 2 and len(products) < len(packs_asked) and asks(r"\b(?:voi|va|lan|ca|moi)\b"):
+        return None
     if not products:
         if is_storage and asks(r"yen chung") and asks(r"uong con|con nua hu") and not asks(r"be|tre em"):
             policy = next((p["content"] for p in catalog.policies if p["policy_id"] == "POL_TOP_SHELFLIFE"), "")
