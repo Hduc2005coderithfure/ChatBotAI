@@ -92,7 +92,8 @@ def test_unit_all_four_promo_types_controlled_stacking_and_oos_gift_guard(promo_
 
     # 2. Controlled Stacking: 3 hộp quà DT-YDP70HQ (825k) + 4 gói Rong nho DT-RT100 (280k) = 1.105.000đ + mã DTFOOD10
     # - Non-stackable tốt nhất: KM_DON_1TRIEU (8% = 88.400đ) thắng KM_HOPQUA_COMBO3 (41.250đ + quà 45.000đ = 86.250đ) & KM_DON_500K (30.000đ)
-    # - Stackable cộng thêm: KM_RONGNHO_MUA4TANG1 (tặng 1 DT-RT100) + VOUCHER_DTFOOD10 (10% trần 50.000đ)
+    # - Stackable cộng thêm: KM_RONGNHO_MUA4TANG1 (tặng 1 DT-RT100)
+    # - VOUCHER_DTFOOD10 không cộng dồn (quyết định của chủ dự án): 50.000đ thua 88.400đ nên không áp
     ydp_hq = catalog.get_by_code("DT-YDP70HQ")
     rt100 = catalog.get_by_code("DT-RT100")
     assert ydp_hq and rt100
@@ -106,10 +107,10 @@ def test_unit_all_four_promo_types_controlled_stacking_and_oos_gift_guard(promo_
         voucher_code="DTFOOD10",
     )
     applied_ids = {a["promo_id"] for a in res_stack["applied_promotions"]}
-    assert applied_ids == {"KM_DON_1TRIEU", "KM_RONGNHO_MUA4TANG1", "VOUCHER_DTFOOD10"}
-    assert res_stack["discount_vnd"] == 88_400 + 50_000
-    assert res_stack["subtotal_after_discount_vnd"] == 1_105_000 - 138_400
-    assert res_stack["voucher_code"] == "DTFOOD10"
+    assert applied_ids == {"KM_DON_1TRIEU", "KM_RONGNHO_MUA4TANG1"}
+    assert res_stack["discount_vnd"] == 88_400
+    assert res_stack["subtotal_after_discount_vnd"] == 1_105_000 - 88_400
+    assert not res_stack["voucher_code"]
     assert len(res_stack["free_gifts"]) == 1
     assert res_stack["free_gifts"][0]["product_code"] == "DT-RT100"
 

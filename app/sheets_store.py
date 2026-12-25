@@ -7,6 +7,7 @@ và kiểm đếm dòng thực tế trong kiểm thử tích hợp trước khi 
 from __future__ import annotations
 
 import csv
+import json
 import shutil
 import subprocess
 import threading
@@ -77,7 +78,7 @@ class SheetsWriteUncertainTimeoutError(Exception):
 class LocalCsvSheetsStore:
     """Quản lý 4 file CSV tương ứng 4 tab Google Sheets với khóa luồng an toàn."""
 
-    def __init__(self, seed_dir: str | Path, runtime_dir: str | Path) -> None:
+    def __init__(self, seed_dir: str | Path, runtime_dir: str | Path, *, support_sync_enabled: bool = False) -> None:
         self.seed_dir = Path(seed_dir)
         self.runtime_dir = Path(runtime_dir)
         self._lock = threading.Lock()
@@ -88,6 +89,7 @@ class LocalCsvSheetsStore:
         self._catalog_cache: tuple[tuple[int, int, int, int], CatalogStore] | None = None
         self._promotions_cache: tuple[tuple[int, int], list[dict[str, Any]]] | None = None
         self._gsheet_sync_lock = threading.Lock()
+        self.support_sync_enabled = support_sync_enabled
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
@@ -434,6 +436,31 @@ class LocalCsvSheetsStore:
         self.trigger_gsheet_tab_sync_async("Orders")
         return dict(clean_row)
 
+    def _queue_support_sync_locked(self, row: dict[str, str]) -> None:
+        """Persist only changed local tickets; never bulk overwrite the shared sheet."""
+        if not self.support_sync_enabled:
+            return
+        folder = self.runtime_dir / "support_outbox"
+        folder.mkdir(exist_ok=True)
+        sid = row.get("support_id", "")
+        if not sid or not sid.replace("-", "").isalnum():
+            return
+        path = folder / (sid + ".json")
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+        temp.replace(path)
+
+    def pending_support_sync(self) -> list[dict[str, str]]:
+        with self._lock:
+            return [json.loads(p.read_text(encoding="utf-8"))
+                    for p in sorted((self.runtime_dir / "support_outbox").glob("*.json"))]
+
+    def acknowledge_support_sync(self, row: dict[str, str]) -> None:
+        with self._lock:
+            path = self.runtime_dir / "support_outbox" / (row["support_id"] + ".json")
+            if path.exists() and json.loads(path.read_text(encoding="utf-8")) == row:
+                path.unlink()
+
     def append_support_row(self, support_row: dict[str, Any]) -> dict[str, str]:
         if self.simulate_support_write_error or self.simulate_read_error:
             raise SheetsServiceUnavailableError("Không thể ghi yêu cầu hỗ trợ vào tab Support.")
@@ -445,6 +472,7 @@ class LocalCsvSheetsStore:
                 if not file_exists:
                     writer.writeheader()
                 writer.writerow(clean_row)
+            self._queue_support_sync_locked(clean_row)
         return clean_row
 
     def update_support_notify_status(self, support_id: str, notify_status: str) -> None:
@@ -457,6 +485,7 @@ class LocalCsvSheetsStore:
             for r in rows:
                 if r.get("support_id") == support_id:
                     r["notify_status"] = notify_status
+                    self._queue_support_sync_locked(r)
             with self.support_path.open("w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=SUPPORT_HEADERS)
                 writer.writeheader()
@@ -478,6 +507,7 @@ class LocalCsvSheetsStore:
                         curr_reason = (r.get("reason_summary") or "").strip()
                         r["reason_summary"] = f"{curr_reason} | {extra_note.strip()}".strip(" |")
                     updated = True
+                    self._queue_support_sync_locked(r)
             if updated:
                 with self.support_path.open("w", encoding="utf-8-sig", newline="") as f:
                     writer = csv.DictWriter(f, fieldnames=SUPPORT_HEADERS)
@@ -1013,6 +1043,7 @@ class LocalCsvSheetsStore:
             for r in rows:
                 if r.get("support_id", "").strip() == target:
                     r["status"] = new_status.strip().upper()
+                    self._queue_support_sync_locked(r)
                     changed = True
             if changed:
                 with self.support_path.open("w", encoding="utf-8-sig", newline="") as f:

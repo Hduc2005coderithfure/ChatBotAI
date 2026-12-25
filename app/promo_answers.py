@@ -226,8 +226,16 @@ def match_promo_answer(
         )
 
     unk = _UNKNOWN_CODE_RE.search(raw)
-    if unk and typed is None and not (catalog is not None and catalog.extract_explicit_codes(message)):
-        return reply(f"Dạ mã {unk.group(1).upper()} hiện không có trên hệ thống ạ. Em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ.", "promo_unknown_code")
+    unk_code = unk.group(1).upper() if unk else None
+    if unk_code is None:
+        m_up = re.search(
+            r"\b(?:mã|ma|voucher|code)(?:\s+(?:giảm\s+giá|giam\s+gia|khuyến\s+mãi|khuyen\s+mai|ưu\s+đãi|uu\s+dai))?\s+([A-Z][A-Z0-9]{4,})\b",
+            message,
+        )
+        if m_up:
+            unk_code = m_up.group(1).upper()
+    if unk_code and typed is None and not (catalog is not None and catalog.extract_explicit_codes(message)):
+        return reply(f"Dạ mã {unk_code} hiện không có trên hệ thống ạ. Em sẽ áp ưu đãi tốt nhất cho mình khi lên đơn ạ.", "promo_unknown_code")
     if _UNTIL_RE.search(raw):
         return reply(MISSING_DATA_REPLY, "promo_until", "CONSULT_MISSING_FIELD")
 

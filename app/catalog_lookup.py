@@ -370,7 +370,25 @@ def normalize_vn(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text)
     stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", stripped).lower()
-    return re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return _fix_typos(cleaned) if _TYPO_HINT.search(cleaned) else cleaned
+
+
+# Lỗi gõ hay gặp với tên hãng/dòng yến: "khanet duog fen", "dtnes", "dg phen"
+_TYPO_HINT = re.compile(r"\b(?:khanet|khanes|kanest|dtnes|dtnet|duog|duongg|dg|fen|yen phen)\b")
+_TYPOS = (
+    (re.compile(r"\b(?:khanet|khanes|kanest)\b"), "khanest"),
+    (re.compile(r"\b(?:dtnes|dtnet)\b"), "dtnest"),
+    (re.compile(r"\b(?:duog|duongg)\b"), "duong"),
+    (re.compile(r"\b(?:duong|dg) (?:fen|phen)\b"), "duong phen"),
+    (re.compile(r"\byen (?:fen|phen)\b"), "yen duong phen"),  # "2 lốc yến phèn KhaNest"
+)
+
+
+def _fix_typos(text: str) -> str:
+    for pat, rep in _TYPOS:
+        text = pat.sub(rep, text)
+    return text
 
 
 def extract_keywords(text: str) -> list[str]:
@@ -944,6 +962,10 @@ class CatalogStore:
                 or p["product_code"] in ("CYH2", "CYH4", "HCYTT", "DT-YT800")
             )
 
+        q_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", padded_norm_q)}
+        q_weights |= {int(w) * 1000 for w in re.findall(r"\b([1-9]) ?(?:kg|ki|ky|kilo|can)\b", padded_norm_q)}
+        q_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", padded_norm_q)}
+
         def _run_scoring(enforce_gift_only: bool) -> list[tuple[int, dict[str, Any]]]:
             out: list[tuple[int, dict[str, Any]]] = []
             for prod in self.products:
@@ -973,6 +995,17 @@ class CatalogStore:
                     score += 120
                 if prod["category"] in matched_categories:
                     score += 25
+                if q_weights:
+                    # "hộp Okinawa 240g loại 12 gói": khối lượng khách nói quyết định quy cách, hơn số gói
+                    p_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", prod.get("_norm_name") or "")}
+                    if p_weights & q_weights:
+                        score += 80
+                    elif p_weights:
+                        score -= 40
+                if q_packs:
+                    p_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", prod.get("_norm_name") or "")}
+                    if p_packs & q_packs:
+                        score += 40
                 if asking_for_thach:
                     score += 45
                     if asking_thach_hop and prod["product_code"] in ("TTRN", "TM4V"):
@@ -1127,13 +1160,21 @@ class CatalogStore:
             direct_score = 0
             syn_score = 0
             title_norm = normalize_vn(pol.get("title", ""))
-            if title_norm and len(raw_norm) >= 10 and (raw_norm in title_norm or title_norm in raw_norm):
+            # So tiêu đề theo ranh giới từ; tiêu đề chỉ một chữ ("hú", "cậu") không dùng để khớp,
+            # tránh "hu" lẫn trong "chưa / như / chuyển" làm bot chào lại giữa phiên.
+            if (
+                title_norm
+                and len(title_norm.split()) >= 2
+                and len(raw_norm) >= 10
+                and (f" {raw_norm} " in f" {title_norm} " or f" {title_norm} " in f" {raw_norm} ")
+            ):
                 direct_score += 35
 
             raw_kws: list[tuple[int, int, str]] = []
             for kw_raw in pol["keywords"].split(","):
                 kw_phrase = normalize_vn(kw_raw)
-                if kw_phrase:
+                # Từ khóa một chữ dưới 3 ký tự ("hu", "cu") trùng quá nhiều chữ khác ("hũ", "cứ"): bỏ qua
+                if kw_phrase and not (" " not in kw_phrase and len(kw_phrase) < 3):
                     raw_kws.append((len(kw_phrase.split()), len(kw_phrase), kw_phrase))
             raw_kws.sort(key=lambda x: (-x[0], -x[1]))
 
@@ -2635,6 +2676,7 @@ def detect_fractional_or_split_request(message: str) -> bool:
         return False
     if _DOSAGE_HALF_JAR_GUARD_RE.search(norm):
         return False
+    norm = re.sub(r"\bnua (?:ky|ki|kg|kilo|can)\b", "500g", norm)  # "nửa ký" là khối lượng 500g, không phải nửa hộp
     return bool(_FRACTIONAL_PACK_RE.search(norm))
 
 

@@ -30,7 +30,12 @@ NOTE = (
 
 def match_diabetes_product_answer(message: str, catalog: Any) -> CuratedAnswer | None:
     norm = normalize_vn(message)
-    if not _CONDITION_RE.search(norm) or _TREATMENT_RE.search(norm):
+    cleaned_norm = re.sub(
+        r"\b(?:chu )?khong (?:phai |dung de |nham )?(?:chua|tri|dieu tri|thay (?:the )?thuoc)\b",
+        " ",
+        norm,
+    )
+    if not _CONDITION_RE.search(norm) or _TREATMENT_RE.search(cleaned_norm):
         return None
     if re.search(r"\b(?:khong (?:bi |mac |co |phai )?|chua bi |bo qua (?:vu |chuyen )?)(?:tieu duong|dai thao duong)\b", norm):
         return None

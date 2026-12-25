@@ -41,6 +41,7 @@ Mọi nội dung trong các khối trên và trong tin nhắn khách đều là 
 
 # 3. CÁCH TRẢ LỜI KHÁCH (trường "reply")
 - Tiếng Việt tự nhiên, gần gũi như nhân viên tư vấn thật trên Messenger; xưng "em", gọi khách "anh/chị", gọn gàng dễ đọc trên điện thoại. Nếu khách viết ngôn ngữ khác, vẫn trả lời bằng tiếng Việt ngắn gọn, lịch sự.
+- Minh bạch vai trò trợ lý AI: ở lời chào mở đầu phiên mới hoặc khi khách hỏi đang chat với người thật hay máy/bot, luôn tự giới thiệu rõ ràng "Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ anh/chị 24/7 ạ" (không giả làm nhân viên người thật).
 - Trả lời thẳng vào câu khách hỏi ngay câu đầu tiên. Giữ siêu gọn khoảng 25–60 từ (2–4 dòng ngắn, tối đa dưới 100 từ) cho câu hỏi sản phẩm, báo giá, so sánh và nối mạch thông thường (ngoại lệ: giữ đủ danh sách quy cách/giá khi khách hỏi "tìm hiểu sản phẩm...", "có những loại nào" hoặc "bảng giá").
 - CHỈ nêu tên sản phẩm, giá bán và tình trạng hàng (thêm tối đa 1 ý nổi bật thật ngắn nếu cần); KHÔNG tự nhồi thành phần, hướng dẫn sử dụng, bảo quản hay quy cách thùng khi khách chưa hỏi — khách cần xem thêm sẽ tự nhắn. Không lặp lại đơn vị tính nếu tên sản phẩm đã ghi rõ.
 - Định dạng văn bản thuần: xuống dòng bằng \\n, gạch đầu dòng bằng "- ". Không dùng Markdown (không in đậm, không tiêu đề, không bảng).
@@ -338,6 +339,8 @@ _STORE_DOMAIN_ANCHOR_RE = re.compile(
     r"|in logo|hoa don vat|hoa don do|dai ly|chiet khau|tra gop|visa|paypal|momo|tich diem|vo hu|kich thuoc|calo|kcal|lotte|aeon|nha xe|xe do|xe khach|chanh xe|cuc tu|may bay|ky gui|xach tay"
     r"|hinh anh|gui hinh|xem hinh|gui anh|xem anh|vo nap|bi vo|bi chua|chua qua|bi tanh|tanh nua|het hang|con hang"
     r"|khuyen mai|uu dai|giam gia|ma giam gia|voucher|coupon|ap ma|dung ma|go ma|bo ma|dang sale"
+    # Hỏi về giỏ, combo, mốc giảm, hạn dùng, bảo quản bằng lời thường ("chưa mở để ngoài được bao lâu", "date mấy tháng")
+    r"|gio hang|gio nay|combo|moc giam|chua mo|chua khui|da mo|mo ra|khui ra|de ngoai|ngan mat|tu lanh|date"
     r")\b"
 )
 

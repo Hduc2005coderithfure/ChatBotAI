@@ -734,9 +734,11 @@ def read_drop(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore
     """"thạch không mua nữa" chỉ bỏ món thạch, không phải hủy cả đơn."""
     n, raw = _clean(message)
     cart = {i["product_code"] for i in (draft or {}).get("items") or []}
-    if len(cart) < 2 or "?" in message or len(n.split()) > 9 or re.search(r"[,;\n]", message) or not re.search(r"\b(?:khong (?:mua|lay|dat|can|an)|khoi|thoi (?:mua|lay)|huy|bo)\b", n):
+    if len(cart) < 2 or "?" in message or len(n.split()) > 9 or re.search(r"[,;\n]", message) or not re.search(r"\b(?:khong (?:mua|lay|dat|can|an)|chua (?:mua|lay|dat) nua|khoi|thoi (?:mua|lay)|huy|bo)\b", n):
         return None
-    core = re.sub(r"\b(?:khong (?:mua|lay|dat|can|an)|khoi(?: lay| mua)?|thoi(?: mua| lay)?|huy|bo|nua|nha|nhe|di|em|shop|a|cai|mon)\b", " ", n)
+    if re.search(r"\bbo (?:ra |vao |vo |trong )?(?:ngoai|tu|ngan|lanh)\b|\b(?:duoc (?:khong|ko|k|hong|chu)|bao lau|chua mo|mo roi)\b", n):
+        return None  # "tứ vị chưa mở bỏ ngoài được ko": hỏi bảo quản, không bỏ món
+    core = re.sub(r"\b(?:khong (?:mua|lay|dat|can|an)|chua (?:mua|lay|dat)|khoi(?: lay| mua)?|thoi(?: mua| lay)?|huy|bo|nua|nha|nhe|di|em|shop|a|cai|mon|minh)\b", " ", n)
     if not core.strip() or re.search(r"\b(?:don|het|tat ca|sua|doi|thay|them|chi|con|giao|ship|lay)\b", core):
         return None
     core = re.sub(r"\s+", " ", core).strip()
