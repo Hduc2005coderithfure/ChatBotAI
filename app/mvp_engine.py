@@ -4944,7 +4944,7 @@ class MvpBusinessEngine:
             care["flow5_return_reason"] = message
             kind_txt = "trả một phần vì đổi ý khi hàng không lỗi" if has(r"mua du|tra rieng") else "trả hàng không lỗi vì đổi ý"
             return await answer(
-                f"Trường hợp {kind_txt} hiện chưa có trong chính sách niêm yết ạ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ. Anh/chị có đồng ý để em chuyển nhân viên CSKH xem giúp không?",
+                f"Trường hợp {kind_txt} chưa có trong chính sách niêm yết; thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ. Anh/chị có đồng ý chuyển nhân viên CSKH xem giúp không?",
                 "return_change_mind", state="CONSULT_SUGGEST_HANDOFF",
             )
         if topic == "return_change_mind" and asked and has(r"^(?:u|uh|vang|ok|oke|dong y|nho nhan vien)|nho nhan vien xem"):
@@ -8335,15 +8335,22 @@ class MvpBusinessEngine:
             call_name = f"{who_term} {confirmed_draft['customer_name']}" if who_term in ("anh", "chị") else f"anh/chị {confirmed_draft['customer_name']}"
             in_city = "nha trang" in normalize_vn(str(confirmed_draft.get("shipping_address") or ""))
             ship_when = "2 đến 4 giờ (nội thành Nha Trang)" if in_city else "2 đến 4 ngày làm việc"
+            ship_note_text = str(confirmed_draft.get("shipping_fee_note") or "")
+            ship_note_lower = f"{ship_note_text[:1].lower()}{ship_note_text[1:]}" if ship_note_text else ""
+            eta_line = (
+                "Đơn được mở hộp đồng kiểm trước khi thanh toán.\n"
+                if ship_when.lower() in ship_note_text.lower()
+                else f"Dự kiến giao trong {ship_when}, được mở hộp đồng kiểm trước khi thanh toán.\n"
+            )
             return {
                 "status": "ok",
                 "reply": polish_reply(
                     f"Dạ Siêu thị DT cảm ơn {call_name}, đơn hàng đã được ghi nhận.\n"
                     f"- Mã đơn: {order_id}\n"
                     f"- Người nhận: {confirmed_draft['customer_name']}, {confirmed_draft['customer_phone']}, {confirmed_draft['shipping_address']}\n"
-                    f"- Tổng tiền: {format_vnd(confirmed_draft['total_vnd'])}, {str(confirmed_draft['shipping_fee_note'])[:1].lower()}{str(confirmed_draft['shipping_fee_note'])[1:]}\n"
+                    f"- Tổng tiền: {format_vnd(confirmed_draft['total_vnd'])}, {ship_note_lower}\n"
                     f"{promo_conf_line}"
-                    f"Dự kiến giao trong {ship_when}, được mở hộp đồng kiểm trước khi thanh toán.\n"
+                    f"{eta_line}"
                     "Cần ghi chú giờ giao hay đặt thêm món, cứ nhắn em ngay tại đây nhé.",
                     who_term,
                 ),

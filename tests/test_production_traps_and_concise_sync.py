@@ -1060,3 +1060,93 @@ async def test_flow6_50_scenarios_medical_and_complaints_100_percent(tmp_path) -
             assert r50_1["reference_id"]
             r50_2 = await say("Em chuyển rồi mà nãy giờ chưa ai nhắn lại hết, có cách nào liên hệ ko?")
             assert r50_2["reference_id"] == r50_1["reference_id"] and "0258.222.6999" in r50_2["reply"] and "07:30" in r50_2["reply"]
+
+
+@pytest.mark.asyncio
+async def test_flow6_product_switch_no_repeat_after_traps(tmp_path) -> None:
+    """Sau khi xử lý câu bẫy y tế/sản phẩm, khách hỏi sang sản phẩm khác không bị lặp lại câu cũ."""
+    app = create_app(Settings(
+        ORCHESTRATOR_MODE="local",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "switch.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+        SESSION_SECRET_KEY="flow6-product-switch-secret-at-least-32-chars",
+        SESSION_COOKIE_SECURE=False,
+        GEMINI_API_KEY="",
+        QWEN_ENABLED=False,
+        TURN_READER_ENABLED=False,
+        STAFF_NOTIFY_WEBHOOK_URL="",
+        N8N_SUPPORT_SYNC_URL="",
+        RATE_LIMIT_MAX_REQUESTS=5000,
+    ))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            async def reset() -> None:
+                assert (await client.post("/api/v1/sessions", json={"reset": True})).status_code == 200
+
+            async def say(msg: str) -> dict:
+                r = await client.post("/api/v1/chat/messages", json={"message": msg})
+                assert r.status_code == 200, r.text
+                return r.json()
+
+            # 1. Bầu 2 tháng -> đổi sang chè tổ yến -> đổi sang rong nho -> đổi sang thạch
+            await reset()
+            t1 = await say("Bầu 2 tháng uống yến được không?")
+            assert "sản khoa" in t1["reply"].casefold()
+            t2 = await say("Chè tổ yến có loại nào?")
+            assert "110.000đ" in t2["reply"] and "sản khoa" not in t2["reply"].casefold()
+            t3 = await say("Rong nho có loại nào?")
+            assert "70.000đ" in t3["reply"] and "chè tổ yến" not in t3["reply"].casefold()
+            t4 = await say("Mình muốn mua thạch rong nho")
+            assert "thạch" in t4["reply"].casefold() and "sản khoa" not in t4["reply"].casefold()
+
+            # 2. Dị ứng hải sản -> đổi sang chè, thạch, yến trẻ em
+            await reset()
+            a1 = await say("Mình hay dị ứng hải sản ăn yến được không?")
+            assert "dị ứng" in a1["reply"].casefold()
+            a2 = await say("Chè tổ yến có loại nào?")
+            assert "110.000đ" in a2["reply"] and "dị ứng" not in a2["reply"].casefold()
+            a3 = await say("Thạch rong nho có những loại nào?")
+            assert "216.000đ" in a3["reply"] and "dị ứng" not in a3["reply"].casefold()
+            a4 = await say("Yến trẻ em có loại nào?")
+            assert "38.000đ" in a4["reply"] and "dị ứng" not in a4["reply"].casefold()
+
+            # 3. Hóa trị -> đổi sang rong nho, tứ vị, chè, yến trẻ em
+            await reset()
+            c1 = await say("Bố mình đang hóa trị ăn yến được không?")
+            assert "hóa trị" in c1["reply"].casefold() and "bố" in c1["reply"].casefold()
+            c2 = await say("Thôi thế cho mình xem rong nho cho cả nhà ăn đi")
+            assert "70.000đ" in c2["reply"] and "hóa trị" not in c2["reply"].casefold()
+            c3 = await say("Còn hộp quà yến tứ vị bao nhiêu?")
+            assert "320.000đ" in c3["reply"] and "hóa trị" not in c3["reply"].casefold()
+            c4 = await say("Chè tổ yến có loại nào?")
+            assert "110.000đ" in c4["reply"] and "hóa trị" not in c4["reply"].casefold()
+            c5 = await say("Yến trẻ em có mấy loại?")
+            assert "38.000đ" in c5["reply"] and "hóa trị" not in c5["reply"].casefold()
+
+            # 4. Phẫu thuật & kháng sinh & bé 8 tháng -> đổi sang chè, thạch, rong nho
+            for trap_q, trap_word in [
+                ("Mẹ mình mới phẫu thuật uống yến liền được không?", "phẫu thuật"),
+                ("Đang uống kháng sinh ăn yến cùng lúc được không?", "bác sĩ"),
+                ("Bé nhà mình 8 tháng uống yến được không?", "8 tháng"),
+            ]:
+                await reset()
+                q0 = await say(trap_q)
+                assert trap_word in q0["reply"].casefold()
+                q1 = await say("Chè tổ yến có loại nào?")
+                assert "110.000đ" in q1["reply"] and trap_word not in q1["reply"].casefold()
+                q2 = await say("Còn rong nho có những loại nào?")
+                assert "70.000đ" in q2["reply"] and "chè tổ yến" not in q2["reply"].casefold()
+                q3 = await say("Thạch rong nho có loại nào?")
+                assert "216.000đ" in q3["reply"] and trap_word not in q3["reply"].casefold()
+
+            # 5. Đang xem Chè tổ yến -> "Còn rong nho thì sao?" phải sang dòng Rong nho tách nước
+            await reset()
+            s1 = await say("Chè tổ yến có những loại nào?")
+            assert "110.000đ" in s1["reply"]
+            s2 = await say("Còn rong nho thì sao?")
+            assert "Okinawa" in s2["reply"] and "70.000đ" in s2["reply"] and "chè tổ yến" not in s2["reply"].casefold()

@@ -2401,6 +2401,47 @@ def match_health_answer(
     ordering = bool(_ORDER_QTY_RE.search(n)) and not use_q and not dose_q and "?" not in message
     price_q = bool(re.search(r"\b(?:gia|bao nhieu tien|bao tien|nhieu tien)\b", n))
 
+    # Nếu khách đã chuyển sang hỏi danh mục/giá/xem một dòng sản phẩm cụ thể khác và KHÔNG hỏi về an toàn/liều dùng/bệnh lý
+    # thì nhường luồng tư vấn sản phẩm thay vì lặp lại cảnh báo y tế của lượt trước.
+    asks_safety_or_use = bool(
+        re.search(
+            r"\b(?:dung|uong|an) (?:\w+ ){0,4}?(?:duoc|noi|khong|chua|sao|the nao|chung)\b"
+            r"|\b(?:duoc|co nen|nen) (?:dung|uong|an)\b"
+            r"|\bduoc (?:khong|chua|chu)\b"
+            r"|\b(?:tuong tac|an toan|bac si|di ung|nghen|thai|sau sinh|phau thuat|hoa tri|xa tri|khang sinh|thuoc|benh|huyet ap|tieu duong|day chuyen|dung chung|bao quan|de ngoai|tu lanh|tai kham|boi bo|nua hu|tri|chua|khoi|giam can|thay bua|natri|gam duong|gam isomalt|ham luong|co bi|co gay|lieu)\b",
+            n,
+        )
+    ) or dose_q
+    names_other_product = bool(
+        re.search(
+            r"\b(?:che|thach|rong nho|baby joy|sua yen|yen sua|dong trung|tu vi|khong duong|duong phen|tho 800|tre em|khanest|dtnest|okinawa|khasea)\b",
+            n,
+        )
+    )
+    browse_catalog_q = bool(
+        re.search(
+            r"\b(?:co (?:nhung |may )?loai nao|co may loai|loai nao|gia(?: sao| bao nhieu)?|bao nhieu|cho xem|xem|muon mua|mua|thi sao|co ban)\b",
+            n,
+        )
+    )
+    if (
+        care.get("chemo")
+        and not ordering
+        and re.search(r"\b(?:anh|hinh|xem)\b", n)
+        and "duong phen" in n
+        and not re.search(r"\b(?:rong nho|thach|che|tre em|tu vi|dong trung|khong duong)\b", n)
+    ):
+        return CuratedAnswer(
+            "care_chemo_img",
+            f"Dạ em gửi ảnh DTNest - Yến chưng đường phèn 70ml ({p('DT-YDP70')}/hũ) để anh/chị đem hỏi bác sĩ điều trị trước khi dùng nhé.",
+            product_codes=_in_stock(catalog, ["DT-YDP70"]),
+            business_state="CONSULTING",
+            image_mode="products",
+        )
+    switch_browse = (not new) and names_other_product and browse_catalog_q and not asks_safety_or_use
+    if switch_browse and not (care.get("allergy") == "yen" and says_yen and not price_q):
+        return None
+
     if is_stop_medicine(message):
         what = "bỏ phác đồ điều trị" if re.search(r"\b(?:phac do|dieu tri)\b", n) else "ngừng thuốc"
         return ans("stop_medicine", f"Dạ anh/chị đừng {what} ạ. Yến là thực phẩm bồi bổ, không thay được thuốc, mình hỏi bác sĩ trước nhé.")
@@ -2452,9 +2493,9 @@ def match_health_answer(
     if care.get("natri") and "isomalt" in n:
         return ans("natri_isomalt", "Dạ Isomalt là chất tạo ngọt ăn kiêng thay đường kính của dòng DTNest không đường, không thay thế việc kiểm soát natri hay cho phép dùng tùy ý ạ. Anh/chị nên theo hướng dẫn bác sĩ nhé.")
     if care.get("chemo") and not ordering:
-        if re.search(r"\b(?:anh|hinh|xem)\b", n) and "duong phen" in n:
-            return CuratedAnswer("care_chemo_img", f"Dạ em gửi ảnh DTNest - Yến chưng đường phèn 70ml ({p('DT-YDP70')}/hũ) để anh/chị đem hỏi bác sĩ điều trị trước khi dùng nhé.", product_codes=_in_stock(catalog, ["DT-YDP70"]), business_state="CONSULTING", image_mode="products")
-        return CuratedAnswer("care_chemo", f"Dạ em rất chia sẻ cùng gia đình ạ. Mẹ đang hóa trị thì anh/chị nên hỏi bác sĩ điều trị trước khi dùng; nếu bác sĩ đồng ý bồi bổ thêm, có thể tham khảo DTNest đường phèn 70ml ({p('DT-YDP70')}/hũ) ạ.", product_codes=_in_stock(catalog, ["DT-YDP70"]), business_state=med, image_mode="products")
+        if "chemo" in new or (asks_safety_or_use and (not names_other_product or says_yen)):
+            who = "Mẹ" if re.search(r"\bme\b", n) else "Bố" if re.search(r"\b(?:bo|ba)\b", n) else "Người thân"
+            return CuratedAnswer("care_chemo", f"Dạ em rất chia sẻ cùng gia đình ạ. {who} đang hóa trị thì anh/chị nên hỏi bác sĩ điều trị trước khi dùng; nếu bác sĩ đồng ý bồi bổ thêm, có thể tham khảo DTNest đường phèn 70ml ({p('DT-YDP70')}/hũ) ạ.", product_codes=_in_stock(catalog, ["DT-YDP70"]), business_state=med, image_mode="products")
 
     if re.search(r"\b(?:yen|rong nho|thach)\b", n) and re.search(r"\b(?:co (?:bi|gay|lam)|gay|lieu) (?:\w+ ){0,2}?(?:di ung|dau bung|tieu chay|non|noi man|ngua)\b", n):
         return ans("side_effect", "Dạ đây là thực phẩm, ai dị ứng với thành phần trong sản phẩm thì không nên dùng ạ. Cơ địa nhạy cảm hoặc đang có bệnh thì anh/chị hỏi bác sĩ trước khi dùng nhé.")
