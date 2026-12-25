@@ -1641,7 +1641,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
             continue
         out["rest"].append(clean)
     if out["addr"]:
-        out["addr"] = re.sub(r"[\s\W_]+$", "", out["addr"])  # bỏ emoji, dấu chấm cuối ("82 Cộng Hòa, TP.HCM 📍")
+        out["addr"] = re.sub(r"[^\w)\]]+$", "", out["addr"])  # bỏ emoji, dấu chấm cuối ("82 Cộng Hòa, TP.HCM 📍")
     if out["addr"] and len(out["addr"]) < 5:
         out["addr"] = None
     if out["name"] is None and out["phone"]:

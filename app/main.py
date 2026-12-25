@@ -25,6 +25,7 @@ from app.ai_prompt_spec import (
     is_prompt_injection_attempt,
     sanitize_plain_text_reply,
 )
+from app.answer_coverage import curated_covers_question
 from app.brain_tiers import (
     classify_response_brain_tier,
     must_stay_on_local_brain,
@@ -600,6 +601,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "brain_tier": "TIER_1_INSTANT",
         }
 
+    def _curated_part_only(result: dict[str, Any], message: str) -> bool:
+        """Câu viết sẵn chỉ đáp một phần câu hỏi: bỏ để lớp sau trả lời đủ ý."""
+        mode = str(result.get("integration_mode") or "")
+        if not mode.startswith("curated_answer:") or result.get("draft_order") or (result.get("handoff") or {}).get("requested"):
+            return False
+        if curated_covers_question(message, str(result.get("reply") or ""), mode.split(":", 1)[1], str(result.get("business_state") or "")):
+            return False
+        logger.info("Bỏ câu viết sẵn chưa đủ ý | mode=%s", mode)
+        return True
+
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
     ) -> dict[str, Any] | None:
@@ -702,6 +713,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ans = match_curated_answer(
                 user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
             )
+        if ans is not None and not curated_covers_question(user_msg, ans.reply, ans.rule, ans.business_state):
+            # Câu viết sẵn chỉ đáp một phần (hỏi giá + ml mà chỉ báo ml, hỏi cách dùng mà báo giá): nhường lớp sau
+            logger.info("Bỏ câu viết sẵn chưa đủ ý | rule=%s", ans.rule)
+            ans = None
+            ctx["promo_followup"] = False
         remember_budget(ctx, user_msg)
         pref_before = dict(ctx.get("order_pref") or {})
         update_order_pref(ctx, user_msg)
@@ -943,7 +959,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
                 if not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_"):
+                    before_soft = dict(result)
                     await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
+                    # Bước xem lại thay bằng câu viết sẵn mà câu đó lại thiếu ý khách hỏi: giữ câu trả lời trước
+                    if result.get("integration_mode") != before_soft.get("integration_mode") and _curated_part_only(result, str(payload.get("message") or "")):
+                        result.clear()
+                        result.update(before_soft)
                     await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
@@ -1271,6 +1292,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             except Exception as direct_err:
                 logger.warning("Bỏ qua lớp chặn đầu: %s", type(direct_err).__name__, exc_info=True)
                 direct = None
+            if direct is not None and _curated_part_only(direct, original_message):
+                direct = None
             if direct is not None:
                 direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
                 return _enrich_bot_result(direct, original_message)
@@ -1280,6 +1303,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 return _enrich_bot_result(promo_now, original_message)
             if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
+                if reading_reply is not None and _curated_part_only(reading_reply, original_message):
+                    reading_reply = None
                 if reading_reply is not None:
                     reading_reply["brain_tier"] = classify_response_brain_tier(reading_reply["business_state"], reading_reply["integration_mode"])
                     return _enrich_bot_result(reading_reply, original_message)
@@ -1294,10 +1319,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             except Exception as talk_err:
                 logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
                 heard = None
+            if heard is not None and _curated_part_only(heard, user_msg):
+                heard = None
             if heard is not None:
                 heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
                 return _enrich_bot_result(heard, user_msg)
             cared = await request.app.state.mvp_engine.try_handle_care_turn(session_id, user_msg)
+            if cared is not None and _curated_part_only(cared, user_msg):
+                cared = None
             if cared is not None:
                 cared["brain_tier"] = classify_response_brain_tier(cared["business_state"], cared["integration_mode"])
                 return _enrich_bot_result(cared, user_msg)
@@ -1387,6 +1416,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 heard = await request.app.state.mvp_engine.try_understand_turn(session_id, user_msg, late=True, has_llm=llm_on)
             except Exception as talk_err:
                 logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
+                heard = None
+            if heard is not None and _curated_part_only(heard, user_msg):
                 heard = None
             if heard is not None:
                 heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
