@@ -54,6 +54,8 @@ class Settings(BaseSettings):
         default="http://127.0.0.1:5678/webhook/website-mvp",
         validation_alias=AliasChoices("N8N_TARGET_WEBHOOK_URL", "N8N_WEBHOOK_URL"),
     )
+    # Webhook riêng chỉ nhận đồng bộ Support; để trống khi chưa cấu hình workflow.
+    N8N_SUPPORT_SYNC_URL: str = ""
     N8N_WEBHOOK_SECRET: str = "dev-internal-n8n-token"
     N8N_CONNECT_TIMEOUT_SECONDS: float = 3.0
     N8N_READ_TIMEOUT_SECONDS: float = 20.0
