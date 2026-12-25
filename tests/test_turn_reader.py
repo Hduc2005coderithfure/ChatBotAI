@@ -536,7 +536,7 @@ async def test_reader_order_then_question_in_next_sentence(engine, sid):
 async def test_reader_prefers_ready_answers_over_policy_text(engine, sid):
     ask = reading(act="hoi_chinh_sach", codes=("DT-YKD70",), policy_ids=("POL_CTX_YEN_STORAGE",))
     r = await engine.answer_reading(sid, "mở ra uống dở thì để tủ lạnh được mấy hôm", ask)
-    assert "24 giờ" in r["reply"]
+    assert "24–48 giờ" in r["reply"]  # đúng hướng dẫn bảo quản của DT-YKD70 trong seed/Products.csv
     r = await engine.answer_reading(sid, "cái hộp 6 hũ sao lại mắc hơn mua lẻ", reading(act="phan_nan", codes=("DT-YKD70HQ",)))
     assert "20.000đ" in r["reply"]
 
@@ -941,7 +941,7 @@ POST_ORDER_JOURNEYS = [
     (["đổi sđt sang +84977888999"], "0912345678 → 0977888999", "chưa hợp lệ"),
     (["đổi số điện thoại", "84988111222"], "→ 0988111222", "chưa hợp lệ"),
     (["mã đơn của mình là gì"], "DT-", "kiểm tra lại"),
-    (["đơn của mình đang ở đâu rồi"], "đã được ghi nhận", "bên em có"),
+    (["đơn của mình đang ở đâu rồi"], "chưa giao", "bên em có"),  # đơn mới chốt: nói rõ đang chuẩn bị, chưa giao
     (["mình đặt nhầm"], "xác nhận muốn hủy", "chưa hiểu"),
     (["mình muốn hủy đơn này", "vì sao hủy được vậy", "đúng rồi hủy giúp mình"], "đã hủy thành công", "nhắn cho em 'hủy đơn'"),
     (["mình nhận được hàng nhưng hộp bị móp", "mình muốn đổi", "đổi trong bao lâu"], "48 giờ", "ngày làm việc"),
@@ -980,7 +980,7 @@ async def test_after_order_followups(tmp_path, turns, has, hasnt):
     (["lấy 3 hũ yến chưng đông trùng", "xóa hết làm lại"], "chưa có món", "ngoài chuyên môn"),
     (["mình muốn mua quà cho bố mẹ", "có hộp quà nào không", "còn loại rẻ hơn không"], "rẻ hơn", "đã giới thiệu hết"),
     (["rong nho là cái gì vậy"], "rong biển", "Rong nho tách nước hữu cơ Okinawa và Khasea hiện có"),
-    (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "ghi người nhận là Hạnh nhé", "lấy 1 hũ yến không đường DTNest"], "bạn Hạnh", "mình Loan"),
+    (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội", "ghi người nhận là Hạnh nhé", "lấy 1 hũ yến không đường DTNest"], "anh/chị Hạnh", "mình Loan"),
     (["tên mình Loan, sđt 0912345678, địa chỉ 12 Trần Phú, Hà Đông, Hà Nội"], "tên Loan,", "tên mình Loan"),
     (["lấy 2 hũ DTNest không đường", "thành phần của nó"], "Isomalt", "ghi nhận tên"),
     (["lấy 2 hũ DTNest không đường", "bảo quản"], "bảo quản", "ghi nhận địa chỉ"),

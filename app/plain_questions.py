@@ -165,7 +165,7 @@ def plain_answer(
         label = str(place.get("label") or "").strip()
         if place.get("zone") != "provincial":
             return "Dạ nội thành Nha Trang giao trong 2–4 giờ ạ. Đơn từ 300.000đ được miễn phí trong bán kính 5km.", ok
-        return f"Dạ được ạ, giao {('về ' + label) if label else 'đi tỉnh'} khoảng 2–4 ngày làm việc. Phí ship bên em báo trước khi gửi.", ok
+        return f"Dạ được ạ, giao {('về ' + label) if label else 'đi tỉnh'} khoảng 2–4 ngày làm việc. Phí ship tính theo đơn vị vận chuyển, bên em báo trước khi gửi.", ok
     if has("noi thanh") and not has("ngoai"):
         return "Dạ nội thành Nha Trang giao trong 2–4 giờ ạ. Đơn từ 300.000đ được miễn phí trong bán kính 5km.", ok
     if about and has("mien phi|freeship|free ship|mien ship"):
@@ -184,6 +184,18 @@ def plain_answer(
         return EASY_EAT, ok
     if not about:
         return None
+    asking = "?" in message or bool(re.search(r"\b(?:khong|ko|k|chu|nhi|sao|bao lau|may (?:thang|ngay|tieng|gio)|duoc khong|the nao|duoc chu|duoc ko)(?: (?:em|shop|a|nhe|nha|vay|ha|nhi|chi|anh|ban))*\s*$", n))
+    # ----- Đồng kiểm (POL_TOP_INSPECT), đóng gói chống sốc (POL_CTX_GIFT_PACKING) -----
+    if asking and has("dong kiem|mo (?:kien|thung|hop|hang) (?:\\w+ ){0,3}?(?:kiem|coi|xem)|(?:kiem|coi|xem) (?:hang )?(?:truoc|roi) (?:moi )?(?:tra|thanh toan)|mo (?:kien|thung|hop|hang) (?:\\w+ ){0,2}?(?:roi )?moi tra"):
+        jar_note = "" if rong else ", hũ yến nguyên nắp chân không"
+        return f"Dạ được ạ. Trước khi nhận hàng và trả tiền COD, mình mở kiện đồng kiểm cùng shipper: đúng mẫu mã, đủ số lượng{jar_note} ạ.", ok
+    if asking and has("chong soc|boc (?:hop|thung|chong|ky|can than|lai)|dong thung|khoi (?:mop|vo|be|bep)"):
+        return "Dạ có ạ, khi gửi đi bên em bọc chống sốc và đóng thùng bảo vệ. Mình được mở kiện đồng kiểm cùng shipper trước khi thanh toán ạ.", ok
+    # ----- Hũ yến chưa mở: hạn dùng, để ngoài (POL_TOP_SHELFLIFE) -----
+    if asking and not rong and ("yen" in nname or has("hu|yen")) and "thach" not in n and has("chua mo|chua khui|chua boc|con nguyen") and has(
+        "de ngoai|bo ngoai|de (?:duoc|dc) (?:bao lau|may)|giu duoc|bao quan|date|han dung|han su dung|hsd|bao lau|may thang|tu lanh"
+    ) and not has("ngan da|tu dong|da mo|mo roi|mo nap"):
+        return "Dạ hũ yến chưa mở dùng được 12 đến 24 tháng ở nơi khô thoáng, không cần để tủ lạnh ạ. Ngày cụ thể in trên nắp hoặc bao bì.", ok
     if rong:
         if has("calo|kcal|nang luong"):
             return "Dạ 100g rong nho tách nước khoảng 40–45 kcal ạ.", ok
@@ -195,7 +207,7 @@ def plain_answer(
             return "Dạ ngâm nước sạch 3–5 phút cho nở, rồi nước đá lạnh 2 phút cho giòn ạ.", ok
         if has("ngan da|tu dong|dong da"):
             return "Dạ gói chưa mở để nơi thoáng mát 6 tháng hoặc ngăn mát 12 tháng ạ. Còn ngăn đá thì em xin phép kiểm tra lại rồi báo mình nhé.", missing
-        if has("ngan mat|bao quan|de (?:duoc|dc|dx) bao lau|cat"):
+        if has("ngan mat|bao quan|de (?:duoc|dc|dx) bao lau|cat|de ngoai|bo ngoai") or has("chua mo|chua boc") and has("bao lau|may thang|date|han"):
             return "Dạ để ngăn mát được 12 tháng, nơi thoáng mát được 6 tháng ạ. Mở rồi thì khóa kín miệng túi.", ok
     if has("calo|kcal|may gam|bao nhieu (?:gam|g|gram|mg)"):
         return MISS, missing
@@ -256,6 +268,8 @@ def order_in_focus(message: str, n: str, focus: dict[str, Any] | None, catalog: 
     """"chốt lốc đó một cái", "chốt 1 túi thui": khách đặt món vừa nói tới mà không gọi tên thì viết lại đủ tên món."""
     if not focus or not focus.get("in_stock") or "?" in message or re.search(r"\d{6,}|\bđừng\b", message.lower()):
         return None
+    if re.search(r"\b\d{2,3}(?:[.,]000| ?(?:k|nghin|ngan)\b)", normalize_vn(message)) or re.search(r"\bp\d{4,}\b", n):
+        return None  # "lấy 3 hũ loại 45k": khách chọn theo giá, để lớp sau so với danh sách vừa báo
     if not re.search(r"\b(?:chot|lay|dat|mua)\b", n) or re.search(
         r"\b(?:khong|ko|chua|cuoi|dau|thu|nua|huy|bo|doi|them|bot|neu|khac|moi|va|voi|bao nhieu|gia bao|yen|thach|rong|che|sua|baby|dtnest|khanest|okinawa|khasea|duong|premium|bieu|tang|thong tin|anh chuyen)\b", n
     ):

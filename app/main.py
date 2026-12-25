@@ -90,7 +90,7 @@ from app.mvp_engine import (
     _extract_phone_candidate,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
-from app.post_order_crm_engine import has_post_order_signal
+from app.post_order_crm_engine import REORDER_NEW_CHOICE_RE, has_post_order_signal
 from app.promo_answers import match_promo_answer
 from app.diabetes_answers import match_diabetes_product_answer
 from app.line_context import match_line_context, strip_leading_greeting
@@ -205,6 +205,25 @@ _SHELF_LINES: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     ("Chè tổ yến", "do", ("CYH2", "CYRN", "CYNV"), "Chè tổ yến giá bao nhiêu?"),
 )
 
+
+
+async def _sync_updated_order_to_sheet(request: Request, session_id: str, res: dict[str, Any]) -> None:
+    """Đơn đã chốt vừa sửa/hủy/hoàn tác: đẩy dòng mới lên Sheet qua n8n (khớp theo order_id, không thêm dòng).
+    Dùng session_id của chính đơn để n8n không báo lệch phiên khi khách sửa đơn cũ từ phiên mới."""
+    try:
+        updated_order = await request.app.state.storage.get_confirmed_order_by_id(str(res["reference_id"]))
+        if updated_order:
+            await request.app.state.n8n_client.dispatch(
+                action="sync_order_update",
+                session_id=str(updated_order.get("session_id") or session_id),
+                payload={"order_row": updated_order},
+            )
+    except Exception as sync_err:
+        logger.error(
+            "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
+            str(res.get("reference_id"))[:32],
+            type(sync_err).__name__,
+        )
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
@@ -509,6 +528,56 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         r"\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu|loc|khay|goi|tui|cai|phan)\b|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
     )
 
+    # Đang có giỏ mà khách hỏi ưu đãi của chính giỏ đó ("có được tặng gì", "đủ mốc giảm 30k không", "có tính combo bé khỏe không")
+    _DRAFT_PROMO_ASK_RE = re.compile(
+        r"\b(?:(?:duoc|co) tang (?:gi|kem|them|qua)|tang (?:gi|kem gi)|qua tang|combo|moc giam|du moc|duoc giam (?:gi|khong|ko|k)|co (?:uu dai|khuyen mai|giam) (?:gi|khong|ko|k))\b"
+    )
+    _ASKING_RE = re.compile(r"\?|\b(?:khong|ko|k|hong|chua|gi|sao|nao|nhi|a|chu)\s*$")
+
+    def _draft_promo_reply(draft: dict[str, Any], nd: str, promos: list[dict[str, Any]]) -> str:
+        applied = list(draft.get("applied_promotions") or [])
+        after = int(draft.get("subtotal_after_discount_vnd") or draft.get("subtotal_vnd") or 0)
+        money = lambda v: f"{int(v):,}".replace(",", ".") + "đ"
+        named = None
+        if m := re.search(r"\bcombo ((?:\w+ ){0,2}\w+)", nd):
+            want = set(m.group(1).split()) - {"khong", "ko", "k", "nay", "do", "kia", "a", "nhi", "chu", "khoe"} | ({"khoe"} if "khoe" in m.group(1) else set())
+            named = next((p for p in promos if want and want <= set(normalize_vn(str(p.get("title") or "")).split())), None)
+        if named and not any(a.get("promo_id") == named.get("promo_id") for a in applied):
+            cond = str(named.get("title") or "").split(":", 1)[-1].strip()
+            got = "; đơn đang được " + "; ".join(
+                str(a.get("gift_summary") or "").lower() or f"giảm {money(a.get('discount_vnd') or 0)}" for a in applied
+            ) if applied else ""
+            return f"Dạ giỏ mình chưa đủ điều kiện {str(named.get('title')).split(':')[0].strip()} ạ ({cond}){got}."
+        if not applied:
+            hint = f" {draft['upsell_hint']}" if draft.get("upsell_hint") else ""
+            brief = draft_brief(draft).replace(", tạm tính ", ". Tạm tính: ")
+            return f"Dạ đơn nháp hiện có: {brief}. Đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ.{hint}"
+        parts = []
+        for a in applied:
+            title = str(a.get("title") or "")
+            if int(a.get("discount_vnd") or 0) > 0:
+                parts.append(f"giảm {money(a['discount_vnd'])} ({title})")
+            if a.get("gift_summary"):
+                parts.append(f"{str(a['gift_summary'])[0].lower()}{str(a['gift_summary'])[1:]} ({title})" if not int(a.get("discount_vnd") or 0) else str(a["gift_summary"]).lower())
+        before = int(draft.get("subtotal_vnd") or 0)
+        base = f"từ {money(before)} còn {money(after)}" if before > after else f"tạm tính còn {money(after)}"
+        return f"Dạ có ạ, đơn mình đang được {'; '.join(parts)}, {base} (chưa gồm phí giao) ạ."
+
+    def _draft_promo_answer(sheets: Any, session_id: str, user_msg: str, draft: dict[str, Any] | None) -> dict[str, Any] | None:
+        nd = normalize_vn(user_msg)
+        if not (draft or {}).get("items") or not _DRAFT_PROMO_ASK_RE.search(nd) or not ("?" in user_msg or _ASKING_RE.search(nd)) or re.search(r"\b(?:lay|them|bot|bo|doi|chot|dat)\b", nd):
+            return None
+        if re.search(r"\b(?:mon|loai|cai|hop|goi|hu|loc|khay|san pham) (?:do|nay|ay|kia)\b|\brieng\b", nd):
+            return None  # "món đó có quà tặng gì riêng không": hỏi ưu đãi của một món, lớp cũ trả theo món
+        promos_now = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
+        return {
+            "status": "ok", "reply": _draft_promo_reply(draft, nd, promos_now), "business_state": "CONSULTING", "reference_id": None,
+            "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": draft, "images": [], "integration_mode": "curated_answer:promo_draft_status",
+            "brain_tier": "TIER_1_INSTANT",
+        }
+
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
     ) -> dict[str, Any] | None:
@@ -533,8 +602,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     "draft_order": active_draft, "images": [], "integration_mode": "curated_answer:promo_draft_discount",
                     "brain_tier": "TIER_1_INSTANT",
                 }
-            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
             nd = normalize_vn(user_msg)
+            if (promo_now := _draft_promo_answer(sheets, session_id, user_msg, active_draft)) is not None:
+                return promo_now
+            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
             if not (_DRAFT_BROWSE_RE.search(nd) and not _DRAFT_OP_RE.search(nd)):
                 return None
         catalog = sheets.load_catalog()
@@ -909,6 +980,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         return locked, lock
 
     async def _try_turn_reader(request: Request, session_id: str, message: str) -> tuple[dict | None, str | None]:
+        customer_said = message  # câu khách gõ, giữ lại khi các bước dưới viết lại câu
         state = request.app.state
         reader = state.turn_reader
         started = time.monotonic()
@@ -1038,7 +1110,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if act == "cho_thong_tin":
                 return None, None
             reason = "answered"
-            result = await engine.answer_reading(session_id, message if state.settings.TURN_READER_ENABLED else reading.rewritten, reading, checked=not state.settings.TURN_READER_ENABLED)
+            result = await engine.answer_reading(session_id, message if state.settings.TURN_READER_ENABLED else reading.rewritten, reading, checked=not state.settings.TURN_READER_ENABLED, raw=customer_said)
             if result is not None:
                 if not state.settings.TURN_READER_ENABLED:
                     result["integration_mode"] = "local_mvp_engine"
@@ -1120,6 +1192,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     contact_result["business_state"], contact_result["integration_mode"]
                 )
                 return _enrich_bot_result(contact_result, user_msg)
+        # Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới": khách chọn đơn mới thì xử lý lại đúng câu đặt hàng lúc nãy
+        if action == "chat" and not has_uploaded_image and not request.app.state.sheets_store.simulate_read_error:
+            try:
+                re_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                re_pend = re_ctx.get("pending_post_order_confirm")
+                if isinstance(re_pend, dict) and re_pend.get("reorder_message") and REORDER_NEW_CHOICE_RE.search(normalize_vn(user_msg)):
+                    re_ctx["pending_post_order_confirm"] = None
+                    re_ctx["reorder_choice_skip"] = True
+                    await request.app.state.mvp_engine._save_ctx(session_id, re_ctx)
+                    user_msg = str(re_pend["reorder_message"])
+                    payload = {**payload, "message": user_msg}
+            except Exception as re_err:
+                logger.warning("Không đọc được lựa chọn đơn mới/đơn cũ | sess=%s err=%s", short_session_id(session_id), type(re_err).__name__)
 
         # Các yêu cầu sửa đơn đã chốt phải qua CRM cục bộ trước khi gửi sang AI/n8n.
         # Lượt xác nhận tiếp theo cũng giữ ở đây nhờ pending_post_order_confirm trong context.
@@ -1167,6 +1252,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if direct is not None:
                 direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
                 return _enrich_bot_result(direct, original_message)
+            if not post_order_local_route and (
+                promo_now := _draft_promo_answer(request.app.state.sheets_store, session_id, original_message, await request.app.state.storage.get_active_draft(session_id))
+            ) is not None:
+                return _enrich_bot_result(promo_now, original_message)
             if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
                 if reading_reply is not None:
@@ -1212,6 +1301,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and is_cancel_order_or_shipping_request(user_msg)
         ):
             cancel_res = await request.app.state.mvp_engine.handle_cancel_draft(session_id, user_msg)
+            if (
+                cfg.use_n8n_webhook
+                and cancel_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
+                and cancel_res.get("reference_id")
+            ):
+                await _sync_updated_order_to_sheet(request, session_id, cancel_res)
             cancel_res["brain_tier"] = classify_response_brain_tier(
                 cancel_res.get("business_state", ""),
                 cancel_res.get("integration_mode", ""),
@@ -1663,6 +1758,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             session_id=session_id,
             payload=payload,
         )
+        if post_order_local_route and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE") and local_res.get("reference_id"):
+            # Đơn vừa sửa thành món khác: các câu tiếp theo ("hộp cỡ lớn", "2 hộp") nói về món mới trong đơn
+            try:
+                upd = await request.app.state.storage.get_confirmed_order_by_id(str(local_res["reference_id"]))
+                upd_codes = [str(it.get("product_code")) for it in (upd or {}).get("items") or [] if it.get("product_code")]
+                if upd_codes:
+                    f_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                    f_ctx["active_product_codes"] = upd_codes[:3]
+                    f_ctx["last_product_codes"] = upd_codes[:3]
+                    f_ctx["talk_focus"] = upd_codes[0] if len(upd_codes) == 1 else None
+                    f_line = infer_product_line_for_code(upd_codes[0])
+                    if f_line:
+                        f_ctx["active_product_line"] = f_line
+                    from app.line_context import LINES as _LC_LINES
+
+                    f_topic = next((k for k, (_lbl, codes) in _LC_LINES.items() if upd_codes[0] in codes and k != "khanest"), None)
+                    if f_topic:
+                        f_ctx["topic_line"] = f_topic
+                    await request.app.state.mvp_engine._save_ctx(session_id, f_ctx)
+            except Exception as focus_err:
+                logger.warning("Không cập nhật được món đang xem sau khi sửa đơn | sess=%s err=%s", short_session_id(session_id), type(focus_err).__name__)
         if (
             post_order_local_route
             and cfg.use_n8n_webhook
@@ -1670,22 +1786,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
             and local_res.get("reference_id")
         ):
-            try:
-                updated_order = await request.app.state.storage.get_confirmed_order_by_id(
-                    str(local_res["reference_id"])
-                )
-                if updated_order:
-                    await request.app.state.n8n_client.dispatch(
-                        action="sync_order_update",
-                        session_id=session_id,
-                        payload={"order_row": updated_order},
-                    )
-            except Exception as sync_err:
-                logger.error(
-                    "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
-                    str(local_res.get("reference_id"))[:32],
-                    type(sync_err).__name__,
-                )
+            await _sync_updated_order_to_sheet(request, session_id, local_res)
         local_res["brain_tier"] = classify_response_brain_tier(
             local_res.get("business_state", ""),
             local_res.get("integration_mode", ""),

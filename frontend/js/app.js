@@ -739,7 +739,7 @@
       return;
     }
     if (text.length > 1000) {
-      showError("Tin nhắn vượt quá giới hạn 1000 ký tự.");
+      showError("Tin nhắn vượt quá giới hạn 1000 ký tự. Anh/chị chia nhỏ câu hỏi giúp em nhé.");
       return;
     }
     if (state.isBusy) return;

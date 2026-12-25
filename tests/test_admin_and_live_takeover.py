@@ -249,7 +249,7 @@ async def test_cnv_cskh_scenarios_and_out_of_stock_alternatives(admin_mvp_app) -
     1. Hỏi mã tạm hết hàng (BJVVQ) -> Xin lỗi khéo léo + tự động gợi ý các mã cùng dòng Baby Joy đang sẵn hàng.
     2. Khách băn khoăn chê giá cao -> Phản xạ Cấp 1 đồng cảm + giải thích chất lượng + gợi ý dòng tiết kiệm KhaNest.
     3. Khách hẹn suy nghĩ thêm & Cảm ơn -> Phản xạ Cấp 1 lịch sự, không thúc ép, 0 Token.
-    4. Khách khiếu nại hàng bể vỡ -> Xin lỗi chân thành + mã phiếu + cam kết SLA 15-30 phút & đổi mới 1-1 48h.
+    4. Khách khiếu nại hàng bể vỡ -> Xin lỗi chân thành + mã phiếu + liên hệ trong giờ làm việc & đổi mới 1-1 48h.
     """
     transport = httpx.ASGITransport(app=admin_mvp_app)
 
@@ -284,13 +284,13 @@ async def test_cnv_cskh_scenarios_and_out_of_stock_alternatives(admin_mvp_app) -
         assert r_thx.json()["brain_tier"] == "TIER_1_INSTANT"
         assert "cảm ơn" in r_thx.json()["reply"].lower()
 
-        # 4. Khách khiếu nại hàng bể vỡ -> Xin lỗi + SLA 15-30 phút + đổi mới 1-1
+        # 4. Khách khiếu nại hàng bể vỡ -> Xin lỗi + hạn báo 48 giờ (không hứa số phút gọi lại) + đổi mới 1-1
         r_comp = await cust_client.post("/api/v1/chat/messages", json={"message": "Shop ơi giao hàng bị bể vỡ nắp hũ yến rồi"})
         assert r_comp.status_code == 200
         d_comp = r_comp.json()
         assert d_comp["business_state"] == "HANDOFF_SAVED"
         assert "xin lỗi" in d_comp["reply"].lower()
-        assert "15 đến 30 phút" in d_comp["reply"]
+        assert "48 giờ" in d_comp["reply"] and "30 phút" not in d_comp["reply"]
         assert "1-1" in d_comp["reply"]
 
 

@@ -338,6 +338,8 @@ _STORE_DOMAIN_ANCHOR_RE = re.compile(
     r"|in logo|hoa don vat|hoa don do|dai ly|chiet khau|tra gop|visa|paypal|momo|tich diem|vo hu|kich thuoc|calo|kcal|lotte|aeon|nha xe|xe do|xe khach|chanh xe|cuc tu|may bay|ky gui|xach tay"
     r"|hinh anh|gui hinh|xem hinh|gui anh|xem anh|vo nap|bi vo|bi chua|chua qua|bi tanh|tanh nua|het hang|con hang"
     r"|khuyen mai|uu dai|giam gia|ma giam gia|voucher|coupon|ap ma|dung ma|go ma|bo ma|dang sale"
+    # Hỏi về giỏ, combo, mốc giảm, hạn dùng, bảo quản bằng lời thường ("chưa mở để ngoài được bao lâu", "date mấy tháng")
+    r"|gio hang|gio nay|combo|moc giam|chua mo|chua khui|da mo|mo ra|khui ra|de ngoai|ngan mat|tu lanh|date"
     r")\b"
 )
 

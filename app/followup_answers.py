@@ -1550,8 +1550,13 @@ def polish_reply(text: str, who: str | None = None) -> str:
     s = re.sub(r"!+(?=\s|$)", ".", s)
     s = re.sub(r"\.\.(?!\.)", ".", s)
     term = who if who in ("anh", "chị") else None
-    s = re.sub(r"\b(Anh|anh)/chị (?=[A-ZĐÀ-Ỹ][^\W\d_]*)", lambda m: (term or "bạn").capitalize() + " " if m[1] == "Anh" else (term or "bạn") + " ", s)
-    s = re.sub(r"\b(Anh|anh)/chị\b", lambda m: (term or "mình").capitalize() if m[1] == "Anh" else (term or "mình"), s)
+    # Trước tên khách: chưa rõ anh hay chị thì giữ "anh/chị Tên" (quy tắc shop gọi anh/chị, không gọi "bạn")
+    def _call(m: re.Match) -> str:
+        named = bool(m[2]) and m[2].isupper()  # "anh/chị Lan": chữ hoa đầu tên (dải À-Ỹ có cả chữ thường nên xét isupper)
+        polite = m.string[max(0, m.start() - 8):m.start()].lower().endswith(("xin lỗi ", "cảm ơn ", "chào "))
+        word = term or ("anh/chị" if named or polite else "mình")
+        return (word[:1].upper() + word[1:] if m[1] == "Anh" else word) + (m[0][len(m[1]) + 4:])
+    s = re.sub(r"\b(Anh|anh)/chị\b(?: (\w))?", _call, s)
     return _drop_repeated_a(s)
 
 
@@ -1718,7 +1723,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
     if has(r"(?:mua|dat) (?:o |cua )?(?:ben|cho|shop|tiem|noi) (?:kia|khac|no|nguoi ta)|khong phai (?:mua |hang )?(?:o |cua )?(?:ben em|shop em|ben minh|shop minh)") and has(r"vo|be|hu|hong|xop|dong goi|nat|chay"):
         return ans("other_shop", "Dạ em hiểu ạ. Bên em bọc chống sốc và đóng thùng cẩn thận, lúc nhận mình mở hàng kiểm tra trước rồi mới trả tiền, hũ nứt vỡ thì được đổi mới hoặc hoàn tiền trong 48 giờ nhé.")
     if items and has(r"(?:mo|xem|kiem|coi)(?: \w+){0,4} (?:roi|xong|truoc khi)(?: \w+){0,3} (?:tra tien|thanh toan|dua tien)") or has(r"(?:mo|xem|coi)(?: \w+){0,2} roi(?: \w+){0,2} (?:tra tien|thanh toan|dua tien)"):
-        return ans("check_goods", f"Dạ được ạ, mình mở hàng kiểm tra trước rồi mới trả tiền nhé. {step}")
+        return ans("check_goods", "Dạ được ạ, lúc nhận mình mở kiện đồng kiểm cùng shipper: đúng mẫu mã, đủ số lượng, hũ còn nguyên nắp rồi mới trả tiền ạ.")
     # "Hộp quà yến 6 hũ có những loại giá nào", "nhóm Hộp quà yến 6 hũ giá sao", "danh sách hộp quà yến 6 hũ"
     if has(r"hop qua") and has(r"yen") and not lines and not attrs.get("brand") and not attrs.get("price") and not items and has(r"danh sach|nhom|nhung loai|cac vi|gia sao|gia nao|loai nao"):
         from app.curated_answers import _r_list_by_pack
@@ -1896,6 +1901,10 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
     in_lines = {x for i in items for x in phrase_attrs(talk_norm(str(i["product_name"])), set()).get("lines") or []}
     if items and len(lines) == 1 and lines[0] not in in_lines and has(r"bao nhieu|gia|xem|nhieu tien") and not has(r"tong|het|ca don|doi|thay|lay|chot|dat|ship|giao|phi|re hon|khac|so voi"):
         seen = [p for p in find_products({k: v for k, v in attrs.items() if k in ("lines", "brand", "kind")}, catalog) if p.get("in_stock")][:4]
+        # "baby joy xoài nhiu": khách nêu đúng một vị thì báo giá đúng vị đó
+        flavored = [p for p in seen if (fl := re.search(r"\(Vị ([^)]+)\)", str(p["product_name"]))) and re.search(rf"\b{re.escape(normalize_vn(fl[1]))}\b", n)]
+        if len(flavored) == 1:
+            return ans("price_line", f"Dạ {flavored[0]['product_name']} giá {_per(flavored[0])} ạ.", [str(flavored[0]["product_code"])])
         if seen:
             codes = [str(p["product_code"]) for p in seen]
             return ans("price_line", f"Dạ giá đây ạ:\n{_price_lines(codes, catalog)}\nAnh/chị muốn thêm vào đơn thì nhắn em số lượng nhé.", codes)
@@ -1974,7 +1983,8 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
             return CuratedAnswer(rule="talk_pack_price", reply=f"Dạ {fam[0]['product_name']} giá {_per(fam[0])} ạ. Anh/chị lấy mấy {_KIND_LABEL[attrs['kind']]} ạ?" if len(fam) == 1 else f"Dạ có:\n{_price_lines([p['product_code'] for p in fam], catalog)}\nAnh/chị lấy loại nào ạ?", product_codes=[str(p["product_code"]) for p in fam], image_mode="products")
     # Đơn đang có gì
     if items and has(r"don (?:\w+ ){0,3}?(?:gom|co) (?:nhung )?(?:gi|mon nao|nhung gi)|trong don (?:\w+ ){0,2}?(?:gi|mon nao)|doc lai don|xem lai don"):
-        return ans("order_items", f"Dạ đơn nháp hiện có: {draft_brief(draft).replace(', tạm tính ', '. Tạm tính: ')}. {step}")
+        who = f" Giao tới: {draft['customer_name']}, {draft['customer_phone']}, {draft['shipping_address']}." if all((draft or {}).get(k) for k in ("customer_name", "customer_phone", "shipping_address")) else ""
+        return ans("order_items", f"Dạ đơn nháp hiện có: {draft_brief(draft).replace(', tạm tính ', '. Tạm tính: ')}.{who} {step}")
     if items and re.fullmatch(r"(?:con |cai )?dia chi(?: (?:thi sao|sao|dung chua|gi|dau|nao))?(?: (?:em|shop|chau|con))?", n):
         at = (draft or {}).get("shipping_address")
         return ans("addr_now", f"Dạ đơn đang ghi giao tới: {at}. Mình muốn đổi thì nhắn địa chỉ mới giúp em nhé." if at else "Dạ anh/chị nhắn số nhà, tên đường và tỉnh thành nhận hàng giúp em nhé.")
@@ -2071,7 +2081,9 @@ def talk_answer(
         if hit and qty and qty > 1 and not items:
             return ans("price_ok", f"Dạ đúng ạ, {hit['product_name']} giá {_per(hit)}, {qty} {_KIND_LABEL[product_kind(hit)]} là {fmt_vnd(qty * said)}.", [hit["product_code"]])
         if hit and not (qty and qty > 1):
-            return ans("price_ok", f"Dạ đúng ạ, {hit['product_name']} giá {_per(hit)}. Anh/chị lấy mấy {_KIND_LABEL[product_kind(hit)]} ạ?", [hit["product_code"]])
+            in_cart = next((i for i in items if str(i.get("product_code")) == str(hit["product_code"])), None)
+            tail = "" if in_cart or items else f" Anh/chị lấy mấy {_KIND_LABEL[product_kind(hit)]} ạ?"  # khách chỉ hỏi lại giá: trả lời giá là đủ
+            return ans("price_ok", f"Dạ đúng ạ, {hit['product_name']} giá {_per(hit)}.{tail}", [hit["product_code"]])
         if qty and about and int(about["price_vnd"]) * qty == said:
             return ans("price_ok", f"Dạ đúng rồi ạ, {qty} {_KIND_LABEL[product_kind(about)]} {about['product_name']} là {fmt_vnd(said)}.", [about["product_code"]])
         if items:
@@ -2090,6 +2102,17 @@ def talk_answer(
         part = [i for i in items if qty and int(i["qty"]) == qty and (not named or str(i["product_code"]) in [p["product_code"] for p in named])]
         if len(part) == 1 and len(items) > 1:
             return ans("line_total", f"Dạ {qty} {_KIND_LABEL[product_kind(catalog.get_by_code(str(part[0]['product_code'])))]} {part[0]['product_name']} là {fmt_vnd(qty * int(part[0]['unit_price_vnd']))} ạ.")
+        mine = [i for i in items if str(i["product_code"]) in {p["product_code"] for p in named}]
+        if not mine and len(items) > 1 and (kind := re.search(r"\b(hop|loc|khay|chen|goi|tui|tho|hu)\b(?: qua)? (?:\w+ )?(?:do|ay|nay|kia)\b", n)):
+            # "2 hộp quà đó bao nhiêu tiền": chỉ món trong giỏ theo quy cách
+            mine = [i for i in items if (got := catalog.get_by_code(str(i["product_code"]))) and product_kind(got) == kind[1]]
+            mine = mine if len(mine) == 1 else []
+        if len(items) > 1 and len(mine) == 1 and not has(r"tong|het|tat ca|ca don|cong lai|thanh tien|ca (?:gio|hai|ba)"):
+            # "khay sữa yến đó nhiêu tiền á": hỏi giá một món trong giỏ, không phải tổng đơn
+            got = catalog.get_by_code(str(mine[0]["product_code"]))
+            q = int(mine[0]["qty"])
+            if got:
+                return ans("line_total", f"Dạ {got['product_name']} giá {_per(got)} ạ" + (f", {q} {_KIND_LABEL[product_kind(got)]} là {fmt_vnd(q * int(got['price_vnd']))}." if q > 1 else "."), [got["product_code"]])
         if items and (not named or about and about["product_code"] in cart) and not has(r"loai|mau|gia"):
             return ans("total", f"Dạ đơn nháp hiện có: {draft_brief(draft).replace(', tạm tính ', '. Tạm tính: ')}. {draft_next_step(draft)}")
         if qty and about and quote:
@@ -2133,10 +2156,10 @@ def talk_answer(
             return ans("ship_where", f"Dạ được ạ, bên em giao về {where} trong 2–4 ngày làm việc. {draft_next_step(draft)}")
     pay = has(r"cod|tien mat|chuyen khoan|thanh toan|(?:tra|dua|gui) tien|nhan hang (?:moi |roi )?tra|tra (?:luc|khi|sau)|khong ck")
     if pay and (items or seen_products) and not has(r"hoan|doi tra|tai khoan|stk|nhu the nao|hinh thuc"):
-        check = " Mình được mở hàng kiểm tra trước khi trả tiền." if has(r"kiem|xem hang|mo ra") else ""
+        check = " Lúc nhận mình được mở kiện đồng kiểm cùng shipper (đúng mẫu, đủ số lượng) rồi mới trả tiền."
         return ans("cod", f"Dạ được ạ, mình nhận hàng rồi trả tiền mặt, không cần chuyển khoản trước.{check} {draft_next_step(draft)}")
     if has(r"(?:mo|kiem|xem) (?:\w+ ){0,3}?hang") and items and asked:
-        return ans("check_goods", f"Dạ mình được mở hàng kiểm tra trước rồi mới trả tiền ạ. {draft_next_step(draft)}")
+        return ans("check_goods", "Dạ được ạ, lúc nhận mình mở kiện đồng kiểm cùng shipper: đúng mẫu mã, đủ số lượng, hũ còn nguyên nắp rồi mới trả tiền ạ.")
 
     # ----- Câu hỏi về gói hàng, giấy tờ -----
     if has(r"tui (?:xach|giay|dung|qua)") or (has("tui") and has(r"kem|di kem|xach")):
@@ -2242,12 +2265,15 @@ def talk_answer(
         if has(r"han (?:su )?dung|hsd") and "tho" not in normalize_vn(name).split() and any(k in normalize_vn(name) for k in ("yen chung", "sua yen", "yen dong trung")):
             return ans("expiry", "Dạ yến hũ chưa mở dùng được 12–24 tháng tùy lô, ngày cụ thể in trên nắp hoặc bao bì ạ.", None)
         opened = not has(r"(?:chua|khong) (?:mo|khui|an|uong|dung)|con nguyen") and has(r"mo (?:nap|hu|ra|roi)|khui|an khong het|con thua|dang (?:an|uong) do|uong do|an do")
-        store = has(r"tu lanh|ngoai tu|de ngoai|cat (?:\w+ )?ngoai|de o ngoai|bao quan|cat (?:o )?dau|cat tu|de (?:o )?dau|de tu|ngan mat|ngan da|de duoc bao lau|cat (?:\w+ )?bao lau|cat duoc")
+        store = has(r"tu lanh|ngoai tu|de ngoai|bo (?:ra |vao |vo )?(?:ngoai|tu|ngan)|cat (?:\w+ )?ngoai|de o ngoai|bao quan|cat (?:o )?dau|cat tu|de (?:o )?dau|de tu|ngan mat|ngan da|de duoc bao lau|cat (?:\w+ )?bao lau|cat duoc")
         is_yen = any(k in normalize_vn(name) for k in ("yen chung", "sua yen", "che yen", "yen dong trung")) and "tho" not in normalize_vn(name).split()
         if (opened or store) and is_yen and not has(r"giao (?:ve|den|tan|hang|bao)|phi|ship|rong nho|thach"):
+            # Số giờ dùng sau khi mở lấy đúng theo hướng dẫn bảo quản của món (24 giờ / 24–48 giờ / 48 giờ)
+            hrs = re.search(r"(\d+)(?:\s*[-–]\s*(\d+))?\s*giờ", str(about.get("storage_guide") or ""))
+            hours = (f"{hrs.group(1)}–{hrs.group(2)} giờ" if hrs.group(2) else f"{hrs.group(1)} giờ") if hrs else "24 giờ"
             if opened:
-                return ans("storage", "Dạ mở nắp rồi thì đậy lại, để ngăn mát 4–8°C và dùng trong 24 giờ ạ.", None)
-            return ans("storage", "Dạ chưa mở thì để ngoài chỗ khô thoáng, tránh nắng là được, không cần tủ lạnh ạ. Mở nắp rồi thì để ngăn mát và dùng trong 24 giờ nhé.", None)
+                return ans("storage", f"Dạ mở nắp rồi thì đậy lại, để ngăn mát 4–8°C và dùng trong {hours} ạ.", None)
+            return ans("storage", f"Dạ chưa mở thì để ngoài chỗ khô thoáng, tránh nắng là được, không cần tủ lạnh ạ. Mở nắp rồi thì để ngăn mát và dùng trong {hours} nhé.", None)
         if has(r"(?:an|uong|dung) (?:\w+ )?lanh|uop lanh|an mat|lanh duoc") and is_yen:
             return ans("cold", "Dạ được ạ, để mát uống ngon hơn. Mình lắc nhẹ hũ trước khi mở nắp nhé.", None)
         if has(r"(?:co|gom) (?:nhung )?(?:vi )?(?:gi|chi)(?: (?:o )?(?:trong|ben trong|vay|trong trong))?|thanh phan|lam (?:bang|tu) (?:gi|chi)|co gi (?:o )?trong|trong do co") and about.get("ingredients") and not has("don"):
@@ -2274,7 +2300,8 @@ def talk_answer(
         if sub <= total and gift:
             return ans("promo_draft", f"Dạ đơn {fmt_vnd(sub)} được tặng kèm {gift} ạ. {draft_next_step(draft)}")
         if sub > total:
-            return ans("promo_draft", f"Dạ đơn mình đang giảm {fmt_vnd(sub - total)}, từ {fmt_vnd(sub)} còn {fmt_vnd(total)}{', tặng kèm ' + gift if gift else ''} ạ. Các ưu đãi không cộng dồn, em đã áp mức đang có của đơn. {draft_next_step(draft)}")
+            what = "; ".join(str(a.get("title") or "").split(":", 1)[-1].strip() for a in (draft or {}).get("applied_promotions") or [] if a.get("title"))
+            return ans("promo_draft", f"Dạ đơn mình đang giảm {fmt_vnd(sub - total)}{f' ({what})' if what else ''}, từ {fmt_vnd(sub)} còn {fmt_vnd(total)}{', tặng kèm ' + gift if gift else ''} ạ. Các ưu đãi không cộng dồn, em đã áp mức đang có của đơn. {draft_next_step(draft)}")
         return ans("promo_draft", f"Dạ đơn {fmt_vnd(sub)} chưa có ưu đãi ạ. Đơn từ 500.000đ giảm 30.000đ, từ 1.000.000đ giảm 8% (tối đa 120.000đ). {draft_next_step(draft)}")
     if has(r"mac (?:qua|the|vay)|dat (?:qua|the|vay)|giam (?:con|xuong)|bot (?:con|chut|cho|gia)|bot khong|co bot|fix") and not items and (said or qty) and not has(r"dat (?:hang|mua)"):
         return ans("haggle", "Dạ bên em bán đúng giá niêm yết, không bớt lẻ được ạ. " + ("Hộp quà yến mua từ 3 hộp giảm 5%, tặng 1 hũ yến đường phèn." if has("hop") else "Đơn từ 500.000đ giảm 30.000đ, từ 1.000.000đ giảm 8% (tối đa 120.000đ).") + (f" {about['product_name']} vẫn là {_per(about)} nhé." if about else ""))

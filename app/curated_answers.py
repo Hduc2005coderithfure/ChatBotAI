@@ -2469,7 +2469,7 @@ _POLICY_TOPICS: tuple[tuple[str, str, str, str], ...] = (
     (r"\b(?:toi|dem|khuya|sau|ngoai gio)\b.*\b(?:nhan|dat|mua)\b.*\b(?:duoc|dc) (?:khong|ko|k)\b(?!.*\b(?:uong|an|giao|ship)\b)", "POL_CSKH_WORK_HOURS", "Đơn đặt sau 21:00",
      "Dạ được ạ, em hỗ trợ 24/7. Đơn đặt sau 21:00 thì nhân viên xác nhận đầu ca sáng hôm sau, từ 07:30 ạ."),
     (r"\b(?:khong|ko|k|het) (?:con )?(?:thich|ung|muon dung|muon lay|dung)\b.*\btra\b|\btra (?:lai |hang )*(?:vi|do) (?:khong|ko|k) (?:thich|ung|dung)\b", "POL_CTX_RETURN_CHANGE_MIND", "chưa có trong chính sách niêm yết",
-     "Dạ bên em đổi trả khi hàng lỗi, giao sai, báo trong 48 giờ ạ. Hàng không lỗi mà đổi ý thì chưa có chính sách, em xin phép hỏi lại rồi báo anh/chị ạ."),
+     "Dạ bên em đổi trả khi hàng lỗi, giao sai, báo trong 48 giờ ạ. Hàng không lỗi mà đổi ý thì chưa có chính sách, em xin phép hỏi lại rồi báo anh/chị ạ. Anh/chị có đồng ý để em chuyển nhân viên CSKH hỗ trợ không ạ?"),
     (r"\b(?:sang hay toi|toi hay sang|(?:luc nao|buoi nao|khi nao|gio nao)(?: \w+){0,2} (?:tot|hop ly|hap thu)\w*)\b", "POL_CTX_BEST_TIME", "trước bữa ăn sáng khoảng 20–30 phút",
      "Dạ hai lúc đều tốt ạ: sáng sớm trước bữa ăn 20–30 phút, hoặc tối trước khi ngủ 30–45 phút."),
     (r"\b(?:cao tuoi|nguoi gia|lon tuoi|ong ba)\b.*\b(?:may|bao nhieu) (?:hu|lo|lan)\b(?!.*\b(?:tien|gia)\b)", "POL_CTX_ELDERLY_DOSAGE", "1–2 hũ mỗi ngày",
@@ -2605,7 +2605,7 @@ def match_policy_answer(
         if not draft and "place" in seen and care.get("p_zone") == "city" and topic != "ship":
             place = str(care.get("p_place") or "")
             if re.fullmatch(r"(?:toi |minh |em )?o " + re.escape(normalize_vn(place)), n):
-                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship bên em báo trước khi gửi nhé.")
+                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship tính theo đơn vị vận chuyển, bên em báo trước khi gửi nhé.")
     if not asks and not (seen & {"place", "km", "hour"}):
         return None
     hypo = has(r"neu|lo|thi sao|truong hop|co (?:thuoc|duoc)|(?:doi|tra|hoan tien|hoan) (?:\w+ ){0,2}?(?:duoc|khong)")
@@ -2908,7 +2908,7 @@ def _match_shipping(
     if "?" not in message and not draft:
         if here and (re.fullmatch(r"(?:gui ra|gui ve|gui den) " + re.escape(normalize_vn(place)), n) or zone == "hotel" and re.fullmatch(r"(?:toi |minh |mik |em )?o (?:resort|khach san) nha trang", n)):
             if zone == "city":
-                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship bên em báo trước khi gửi nhé.")
+                return ans("ship", f"Dạ về {place} {_DAYS} ạ. Phí ship tính theo đơn vị vận chuyển, bên em báo trước khi gửi nhé.")
             if zone == "hotel":
                 return ans("ship", f"Dạ bên em giao tận sảnh {place} ở Nha Trang trong 2 giờ ạ.")
         if "hour" in seen and re.fullmatch(r"(?:toi |minh |em )?dat luc \d+ ?(?:h|gio)", n):
