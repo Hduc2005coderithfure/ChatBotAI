@@ -150,7 +150,14 @@ def _detect_line(n: str, topic: str | None) -> str | None:
     if _has(n, "khasea") or (_has(n, "khanh hoa") and (_has(n, "rong nho", "rong") or topic in _SEA_LINES)):
         return "khasea"
     if _has(n, "rong nho"):
-        if topic == "che" and not _has(n, "tach nuoc", "goi", "zip", "okinawa", "khasea", "an voi", "tron"):
+        is_rong_switch = (
+            not _has(n, "che", "ngu vi", "vi rong nho")
+            and (
+                _has(n, "tach nuoc", "goi", "zip", "okinawa", "khasea", "an voi", "tron", "co loai nao", "nhung loai nao", "may loai", "gia sao", "bao nhieu", "thi sao")
+                or bool(re.search(r" (?:con|the|the con|a con|vay|vay con|doi sang) rong nho ", n))
+            )
+        )
+        if topic == "che" and not is_rong_switch:
             return "che"
         return "okinawa_rong" if _has(n, "okinawa") else "rong_nho"
     if _has(n, "khanest", "kha nest"):
@@ -694,7 +701,19 @@ def _match(
             )
 
     # 1) Chè yến: "Rong nho với ngũ vị hả?" -> xác nhận 2 vị chè, không đổ danh sách rong nho tách nước
-    if line == "che" and _has(n, "rong nho", "ngu vi") and _unit_cue(n) is None:
+    # Ngoại lệ: nếu khách chuyển hẳn sang hỏi dòng Rong nho ("Còn rong nho thì sao?", "Rong nho có loại nào?") thì nhường dòng rong nho.
+    is_switch_to_rong_nho = (
+        "rong nho" in n
+        and not _has(n, "che", "ngu vi", "2 vi", "hai vi", "vi rong nho", "voi ngu vi")
+        and bool(
+            re.search(
+                r"^(?:con|the|the con|a con|vay|vay con|hoi|doi sang)\b.*\brong nho\b"
+                r"|\brong nho (?:thi sao|gia sao|bao nhieu|co (?:nhung |may )?loai nao|co may loai|co gi)\b",
+                n,
+            )
+        )
+    )
+    if line == "che" and _has(n, "rong nho", "ngu vi") and _unit_cue(n) is None and not is_switch_to_rong_nho:
         chen = catalog.get_by_code("CYRN")
         hop2 = catalog.get_by_code("CYH2")
         reply = "Dạ đúng ạ, chè tổ yến DTNest có 2 vị: rong nho và ngũ vị"

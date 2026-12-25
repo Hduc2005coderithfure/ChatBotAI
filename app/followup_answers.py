@@ -1792,9 +1792,14 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
             name = {"sua yen": "Sữa yến trẻ em DTNest", "thach": "Thạch rong nho Okinawa", "thach mem": "Thạch mềm rong nho Okinawa"}.get(lines[0], str(p["product_name"]))
             return ans("ingredients", f"Dạ {name} gồm: {_clean_ref(p['ingredients'])} ạ.", [str(p["product_code"])])
     # Mẹ sau sinh, cho con bú
-    if has(r"(?:moi|vua) (?:sinh|de)|sau sinh|cho (?:con |be |chau )?bu|o cu") and has(r"con dau|con gai|em dau|em gai|vo|ba xa") and not has(r"be moi sinh|so sinh|thuoc|benh|tang sua|loi sua"):
+    if has(r"(?:moi|vua) (?:sinh|de)|sau sinh|cho (?:con |be |chau )?bu|o cu") and has(r"con dau|con gai|em dau|em gai|vo|ba xa") and not has(r"be moi sinh|so sinh|thuoc|benh|tang sua|loi sua|hop|p\d{6}"):
         return ans("after_birth", f"Dạ mẹ sau sinh dùng được yến chưng ạ, 1 hũ mỗi ngày hoặc cách ngày: DTNest đường phèn {price('DT-YDP70')}, tứ vị {price('DT-YTV70')}, cần kiểm soát đường thì loại không đường {price('DT-YKD70')}. Cơ địa nhạy cảm hay đang điều trị thì hỏi bác sĩ trước nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
+    if has(r"(?:moi|vua) (?:sinh|de)|sau sinh") and has(r"hop") and has(r"duoi|tam|p300000|300"):
+        codes = ["KN-YDP70HQ", "DT-YDP70HQ"]
+        return ans("after_birth_gift", f"Dạ hộp quà yến chưng bồi bổ sau sinh dưới 300.000đ có:\n{_price_lines(codes, catalog)}\nAnh/chị xem hộp nào ạ?", codes)
     if has(r"thuoc tay|uong thuoc|dung thuoc") and has(r"khong (?:co )?duong|it ngot|khong ngot"):
+        if has(r"thanh phan"):
+            return ans("medicine_sugar_free", f"Dạ DTNest - Yến chưng không đường 70ml ({price('DT-YKD70')}) gồm nước tinh khiết, 30% tổ yến nguyên chất Khánh Hòa và chất tạo ngọt ăn kiêng Isomalt ạ. Đang uống thuốc thì mình hỏi bác sĩ trước nhé.", ["DT-YKD70"])
         return ans("medicine_sugar_free", f"Dạ có yến không đường DTNest, dùng Isomalt thay đường, {price('DT-YKD70')} ạ. Đang uống thuốc thì mình hỏi bác sĩ trước khi dùng giúp em nhé.", ["DT-YKD70"])
     if has(r"neu|lo|nho") and has(r"phong|nut|vo|be|hong|bi hu|ri nuoc|chay nuoc") and has(r"doi|sao|the nao|hoan") and has(r"nap|hu|hop|hang|giao|nhan") and not has(r"hom qua|da nhan|vua nhan|bi roi"):
         return ans("if_broken", f"Dạ được ạ, hũ phồng nắp, nứt vỡ hay rỉ nước khi nhận thì mình đừng dùng, chụp hình gửi bên em trong 48 giờ là được đổi mới hoặc hoàn tiền nhé. {step}")
@@ -1946,7 +1951,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
     if items and not ("gói" in message.lower() and "gọi" not in message.lower()) and has(r"(?:nho |thi |hay )?(?:goi|alo|dien)(?: \w+){0,4} truoc(?: khi| luc)?(?: giao)?|truoc khi giao (?:\w+ ){0,2}?(?:goi|alo|dien)"):
         return ans("call_first", f"Dạ vâng ạ, nhân viên gọi cho mình trước khi giao nhé. {step}")
     day = re.search(r"\b(thu (?:[2-7]|hai|ba|tu|nam|sau|bay)|chu nhat|cuoi tuan)\b", n)
-    if day and has(r"giao|ship|nhan|gui") and (items or has(r"duoc khong|co giao")) and not has(r"mon thu|cai thu|loai thu"):
+    if day and has(r"giao|ship|nhan|gui") and (items or has(r"duoc khong|co giao")) and not has(r"mon thu|cai thu|loai thu|vo|be|nut|khui|doi|hu|hong|loi"):
         label = day.group(1).replace("thu ", "thứ ").replace("chu nhat", "Chủ nhật").replace("cuoi tuan", "cuối tuần")
         return ans("ship_day", f"Dạ shop mở cả tuần 07:30–21:00 ạ. Hẹn giao đúng {label} thì em xin phép kiểm tra lại với bên giao, nhân viên gọi chốt giờ với mình trước khi giao nhé. {step}")
     # Ưu đãi hộp quà
@@ -1996,6 +2001,10 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         return ans("can_edit", "Dạ sửa được ạ. Mình cần sửa món, số lượng, tên, số điện thoại hay địa chỉ, nhắn lại giúp em nhé.")
     if re.search(r"\b(?:set (?:qua |yen)|set|hop (?:qua )?yen)\b", n) and re.search(r"\bp\d{6,7}\b", n) and has(r"do lai|duoi|tro xuong|tro lai|tam|khoang") and not clause_quantity(re.sub(r"\b1 hop\b", "", n)):
         top = int(re.search(r"\bp(\d{6,7})\b", n).group(1))
+        if has(r"tieu duong|kieng duong|khong duong"):
+            sf = catalog.get_by_code("DT-YKD70HQ")
+            if sf and sf.get("in_stock") and int(sf["price_vnd"]) <= top:
+                return ans("gift_budget", f"Dạ ông bị tiểu đường thì hợp hộp quà không đường dùng Isomalt ạ:\n{_price_lines(['DT-YKD70HQ'], catalog)}\nAnh/chị theo chế độ ăn bác sĩ hướng dẫn nhé.", ["DT-YKD70HQ"])
         pool = sorted((p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and int(p["price_vnd"]) <= top), key=lambda p: -int(p["price_vnd"]))[:4]
         if pool:
             codes = [str(p["product_code"]) for p in pool]
@@ -2290,7 +2299,7 @@ def talk_answer(
                 return ans("storage", f"Dạ mở nắp rồi thì đậy lại, để ngăn mát 4–8°C và dùng trong {hours} ạ.", None)
             return ans("storage", f"Dạ chưa mở thì để ngoài chỗ khô thoáng, tránh nắng là được, không cần tủ lạnh ạ. Mở nắp rồi thì để ngăn mát và dùng trong {hours} nhé.", None)
         if has(r"(?:an|uong|dung) (?:\w+ )?lanh|uop lanh|an mat|lanh duoc") and is_yen:
-            return ans("cold", "Dạ được ạ, để mát uống ngon hơn. Mình lắc nhẹ hũ trước khi mở nắp nhé.", None)
+            return ans("cold", "Dạ được ạ, mình dùng trực tiếp và ướp lạnh uống sẽ ngon hơn. Mình lắc nhẹ hũ trước khi mở nắp nhé.", None)
         if has(r"(?:co|gom) (?:nhung )?(?:vi )?(?:gi|chi)(?: (?:o )?(?:trong|ben trong|vay|trong trong))?|thanh phan|lam (?:bang|tu) (?:gi|chi)|co gi (?:o )?trong|trong do co") and about.get("ingredients") and not has("don"):
             ing_txt = re.sub(r"^Gồm\s+", "", _clean_ref(about["ingredients"]))
             return ans("ingredients", f"Dạ {name} gồm: {ing_txt} ạ.", [code])
@@ -2386,7 +2395,7 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
     marks = low != _strip_marks(low)
     if re.search(r"\bp\d|(?<![\w])\d{3,4}(?![\w])|\b(?:day thi|thuong xuyen|tuong tu|hay phai|loai khac)\b", n):
         return None  # có ngân sách, câu hỏi riêng: lớp khác trả lời
-    if re.search(r"\b(?:thang tuoi|\d+ thang|bau|thuoc|benh|di ung|huyet ap|tieu duong|giao|ship|gui hang|hoan tien|hoan ca|khong loi|dac san|gia bao nhieu|khuyen mai|giam|tang gi|bao quan|an duoc|uong duoc|dung duoc|hong sam|nhan sam|collagen|vitamin e|dong trung ha thao kho|dong trung kho|bao ngu|vi ca|banh trung thu|chao to yen|chao yen|ruou yen|keo deo)\b", n):
+    if re.search(r"\b(?:thang tuoi|\d+ thang|bau|thuoc|benh|di ung|huyet ap|tieu duong|hoa tri|xa tri|lich dung|tuan may lan|khoi can hoi|bac si|thay bua|giam \d+ ?kg|natri|khang sinh|cao them|giao|ship|gui hang|hoan tien|hoan ca|khong loi|dac san|gia bao nhieu|khuyen mai|giam|tang gi|bao quan|an duoc|uong duoc|dung duoc|hong sam|nhan sam|collagen|vitamin e|dong trung ha thao kho|dong trung kho|bao ngu|vi ca|banh trung thu|chao to yen|chao yen|ruou yen|keo deo)\b", n):
         return None
     short = len(words) <= 5
     buying = bool(re.search(r"\b(?:mua|dung|uong|an|cho|lay|chon|tim|bieu|tang|thich|ua|kieng)\b", n))
@@ -2556,8 +2565,11 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     is_ingredients = asks(r"thanh phan|(?:pha|lam) tu (?:gi|nhung gi)|nguyen lieu|chat tao ngot|tao ngot gi|duong (?:gi|kinh|phen khong)|gom (?:bon |4 |nam |5 )?vi nao|gom (?:nhung )?(?:chat|vi|gi)|co them gi|co (?:hat sen|tao do).*(?:ben trong|khong|ha)")
     is_unknown_amount = asks(r"kcal|calo|calories|(?:gam|gram) isomalt|isomalt.*(?:may|bao nhieu) (?:gam|gram)|dai rong cao")
     stock_question = asks(r"con (?:ban|vi|mua|hang|khong)|co san|dat duoc khong|mua duoc khong")
-    context_price = bool(refs) and ("?" in raw or asks(r"bao nhieu|bao tien|gia(?! dinh)|thi sao")) and asks(
-        r"^(?:(?:vay|the|con) )?(?:loai|hop|loc|khay|hu|s1000g)|(?:mot|1) (?:ky|ki)"
+    context_price = (
+        bool(refs)
+        and ("?" in raw or asks(r"bao nhieu|bao tien|gia(?! dinh)|thi sao"))
+        and asks(r"^(?:(?:vay|the|con) )?(?:loai|hop|loc|khay|hu|s1000g)|(?:mot|1) (?:ky|ki)")
+        and not asks(r"uong lanh|uop lanh|uong nong|ham nong|an lanh|uong (?:duoc|sao|the nao)|dung (?:duoc|sao|the nao)|an (?:duoc|sao|the nao)|duoc khong|duoc chua|co sao")
     )
     is_price = is_price or (
         asks(r"bao nhieu") and asks(_UNITS)
@@ -3134,6 +3146,8 @@ def split_multi_questions(message: str) -> list[str]:
         re.search(r"\b(?:thoi tiet|code python|phuong trinh|lap trinh)\b", nc)
         or (re.search(r"\bchat bao quan\b", nc) and re.search(r"\b(?:chua khui|tu lanh)\b", nc))
         or (re.search(r"\bmay thang\b", nc) and re.search(r"\b\d{1,2} thang\b", nc))
+        or (re.search(r"\bcanxi\b", nc) and re.search(r"\bcao them|may phan\b", nc))
+        or (re.search(r"\bnguyen ban\b", nc) and re.search(r"\btu vi\b", nc))
         or (re.search(r"\bmien phi ship\b", nc) and re.search(r"\bphi ship di tinh\b", nc))
         or (re.search(r"\bnha trang\b", nc) and re.search(r"\b(?:hcm|sai gon|ho chi minh)\b", nc) and re.search(r"\b(?:bao lau|may ngay)\b", nc))
         or (re.search(r"\bcalo\b", nc) and re.search(r"\bbaby joy\b", nc))
