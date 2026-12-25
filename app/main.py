@@ -240,7 +240,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         storage = build_storage(settings.DATABASE_URL, db_path)
         await storage.init()
-        sheets_store = LocalCsvSheetsStore(seed_dir=SEED_DIR, runtime_dir=sheets_dir)
+        sheets_store = LocalCsvSheetsStore(seed_dir=SEED_DIR, runtime_dir=sheets_dir, support_sync_enabled=bool(settings.N8N_SUPPORT_SYNC_URL.strip()))
         if hasattr(storage, "sync_all_catalog_to_pg"):
             try:
                 await storage.sync_all_catalog_to_pg(
@@ -303,6 +303,29 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.fb_session_psids = {}
         app.state.fb_recent_turns = {}
 
+        async def _support_sync_worker() -> None:
+            # Không làm khách chờ n8n/Sheets; lỗi mạng giữ lại outbox để thử sau.
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12, connect=3)) as client:
+                while True:
+                    try:
+                        pending = sheets_store.pending_support_sync()
+                    except Exception as exc:
+                        pending = []
+                        logger.warning("Support outbox unavailable | %s", type(exc).__name__)
+                    for row in pending:
+                        try:
+                            resp = await client.post(settings.N8N_SUPPORT_SYNC_URL,
+                                json={"support_row": row},
+                                headers={"X-Webhook-Secret": settings.N8N_WEBHOOK_SECRET})
+                            resp.raise_for_status()
+                            if resp.json().get("support_id") != row["support_id"] or resp.json().get("synced") is not True:
+                                raise ValueError("Support sync not acknowledged")
+                            sheets_store.acknowledge_support_sync(row)
+                        except Exception as exc:
+                            logger.warning("Support sync pending | %s", type(exc).__name__)
+                    await asyncio.sleep(10)
+
+        support_sync_task = asyncio.create_task(_support_sync_worker()) if settings.N8N_SUPPORT_SYNC_URL.strip() else None
         prewarm_task: asyncio.Task[Any] | None = None
         if settings.FB_PAGE_ACCESS_TOKEN.strip().startswith("EAA") and settings.PUBLIC_BASE_URL.strip().startswith("https://"):
             rel_imgs = [
@@ -333,6 +356,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if support_sync_task:
+                support_sync_task.cancel()
+                await asyncio.gather(support_sync_task, return_exceptions=True)
             if prewarm_task and not prewarm_task.done():
                 prewarm_task.cancel()
             try:
@@ -871,6 +897,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if (
             action == "chat" and message and isinstance(result, dict) and result.get("reply")
             and "sieuthidt.com" not in str(result["reply"])
+            and not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_")
             and re.search(r"\b(?:link|website|web|trang web|dia chi web)\b", normalize_vn(message))
         ):
             result["reply"] = str(result["reply"]).rstrip() + "\nMình xem thêm tại https://sieuthidt.com/ nhé."
@@ -893,8 +920,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
-                await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
-                await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
+                if not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_"):
+                    await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
+                    await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
             try:
@@ -1147,6 +1175,23 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             qwen_chat_ref is not None and getattr(qwen_chat_ref, "_injected_client", None) is not None
         )
 
+        # SĐT/mã đơn bổ sung cho phiếu CSKH phải được định tuyến trước mọi bộ đọc đơn hàng.
+        if action == "chat" and not has_uploaded_image and not is_mock_n8n_transport:
+            flow5 = await request.app.state.mvp_engine.try_handle_flow5_turn(
+                session_id, user_msg,
+                prefer_qwen=bool(qwen_chat_ref is not None and qwen_chat_ref.is_available
+                                 and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or has_injected_qwen_mock)),
+            )
+            if flow5 is not None:
+                flow5["brain_tier"] = classify_response_brain_tier(flow5["business_state"], flow5["integration_mode"])
+                # Không gợi ý mua hàng trong câu hỏi CSKH.
+                return flow5
+            contact_result = await request.app.state.mvp_engine.try_handle_support_contact(session_id, user_msg)
+            if contact_result is not None:
+                contact_result["brain_tier"] = classify_response_brain_tier(
+                    contact_result["business_state"], contact_result["integration_mode"]
+                )
+                return _enrich_bot_result(contact_result, user_msg)
         # Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới": khách chọn đơn mới thì xử lý lại đúng câu đặt hàng lúc nãy
         if action == "chat" and not has_uploaded_image and not request.app.state.sheets_store.simulate_read_error:
             try:
