@@ -14,7 +14,7 @@ import unicodedata
 from typing import Any
 
 from app.catalog_lookup import CatalogStore, normalize_vn, product_flavor_reply, spell_money
-from app.curated_answers import CuratedAnswer, _has, fmt_vnd, parse_budget
+from app.curated_answers import CuratedAnswer, _has, _r_rong_nho_prep, fmt_vnd, parse_budget
 
 # Nhóm sản phẩm theo đối tượng và quy cách, theo thứ tự hiển thị.
 PRODUCT_GROUPS: dict[str, list[str]] = {
@@ -1551,7 +1551,12 @@ def polish_reply(text: str, who: str | None = None) -> str:
     s = re.sub(r"\.\.(?!\.)", ".", s)
     term = who if who in ("anh", "chị") else None
     s = re.sub(r"\b(Anh|anh)/chị (?=[A-ZĐÀ-Ỹ][^\W\d_]*)", lambda m: (term or "bạn").capitalize() + " " if m[1] == "Anh" else (term or "bạn") + " ", s)
-    s = re.sub(r"\b(Anh|anh)/chị\b", lambda m: (term or "mình").capitalize() if m[1] == "Anh" else (term or "mình"), s)
+    fixed_sentence = re.escape(R4_SENTENCE) + r"(?=\.?$)"
+    s = re.sub(
+        rf"{fixed_sentence}|\b(Anh|anh)/chị\b",
+        lambda m: m[0] if m[1] is None else (term or "mình").capitalize() if m[1] == "Anh" else (term or "mình"),
+        s,
+    )
     return _drop_repeated_a(s)
 
 
@@ -2425,13 +2430,216 @@ _UNPUBLISHED = (
 )
 R4_SENTENCE = "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ"
 
+def _consultation_products(n: str, catalog: CatalogStore, refs: list[str], *, variants: bool) -> list[dict[str, Any]]:
+    attrs = phrase_attrs(re.sub(r"\b(?:khong phai|tru) (?:loai )?premium\b", "", n), set())
+    attrs.pop("price", None)
+    if brands := re.findall(r"\b(?:khanest|dtnest)\b", n):
+        if len(set(brands)) == 2:
+            attrs.pop("brand", None)
+    if re.search(r"\bhop bieu\b", n):
+        attrs["kind"] = "hop"
+    if re.search(r"\bfor kids\b", n):
+        attrs.update(lines=["tre em"], brand="dtnest", kind=attrs.get("kind", "hu"))
+    if re.search(r"\bzip\b", n):
+        attrs["kind"] = "goi"
+    if re.search(r"\b(?:che (?:yen )?(?:rong nho|ngu vi))\b", n) and not re.search(r"\bhop\b", n):
+        attrs["kind"] = "chen"
+    seen = [p for code in refs if (p := catalog.get_by_code(code))]
+    named = any(attrs.get(key) for key in ("brand", "lines", "flavor"))
+    if not named and (ordinal := pick_ordinal(n, refs)) and (p := catalog.get_by_code(ordinal)):
+        return [p]
+    if not attrs.get("lines") and seen:
+        prior = {family_base(p["product_code"], catalog) for p in seen}
+        prior_attrs = [phrase_attrs(talk_norm(p["product_name"]), set()) for p in seen]
+        if len(prior) == 1 or all(a.get("lines") == prior_attrs[0].get("lines") and a.get("brand") == prior_attrs[0].get("brand") for a in prior_attrs):
+            for key in ("brand", "lines", "flavor"):
+                if value := prior_attrs[0].get(key):
+                    attrs.setdefault(key, ["che"] if key == "lines" and attrs.get("pack") and "che" in value else value)
+            named = named or bool(attrs.get("lines"))
+        if not variants and not any(attrs.get(key) for key in ("kind", "size", "pack")) and len(seen) == 1 and _product_matches(seen[0], attrs):
+            return seen
+    if not named:
+        return []
+    if variants:
+        attrs.pop("kind", None)
+    return find_products(attrs, catalog)
+
+
+def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[str]) -> CuratedAnswer | None:
+    """Ưu tiên một câu hỏi đọc dữ liệu danh mục khi đã xác định rõ món và thông tin cần trả lời."""
+    if re.search(r"\b(?:khuyen mai|uu dai|chiet khau|giam gia|bot gia|gia cao|dat vay|khac nhau|so sanh|chi nhanh|cua hang nao|bi hong|da qua han|mau gi|danh sach|hang (?:con lai|kia|dat hon|re hon))\b", n):
+        return None
+
+    def asks(pattern: str) -> bool:
+        return bool(re.search(rf"\b(?:{pattern})\b", n))
+
+    def missing(detail: str = "") -> CuratedAnswer:
+        detail = detail.replace(" ạ. ", ". ")
+        return CuratedAnswer("product_fact_missing", f"{detail}{R4_SENTENCE}", business_state="CONSULT_MISSING_FIELD", image_mode="none")
+
+    if asks(r"natri|sodium|miligam|milligram") or asks(r"kieng duong kinh") and asks(r"muon mua|muon lay"):
+        return None
+    if asks(r"kcal|calo|calories") and asks(r"yen|thach") and not asks(r"eat clean|an chay|giam can|thanh phan") and (not asks(r"rong nho") or asks(r"thach")):
+        return missing("Dạ chưa có thông tin calo của sản phẩm này ạ. ")
+
+    # Giá khách nêu để xác nhận và các quy định thời hạn ngoài hướng dẫn cất giữ có nhánh riêng.
+    if asks(r"p\d+") and asks(r"dung (?:khong|ha|chua)|phai khong") or asks(r"s800g|tho yen|yen tuoi") and asks(r"may ngay|de (?:ngoai )?duoc bao lau"):
+        return None
+    n = re.sub(r"\b(?:mot|1) (?:kg|ky|ki)\b", "s1000g", n)
+    n = re.sub(r"\bnua (?:kg|ky|ki)\b", "s500g", n)
+    n = re.split(r"\b(?:de (?:anh |chi |minh )?so voi|(?:anh|chi|minh) thay co ca)\b", n, maxsplit=1)[0].strip()
+    if asks(r"rong nho") and not asks(r"thach|che|baby joy"):
+        if asks(r"i ot|iodine"):
+            return missing()
+        if asks(r"ngan da|tu dong|(?:kem|co san).*(?:goi )?sot"):
+            if asks(r"okinawa|khasea") and not asks(r"va|de ngoai|nhiet do phong|lam hong"):
+                return missing()
+            return None
+        if asks(r"(?:nuoc )?cham (?:nao|gi|voi)|sot gi") and not asks(r"tang|kem"):
+            policy = next((p["content"] for p in catalog.policies if p["policy_id"] == "POL_CTX_RONGNHO_SAUCE"), "")
+            guidance = policy.split("Riêng", 1)[0].strip()
+            if guidance:
+                return CuratedAnswer("product_sauce", f"Dạ {guidance[0].lower()}{guidance[1:]}", image_mode="none")
+        if asks(r"(?:ngam|so che).*(?:an|dung) trong bao lau|(?:da ngam|ngam.*xong).*(?:nen an|bao lau)") and not asks(r"chua ngam"):
+            policy = next((p["content"] for p in catalog.policies if p["policy_id"] == "POL_TOP_RONGNHO_PREP"), "")
+            window = re.search(r"dùng trong vòng (\d+ phút)", policy)
+            if window:
+                return CuratedAnswer("product_soak_window", f"Dạ mình nên dùng rong trong vòng {window[1]} sau khi sơ chế ạ.", image_mode="none")
+
+        if asks(r"s100g.*ngam.*(?:bao nhieu|may) (?:g|gam)|ngam.*no ra.*(?:bao nhieu|may) (?:g|gam)|s100g.*no ra.*bao nhieu"):
+            return _r_rong_nho_prep(f" {n} bao nhieu gam ", raw, catalog)
+    list_formats = asks(r"quy cach|gia (?:tung (?:loai|co|quy cach)|ca|lan luot)|(?:hu|goi)\b.*\b(?:voi|va|lan|hay)\b.*\b(?:hop|loc|khay)|cac co")
+    is_price = asks(r"gia(?! dinh| su)|bao tien|bao nhieu tien|may tien|moi hang bao nhieu")
+    quantity_question = asks(r"(?:co|chia|gom|trong).*(?:may|bao nhieu) (?:goi|cay|chen|hu)|(?:may|bao nhieu) (?:goi|cay|chen|hu) (?:trong|ben trong)|bao nhieu (?:ml|gam|g)")
+    is_percent = asks(r"phan tram|ty le|ti le") or "%" in raw
+    is_storage = asks(r"bao quan|cat (?:lai|phan|sao|kieu|lanh|o dau|the nao)|(?:da mo|mo (?:ra|nap|roi)|khui|chua ngam).*(?:cat|giu|de duoc|may gio|bao lau|tu mat|ngan mat)")
+    is_usage = asks(r"can lac|nen lac|an (?:lien|luon|truc tiep)|cach (?:dung|uong|an)|(?:uong|dung) (?:truc tiep )?(?:nhu nao|nhu the nao|the nao|sao)|muc.*(?:dung|bao nhieu)|so che")
+    is_ingredients = asks(r"thanh phan|(?:pha|lam) tu (?:gi|nhung gi)|nguyen lieu|chat tao ngot|tao ngot gi|duong (?:gi|kinh|phen khong)|gom (?:bon |4 |nam |5 )?vi nao|gom (?:nhung )?(?:chat|vi|gi)|co them gi|co (?:hat sen|tao do).*(?:ben trong|khong|ha)")
+    is_unknown_amount = asks(r"kcal|calo|calories|(?:gam|gram) isomalt|isomalt.*(?:may|bao nhieu) (?:gam|gram)|dai rong cao")
+    stock_question = asks(r"con (?:ban|vi|mua|hang|khong)|co san|dat duoc khong|mua duoc khong")
+    context_price = bool(refs) and ("?" in raw or asks(r"bao nhieu|bao tien|gia(?! dinh)|thi sao")) and asks(
+        r"^(?:(?:vay|the|con) )?(?:loai|hop|loc|khay|hu|s1000g)|(?:mot|1) (?:ky|ki)"
+    )
+    is_price = is_price or (
+        asks(r"bao nhieu") and asks(_UNITS)
+        and not (quantity_question or is_percent or is_storage or is_usage or is_ingredients or is_unknown_amount)
+    )
+    if not (is_price or list_formats or quantity_question or is_percent or is_storage or is_usage or is_ingredients or is_unknown_amount or stock_question or context_price):
+        return None
+
+    # Một số câu hỏi báo giá theo số lượng phải tiếp tục đi qua luồng tính đơn.
+    packs = re.sub(r"(\b(?:khay|loc|hop)\b(?: \w+){0,9}?) (?:2|4|5|6|12|15) (?:hu|goi|chen|cay)\b", r"\1", n)
+    if is_price and (asks(r"tong|het tat ca|tinh tien|bao nhieu (?:khau phan|nguoi|lan)|may (?:nguoi|lan|khau phan)") or re.search(r"\b(?:[2-9]|\d{2,3}) (?:hu|hop|khay|loc|goi|tui|chen|tho)\b", packs)):
+        return None
+    if is_price and (is_percent or is_storage or is_usage or is_unknown_amount):
+        return None
+
+    products = _consultation_products(n, catalog, refs, variants=list_formats)
+    if not products:
+        if is_storage and asks(r"yen chung") and asks(r"uong con|con nua hu") and not asks(r"be|tre em"):
+            policy = next((p["content"] for p in catalog.policies if p["policy_id"] == "POL_TOP_SHELFLIFE"), "")
+            opened = re.search(r"sau khi mở nắp [^.]+", policy)
+            if opened:
+                return CuratedAnswer("product_opened_storage", f"Dạ {opened[0].strip()} ạ.", image_mode="none")
+        return None
+    if stock_question and (out := [p for p in products if not p["in_stock"]]) and len(products) == 1:
+        product = out[0]
+        listed = f" Giá niêm yết {_per(product)} ạ." if is_price else ""
+        return CuratedAnswer("product_out_of_stock", f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}",
+                             extra_image_codes=[product["product_code"]])
+
+    if list_formats and asks(r"loc") and asks(r"co (?:ban )?loc.*khong") and not any(product_kind(p) == "loc" for p in products):
+        return None
+    if is_price or (not quantity_question and (list_formats or context_price) and not (is_storage or is_usage or is_ingredients or is_percent or is_unknown_amount)):
+        if not 1 <= len(products) <= 4 or len(products) > 1 and not (list_formats or asks(r"khanest.*dtnest|dtnest.*khanest")):
+            return None
+        if not all(p["in_stock"] for p in products):
+            return None
+        if len(products) > 1:
+            reply = "Dạ giá từng quy cách ạ:\n" + "\n".join(f"- {p['product_name']}: {_per(p)}" for p in products)
+            if list_formats:
+                reply += "\nAnh/chị muốn chọn quy cách nào ạ?"
+        else:
+            p = products[0]
+            reply = f"Dạ {p['product_name']} giá {_per(p)} ạ."
+        return CuratedAnswer("product_price", reply, product_codes=[p["product_code"] for p in products])
+
+    # Các quy cách cùng dòng có thể có cùng thành phần. Đọc hũ/chén lẻ của đúng dòng nếu chưa chọn quy cách.
+    bases = {family_base(p["product_code"], catalog) for p in products}
+    if len(products) != 1 and len(bases) != 1:
+        return None
+    product = products[0] if len(products) == 1 else catalog.get_by_code(next(iter(bases)))
+    if not product:
+        return None
+    name, code = product["product_name"], product["product_code"]
+    body = ""
+    ingredients = _clean_ref(product.get("ingredients"))
+
+    if is_unknown_amount:
+        if asks(r"kcal|calo|calories") and group_of(code) != "rong_nho":
+            return missing("Dạ chưa có thông tin calo của sản phẩm này ạ. ")
+        if asks(r"isomalt|dai rong cao"):
+            return missing()
+        return None
+    if is_storage:
+        if group_of(code) == "rong_nho" and asks(r"may thang|bao nhieu thang|han su dung"):
+            policy = next((p["content"] for p in catalog.policies if p["policy_id"] == "POL_TOP_SHELFLIFE"), "")
+            shelf_life = re.search(r"Rong nho tách nước[^.]+", policy)
+            if shelf_life:
+                return CuratedAnswer("product_shelf_life", f"Dạ {shelf_life[0].rstrip()}.", product_codes=[code], image_mode="none")
+        guide = _clean_ref(product.get("storage_guide"))
+        if not guide:
+            return missing()
+        opened = asks(r"mo|khui") and not asks(r"chua (?:mo|khui)|chua ng[aâ]m")
+        parts = re.split(r";\s*|\.\s+", guide)
+        detail = parts[-1] if opened and len(parts) > 1 else guide
+        body = f"với {name}, {detail[0].lower()}{detail[1:]}"
+    elif is_usage:
+        detail = _clean_ref(product.get("usage_guide"))
+        if detail:
+            body = f"với {name}, {detail[0].lower()}{detail[1:]}"
+    elif is_percent:
+        share = re.search(r"(?:tổ yến|sợi yến)[^,()]{0,65}\((\d{1,2}%)\)", ingredients, re.IGNORECASE)
+        if not share:
+            return missing(f"Dạ {name} chưa có tỷ lệ tổ yến công bố ạ. ")
+        body = ingredients if is_ingredients else f"{name} có {share[1]} tổ yến"
+    elif is_ingredients:
+        if asks(r"duong kinh|chat tao ngot|tao ngot gi") and re.search(r"\bisomalt\b", normalize_vn(ingredients)):
+            body = f"{name} dùng Isomalt để tạo ngọt"
+            if "khong duong kinh sucrose" in normalize_vn(ingredients):
+                body += ", không dùng đường kính sucrose"
+        else:
+            body = f"Thành phần của {name} gồm {ingredients}" if ingredients else ""
+    elif quantity_question:
+        if code in ("CYH2", "CYH4", "HCYTT") and asks(r"rong nho|ngu vi"):
+            body = ingredients
+        else:
+            body = f"{name}, quy cách {product['unit']}"
+    else:
+        return None
+    if not body:
+        return missing()
+    tail = " Mẫu này đang tạm hết hàng ạ." if not product["in_stock"] else ""
+    return CuratedAnswer("product_fact", f"Dạ {body.rstrip('.')} ạ.{tail}", product_codes=[code], image_mode="none")
+
 
 def product_fact_answer(message: str, catalog: CatalogStore, refs: list[str]) -> CuratedAnswer | None:
     """Câu hỏi về thành phần, bảo quản, cách dùng của một món: đọc đúng cột của món đó trong Products.csv; cột trống hoặc số liệu chưa công bố thì nói chưa có."""
     text = re.sub(r"(?i)\bkn\b", "khanest", re.sub(r"(?i)\bbj\b", "baby joy", re.sub(r"(?i)\bvit(?=amin|\b)(?:amin)?", "vitamin", message)))
     n = re.sub(r"\btre e\b", "tre em", re.sub(r"\b(?:bn|bnh) do\b", "bao nhieu do", talk_norm(text)))
     n = re.sub(r"\b(?:hong|hem|khum|hok|hg|ko|k)\b", "khong", n)
-    if not n or len(n.split()) > 35 or re.search(r"\b(?:lay|dat|chot|mua) \d|\b(?:ship|giao hang|tieu duong|mang thai|bau|di ung|benh|thuoc)\b", n):
+    if not n or len(n.split()) > 35 or re.search(r"\b(?:ship|giao hang|tieu duong|mang thai|bau|di ung|benh|thuoc)\b", n):
+        return None
+
+    # Câu báo giá ngắn nêu rõ quy cách có thể đi qua luồng đọc lượt chat hiện có.
+    if not refs and re.fullmatch(rf"(?:{_UNITS}) (?:[a-z]+ ){{1,4}}gia sao", n):
+        return None
+
+    action_quantity = re.search(r"\b(?:lay|dat|chot|mua) \d", n)
+    if not action_quantity or re.search(r"\b(?:gia|bao tien|bao nhieu|may tien)\b", n):
+        if answer := _catalog_consultation(n, message, catalog, refs):
+            return answer
+    if action_quantity:
         return None
 
     def missing() -> CuratedAnswer:
@@ -2956,6 +3164,10 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
         if parts:
             norm_rep = normalize_vn(rep)
             if any(norm_rep in normalize_vn(p) for p in parts):
+                continue
+            if idx == len(results) - 1 and normalize_vn(_strip_followup_tail(rep)) == normalize_vn(parts[-1]):
+                parts[-1] = rep
+                states.append(state)
                 continue
             if "tam het hang" in norm_rep and len(norm_rep.split()) < 25 and any("tam het hang" in normalize_vn(p) for p in parts):
                 continue  # vế trước đã báo tạm hết hàng: không nhắc lại
