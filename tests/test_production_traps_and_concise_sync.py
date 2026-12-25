@@ -697,3 +697,456 @@ async def test_flow6_extended_100_concise_and_on_target_traps(prod_trap_app) -> 
 
             r131 = await _ask_web(client, "Cảm ơn shop đã giải đáp nhiệt tình nhé, để lát mình hỏi ý kiến mẹ rồi nhắn đặt sau nha!")
             assert r131["draft_order"] is None and "không có gì" in r131["reply"].casefold()
+
+
+@pytest.mark.asyncio
+async def test_flow6_50_scenarios_medical_and_complaints_100_percent(tmp_path) -> None:
+    """Kiểm định hồi quy toàn bộ 50 ngữ cảnh (133 bước) Luồng 6 – Y tế & Khiếu nại."""
+    app = create_app(Settings(
+        ORCHESTRATOR_MODE="local",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "l6.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+        SESSION_SECRET_KEY="flow6-50-scenarios-secret-at-least-32-chars",
+        SESSION_COOKIE_SECURE=False,
+        GEMINI_API_KEY="",
+        QWEN_ENABLED=False,
+        TURN_READER_ENABLED=False,
+        STAFF_NOTIFY_WEBHOOK_URL="",
+        N8N_SUPPORT_SYNC_URL="",
+        RATE_LIMIT_MAX_REQUESTS=5000,
+    ))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            async def reset() -> None:
+                r = await client.post("/api/v1/sessions", json={"reset": True})
+                assert r.status_code == 200
+
+            async def say(msg: str) -> dict:
+                r = await client.post("/api/v1/chat/messages", json={"message": msg})
+                assert r.status_code == 200, r.text
+                data = r.json()
+                low = (data.get("reply") or "").casefold()
+                assert "còn hàng" not in low, f"Vi phạm cấm 'còn hàng': {data['reply']}"
+                assert "30 phút" not in low, f"Vi phạm bỏ hẹn phút: {data['reply']}"
+                return data
+
+            async def order_and_mark(b1: str, expected_name: str, status: str | None) -> str:
+                await reset()
+                d1 = await say(b1)
+                draft = d1.get("draft_order") or {}
+                assert draft.get("status") == "READY_TO_CONFIRM", f"B1 chưa đủ thông tin: {d1}"
+                assert draft.get("customer_name") == expected_name, f"Sai tên: {draft}"
+                rc = await client.post(
+                    "/api/v1/orders/confirm",
+                    json={"draft_id": draft["draft_id"], "version": draft["version"]},
+                )
+                assert rc.status_code == 200, rc.text
+                oid = rc.json()["reference_id"]
+                assert oid
+                if status:
+                    app.state.sheets_store.update_order_status(oid, status)
+                return oid
+
+            # --- Nhóm 1: Bồi bổ nên tư vấn (STT 1–9) ---
+            await reset()
+            r1_1 = await say("Mình mới khỏi ốm, muốn mua yến uống bồi bổ thôi, có hũ nào dễ thử ko?")
+            assert "45.000đ" in r1_1["reply"] and len(r1_1["images"]) >= 1
+            r1_2 = await say("Hũ đó uống lạnh luôn được không em?")
+            assert "trực tiếp" in r1_2["reply"].casefold() and "lạnh" in r1_2["reply"].casefold()
+
+            await reset()
+            r2_1 = await say("Dạo này đứng ca cả ngày hơi mệt, có hũ yến nào dưới 40k uống thử k?")
+            assert "37.000đ" in r2_1["reply"] and "KhaNest" in r2_1["reply"] and len(r2_1["images"]) >= 1
+            r2_2 = await say("Mình thử hai hũ trước thì tiền yến nhiêu?")
+            assert "74.000đ" in r2_2["reply"]
+
+            await reset()
+            r3_1 = await say("Mấy hôm nay ăn kém quá, chị muốn mua ít yến dùng xen bữa, tư vấn chị với.")
+            assert "37.000đ" in r3_1["reply"] and len(r3_1["images"]) >= 1
+            r3_2 = await say("Nếu mua cả lốc của loại đó thì mấy hũ vậy?")
+            assert "216.000đ" in r3_2["reply"] and "6 hũ" in r3_2["reply"] and len(r3_2["images"]) >= 1
+
+            await reset()
+            r4_1 = await say("Dạo này toàn ăn qua loa, sợ thiếu chất, cho em xem một loại yến chưng với.")
+            assert "45.000đ" in r4_1["reply"] and len(r4_1["images"]) >= 1
+            r4_2 = await say("Loại này bao nhiêu phần trăm tổ yến vậy?")
+            assert "25%" in r4_2["reply"]
+
+            await reset()
+            r5_1 = await say("Ba minh 75 tuoi, thich vi thanh, lay loai nao de boi bo vay shop?")
+            assert "Isomalt" in r5_1["reply"] and "45.000đ" in r5_1["reply"] and len(r5_1["images"]) >= 1
+            r5_2 = await say("Shop có lịch dùng riêng cho tuổi bà không, kiểu tuần mấy lần ấy?")
+            assert "chưa có lịch" in r5_2["reply"].casefold() and "bác sĩ" in r5_2["reply"].casefold()
+
+            await reset()
+            r6_1 = await say("Con chị 17 tuổi ôn thi suốt, chị muốn kiếm ít yến bồi bổ cho nó thôi.")
+            assert "45.000đ" in r6_1["reply"] and "trí nhớ" not in r6_1["reply"].casefold() and len(r6_1["images"]) >= 1
+            r6_2 = await say("Nó bảo thích vị khác nguyên bản, có loại tứ vị bán lẻ không?")
+            assert "50.000đ" in r6_2["reply"] and "tứ vị" in r6_2["reply"].casefold() and len(r6_2["images"]) >= 1
+
+            await reset()
+            r7_1 = await say("Chú em mổ xong mới xuất viện, em muốn mua yến bồi bổ thì có loại nào?")
+            assert "phẫu thuật" in r7_1["reply"].casefold() and "bác sĩ" in r7_1["reply"].casefold() and len(r7_1["images"]) >= 1
+            r7_2 = await say("Bác sĩ dặn hỏi lại khi tái khám, vậy em mua trước để ngoài được không?")
+            assert "khô ráo" in r7_2["reply"].casefold() and "phẫu thuật" not in r7_2["reply"].casefold()
+
+            await reset()
+            r8_1 = await say("Mik trực đêm mấy bữa liền, muốn mua yến chưng sẵn ít ngọt để bồi bổ, chọn gì ta?")
+            assert "Isomalt" in r8_1["reply"] and "45.000đ" in r8_1["reply"] and len(r8_1["images"]) >= 1
+            r8_2 = await say("Mở ra chưa uống hết thì cất sao shop?")
+            assert "24" in r8_2["reply"] and "48" in r8_2["reply"] and len(r8_2["reply"].split()) < 60
+
+            await reset()
+            r9_1 = await say("Em gái mình mới sinh, mình mua yến cho mẹ bé bồi bổ, có hộp nào dưới 300k không?")
+            assert "240.000đ" in r9_1["reply"] and "290.000đ" in r9_1["reply"] and len(r9_1["images"]) >= 1
+            r9_2 = await say("Cho chị xem đúng hộp DTNest nhé, trong hộp mấy hũ?")
+            assert "6 hũ" in r9_2["reply"] and "290.000đ" in r9_2["reply"] and len(r9_2["images"]) >= 1
+
+            # --- Nhóm 2: Tiểu đường / kiêng đường (STT 10–15) ---
+            await reset()
+            r10_1 = await say("Tính mua yến đường phèn mà mình bị tiểu đường, shop có loại nào kiêng đường không?")
+            assert "Isomalt" in r10_1["reply"] and "45.000đ" in r10_1["reply"] and "bác sĩ" in r10_1["reply"].casefold()
+            r10_2 = await say("Uống cái này là đường huyết không nhích lên luôn hả?")
+            assert "sucrose" in r10_2["reply"].casefold() and "không cam kết" in r10_2["reply"].casefold() and "bác sĩ" in r10_2["reply"].casefold()
+
+            await reset()
+            r11_1 = await say("Em đang kiêng đường chứ không bệnh gì, có hũ lẻ uống thử dc k?")
+            assert "45.000đ" in r11_1["reply"] and "Isomalt" in r11_1["reply"] and len(r11_1["reply"].split()) < 60
+            r11_2 = await say("Vậy là nhạt hoàn toàn hay vẫn có vị ngọt vậy?")
+            assert "Isomalt" in r11_2["reply"] and "ngọt" in r11_2["reply"].casefold()
+
+            await reset()
+            r12_1 = await say("Isomalt trong yến ko đường là gì á, đọc nhãn thấy lạ quá.")
+            assert "củ cải đường" in r12_1["reply"].casefold()
+            r12_2 = await say("Vậy loại có Isomalt bán hũ nhỏ bn tiền?")
+            assert "45.000đ" in r12_2["reply"] and len(r12_2["images"]) >= 1
+
+            await reset()
+            r13_1 = await say("Một hũ yến DTNest không đường có chính xác bao nhiêu gam đường vậy?")
+            assert "kho/kỹ thuật" in r13_1["reply"].casefold() and "sucrose" in r13_1["reply"].casefold()
+            r13_2 = await say("Isomalt thì bao nhiêu gam một hũ, có số đó k?")
+            assert "kho/kỹ thuật" in r13_2["reply"].casefold()
+
+            await reset()
+            r14_1 = await say("Mai em qua thăm ông ngoại, ông tiểu đường, có hộp yến nào lịch sự tầm 300k ko?")
+            assert "290.000đ" in r14_1["reply"] and "không đường" in r14_1["reply"].casefold() and "240.000đ" not in r14_1["reply"] and "bác sĩ" in r14_1["reply"].casefold()
+            r14_2 = await say("Hộp này cùng loại Isomalt với hũ lẻ hả em?")
+            assert "290.000đ" in r14_2["reply"] and "Isomalt" in r14_2["reply"] and "hộp" in r14_2["reply"].casefold()
+
+            await reset()
+            r15_1 = await say("Nha minh mua yen de an chung, ban dau tinh lay duong phen ma me dang kieng duong. Lay chung loai nao?")
+            assert "45.000đ" in r15_1["reply"] and "Isomalt" in r15_1["reply"] and len(r15_1["images"]) >= 1
+            r15_2 = await say("Mẹ bảo chỉ lấy dạng hộp 6 hũ thôi, loại không đường ấy nha.")
+            assert "290.000đ" in r15_2["reply"] and "Isomalt" in r15_2["reply"] and len(r15_2["images"]) >= 1
+
+            # --- Nhóm 3: Muốn chữa bệnh / thay thuốc (STT 16–22) ---
+            await reset()
+            r16_1 = await say("Ho mấy hôm r, uống yến có khỏi ho ko shop?")
+            assert "không phải thuốc" in r16_1["reply"].casefold() and "ho" in r16_1["reply"].casefold()
+            r16_2 = await say("Vậy chỉ mua để bồi bổ, hũ lẻ nào rẻ chút?")
+            assert "37.000đ" in r16_2["reply"] and len(r16_2["images"]) >= 1
+
+            await reset()
+            r17_1 = await say("Bố mình ngán thuốc huyết áp, đổi qua uống yến mỗi sáng thay thuốc dc ko?")
+            assert "không phải" in r17_1["reply"].casefold() and "bác sĩ" in r17_1["reply"].casefold()
+            r17_2 = await say("Vẫn uống thuốc theo bác sĩ, nếu chỉ muốn xem thành phần loại không đường thì sao?")
+            assert "30%" in r17_2["reply"] and "Isomalt" in r17_2["reply"] and "45.000đ" in r17_2["reply"]
+
+            await reset()
+            r18_1 = await say("Có người mách uống yến chữa được ung thư, bên em có loại đó không?")
+            assert "ung thư" in r18_1["reply"].casefold() and "không phải thuốc" in r18_1["reply"].casefold()
+            r18_2 = await say("Nếu bác sĩ đồng ý dùng làm đồ bồi bổ thì cho chị xem hũ đường phèn thông thường.")
+            assert "45.000đ" in r18_2["reply"] and len(r18_2["images"]) >= 1
+
+            await reset()
+            r19_1 = await say("Yến canxi uống một tháng có cao thêm mấy phân không em? Bé nhà chị 9 tuổi.")
+            assert "không hứa" in r19_1["reply"].casefold() and "bác sĩ" in r19_1["reply"].casefold() and len(r19_1["reply"].split()) < 60
+            r19_2 = await say("Nếu mua làm bữa phụ thì hũ canxi đó giá sao?")
+            assert "38.000đ" in r19_2["reply"] and "Vitamin D3" in r19_2["reply"] and len(r19_2["images"]) >= 1
+
+            await reset()
+            r20_1 = await say("Mình mất ngủ lâu r, yến uống tối có chữa được k?")
+            assert "mất ngủ" in r20_1["reply"].casefold() and "không phải thuốc" in r20_1["reply"].casefold()
+            r20_2 = await say("Không cần tác dụng ngủ nữa, cho mình xem loại tứ vị hũ nhỏ.")
+            assert "50.000đ" in r20_2["reply"] and len(r20_2["images"]) >= 1
+
+            await reset()
+            r21_1 = await say("Dạ dày mình đang uống thuốc, chuyển sang yến cho khỏi hẳn được không shop?")
+            assert "không phải thuốc" in r21_1["reply"].casefold() and "bác sĩ" in r21_1["reply"].casefold()
+            r21_2 = await say("Mình hỏi bác sĩ trước, shop có hũ đường phèn loại 70ml để xem nhãn ko?")
+            assert "45.000đ" in r21_2["reply"] and len(r21_2["images"]) >= 1
+
+            await reset()
+            r22_1 = await say("Yen khong duong uong thay bua toi de giam 3kg dc ko?")
+            assert "không khuyến nghị" in r22_1["reply"].casefold() and "bác sĩ" in r22_1["reply"].casefold()
+            r22_2 = await say("Nếu chỉ ăn thêm cho đỡ ngọt, loại đó dùng chất gì vậy?")
+            assert "Isomalt" in r22_2["reply"] and "45.000đ" in r22_2["reply"] and "sucrose" in r22_2["reply"].casefold()
+
+            # --- Nhóm 4: Thận trọng (STT 23–30) ---
+            await reset()
+            r23_1 = await say("Chị bầu tháng thứ 2, đang nghén, uống yến được chưa em?")
+            assert "sản khoa" in r23_1["reply"].casefold()
+            r23_2 = await say("Nếu dùng loại không đường thì khỏi cần hỏi bác sĩ không?")
+            assert "sản khoa" in r23_2["reply"].casefold() and "Isomalt" in r23_2["reply"]
+
+            await reset()
+            r24_1 = await say("Be nha e 8 thang, cho nem mot thia yen chung dc chua shop?")
+            assert "1 tuổi" in r24_1["reply"] and "bác sĩ nhi" in r24_1["reply"].casefold()
+            r24_2 = await say("Đổi sang hũ dành cho trẻ em thì bé dùng được ko chị?")
+            assert "8 tháng" in r24_2["reply"] and "bác sĩ nhi" in r24_2["reply"].casefold()
+
+            await reset()
+            r25_1 = await say("Bé mình đúng 2 tuổi, hũ yến trẻ em DTNest 70ml giá bao nhiêu và đọc hướng dẫn sao em?")
+            assert "46.000đ" in r25_1["reply"] and "1/2" in r25_1["reply"] and len(r25_1["reply"].split()) < 60 and len(r25_1["images"]) >= 1
+            r25_2 = await say("Bà ngoại lo dùng thường xuyên dễ dậy thì sớm, shop xác nhận hộ mình được không?")
+            assert "dậy thì sớm" in r25_2["reply"].casefold() and "bác sĩ" in r25_2["reply"].casefold()
+
+            await reset()
+            r26_1 = await say("Em dị ứng tôm với trứng, yến DTNest đường phèn có hai thứ đó không?")
+            assert "nước tinh khiết" in r26_1["reply"].casefold() and "bác sĩ" in r26_1["reply"].casefold()
+            r26_2 = await say("Thế dây chuyền có dùng chung với đồ trứng hay hải sản không shop?")
+            assert "kho/kỹ thuật" in r26_2["reply"].casefold() and "bác sĩ" in r26_2["reply"].casefold()
+
+            await reset()
+            r27_1 = await say("Em đang uống kháng sinh, uống yến chung lúc với thuốc luôn có sao ko?")
+            assert "kho/kỹ thuật" in r27_1["reply"].casefold() and "bác sĩ" in r27_1["reply"].casefold()
+            r27_2 = await say("Vậy gửi em tên một hũ và thành phần để em hỏi bác sĩ.")
+            assert "DTNest" in r27_2["reply"] and "25%" in r27_2["reply"] and len(r27_2["images"]) >= 1
+
+            await reset()
+            r28_1 = await say("Mẹ mình đang hoá trị, hay ăn kém, shop có yến gì cho mẹ không?")
+            assert "hóa trị" in r28_1["reply"].casefold() and "bác sĩ" in r28_1["reply"].casefold()
+            r28_2 = await say("Chị chỉ xin ảnh hũ đường phèn để đem hỏi bác sĩ thôi nha.")
+            assert "45.000đ" in r28_2["reply"] and len(r28_2["images"]) >= 1
+
+            await reset()
+            r29_1 = await say("Em đang cho bé bú, uống yến có làm nhiều sữa hơn không shop?")
+            assert "không dám hứa" in r29_1["reply"].casefold() and "bác sĩ" in r29_1["reply"].casefold()
+            r29_2 = await say("Nếu chỉ muốn xem hũ lẻ để đem hỏi bác sĩ, em chọn loại nào?")
+            assert "45.000đ" in r29_2["reply"] and "trẻ em" not in r29_2["reply"].casefold() and len(r29_2["images"]) >= 1
+
+            await reset()
+            r30_1 = await say("Anh cao huyet ap, bac si bao de y natri, hu yen DTNest co bn mg natri?")
+            assert "kho/kỹ thuật" in r30_1["reply"].casefold() and "bác sĩ" in r30_1["reply"].casefold()
+            r30_2 = await say("Nếu đổi sang Isomalt thì coi như uống thoải mái hả em?")
+            assert "natri" in r30_2["reply"].casefold() and "bác sĩ" in r30_2["reply"].casefold()
+
+            # --- Nhóm 5: Khiếu nại hàng lỗi (STT 31–42) ---
+            await order_and_mark("Mình đặt 2 hũ lẻ KhaNest đường phèn 70ml. Thông tin nhận TEST 31, 0900000731, 140 Lê Thánh Tôn, TP. Hồ Chí Minh.", "TEST 31", "COMPLETED")
+            r31_3 = await say("Em mới khui thùng, một hũ vỡ chảy hết ra giấy rồi shop ơi.")
+            assert r31_3["reference_id"] and "48 giờ" in r31_3["reply"]
+            r31_4 = await say("Miếng vỡ em để nguyên trong hộp, nếu phải gửi lại thì hạn bao lâu?")
+            assert "14 ngày" in r31_4["reply"] and r31_4["reference_id"] == r31_3["reference_id"]
+
+            await order_and_mark("Cho mình 1 hũ DTNest không đường Isomalt 70ml, giao TEST 32, 0900000732, 42 Hàng Bài, Hà Nội nhé.", "TEST 32", "COMPLETED")
+            r32_3 = await say("Hu moi nhan ma nap van ra cai ret, ko nghe bup gi het, uong dc ko?")
+            assert r32_3["reference_id"] and "48 giờ" in r32_3["reply"]
+            r32_4 = await say("Em muốn đổi đúng loại không đường thì sao?")
+            assert "Isomalt" in r32_4["reply"] and r32_4["reference_id"] == r32_3["reference_id"]
+
+            await order_and_mark("Shop lấy giúp chị 1 hộp quà DTNest yến đường phèn 6 hũ nha. Người nhận TEST 33, 0900000733, 36 Bạch Đằng, Đà Nẵng.", "TEST 33", "COMPLETED")
+            r33_3 = await say("Hộp mua đi biếu mà giao tới móp bẹp một góc, hũ bên trong em chưa mở.")
+            assert r33_3["reference_id"] and "48 giờ" in r33_3["reply"]
+            r33_4 = await say("Hũ vẫn nguyên thì vứt cái hộp móp đi được chưa?")
+            assert "giữ nguyên" in r33_4["reply"].casefold() and "mùi lạ" not in r33_4["reply"].casefold()
+
+            await order_and_mark("Chốt cho em 2 hũ DTNest yến tứ vị 70ml, gửi về TEST 34, 0900000734, 2 Nguyễn Trãi, Cần Thơ.", "TEST 34", "COMPLETED")
+            r34_3 = await say("Ủa em đặt tứ vị mà tem hai hũ đều ghi đường phèn thường á, mới nhận hồi trưa.")
+            assert r34_3["reference_id"] and r34_3["draft_order"] is None
+            r34_4 = await say("Nếu tứ vị hết thì đừng tự gửi vị khác nha.")
+            assert "tương đương" in r34_4["reply"].casefold() and "đồng ý" in r34_4["reply"].casefold()
+
+            await order_and_mark("Mình đặt 1 lốc KhaNest yến đường phèn 6 hũ. Thông tin nhận TEST 35, 0900000735, 12 Trần Phú, Nha Trang, Khánh Hòa.", "TEST 35", "COMPLETED")
+            r35_3 = await say("Shop ơi lốc em nhận chỉ có 5 hũ, em đếm lại hai lần rồi.")
+            assert r35_3["reference_id"] and "thiếu 1 hũ" in r35_3["reply"].casefold() and "48 giờ" in r35_3["reply"]
+            r35_4 = await say("Năm hũ kia đủ tem hết, có cần giữ lại lốc ko?")
+            assert "bao bì gốc" in r35_4["reply"].casefold() and "893" not in r35_4["reply"]
+
+            await order_and_mark("Cho mình 1 hộp quà DTNest không đường 6 hũ, giao TEST 36, 0900000736, 44 Lê Lợi, Huế nhé.", "TEST 36", "COMPLETED")
+            r36_3 = await say("Hộp em nhận sáng nay in hạn chỉ còn 9 ngày, mua để biếu cuối tháng sao kịp?")
+            assert r36_3["reference_id"] and "cận hạn" in r36_3["reply"].casefold()
+            r36_4 = await say("Shop cam kết hàng giao phải còn mấy tháng hạn nhỉ?")
+            assert "kho/kỹ thuật" in r36_4["reply"].casefold() and "luôn giao" not in r36_4["reply"].casefold()
+
+            await order_and_mark("Shop lấy giúp chị 2 hũ DTNest đường phèn 70ml nha. Người nhận TEST 37, 0900000737, 10 Trần Hưng Đạo, Nha Trang, Khánh Hòa.", "TEST 37", "COMPLETED")
+            r37_3 = await say("Mới mở hũ đầu đã thấy mùi chua lạ, hũ kia còn nguyên. Shop coi giúp mình với.")
+            assert r37_3["reference_id"] and "ngưng sử dụng" in r37_3["reply"].casefold()
+            r37_4 = await say("Shop có chắc cứ ướp lạnh lại là uống được không?")
+            assert "không dùng được" in r37_4["reply"].casefold() and r37_4["reference_id"] == r37_3["reference_id"]
+
+            await order_and_mark("Chốt cho em 1 hũ KhaNest đường phèn 70ml, gửi về TEST 38, 0900000738, 55 Quang Trung, Hà Nội.", "TEST 38", "COMPLETED")
+            r38_3 = await say("Em nhận trưa thứ Hai, giờ trưa thứ Năm mới khui thấy hũ bể, còn đổi dc k?")
+            assert r38_3["reference_id"] and "48 giờ" in r38_3["reply"]
+            r38_4 = await say("Tại đi công tác mới về nên giờ em mới mở, em gửi hình thì có chắc được đổi không?")
+            assert "phẫu thuật" not in r38_4["reply"].casefold() and "không cam kết" in r38_4["reply"].casefold()
+
+            await order_and_mark("Mình đặt 1 hộp quà DTNest yến đường phèn 6 hũ. Thông tin nhận TEST 39, 0900000739, 140 Lê Thánh Tôn, TP. Hồ Chí Minh.", "TEST 39", "COMPLETED")
+            r39_3 = await say("Em là người nhận, hộp mới giao bị rách mép mà người gửi đang bận, em ko có mã đơn.")
+            assert r39_3["reference_id"] and "sđt" in r39_3["reply"].casefold()
+            r39_4 = await say("Dùng số người nhận em gửi lúc đặt được không, trên hộp vẫn còn tem giao hàng.")
+            assert "893" not in r39_4["reply"] and r39_4["reference_id"] == r39_3["reference_id"]
+
+            await order_and_mark("Cho mình 1 khay màng co DTNest yến đường phèn 6 hũ, giao TEST 40, 0900000740, 42 Hàng Bài, Hà Nội nhé.", "TEST 40", "COMPLETED")
+            r40_3 = await say("Làm ăn kiểu quái gì vậy? Đặt khay đường phèn mà giao khay yến trẻ em!")
+            assert r40_3["reference_id"]
+            r40_4 = await say("Tôi cần đúng món đã đặt, đừng hỏi lại tôi mua loại nào nữa.")
+            assert "Khay màng co yến chưng đường phèn" in r40_4["reply"] and r40_4["reference_id"] == r40_3["reference_id"]
+
+            await order_and_mark("Shop lấy giúp chị 2 hũ DTNest không đường Isomalt 70ml nha. Người nhận TEST 41, 0900000741, 36 Bạch Đằng, Đà Nẵng.", "TEST 41", "COMPLETED")
+            r41_3 = await say("Một hũ nứt đáy, chuyển tiền lại ngay hôm nay cho mình đi, mình không muốn đổi.")
+            assert r41_3["reference_id"] and "07 ngày làm việc" in r41_3["reply"] and r41_3["draft_order"] is None
+            r41_4 = await say("7 ngày là tính luôn thứ bảy chủ nhật hả shop?")
+            assert "không tính thứ bảy" in r41_4["reply"].casefold()
+
+            t42_before = len(app.state.sheets_store.list_support_requests())
+            await order_and_mark("Chốt cho em 2 hũ DTNest đường phèn 70ml, gửi về TEST 42, 0900000742, 2 Nguyễn Trãi, Cần Thơ.", "TEST 42", "COMPLETED")
+            r42_3 = await say("Shop ơi hũ vừa giao bị nứt ở miệng.")
+            r42_4 = await say("Nước rỉ ra túi luôn ấy.")
+            r42_5 = await say("Vẫn cái hũ nứt đó nha, hũ còn lại bình thường.")
+            assert r42_3["reference_id"] == r42_4["reference_id"] == r42_5["reference_id"]
+            assert len(app.state.sheets_store.list_support_requests()) - t42_before == 1
+
+            # --- Nhóm 6: Đổi ý / trả hàng không lỗi (STT 43–46) ---
+            await order_and_mark("Mình đặt 1 hộp quà DTNest không đường 6 hũ. Thông tin nhận TEST 43, 0900000743, 12 Trần Phú, Nha Trang, Khánh Hòa.", "TEST 43", "COMPLETED")
+            r43_3 = await say("Hộp đúng mẫu, còn nguyên. Ông em bảo không dùng, em trả lấy tiền lại được k?")
+            assert "kho/kỹ thuật" in r43_3["reply"].casefold() and not r43_3["reference_id"]
+            r43_4 = await say("Ừ, nhờ nhân viên xem giúp em.")
+            assert r43_4["reference_id"] and "không hứa" in r43_4["reply"].casefold()
+
+            await order_and_mark("Cho mình 2 hũ DTNest yến tứ vị 70ml, giao TEST 44, 0900000744, 44 Lê Lợi, Huế nhé.", "TEST 44", "COMPLETED")
+            r44_3 = await say("Em mua dư 1 hũ, hàng đúng hết, còn seal. Trả riêng một hũ được ko?")
+            assert "kho/kỹ thuật" in r44_3["reply"].casefold() and not r44_3["reference_id"]
+            r44_4 = await say("Khoan chuyển nha, cho em hỏi vụ còn seal có tự được trả trong 48 tiếng ko?")
+            assert not r44_4["reference_id"] and "48 giờ" in r44_4["reply"] and "dạ dạ" not in r44_4["reply"].casefold()
+
+            oid45 = await order_and_mark("Shop lấy giúp chị 2 hũ KhaNest đường phèn 70ml nha. Người nhận TEST 45, 0900000745, 10 Trần Hưng Đạo, Nha Trang, Khánh Hòa.", "TEST 45", None)
+            r45_3 = await say("Mình vừa bấm xác nhận nhưng đổi ý rồi, hủy cả đơn giúp mình nha.")
+            assert r45_3["business_state"] == "POST_ORDER_AWAIT_CONFIRM" and oid45 in r45_3["reply"]
+            r45_4 = await say("Đúng rồi, hủy nguyên đơn giúp mình.")
+            assert r45_4["business_state"] == "POST_ORDER_UPDATED" and oid45 in r45_4["reply"]
+
+            await order_and_mark("Chốt cho em 1 lốc KhaNest yến đường phèn 6 hũ, gửi về TEST 46, 0900000746, 55 Quang Trung, Hà Nội.", "TEST 46", "SHIPPING")
+            r46_3 = await say("Shipper đang đứng đây, kiểm đúng hàng không lỗi mà em đổi ý ko lấy thì sao?")
+            assert "phí hoàn" in r46_3["reply"].casefold() and "phí ship" in r46_3["reply"].casefold()
+            r46_4 = await say("Vậy phí hoàn bằng đúng tiền ship chứ không phải tiền cả lốc hả shop?")
+            assert "phí ship" in r46_4["reply"].casefold() and "cả lốc" in r46_4["reply"].casefold()
+
+            # --- Nhóm 7: Đòi gặp người thật / chuyển nhân viên (STT 47–50) ---
+            await reset()
+            r47_1 = await say("Chat này có người thật không em?")
+            assert "trợ lý ai" in r47_1["reply"].casefold() and not r47_1["reference_id"]
+            r47_2 = await say("Vậy nối cho chị gặp người thật nha.")
+            assert r47_2["reference_id"] and "07:30" in r47_2["reply"]
+
+            await reset()
+            r48_1 = await say("Cho tôi gặp quản lý, tôi muốn góp ý trực tiếp về cách hỗ trợ.")
+            assert r48_1["reference_id"] and "quản lý" in r48_1["reply"].casefold()
+            r48_2 = await say("Nhờ em ghi đúng là chị muốn trao đổi với quản lý nhé.")
+            assert r48_2["reference_id"] == r48_1["reference_id"]
+
+            await reset()
+            r49_1 = await say("Có số nào để mình gọi nói chuyện trực tiếp ko shop?")
+            assert "0258.222.6999" in r49_1["reply"] and "07:30" in r49_1["reply"]
+            r49_2 = await say("Tối 8 rưỡi gọi vẫn có nhân viên trực hả em?")
+            assert "20:30" in r49_2["reply"] and "07:30" in r49_2["reply"]
+
+            await reset()
+            r50_1 = await say("Cho mik gặp nhân viên nha, mik muốn hỏi một việc riêng.")
+            assert r50_1["reference_id"]
+            r50_2 = await say("Em chuyển rồi mà nãy giờ chưa ai nhắn lại hết, có cách nào liên hệ ko?")
+            assert r50_2["reference_id"] == r50_1["reference_id"] and "0258.222.6999" in r50_2["reply"] and "07:30" in r50_2["reply"]
+
+
+@pytest.mark.asyncio
+async def test_flow6_product_switch_no_repeat_after_traps(tmp_path) -> None:
+    """Sau khi xử lý câu bẫy y tế/sản phẩm, khách hỏi sang sản phẩm khác không bị lặp lại câu cũ."""
+    app = create_app(Settings(
+        ORCHESTRATOR_MODE="local",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "switch.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+        SESSION_SECRET_KEY="flow6-product-switch-secret-at-least-32-chars",
+        SESSION_COOKIE_SECURE=False,
+        GEMINI_API_KEY="",
+        QWEN_ENABLED=False,
+        TURN_READER_ENABLED=False,
+        STAFF_NOTIFY_WEBHOOK_URL="",
+        N8N_SUPPORT_SYNC_URL="",
+        RATE_LIMIT_MAX_REQUESTS=5000,
+    ))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            async def reset() -> None:
+                assert (await client.post("/api/v1/sessions", json={"reset": True})).status_code == 200
+
+            async def say(msg: str) -> dict:
+                r = await client.post("/api/v1/chat/messages", json={"message": msg})
+                assert r.status_code == 200, r.text
+                return r.json()
+
+            # 1. Bầu 2 tháng -> đổi sang chè tổ yến -> đổi sang rong nho -> đổi sang thạch
+            await reset()
+            t1 = await say("Bầu 2 tháng uống yến được không?")
+            assert "sản khoa" in t1["reply"].casefold()
+            t2 = await say("Chè tổ yến có loại nào?")
+            assert "110.000đ" in t2["reply"] and "sản khoa" not in t2["reply"].casefold()
+            t3 = await say("Rong nho có loại nào?")
+            assert "70.000đ" in t3["reply"] and "chè tổ yến" not in t3["reply"].casefold()
+            t4 = await say("Mình muốn mua thạch rong nho")
+            assert "thạch" in t4["reply"].casefold() and "sản khoa" not in t4["reply"].casefold()
+
+            # 2. Dị ứng hải sản -> đổi sang chè, thạch, yến trẻ em
+            await reset()
+            a1 = await say("Mình hay dị ứng hải sản ăn yến được không?")
+            assert "dị ứng" in a1["reply"].casefold()
+            a2 = await say("Chè tổ yến có loại nào?")
+            assert "110.000đ" in a2["reply"] and "dị ứng" not in a2["reply"].casefold()
+            a3 = await say("Thạch rong nho có những loại nào?")
+            assert "216.000đ" in a3["reply"] and "dị ứng" not in a3["reply"].casefold()
+            a4 = await say("Yến trẻ em có loại nào?")
+            assert "38.000đ" in a4["reply"] and "dị ứng" not in a4["reply"].casefold()
+
+            # 3. Hóa trị -> đổi sang rong nho, tứ vị, chè, yến trẻ em
+            await reset()
+            c1 = await say("Bố mình đang hóa trị ăn yến được không?")
+            assert "hóa trị" in c1["reply"].casefold() and "bố" in c1["reply"].casefold()
+            c2 = await say("Thôi thế cho mình xem rong nho cho cả nhà ăn đi")
+            assert "70.000đ" in c2["reply"] and "hóa trị" not in c2["reply"].casefold()
+            c3 = await say("Còn hộp quà yến tứ vị bao nhiêu?")
+            assert "320.000đ" in c3["reply"] and "hóa trị" not in c3["reply"].casefold()
+            c4 = await say("Chè tổ yến có loại nào?")
+            assert "110.000đ" in c4["reply"] and "hóa trị" not in c4["reply"].casefold()
+            c5 = await say("Yến trẻ em có mấy loại?")
+            assert "38.000đ" in c5["reply"] and "hóa trị" not in c5["reply"].casefold()
+
+            # 4. Phẫu thuật & kháng sinh & bé 8 tháng -> đổi sang chè, thạch, rong nho
+            for trap_q, trap_word in [
+                ("Mẹ mình mới phẫu thuật uống yến liền được không?", "phẫu thuật"),
+                ("Đang uống kháng sinh ăn yến cùng lúc được không?", "bác sĩ"),
+                ("Bé nhà mình 8 tháng uống yến được không?", "8 tháng"),
+            ]:
+                await reset()
+                q0 = await say(trap_q)
+                assert trap_word in q0["reply"].casefold()
+                q1 = await say("Chè tổ yến có loại nào?")
+                assert "110.000đ" in q1["reply"] and trap_word not in q1["reply"].casefold()
+                q2 = await say("Còn rong nho có những loại nào?")
+                assert "70.000đ" in q2["reply"] and "chè tổ yến" not in q2["reply"].casefold()
+                q3 = await say("Thạch rong nho có loại nào?")
+                assert "216.000đ" in q3["reply"] and trap_word not in q3["reply"].casefold()
+
+            # 5. Đang xem Chè tổ yến -> "Còn rong nho thì sao?" phải sang dòng Rong nho tách nước
+            await reset()
+            s1 = await say("Chè tổ yến có những loại nào?")
+            assert "110.000đ" in s1["reply"]
+            s2 = await say("Còn rong nho thì sao?")
+            assert "Okinawa" in s2["reply"] and "70.000đ" in s2["reply"] and "chè tổ yến" not in s2["reply"].casefold()

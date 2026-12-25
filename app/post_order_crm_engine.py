@@ -72,8 +72,8 @@ _POST_CONFIRM_YES_RE = re.compile(
 )
 # "đúng rồi hủy giúp mình", "ừ hủy đi", "ok đổi luôn": đáp lại câu bot vừa hỏi xác nhận
 _POST_CONFIRM_YES_LOOSE_RE = re.compile(
-    r"^(?:(?:da|vang|u|uh|um|ok|oke|okay|dung|dung roi|chinh xac|co|duoc|dong y|xac nhan|vay|roi|ua|a) )+(?:(?:huy|sua|doi|cap nhat|lam) )?(?:(?:don|dia chi|luon|di|giup|gium|nhe|nha|minh|em|a|ak|shop|cho|anh|chi) ?)*$"
-    r"|^(?:huy|sua|doi|cap nhat) (?:don )?(?:luon|di|giup|gium|nhe|nha)(?: \w+){0,3}$"
+    r"^(?:(?:da|vang|u|uh|um|ok|oke|okay|dung|dung roi|chinh xac|co|duoc|dong y|xac nhan|vay|roi|ua|a) )+(?:(?:huy|sua|doi|cap nhat|lam) )?(?:(?:ca|nguyen|toan bo|don|dia chi|luon|di|giup|gium|nhe|nha|minh|em|a|ak|shop|cho|anh|chi) ?)*$"
+    r"|^(?:huy|sua|doi|cap nhat) (?:(?:ca|nguyen|toan bo) )?(?:don )?(?:luon|di|giup|gium|nhe|nha)(?: \w+){0,3}$"
 )
 # Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới": khách chọn đơn mới / chọn sửa đơn cũ
 REORDER_NEW_CHOICE_RE = re.compile(
@@ -94,7 +94,7 @@ _BUY_MORE_NEW_ORDER_RE = re.compile(
 
 # 8 Nhóm ý định tác động lên đơn vừa chốt
 _CANCEL_CONFIRMED_RE = re.compile(
-    r"\b(?:huy don|cho (?:minh|anh|chi|em) huy|khong lay don(?: nay| vua chot| vua dat)? nua|bo don vua dat|huy giup (?:minh|anh|chi|em) don)\b"
+    r"\b(?:huy (?:(?:ca|nguyen|toan bo) )?don|cho (?:minh|anh|chi|em) huy|khong lay don(?: nay| vua chot| vua dat)? nua|bo don vua dat|huy giup (?:minh|anh|chi|em) (?:(?:ca|nguyen|toan bo) )?don)\b"
 )
 
 _DELIVERY_SCHEDULE_RE = re.compile(
