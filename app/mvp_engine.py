@@ -4663,7 +4663,7 @@ class MvpBusinessEngine:
 
         async def make_ticket(reply: str, kind: str = "COMPLAINT", new_topic: str = "complaint", contact: str | None = None):
             nonlocal care, ctx
-            if row and (asked or topic == new_topic or kind == "USER_REQUEST"):
+            if row and (asked or topic == new_topic or kind == "USER_REQUEST" or (kind == "COMPLAINT" and row.get("trigger_type") == "COMPLAINT")):
                 ok = self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách bổ sung: {message}")
                 if ok:
                     return await answer(reply + f" Em đã bổ sung vào phiếu {ticket_id}.", new_topic, ticket_id)
@@ -4765,7 +4765,7 @@ class MvpBusinessEngine:
                 incident = "Anh/chị không sử dụng sản phẩm bị rách/rò rỉ. Giữ lại bao bì, chụp ảnh kiện hàng và gửi mã đơn hoặc SĐT trong 48 giờ để CSKH kiểm tra đổi 1-1 ạ."
         if incident:
             if has(r"giao.*(?:bi be|bi vo|bi nut)") and not has(r"ngay truoc|qua 48 gio"):
-                incident = "Anh/chị không dùng hũ vỡ, giữ bao bì và gửi SĐT hoặc mã đơn để kiểm tra đổi 1-1 nếu đủ điều kiện. CSKH dự kiến phản hồi trong 15–30 phút, giờ trực 07:30–21:00."
+                incident = "Anh/chị không dùng hũ vỡ, giữ bao bì và gửi SĐT hoặc mã đơn (báo trong 48 giờ) để kiểm tra đổi 1-1 nếu đủ điều kiện. CSKH sẽ liên hệ trong giờ làm việc 07:30–21:00."
             if has(r"muon hoan tien"):
                 incident = "Báo lỗi trong 48 giờ, gửi trả trong 14 ngày từ lúc nhận; hoàn tiền đủ điều kiện qua chuyển khoản trong 7 ngày làm việc từ khi nhận yêu cầu. Mình cho em xin mã đơn nhé."
             count = re.search(r"dat (\d+) hu.*nhan (?:co|chi) (\d+) hu", n)
@@ -4863,7 +4863,7 @@ class MvpBusinessEngine:
                 care["await_contact"] = False
                 ctx["care"] = care
                 await self._save_ctx(session_id, ctx)
-                reply = f"Dạ em đã cập nhật {'số điện thoại' if phone else 'mã đơn hàng'} {phone or oid} vào phiếu {ticket_id}. Nhân viên CSKH sẽ hỗ trợ mình trong giờ trực 07:30–21:00 ạ."
+                reply = f"Dạ em đã cập nhật {'SĐT' if phone else 'mã đơn hàng'} {phone or oid} vào phiếu {ticket_id}. Nhân viên CSKH sẽ hỗ trợ mình trong giờ trực 07:30–21:00 ạ."
             else:
                 reply = "Dạ em chưa cập nhật được thông tin vào phiếu hỗ trợ. Anh/chị vui lòng thử lại hoặc bấm Gặp nhân viên ạ."
         else:
@@ -5110,19 +5110,7 @@ class MvpBusinessEngine:
                 "draft_order": draft, "images": [], "integration_mode": "local_mvp_engine",
             }
 
-        # Khách vừa báo sự cố rồi gửi số điện thoại / mã đơn: ghi vào đúng phiếu, không coi là đặt hàng
         ticket_id = str(care.get("ticket") or "")
-        if awaiting_contact and ticket_id:
-            phone, bad_phone = _extract_phone_candidate(message)
-            oid = ORDER_ID_RE.search(message)
-            if (phone or oid) and not _has_order_verb_signal(message, normalize_vn(message)):
-                self.sheets_store.update_support_contact(ticket_id, phone or oid.group(1).upper(), extra_note=f"Khách bổ sung liên hệ: {message}")
-                return answer("Dạ em ghi lại rồi ạ. Nhân viên sẽ gọi cho mình trong giờ làm việc (07:30–21:00) nhé.", "HANDOFF_SAVED", ticket_id)
-            if bad_phone:
-                ctx["care"]["await_contact"] = True
-                await self._save_ctx(session_id, ctx)
-                return answer("Dạ số điện thoại chưa đúng 10 số ạ, anh/chị nhắn lại giúp em để nhân viên gọi nhé.", "CONSULT_CLARIFY")
-
         kind = detect_adverse_reaction_report(message, used_before)
         if kind:
             return await self.handle_adverse_reaction_report(session_id, message, kind)
