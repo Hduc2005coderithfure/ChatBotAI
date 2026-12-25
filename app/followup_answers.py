@@ -2796,7 +2796,9 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     raw = unicodedata.normalize("NFC", spell_money(message))
     cut = re.sub(r"(?i)[,;]?\s*(?:chứ |chu )?(?:không|khong|ko) (?:phải|phai|lấy|lay|mua|muốn|muon)\b[^,.;?!]*|\bthay vì\b[^,.;?!]*", " ", raw)
     n = re.sub(r"\bx[eé] le\b", " ", talk_norm(cut))
-    if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua) \d", n) or _NOT_PICK_RE.search(n) or not _WANT_RE.search(n):
+    if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua)(?: (?:cho|giup|gium) (?:minh|em|chi|anh|toi|tui))? \d", n) or re.search(
+        r"^(?:(?:em|minh|chi|anh|toi|tui) )?(?:lay|dat|mua|danh|cot|gom|can)(?: (?:cho|giup|gium))?(?: (?:minh|em|chi|anh|toi|tui))? (?:\d{1,3}|mot|hai|ba|bon|nam|sau|cap|doi) (?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n
+    ) or _NOT_PICK_RE.search(n) or not _WANT_RE.search(n):
         return None
     if re.search(r"\b(?:danh sach|cac vi|nhung loai)\b", n) and "hop qua" in n and not re.search(r"\b(?:duong phen|khong duong|tu vi|dong trung|tre em)\b", n):
         return None

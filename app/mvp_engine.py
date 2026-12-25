@@ -1271,6 +1271,8 @@ _NOT_NAME_WORDS = frozenset({
     "yen", "rong", "nho", "thach", "hop", "hu", "che", "sua", "khanest", "dtnest", "okinawa", "khasea",
     "baby", "joy", "ok", "oke", "cam", "on", "chao", "shop", "em", "anh", "chi", "dat", "mua", "lay",
     "chot", "dong", "y", "vang", "khong", "co", "qua", "loc", "khay", "tui", "goi", "gia", "ship",
+    # việc, nơi chốn, nhãn trong tin đặt hàng ("Mai họp lớp", "Điểm giao", "Trên thùng đề")
+    "lop", "diem", "muc", "phieu", "tren", "thung", "gio", "mon", "sn", "tiec", "nhoc",
 })
 
 
@@ -1443,6 +1445,9 @@ _ADDR_START_RE = re.compile(
     rf"^(?:(?:số nhà|so nha|số|so)\s+)?\d+[a-z]?(?:/\d+[a-z]?)*{_NOT_ADDR_UNIT}\s+[^\W\d]{{2,}}|^{_STREET_WORDS}\s+(?:\d+|[{_VN_UPPER}])",
     re.IGNORECASE,
 )
+_LOOSE_ADDR_RE = re.compile(
+    rf"(?:^|(?<=[\s/=:]))((?:(?:số nhà|so nha|số|so)\s+)?\d+[a-z]?(?:/\d+[a-z]?)*{_NOT_ADDR_UNIT}\s+(?:(?P<cap>[{_VN_UPPER}])|[^\W\d])[^\W\d]*(?:\s+[^\W\d]+){{0,4}})$",
+)
 _ADDR_LEAD_RE = re.compile(
     r"^(?:(?:à|a|dạ|da)\s+)?(?:(?:đổi|doi|sửa|sua)\s+(?:lại\s+|lai\s+)?)?(?:(?:địa chỉ|dia chi|đ/c|đc|dc)(?:\s+(?:nhận hàng|nhan hang|giao hàng|giao hang|nhận|nhan|giao))?|giao|ship|gửi|gui|(?:ở|tại|tai)(?=\s+(?:(?:số|so)\s+(?:nhà\s+|nha\s+)?)?\d)|(?:nhận|nhan)(?=\s+(?:hàng\s+|hang\s+)?(?:tại|tai|ở)\s))"
     r"(?:\s+(?:hàng|hang|đến|den|tới|toi|về|ve|qua|sang|thành|thanh|lại|lai|ở|o|tại|tai|là|la|cho\s+(?:mình|minh|em|tôi|toi)))*\s*:?\s+(?=\S)",
@@ -1450,7 +1455,9 @@ _ADDR_LEAD_RE = re.compile(
 )
 _TAIL_NOISE_RE = re.compile(
     r"(?:\s+(?:nhé|nha|nhe|ạ|ak|ah|nghen|nghe|luôn|luon|giúp (?:mình|em|tôi)|giup (?:minh|em|toi)|cho (?:mình|em|minh)"
-    r"|(?:thay|thay cho)\s+(?:địa chỉ|dia chi)\s+(?:cũ|cu|trước|truoc)))+\W*$",
+    r"|(?:thay|thay cho)\s+(?:địa chỉ|dia chi)\s+(?:cũ|cu|trước|truoc)"
+    r"|(?:gọi|alo|tel|máy|sđt|sdt|số)(?:\s+(?:nhận|của)\s+\S+)?"
+    r"|(?:là|la)\s+(?:nhà|nha|chỗ|cho)\s+(?:em|mình|minh|tôi|toi|chị|anh)|(?:là|la)\s+(?:đt|dt|sđt|sdt|số|so|số điện thoại)))+\W*$",
     re.IGNORECASE,
 )
 _NAME_LABEL_RE = re.compile(
@@ -1514,7 +1521,9 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
     text = re.sub(rf"\s+(?=(?:giao|ship|gửi|gui)\s+(?:(?:hàng|hang)\s+)?(?:về|ve|đến|den|tới|toi|tại|tai|ở)\s+{_STREET_WORDS}\b)", ", ", text, flags=re.IGNORECASE)
     # "TEST 9 nhận tại 45 Nguyễn Trãi", "TEST 9 địa chỉ 45 Nguyễn Trãi": tách tên khỏi địa chỉ
     text = re.sub(r"(?<!đổi)(?<!sửa)(?<!doi)(?<!sua)\s+(?=(?:(?:nhận|nhan)(?:\s+(?:hàng|hang))?\s+(?:tại|tai|ở)|địa chỉ|dia chi|đ/c)\s+\d)", ", ", text, flags=re.IGNORECASE)
-    segs = [x for raw in re.split(rf"[,;\n]+|\s*[—–]\s*|(?<!\bTP)(?<!\bTp)(?<!\btp)(?<!\bQ)(?<!\bP)(?<!\bTX)(?<!\bTT)[.!]\s+(?=[{_VN_UPPER}])", text) if (x := raw.strip(" .!-"))]  # "…5 gói. Test Nguyễn Hùng, 09…"
+    # "TP.HCM goi 0900004826": chữ gọi/alo/tel ngay trước SĐT là nhãn, không dính vào địa chỉ ("5 gói 09…" giữ nguyên)
+    text = re.sub(r"(?<=[^\d\s])\s+(?:goi|gọi|alo|tel|máy|may|sđt|sdt|số|so|zalo)[\s,:]*(?=(?:\+?84|0)\d{9}(?!\d))", ", ", text, flags=re.IGNORECASE)
+    segs = [x for raw in re.split(rf"[,;\n|]+|\s+/\s+|\s*[—–]\s*|(?<!\bTP)(?<!\bTp)(?<!\btp)(?<!\bQ)(?<!\bP)(?<!\bTX)(?<!\bTT)[.!]\s+(?=[{_VN_UPPER}]|\d{{1,4}}[a-z]?(?:/\d+)?\s+[{_VN_UPPER}])", text) if (x := raw.strip(" .!-"))]  # "…5 gói. Test Nguyễn Hùng, 09…"
     in_addr = False
     for idx, seg in enumerate(segs):
         norm = _normalize_order_terms(seg)
@@ -1549,17 +1558,46 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
             continue
         lead = _ADDR_LEAD_RE.match(clean)
         body = clean[lead.end():] if lead else clean
+        if not _ADDR_START_RE.match(body) and (loose := _LOOSE_ADDR_RE.search(clean)):
+            pre = clean[:loose.start()]
+            next_is_place = idx + 1 < len(segs) and bool(extract_shipping_location_info(segs[idx + 1]))
+            if (
+                len(pre.split()) <= 4 and not re.search(r"\d", pre) and not _PRODUCT_WORD_RE.search(normalize_vn(pre))
+                and (loose.group("cap") or next_is_place)
+            ):
+                # giữ phần tòa nhà đứng ngay trước số ("Tới Chung cư 155 …")
+                bld = re.search(r"(?:chung cư|chung cu|tòa|toa|khu đô thị|khu do thi|khu|lô|lo|kiot|ki ốt)\s*$", pre, re.IGNORECASE)
+                body = (pre[bld.start():] if bld else "") + loose.group(1)
         if _ADDR_START_RE.match(body) and not _ITEM_UNIT_RE.search(norm):
             out["addr"] = f"{out['addr']}, {body}" if in_addr else body
             in_addr = True
             continue
         has_unit = re.search(r"\b(?:hop qua|hop|hu|loc|khay|goi|tui|chen|tho)\b", norm)
+        qty_only = re.fullmatch(r"(?:(?:lay|dat|ghi|tinh)(?: giup| gium)? )?(\d{1,3}|mot|hai|ba|bon|nam|sau|cap) (hop|hu|loc|khay|goi|tui|chen|tho)(?: (?:roi|le|thoi|nhe|nha|a))*", norm)
+        if out["items"] and qty_only and not re.match(r"\s*\d", out["items"][-1]):
+            # "hộp quà DTNest không đường 6 hũ, 1 hộp", "sữa yến … 70ml, 2 hũ rời": số lượng của món ngay trước
+            q = _NUM_WORDS.get(qty_only.group(1), qty_only.group(1))
+            unit_word = next((w for w in clean.split() if normalize_vn(w) == qty_only.group(2)), qty_only.group(2))
+            prev = out["items"][-1]
+            implicit = re.search(rf"(?<!\d)1\s+((?:hộp|hop)\s+(?:quà|qua)|{_ITEM_UNITS})\b", prev, re.IGNORECASE)
+            # bước trước đã tự chèn "1 hộp": thay bằng số khách nói; chưa có số thì thêm vào đầu
+            if implicit:
+                unit_word = implicit.group(1)
+                prev = re.sub(r"\s{2,}", " ", prev[:implicit.start()] + prev[implicit.end():]).strip()
+            out["items"][-1] = f"{q} {unit_word} {prev}"
+            in_addr = False
+            continue
+        if out["items"] and re.fullmatch(r"(?:loai|quy cach|co|size|hop|tui)\s+\d{1,3}\s*(?:goi|hu|chen|cay|g|gr|ml|kg)", norm):
+            out["items"][-1] = f"{out['items'][-1]} {clean}"  # "2 hộp rong nho 240g, loại 12 gói": mô tả của món trước
+            in_addr = False
+            continue
         if _ITEM_UNIT_RE.search(norm) or (has_unit and _PRODUCT_WORD_RE.search(norm)):
             in_addr = False
             to_name = re.search(r"\s+cho\s+(\S+(?:\s+\S+){1,4})$", clean)
             if to_name and _looks_like_person_name(to_name.group(1)):
                 out["name"], clean = to_name.group(1), clean[:to_name.start()]
-            for part in re.split(r"\s+(?:và|va)\s+|\s*\+\s*|\s+(?:với|voi|kèm|kem)\s+(?=[1-9]\d{0,2}\s)", clean, flags=re.IGNORECASE):
+            # "+" chỉ tách món khi phía sau là số lượng: "Taurine + Lysine" là tên một món
+            for part in re.split(r"\s+(?:và|va)\s+|\s*\+\s*(?=(?:[1-9]\d{0,2}|một|mot|hai|ba|bốn|bon|năm|nam|sáu|sau)\s)|\s+(?:với|voi|kèm|kem)\s+(?=[1-9]\d{0,2}\s)", clean, flags=re.IGNORECASE):
                 part = re.sub(r"\b(hũ|hủ|hộp|họp|lốc|khay|gói|túi|hu|hop|loc|goi|tui)\b", r"1 \1", part, count=1, flags=re.IGNORECASE) if not _ITEM_UNIT_RE.search(
                     re.sub(r"\b(hop qua|hop|loc|khay)\s+(?!\d)(.*)$", r"\1", _normalize_order_terms(part))
                 ) else part
@@ -1586,6 +1624,10 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         ):
             out["name"], in_addr = clean, False  # "12 Trần Phú, Nha Trang, Lan, 0905..."
             continue
+        if in_addr and re.fullmatch(r"(?:phieu|phieu giao|muc|o|cho|nguoi ky|nguoi nhan|ship|giao|ten|tel|alo|may|sdt|so|dt|zalo|dien thoai)(?: (?:giao|nhan|ten|la))?", norm):
+            in_addr = False  # nhãn mở đầu phần sau ("Phiếu giao tên TEST…"), không phải đuôi địa chỉ
+            out["rest"].append(seg)
+            continue
         if in_addr and not (out["name"] is None and not is_place and "," in str(out["addr"]) and _looks_like_person_name(clean)):
             out["addr"] = f"{out['addr']}, {clean}"
             continue
@@ -1598,6 +1640,8 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if clean != "Minh" and set(normalize_vn(clean).split()) <= _PHONE_NOISE_WORDS:
             continue
         out["rest"].append(clean)
+    if out["addr"]:
+        out["addr"] = re.sub(r"[\s\W_]+$", "", out["addr"])  # bỏ emoji, dấu chấm cuối ("82 Cộng Hòa, TP.HCM 📍")
     if out["addr"] and len(out["addr"]) < 5:
         out["addr"] = None
     if out["name"] is None and out["phone"]:
@@ -1608,7 +1652,8 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
             out["rest"].remove(single)
     if out["name"] is None and (out["phone"] or out["bad_phone"]):
         # Tên viết thường: "nguyễn văn nam, 0912345678, ..."
-        low_name = next((r for r in out["rest"] if 2 <= len(r.split()) <= 5 and normalize_vn(r).split()[0] in _SURNAMES and re.fullmatch(r"[^\W\d]+(?:\s+[^\W\d]+)+", r)), None)
+        low_name = next((r for r in out["rest"] if 2 <= len(r.split()) <= 5 and normalize_vn(r).split()[0] in _SURNAMES and re.fullmatch(r"[^\W\d]+(?:\s+[^\W\d]+)+", r)
+                         and not any(w in _NOT_NAME_WORDS for w in normalize_vn(r).split()[1:])), None)  # "Mai họp lớp" là việc, không phải tên
         if low_name:
             out["name"] = low_name
             out["rest"].remove(low_name)
@@ -1626,13 +1671,66 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
     return out
 
 
+_DELIVERY_NOTE_RE = re.compile(
+    r"\b(?:truoc|sau|tu|khoang|tam) \d{1,2} ?(?:h|gio)\b|\bgio (?:hanh chinh|lam viec)\b|\b(?:buoi|ca) (?:sang|trua|chieu|toi)\b|\bngoai gio\b"
+    r"|\b(?:gui|de|giao|dua) (?:o |lai |cho |tai )?(?:chu |anh |co )?(?:truc )?(?:bao ve|le tan|quay|cong|hang xom|phong bao ve|nguoi nha)\b"
+    r"|\b(?:bam|nhan) chuong\b|\bne chuong\b|\bgoi (?:truoc|dien truoc) (?:khi|roi)\b|\b(?:dung|khong|ko) (?:bam|nhan) chuong\b"
+    r"|\b(?:boc|che|goi|dong) (?:kin|ky|can than)\b|\b(?:dung|khong|ko) (?:de lo|ghi gia|kem hoa don|de gia)\b|\bdoan ra\b"
+    r"|\bghi chu\b|\bdan (?:shipper|ship|ben giao)\b|\bnhan (?:shipper|ship)\b|\bvang nha\b|\bkhoa quay\b"
+)
+
+
+def delivery_note_in(message: str) -> str | None:
+    """Lời dặn khi giao ("trước 17h mình vắng", "gửi chú bảo vệ", "bọc kín hộp") -> câu ghi chú; câu hỏi hay câu đặt món thì None."""
+    text = (message or "").strip()
+    n = normalize_vn(text)
+    if not text or "?" in text or not _DELIVERY_NOTE_RE.search(n) or re.search(r"\b(?:bao nhieu|may (?:ngay|hom|tieng)|co (?:\w+ )?khong|duoc khong|dc ko)\b", n):
+        return None
+    if re.search(r"(?<!\d)(?:\+?84|0)\d{9}(?!\d)", text) or re.search(r"\b\d+ (?:hu|hop|loc|khay|goi|tui|chen)\b", n):
+        return None  # có SĐT hoặc món: để luồng đặt hàng đọc cả câu
+    note = re.sub(r"^(?:dạ|ờ|à|ừ|ok|oke|shop ơi|em ơi)[\s,]+", "", text, flags=re.IGNORECASE)
+    note = re.sub(r"\s*(?:giúp|giùm|hộ|dùm)\s+(?:mình|chị|em|anh|tôi|tui)?(?=\s*(?:nhé|nha|nhen|nghen|ạ)?[\s.!🎁🛡️😅]*$)", "", note, flags=re.IGNORECASE)
+    note = re.sub(r"[\s,]*(?:nhé|nha|nhen|nghen|ạ|nhe)?[\s.!]*[^\w\s]*$", "", note).strip(" ,.")
+    return note[:160] if len(note) >= 6 else None
+
+
 def _order_text_from_parts(items: list[str]) -> str:
     """Ghép lại câu đặt hàng chỉ còn món, bắt đầu bằng "đặt" để các bước sau hiểu là lệnh đặt."""
     lead = re.compile(
         r"^(?:(?:shop ơi|shop|em ơi|dạ|ok|tôi|mình|em|anh|chị|toi|minh)\s+)*(?:(?:muốn|muon|cần|can|cho|đặt|dat|lấy|lay|mua|thêm|them|chốt|chot|lên|len|mình|mik|minh|mk|em|tôi|toi|anh|chị|giúp|giup)\s+)+(?=\d)",
         re.IGNORECASE,
     )
-    return "đặt " + " và ".join(_strip_order_lead(lead.sub("", it).strip()) for it in items)
+    return "đặt " + " và ".join(_canon_item(_strip_order_lead(lead.sub("", it).strip())) for it in items)
+
+
+_ITEM_UNITS = r"(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|cây|set|zip|bịch|hu|hop|loc|goi|tui|chen|tho|cay)"
+_NUM_WORDS = {"một": "1", "mot": "1", "hai": "2", "ba": "3", "bốn": "4", "bon": "4", "năm": "5", "sáu": "6", "sau": "6",
+              "bảy": "7", "bay": "7", "tám": "8", "chín": "9", "mười": "10", "cặp": "2", "cap": "2", "đôi": "2", "doi": "2"}
+
+
+def _canon_item(item: str) -> str:
+    """Đưa một món về dạng "<số> <quy cách> <tên>" mà bộ đọc món hiểu:
+    "Baby Joy xoài một hộp" -> "1 hộp Baby Joy xoài"; "cặp chén chè yến…" -> "2 chén chè yến…"; "… hũ 70ml × 2" -> "2 hũ … 70ml"."""
+    t = re.sub(r"^(?:(?:món|mon)(?:\s+(?:mình|minh|em)\s+(?:cần|can|lấy|lay))?(?:\s+(?:là|la))?|(?:giỏ|gio)(?:\s+(?:có|co|hàng|hang))?|(?:cho|gửi|gui)\s+(?:mình|minh|em|chị|chi|anh|tôi|toi|mik)|(?:em|mình|minh|tôi|toi)\s+(?:cần|can))\s*[:=]?\s+",
+               "", item.strip(), flags=re.IGNORECASE)
+    t = re.sub(rf"\b(một|mot|hai|ba|bốn|bon|năm|sáu|bảy|tám|chín|mười|cặp|cap|đôi|doi)\s+(?={_ITEM_UNITS}\b)",
+               lambda m: _NUM_WORDS.get(m.group(1).lower(), m.group(1)) + " ", t, flags=re.IGNORECASE)
+    if re.match(r"\d", t):
+        return t
+    # số lượng đứng cuối: "Baby Joy vị dâu 1 hộp"
+    m = re.match(rf"^(.+?)\s+(\d{{1,3}})\s+({_ITEM_UNITS})(?:\s+(?:thôi|nhé|nha|ạ|nhe))?$", t, re.IGNORECASE)
+    if m and not re.search(r"\d", m.group(1).split()[-1] if m.group(1).split() else ""):
+        return f"{m.group(2)} {m.group(3)} {m.group(1)}"
+    # "… hũ 70ml × 2", "… x2"
+    m = re.match(r"^(.+?)\s*[×x\*]\s*(\d{1,3})$", t, re.IGNORECASE)
+    if m:
+        body = m.group(1)
+        unit = re.search(rf"(?:\b1\s+)?\b({_ITEM_UNITS})\b\s*", body, re.IGNORECASE)
+        if unit:
+            body = (body[:unit.start()] + body[unit.end():]).strip()
+            return f"{m.group(2)} {unit.group(1)} {body}"
+        return f"{m.group(2)} {body}"
+    return t
 
 
 def _strip_order_lead(item: str) -> str:
@@ -4213,7 +4311,8 @@ class MvpBusinessEngine:
             closing = re.search(r"\b(?:chot|len don|dat hang|dat luon|xac nhan|dat don|giao cho minh|de nguyen|giu nguyen|nhu (?:cu|ban dau|luc nay|luc dau|dau tien|minh noi|da noi)|(?:ok|vay|the|roi) (?:lay|giu|de)|lay (?:\w+ ){0,5}?(?:nhu|vay (?:di|nhe|nha)))\b", n) or out.startswith("Dạ vâng ạ, đơn mình:")
             gave = re.search(r"\d{6,}", re.sub(r"[\s.]", "", message)) or re.search(r"Dạ em đã ghi nhận (?:tên|SĐT|địa chỉ)|chưa hợp lệ", out)
             about_delivery = re.search(r"\b(?:giao|ship|nhan hang|gio hanh chinh)\b", n) and not re.search(r"\b(?:phi|bao lau|may ngay|bao nhieu)\b", n)
-            ask_again = str(result.get("integration_mode") or "").endswith("talk_ask_again")  # tin gõ bừa: nhắc lại đúng phần còn thiếu
+            # tin gõ bừa, hoặc khách vừa dặn cách giao: nhắc lại đúng phần còn thiếu
+            ask_again = str(result.get("integration_mode") or "").endswith("talk_ask_again") or out.startswith("Dạ em đã ghi chú giao hàng")
             if ctx.get("asked_contact") == key and not closing and not gave and not about_delivery and not ask_again:
                 short = re.sub(ask_re, "", out).strip()
                 if len(short.split()) >= 4:
@@ -5237,6 +5336,24 @@ class MvpBusinessEngine:
             }
         raw_n = normalize_vn(message)
         waiting_yes = any(ctx.get(k) for k in ("pending_post_order_confirm", "pending_support_id", "awaiting_profile_confirmation"))
+        if not waiting_yes and (note := delivery_note_in(message)):
+            draft_now = await self.storage.get_active_draft(session_id)
+            if (draft_now or {}).get("items"):
+                old_note = str(ctx.get("pending_delivery_note") or "")
+                ctx["pending_delivery_note"] = f"{old_note}; {note}" if old_note and note not in old_note else note
+                await self._save_ctx(session_id, ctx)
+                res = await self._update_order_draft_from_chat(
+                    session_id=session_id, catalog=catalog, existing_draft=draft_now, extracted_items=[], item_error=None,
+                    extracted_name=None, valid_phone=None, invalid_phone=None, extracted_addr=None, raw_message="", ask_all_missing=True,
+                )
+                rest = re.sub(r"^Dạ,?\s*", "", str(res.get("reply") or ""))
+                d_now = res.get("draft_order") or draft_now
+                missing = [lbl for key, lbl in (("customer_name", "họ tên"), ("customer_phone", "số điện thoại"), ("shipping_address", "địa chỉ nhận hàng")) if not d_now.get(key)]
+                if "cho em xin" not in rest:
+                    rest += (f" Còn thiếu {', '.join(missing[:-1]) + ' và ' + missing[-1] if len(missing) > 1 else missing[0]}, mình gửi giúp em để lên đơn nhé." if missing
+                             else " Mình kiểm tra lại đơn rồi bấm Xác nhận giúp em nhé.")
+                res["reply"] = f"Dạ em đã ghi chú giao hàng: \"{note}\". " + (rest[:1].upper() + rest[1:] if rest else "")
+                return res
         # "asdfgh": chữ gõ bừa (một từ, 4 phụ âm liền nhau) thì hỏi lại, không đoán món
         if re.fullmatch(r"[a-z]{5,20}", raw_n) and re.search(r"[bcdfghjklmnpqrstvwxz]{4}", raw_n) and raw_n not in {"tphcm", "hcmc", "ctkm"}:
             draft_now = await self.storage.get_active_draft(session_id)
@@ -6861,8 +6978,17 @@ class MvpBusinessEngine:
             if parts["ask_status"] and result.get("draft_order"):
                 result["reply"] = "Dạ đơn chưa chốt ạ. " + result["reply"]
             return result
-        if not has_items or parts["rest"] or parts["ask_status"]:
+        if parts["ask_status"]:
             return None
+        if not has_items or parts["rest"]:
+            # Chưa chọn món mà gửi trước tên/SĐT kèm lời đệm ("Mình gửi trước tên…, TEST 4B-07"): ghi lại rồi hỏi món
+            filler = all("?" not in r and not _PRODUCT_WORD_RE.search(normalize_vn(r)) for r in parts["rest"])
+            # chỉ tin có tên mà chưa có SĐT/địa chỉ; tin có SĐT đã có luồng khác đọc đúng
+            early_contact = bool(parts["name"]) and not (parts["phone"] or parts["bad_phone"] or parts["addr"]) and (
+                str(parts["name"]).startswith("TEST") or re.search(r"\b(?:tên|ten)\b", message, re.IGNORECASE)
+            )
+            if has_items or not (filler and early_contact):
+                return None
         only_addr = parts["addr"] and not (parts["name"] or parts["phone"] or parts["bad_phone"])
         if only_addr and not (
             "," in parts["addr"] or re.search(_STREET_WORDS + r"\b", parts["addr"], re.IGNORECASE)
@@ -8366,7 +8492,7 @@ class MvpBusinessEngine:
                 ),
                 "total_vnd": draft["total_vnd"],
                 "payment_method": "COD",
-                "delivery_note": "",
+                "delivery_note": str((ctx_pre_conf or {}).get("pending_delivery_note") or "")[:300],
                 "order_status": "NEW",
                 "sheet_sync_status": "SYNCED",
                 "updated_at": now_ts,

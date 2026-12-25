@@ -27,6 +27,7 @@ from app.ai_prompt_spec import (
 )
 from app.brain_tiers import (
     classify_response_brain_tier,
+    must_stay_on_local_brain,
     select_llm_brain_route,
     try_tier1_instant_brain,
 )
@@ -1467,6 +1468,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         )
                         is not None
                     ):
+                        force_local_vision_flow = True
+                    elif must_stay_on_local_brain(user_msg, active_draft=pre_draft, ctx=pre_ctx):
+                        # Bước nhận đơn: chỉ bộ não tại máy đọc lại đơn và giữ đúng tên, SĐT, địa chỉ
                         force_local_vision_flow = True
                 except Exception:
                     pass

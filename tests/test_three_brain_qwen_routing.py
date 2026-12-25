@@ -251,17 +251,17 @@ async def test_three_brain_smart_routing_web_and_facebook_messenger(tmp_path: Pa
             assert call_counters["gemini"] == 1
             assert call_counters["qwen"] == 3  # Qwen không bị gọi cho ca khó này
 
-            # 5. BỘ NÃO 3 (GEMINI): Đặt hàng lên đơn nháp -> nhảy thẳng sang Gemini + hậu kiểm giá Python
+            # 5. Đặt hàng lên đơn nháp: ở lại bộ não tại máy (25/12/2026 anh duc chốt không để Gemini tự nhận đơn)
             r_order = (
                 await client.post(
                     "/api/v1/chat/messages",
                     json={"message": "Cho mình đặt 1 hộp TTRN"},
                 )
             ).json()
-            assert r_order["integration_mode"] == "gemini_direct_api"
+            assert r_order["integration_mode"] == "local_mvp_engine"
             assert r_order["draft_order"] is not None
             assert r_order["draft_order"]["subtotal_vnd"] == 70_000
-            assert call_counters["gemini"] == 2
+            assert call_counters["gemini"] == 1
 
 
 @pytest.mark.asyncio
@@ -544,8 +544,7 @@ async def test_gd2_qwen_upbase_plain_text_and_json_12_cases_end_to_end(tmp_path:
             await client.post("/api/v1/sessions", json={"reset": True})
             await client.post("/api/v1/chat/messages", json={"message": "Lấy 1 hộp quà KhaNest đường phèn 6 hũ."})
             r_b3_38 = (await client.post("/api/v1/chat/messages", json={"message": "Tên Khách Test, số 0900000005, giao giúp mình nhé."})).json()
-            assert r_b3_38["integration_mode"] == "qwen_company_api"
-            assert "<don_nhap>" in captured_questions[-1] and "KN-YDP70HQ" in captured_questions[-1]
+            assert r_b3_38["integration_mode"] == "local_mvp_engine"  # đang nhận đơn: không gửi sang Qwen/Gemini
             assert r_b3_38["draft_order"] is not None
             assert r_b3_38["draft_order"]["items"][0]["product_code"] == "KN-YDP70HQ"
             assert r_b3_38["draft_order"]["customer_name"] == "Khách Test"

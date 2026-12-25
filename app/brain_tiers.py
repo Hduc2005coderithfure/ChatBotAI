@@ -240,6 +240,36 @@ def classify_response_brain_tier(business_state: str, integration_mode: str = ""
     return "TIER_2_CONTEXT_AI"
 
 
+_ORDER_SHAPE_RE = re.compile(
+    r"\b(?:(?:lay|dat|mua|chot|gom|cot)(?: \w+){0,3}?|cho(?: (?:minh|chi|em|anh|toi|tui|mik|co|chu|bac))?) "
+    r"(?:\d+|mot|hai|ba|bon|nam|sau|muoi|cap) (?:hop|hu|loc|khay|tui|goi|chen|thung|cay|tho|set)\b"
+)
+_CONSULT_ASK_RE = re.compile(r"\b(?:xem|nhan|chon giup|goi y|mau nao|loai nao|phuong an|tu van|so sanh|huong dan|bao nhieu|may)\b")
+_ADDRESS_NUM_RE = re.compile(r"\b\d{1,4}(?:[a-c]|/\d+)?\s+(?!tuoi|thang|tuan|ngay|nam|gio|phut|lan|nguoi|be|hu|hop|goi|loc|khay|chen)[a-z]")
+_ADDRESS_AREA_RE = re.compile(
+    r"\b(?:phuong|huyen|thon|tp|thanh pho|quan \d{1,2}|ha noi|hcm|sai gon|nha trang|da nang|khanh hoa|can tho|hai phong|dong nai|hue|binh duong|vung tau)\b"
+)
+
+
+def must_stay_on_local_brain(message: str, *, active_draft: dict[str, Any] | None, ctx: dict[str, Any] | None) -> bool:
+    """Bước nhận đơn chỉ dùng bộ não tại máy: AI tạo sinh hay mời chốt khi chưa đọc lại đơn và bỏ tên người nhận.
+    (Câu chuyển nhân viên chưa đưa về đây: nhận biết ở máy thuộc luồng 5, còn yếu hơn AI.)"""
+    text = message or ""
+    if active_draft and active_draft.get("items"):
+        return True
+    if (ctx or {}).get("pending_post_order_confirm"):
+        return True
+    n = normalize_vn(text)
+    if "?" not in text and not _CONSULT_ASK_RE.search(n) and (
+        _has_order_verb_signal(text, normalize_messenger_slang(text)) or _ORDER_SHAPE_RE.search(n)
+    ):
+        return True
+    # Khách gửi thông tin nhận hàng (tên thử, địa chỉ có số nhà và khu vực) trước hoặc kèm món
+    if re.search(r"\btest [0-9a-z]", n) or (_ADDRESS_NUM_RE.search(n) and _ADDRESS_AREA_RE.search(n)):
+        return True
+    return False
+
+
 def select_llm_brain_route(
     *,
     message: str,

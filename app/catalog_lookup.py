@@ -251,6 +251,15 @@ _ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\b(ở|chỗ|bên)\s+mô\b", r"\1 đâu"), (r"\b(loại|cái|món|hộp|hũ|hàng)\s+mô\b", r"\1 nào"), (r"\b(?:rứa|dzậy|zậy|dậy(?=\s*[?.!]|\s*$))", "vậy"),
         (r"\b(?:hông|hổng)\b(?!\s+\d)", "không"), (r"(?<!le )(?<!lê )(?<!thi )(?<!thị )\bhong(?=\s*(?:[?.!,]|$|(?:vay|em|con|co|shop|ban|chau)\b))", "không"), (r"\bkhác chi\b", "khác gì"), (r"\blà chi\b", "là gì"), (r"\bchừng nớ\b", "nhiêu đó"),
         (r"\bbao tiền\b", "bao nhiêu tiền"), (r"\bbây nhiêu(?=\s+(?:phút|tiền|ngày|hũ))", "bao nhiêu"), (r"\bloại ni\b", "loại này"),
+        # Số lượng viết bằng chữ ngay trước quy cách: "hai hũ", "cặp hộp", "một túi" -> số; "loại ký" -> 1kg
+        (r"\bmột\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", "1 "), (r"\b(?:hai|cặp|đôi)\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", "2 "),
+        (r"\bba\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", "3 "), (r"\bbốn\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", "4 "),
+        (r"\bnăm\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", "5 "), (r"\bsáu\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", "6 "),
+        (r"\b(?:loại|cỡ)\s+(?:ký|kí|ki|kilo)\b", "loại 1kg"),
+        # Động từ đặt hàng kiểu khác ở đầu câu: "Dành mình 2 hũ…", "Cột cho chị 1 túi…", "Em cần 2 hộp…"
+        (r"^(?:dành|cột|gom|để)\s+(?:cho\s+)?(mình|chị|em|anh|tôi|tui)\b(?=\s+\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip))", r"lấy cho \1"),
+        (r"^((?:em|mình|tôi|tui|chị|anh)\s+)cần(?=\s+\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip))", r"\1lấy"),
+        (r"^(?=\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip)\b[^?]*\bcho\s+(?:mình|em|chị|anh|tôi|tui)\b)", "lấy "),  # "2 hũ … cho mình"
         # Nối nhiều món trong một câu
         (r"\s+(?:với|vs|\+)\s+(?=\d+\s+(?:hộp|hũ|lốc|khay|thạch|túi|gói|chén|thố))", " và "),
         (r"\b(\d+)\s+thạch(?:\s+rong\s+nho)?\s+3\s+vị\b", r"\1 hộp thạch rong nho 3 vị"),
