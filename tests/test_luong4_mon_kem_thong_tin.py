@@ -180,3 +180,56 @@ def test_wrong_length_phone_says_too_few_or_too_many_digits(tmp_path):
     assert "thiếu số" in few["reply"] and not (few["draft_order"] or {}).get("customer_phone")
     many = asyncio.run(run("Đặt 1 hộp quà yến trẻ em DTNest, người nhận TEST 4-33, địa chỉ 81 Nguyễn Công Trứ, Đắk Lắk, đt 09000040339."))
     assert "thừa số" in many["reply"] and not (many["draft_order"] or {}).get("customer_phone")
+
+
+def test_street_named_after_province_is_still_nha_trang():
+    from app.catalog_lookup import extract_shipping_location_info as loc
+
+    assert loc("31 Thái Nguyên, Nha Trang, Khánh Hòa")["zone"] == "nha_trang_local"
+    assert loc("12 Đà Nẵng, Vĩnh Hải, Nha Trang")["zone"] == "nha_trang_local"
+    assert loc("31 Thái Nguyên, Phường Tân Thịnh, TP Thái Nguyên")["zone"] == "provincial"
+    assert loc("204 Ba Tháng Hai, Quận 10, TP.HCM")["label"] == "Quận 10, TP. Hồ Chí Minh"  # số quận không phải số nhà
+
+
+def test_dash_splits_item_from_address():
+    from app.mvp_engine import _split_order_contact
+
+    out = _split_order_contact("Tên TEST 4-30, SĐT 0900004030, giao về 204 Ba Tháng Hai, Quận 10, TP.HCM nhé shop — cho mình lấy 1 thố yến tươi 800g DTNest.")
+    assert out["items"] == ["cho mình lấy 1 thố yến tươi 800g DTNest"] and out["addr"].startswith("204 Ba Tháng Hai, Quận 10, TP.HCM")
+
+
+@pytest.mark.asyncio
+async def test_two_edits_in_one_message_and_far_address_note(tmp_path):
+    first = "Cho em 1 hộp Baby Joy vị dâu với 2 hộp thạch thanh rong nho Okinawa 3 vị, tên TEST 4-41, SĐT 0900004041, 44 Ngô Gia Tự, Nha Trang, Khánh Hòa."
+    cart, _, _ = await _send(tmp_path / "a", [first, "Đổi Baby Joy dâu sang vị xoài, với bớt 1 hộp thạch thanh còn 1 hộp thôi nha shop."])
+    assert cart == {"BJVX": 1, "TTRN": 1}
+    cart, _, _ = await _send(tmp_path / "b", [first, "Đổi Baby Joy dâu sang vị xoài nha shop."])
+    assert cart == {"BJVX": 1, "TTRN": 2}
+    _, draft, reply = await _send(tmp_path / "c", [
+        "Cho chị đặt 1 hộp quà yến đường phèn DTNest, tên TEST 4-38, SĐT 0900004038, giao 28 Hùng Vương, Nha Trang, Khánh Hòa.",
+        "Đổi địa chỉ giao về 145 Cách Mạng Tháng 8, Quận 3, TP.HCM giúp chị nhé, chị gửi cho người thân.",
+    ])
+    import unicodedata
+    assert unicodedata.normalize("NFC", draft["shipping_address"]) == "145 Cách Mạng Tháng 8, Quận 3, TP.HCM"
+    assert "ngoài nội thành Nha Trang" in reply and "cước vận chuyển" in reply
+
+
+@pytest.mark.asyncio
+async def test_gibberish_long_and_fast_messages_remind_missing_address(tmp_path):
+    first = "Cho mình lấy 3 hũ lẻ yến trẻ em DTNest, tên TEST 4-46, SĐT 0900004046."
+    cart, _, reply = await _send(tmp_path / "a", [first, "asdfghjkl ;;; 99999 @@@ ??? ..."])
+    assert cart == {"DT-YK70": 3} and "địa chỉ nhận hàng" in reply
+    for limit, extra, code in ((1000, "a" * 1200, 422), (2, "shop ơi kiểm tra đơn lẹ giúp em với", 429)):
+        app = create_app(Settings(
+            _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / f"{code}.db"),
+            LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / f"sh{code}"), LOCAL_UPLOADS_DIR=str(tmp_path / f"up{code}"), GEMINI_API_KEY="", QWEN_ENABLED=False,
+            RATE_LIMIT_MAX_REQUESTS=limit,
+        ))
+        async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            await client.post("/api/v1/sessions", json={"reset": True})
+            await client.post("/api/v1/chat/messages", json={"message": first})
+            if code == 429:
+                await client.post("/api/v1/chat/messages", json={"message": "ok"})
+            res = await client.post("/api/v1/chat/messages", json={"message": extra})
+            body = res.json()
+            assert res.status_code == code and "vẫn giữ nguyên" in body["message"] and "địa chỉ nhận hàng" in body["message"], body

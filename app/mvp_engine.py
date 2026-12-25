@@ -1191,6 +1191,14 @@ def compute_shipping_policy(subtotal_vnd: int, shipping_address: str | None) -> 
     )
 
 
+def _far_ship_note(shipping_address: str | None, end: str) -> str:
+    """Địa chỉ ngoài tỉnh: nói trước thời gian và phí ship khi đọc lại đơn, cùng câu với lúc xác nhận đơn."""
+    loc = extract_shipping_location_info(shipping_address or "")
+    if loc and loc["zone"] == "provincial":
+        return f"Đơn giao ngoài nội thành Nha Trang: nhân viên xác nhận cước vận chuyển chính xác trước khi gửi ạ.{end}"
+    return ""
+
+
 # SĐT gõ lẫn chữ ("090abc1234"): bắt đầu bằng 0, có cả số lẫn chữ, đứng riêng một đoạn
 _MIXED_PHONE_RE = re.compile(r"\s*(0(?=[0-9a-z]*[a-z])(?:[a-z]*\d){5,11}[a-z]*)\s*", re.IGNORECASE)
 
@@ -1506,7 +1514,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
     text = re.sub(rf"\s+(?=(?:giao|ship|gửi|gui)\s+(?:(?:hàng|hang)\s+)?(?:về|ve|đến|den|tới|toi|tại|tai|ở)\s+{_STREET_WORDS}\b)", ", ", text, flags=re.IGNORECASE)
     # "TEST 9 nhận tại 45 Nguyễn Trãi", "TEST 9 địa chỉ 45 Nguyễn Trãi": tách tên khỏi địa chỉ
     text = re.sub(r"(?<!đổi)(?<!sửa)(?<!doi)(?<!sua)\s+(?=(?:(?:nhận|nhan)(?:\s+(?:hàng|hang))?\s+(?:tại|tai|ở)|địa chỉ|dia chi|đ/c)\s+\d)", ", ", text, flags=re.IGNORECASE)
-    segs = [x for raw in re.split(rf"[,;\n]+|(?<!\bTP)(?<!\bTp)(?<!\btp)(?<!\bQ)(?<!\bP)(?<!\bTX)(?<!\bTT)[.!]\s+(?=[{_VN_UPPER}])", text) if (x := raw.strip(" .!-"))]  # "…5 gói. Test Nguyễn Hùng, 09…"
+    segs = [x for raw in re.split(rf"[,;\n]+|\s*[—–]\s*|(?<!\bTP)(?<!\bTp)(?<!\btp)(?<!\bQ)(?<!\bP)(?<!\bTX)(?<!\bTT)[.!]\s+(?=[{_VN_UPPER}])", text) if (x := raw.strip(" .!-"))]  # "…5 gói. Test Nguyễn Hùng, 09…"
     in_addr = False
     for idx, seg in enumerate(segs):
         norm = _normalize_order_terms(seg)
@@ -3086,6 +3094,9 @@ class MvpBusinessEngine:
             await self._save_ctx(session_id, ctx)
             return self._plain_talk(session_id, again, draft)
 
+        if not late and items and (multi := self._read_multi_edit(message, ctx, draft, catalog)):
+            return await self.answer_reading(session_id, message, multi, checked=True)
+
         # Vừa hỏi "loại 45.000đ có A hoặc B, lấy mấy hũ loại nào": khách đáp tên loại ("không đường nha, cho ba chị")
         if not late and (pick := ctx.get("pending_pick")) and len(message) <= 60:
             named: dict[str, Any] = {}
@@ -3744,6 +3755,53 @@ class MvpBusinessEngine:
             return reply_of("Dạ em xin lỗi, em ghi nhầm tên rồi ạ. Anh/chị cho em xin lại họ tên người nhận nhé.", "DRAFT_COLLECTING", "local_mvp_engine", None, fresh)
         return None
 
+    @staticmethod
+    def _read_multi_edit(message: str, ctx: dict, draft: dict | None, catalog: Any) -> "TurnReading | None":
+        """"Đổi Baby Joy dâu sang xoài, với bớt 1 hộp thạch còn 1": mỗi vế là một lần sửa giỏ.
+        Đọc từng vế trên giỏ đã sửa ở vế trước; chỉ khi mọi vế đều đọc được thì mới sửa cả một lần, không sửa nửa chừng."""
+        from dataclasses import replace as _replace
+        from app.turn_reader import CartOp, TurnReading, read_locally
+
+        if "?" in message or len(message) > 300:
+            return None
+        verb = r"(?:đổi|doi|bớt|bot|thêm|them|bỏ|bo|xóa|xoa|giảm|giam|tăng|tang|sửa|sua)"
+        parts = [
+            re.sub(r"^(?:(?:với|voi|và|va|rồi|roi|còn|con|xong|thêm nữa|them nua|à|a)\s+)+(?=" + verb + r"\b)", "", p.strip(), flags=re.IGNORECASE)
+            for p in re.split(r"\s*[,;\n]+\s*|\s+(?:rồi|roi|xong)\s+(?=" + verb + r"\b)", message.strip(" .!")) if p.strip()
+        ]
+        if not 2 <= len(parts) <= 3 or not all(re.match(verb + r"\b", p, re.IGNORECASE) for p in parts):
+            return None
+        if any(re.search(r"\b(?:và|va|với|voi|kèm|kem)\b", p, re.IGNORECASE) for p in parts):
+            return None  # một vế có nhiều món: để lớp sửa giỏ thường đọc cả câu
+        items = [dict(i) for i in (draft or {}).get("items") or []]
+        ops: list = []
+        for part in parts:
+            reading = read_locally(part, ctx, {**(draft or {}), "items": items}, catalog)
+            part_ops = tuple(reading.cart_ops) if reading and reading.cart_ops and reading.act in ("sua_don", "dat") else ()
+            if not part_ops:  # "bớt 1 hộp thạch còn 1 hộp": phép sửa giỏ thường
+                ch = read_cart_changes(part, catalog, [i["product_code"] for i in items], items, None)
+                if ch["unclear"] or not (ch["set"] or ch["remove"]):
+                    return None
+                part_ops = tuple(CartOp("remove", c, None) for c in ch["remove"]) + tuple(CartOp("set", c, int(q)) for c, q in ch["set"].items())
+            for op in part_ops:
+                if op.op == "remove":
+                    items = [i for i in items if i["product_code"] != op.code]
+                    continue
+                p = catalog.get_by_code(op.code)
+                if not p or op.qty is None:
+                    return None
+                have = next((i for i in items if i["product_code"] == op.code), None)
+                qty = (int(have["qty"]) if have else 0) + op.qty if op.op == "add" else op.qty
+                if have:
+                    have["qty"] = qty
+                else:
+                    items.append({"product_code": op.code, "product_name": p["product_name"], "qty": qty})
+            ops.extend(part_ops)
+        if not ops:
+            return None
+        codes = tuple(dict.fromkeys(op.code for op in ops if op.op != "remove"))
+        return TurnReading("sua_don", codes, None, False, None, (), None, tuple(ops), (), message)
+
     async def answer_reading(self, session_id: str, message: str, reading: TurnReading, *, checked: bool = False, raw: str | None = None) -> dict | None:
         """Trả lời từ danh mục và cập nhật giỏ theo kết quả đọc hiểu đã kiểm tra."""
         catalog = self.sheets_store.load_catalog()
@@ -4155,7 +4213,8 @@ class MvpBusinessEngine:
             closing = re.search(r"\b(?:chot|len don|dat hang|dat luon|xac nhan|dat don|giao cho minh|de nguyen|giu nguyen|nhu (?:cu|ban dau|luc nay|luc dau|dau tien|minh noi|da noi)|(?:ok|vay|the|roi) (?:lay|giu|de)|lay (?:\w+ ){0,5}?(?:nhu|vay (?:di|nhe|nha)))\b", n) or out.startswith("Dạ vâng ạ, đơn mình:")
             gave = re.search(r"\d{6,}", re.sub(r"[\s.]", "", message)) or re.search(r"Dạ em đã ghi nhận (?:tên|SĐT|địa chỉ)|chưa hợp lệ", out)
             about_delivery = re.search(r"\b(?:giao|ship|nhan hang|gio hanh chinh)\b", n) and not re.search(r"\b(?:phi|bao lau|may ngay|bao nhieu)\b", n)
-            if ctx.get("asked_contact") == key and not closing and not gave and not about_delivery:
+            ask_again = str(result.get("integration_mode") or "").endswith("talk_ask_again")  # tin gõ bừa: nhắc lại đúng phần còn thiếu
+            if ctx.get("asked_contact") == key and not closing and not gave and not about_delivery and not ask_again:
                 short = re.sub(ask_re, "", out).strip()
                 if len(short.split()) >= 4:
                     out = re.sub(r"[ \t]+\n", "\n", short)
@@ -7921,13 +7980,13 @@ class MvpBusinessEngine:
             if hold_draft:
                 reply_parts.append(
                     f"{ship_loc_prefix}Dạ em đã cập nhật đơn nháp cho {customer_name}: {items_brief} ({price_label}).{promo_line}{freeship_note}\n"
-                    f"Giao tới: {customer_phone}, {shipping_address}" + (" (chưa gồm phí giao). " if shipping_fee_vnd is None else ". ")
+                    f"Giao tới: {customer_phone}, {shipping_address}" + (" (chưa gồm phí giao). " if shipping_fee_vnd is None else ". ") + _far_ship_note(shipping_address, " ")
                     + "Em vẫn giữ đơn nháp, chưa gửi đi; khi nào chốt anh/chị nhắn em nhé."
                 )
             else:
                 reply_parts.append(
                     f"{ship_loc_prefix}{summary_txt} ({price_label}).{promo_line}{upsell_line}{freeship_note}\n"
-                    f"Giao tới: {customer_phone}, {shipping_address}" + (" (chưa gồm phí giao).\n" if shipping_fee_vnd is None else ".\n")
+                    f"Giao tới: {customer_phone}, {shipping_address}" + (" (chưa gồm phí giao).\n" if shipping_fee_vnd is None else ".\n") + _far_ship_note(shipping_address, "\n")
                     + "Anh/chị vui lòng kiểm tra lại đơn nháp hiển thị trên giao diện và bấm nút 'Xác nhận đặt hàng' để hoàn tất ạ."
                 )
             b_state = "DRAFT_READY"

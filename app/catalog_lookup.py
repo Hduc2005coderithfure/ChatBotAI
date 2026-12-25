@@ -2112,6 +2112,15 @@ _SHIPPING_SPECIAL_EDGE_RE = re.compile(
 )
 
 
+def _is_street_before(tail: str) -> bool:
+    """Chữ đứng trước tên tỉnh là số nhà ("31 thai nguyen") hoặc "đường/phố": tên tỉnh đó là tên đường. Số quận/phường ("quan 10 tp hcm") thì không."""
+    if re.search(r"\b(?:duong|pho|hem|kiet|ngo)\s+$", tail):
+        return True
+    return bool(re.search(r"(?:^|\s)\d+[a-z]?(?:/\d+)*\s+$", tail)) and not re.search(
+        r"\b(?:quan|phuong|huyen|xa|thon|to|khu|lo|tang|km|q|p)\s+\d+[a-z]?(?:/\d+)*\s+$", tail
+    )
+
+
 def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
     """
     Nhận diện địa chỉ hoặc khu vực/tỉnh thành nhận hàng khách cung cấp trong tin nhắn.
@@ -2164,7 +2173,8 @@ def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
         }
 
     for pat, city_label in _PROVINCIAL_PLACES_MAP:
-        if re.search(pat, raw_norm):
+        # "31 Thái Nguyên, Nha Trang", "đường Hà Nội": tên tỉnh đứng ngay sau số nhà hoặc chữ "đường/phố" là tên đường
+        if any(not _is_street_before(raw_norm[:m.start()]) for m in re.finditer(pat, raw_norm)):
             dist_m = re.search(
                 r"\b((?:quận|quan|huyện|huyen|thành phố|tp\.?)\s+[A-Za-zÀ-ỹ0-9]+(?:\s+[A-Za-zÀ-ỹ0-9]+)?)",
                 message,

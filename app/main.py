@@ -379,14 +379,33 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.uploads_dir = uploads_dir
     app.add_middleware(GZipMiddleware, minimum_size=500)
 
+    async def _open_draft_hint(request: Request) -> str:
+        """Tin bị chặn (quá dài, nhắn quá nhanh): nhắc đúng việc còn thiếu của đơn đang mở, để khách không tưởng mất đơn."""
+        try:
+            from app.followup_answers import draft_next_step
+
+            raw = (request.headers.get("X-Session-Token") or request.cookies.get(request.app.state.settings.SESSION_COOKIE_NAME) or "").strip()
+            if not raw:
+                return ""
+            sess = await request.app.state.storage.get_session_by_token_hash(hash_session_token(raw, request.app.state.settings.SESSION_SECRET_KEY))
+            draft = await request.app.state.storage.get_active_draft(sess["session_id"]) if sess else None
+            if not draft or draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
+                return ""
+            step = draft_next_step(draft)
+            return f" Đơn của mình em vẫn giữ nguyên ạ. {step}".rstrip() if step else ""
+        except Exception:
+            return ""
+
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(_: Request, exc: RequestValidationError):
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
         first_msg = "Dữ liệu đầu vào không hợp lệ."
         for err in exc.errors():
             msg = err.get("msg", "")
             if msg:
                 first_msg = msg.replace("Value error, ", "")
                 break
+        if "vượt quá giới hạn" in first_msg:
+            first_msg += await _open_draft_hint(request)
         return JSONResponse(
             status_code=422,
             content={
@@ -408,8 +427,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         )
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(_: Request, exc: HTTPException):
+    async def http_exception_handler(request: Request, exc: HTTPException):
         detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
+        if detail.get("error_code") == "RATE_LIMITED":
+            detail = {**detail, "message": str(detail.get("message") or "") + await _open_draft_hint(request)}
         return JSONResponse(
             status_code=exc.status_code,
             content={
