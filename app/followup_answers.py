@@ -2565,8 +2565,11 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     is_ingredients = asks(r"thanh phan|(?:pha|lam) tu (?:gi|nhung gi)|nguyen lieu|chat tao ngot|tao ngot gi|duong (?:gi|kinh|phen khong)|gom (?:bon |4 |nam |5 )?vi nao|gom (?:nhung )?(?:chat|vi|gi)|co them gi|co (?:hat sen|tao do).*(?:ben trong|khong|ha)")
     is_unknown_amount = asks(r"kcal|calo|calories|(?:gam|gram) isomalt|isomalt.*(?:may|bao nhieu) (?:gam|gram)|dai rong cao")
     stock_question = asks(r"con (?:ban|vi|mua|hang|khong)|co san|dat duoc khong|mua duoc khong")
-    context_price = bool(refs) and ("?" in raw or asks(r"bao nhieu|bao tien|gia(?! dinh)|thi sao")) and asks(
-        r"^(?:(?:vay|the|con) )?(?:loai|hop|loc|khay|hu|s1000g)|(?:mot|1) (?:ky|ki)"
+    context_price = (
+        bool(refs)
+        and ("?" in raw or asks(r"bao nhieu|bao tien|gia(?! dinh)|thi sao"))
+        and asks(r"^(?:(?:vay|the|con) )?(?:loai|hop|loc|khay|hu|s1000g)|(?:mot|1) (?:ky|ki)")
+        and not asks(r"uong lanh|uop lanh|uong nong|ham nong|an lanh|uong (?:duoc|sao|the nao)|dung (?:duoc|sao|the nao)|an (?:duoc|sao|the nao)|duoc khong|duoc chua|co sao")
     )
     is_price = is_price or (
         asks(r"bao nhieu") and asks(_UNITS)
