@@ -58,3 +58,29 @@ def test_price_complaint_or_haggle_is_not_a_price_question():
 def test_six_jars_in_a_box_is_not_a_second_format():
     assert asked_aspects("giá hộp quà DTNest 6 hũ bao nhiêu") == {"price"}
     assert curated_covers_question("giá hộp quà DTNest 6 hũ bao nhiêu", "Dạ hộp quà 6 hũ giá 290.000đ ạ.", "plain")
+
+
+# ---- Câu viết sẵn nói về món nào thì kèm ảnh món đó (chạy thật 25/12: 35 câu luồng 2 thiếu ảnh) ----
+import httpx
+
+from app.config import Settings
+from app.main import create_app
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message,has_images", [
+    ("Cho chị coi giá mua thử một hũ đường phèn KhaNest, ghi luôn dung tích hũ nhé.", True),
+    ("Khay bó màng yến trẻ em DTNest shop ghi bao nhiêu hũ với bao nhiêu tiền?", True),  # tên trong câu bỏ "(6 hũ)"
+    ("Hũ DTNest đường phèn 70 ml chưa khui thì bảo quản sao", True),
+    ("mình muốn gặp nhân viên", False),
+])
+async def test_product_answers_carry_product_photos(tmp_path, message, has_images):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "t.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"), GEMINI_API_KEY="", QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=1000,
+    ))
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+        await client.post("/api/v1/sessions", json={"reset": True})
+        body = (await client.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert bool(body.get("images")) is has_images, body["reply"]

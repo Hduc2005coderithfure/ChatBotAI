@@ -50,7 +50,7 @@ async def _chat(tmp_path, turns, confirm=False):
     ("Em cần cặp hộp rong nho Khasea", "Em lấy 2 hộp rong nho Khasea"),
     ("2 hũ lẻ 70ml đông trùng DTNest cho mình", "lấy 2 hũ lẻ 70ml đông trùng DTNest cho mình"),
     ("Năm nay mua quà gì", "Năm nay mua quà gì"),  # "năm" không đứng trước quy cách: giữ nguyên
-    ("hộp đôi chè yến", "hộp đôi chè yến"),
+    ("hộp đôi chè yến", "hộp chè yến 2 chén"),  # tên hộp 2 chén trong danh mục, không phải 2 phần
 ])
 def test_spoken_quantities_and_order_verbs_become_plain_orders(message, expected):
     assert fix_order_typos(message) == expected

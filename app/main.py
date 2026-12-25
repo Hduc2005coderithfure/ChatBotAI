@@ -25,7 +25,7 @@ from app.ai_prompt_spec import (
     is_prompt_injection_attempt,
     sanitize_plain_text_reply,
 )
-from app.answer_coverage import curated_covers_question
+from app.answer_coverage import curated_covers_question, is_product_info_rule
 from app.brain_tiers import (
     classify_response_brain_tier,
     must_stay_on_local_brain,
@@ -45,7 +45,7 @@ from app.followup_answers import (
     resolve_order_unit,
     split_multi_questions,
 )
-from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
+from app.curated_answers import CuratedAnswer, build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
@@ -601,6 +601,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "brain_tier": "TIER_1_INSTANT",
         }
 
+    def _attach_product_images(request: Request, result: dict[str, Any]) -> None:
+        """Câu viết sẵn nói về 1–4 món mà chưa có ảnh (giá, quy cách, thành phần, bảo quản): kèm ảnh đúng các món đó."""
+        mode = str(result.get("integration_mode") or "")
+        if result.get("images") or not mode.startswith("curated_answer:") or (result.get("handoff") or {}).get("requested"):
+            return
+        if not is_product_info_rule(mode.split(":", 1)[1], str(result.get("business_state") or "")):
+            return
+        catalog = request.app.state.sheets_store.load_catalog()
+        found = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
+        if not found:
+            # câu trả lời hay bỏ phần ngoặc của tên ("Khay màng co … trẻ em" thay vì "… trẻ em (6 hũ)"): nhận khi chỉ khớp đúng 1 món
+            text = f" {normalize_vn(str(result.get('reply') or '').replace(' - ', ' '))} "
+            short: dict[str, list[str]] = {}
+            for p in catalog.products:
+                nm = normalize_vn(re.sub(r"\s*\([^)]*\)", "", str(p.get("product_name") or "")).replace(" - ", " ")).strip()
+                if len(nm) >= 12:
+                    short.setdefault(nm, []).append(str(p["product_code"]))
+            found = [codes[0] for nm, codes in short.items() if len(codes) == 1 and f" {nm} " in text][:4]
+        if 1 <= len(found) <= 4:
+            result["images"] = build_curated_images(CuratedAnswer(mode.split(":", 1)[1], str(result.get("reply") or ""), product_codes=found), catalog)
+
     def _curated_part_only(result: dict[str, Any], message: str) -> bool:
         """Câu viết sẵn chỉ đáp một phần câu hỏi: bỏ để lớp sau trả lời đủ ý."""
         mode = str(result.get("integration_mode") or "")
@@ -968,6 +989,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
+            try:
+                _attach_product_images(request, result)
+            except Exception as img_err:
+                logger.warning("Bỏ qua gắn ảnh món: %s", type(img_err).__name__)
             try:
                 engine_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
                 who = guess_address_term(str(payload.get("message") or ""))

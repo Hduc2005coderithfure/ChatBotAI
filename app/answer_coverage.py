@@ -94,3 +94,8 @@ def curated_covers_question(message: str, reply: str, rule: str = "", business_s
     if not _CHECK_RULE.search(rule or "") or business_state in _SKIP_STATES:
         return True
     return not missing_aspects(message, reply)
+
+
+def is_product_info_rule(rule: str, business_state: str = "") -> bool:
+    """Câu trả lời thông tin món/chính sách (không phải sự cố, chuyển nhân viên, ngoài phạm vi): nói về món nào thì kèm ảnh món đó."""
+    return bool(_CHECK_RULE.search(rule or "") or re.match(r"talk_", rule or "")) and business_state not in _SKIP_STATES

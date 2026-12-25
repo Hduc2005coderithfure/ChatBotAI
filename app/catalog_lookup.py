@@ -280,12 +280,32 @@ def spell_money(message: str) -> str:
 _HUNDREDS = {**{str(i): i for i in range(1, 10)}, "một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
 
 
+_CHE_BOX_RE = re.compile(r"\bhộp\s+(?:đôi|2|hai|bốn|4)\s+(?:chè|chén)(?:\s+(?:yến|tổ yến))?(?:\s+cao cấp)?", re.IGNORECASE)
+_CHE_FLAVOR_NOTE_RE = re.compile(
+    r"\s*\(?\s*(?:\d|một|hai)\s+(?:chén\s+)?rong nho\s*(?:,|và|với|\+)?\s*(?:\d|một|hai)\s+(?:chén\s+)?ngũ vị\s*\)?", re.IGNORECASE
+)
+
+
+def canon_che_box(text: str) -> str:
+    """"hộp đôi chè yến (1 rong nho, 1 ngũ vị)", "hộp 2 chè yến cao cấp" -> "hộp chè yến 2 chén"; bỏ phần ghi vị trong hộp
+    (chữ "ngũ vị" trong phần ghi chú làm bot chọn nhầm chén lẻ ngũ vị)."""
+    m = _CHE_BOX_RE.search(text or "")
+    if not m or re.search(r"\bchén lẻ\b", text, re.IGNORECASE):
+        return text  # "bỏ 2 chén lẻ, đổi thành 1 hộp 2 chè yến": khách đang tách chén lẻ với hộp, để bộ đọc giỏ xử lý
+    n = 4 if re.search(r"\b(?:bốn|4)\b", m.group(0), re.IGNORECASE) else 2
+    out = text[:m.start()] + f"hộp chè yến {n} chén" + text[m.end():]
+    return re.sub(r"\s{2,}", " ", _CHE_FLAVOR_NOTE_RE.sub("", out, count=1)).strip()
+
+
 def fix_order_typos(message: str) -> str:
     """Sửa lỗi gõ và viết tắt phổ biến trong câu đặt hàng trước khi mọi tầng xử lý đọc câu.
 
     Câu có SĐT, đường dẫn hoặc mã hàng thì giữ nguyên để không làm sai tên, địa chỉ, mã sản phẩm.
     """
     text = unicodedata.normalize("NFC", message or "")
+    boxed = canon_che_box(text)  # tên hộp chè đổi được cả khi câu có SĐT
+    if boxed != text and not re.search(r"https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
+        text, message = boxed, boxed
     if not text or re.search(r"\d{8,}|https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
         return message
     out = spell_money(text)

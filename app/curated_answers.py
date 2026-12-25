@@ -103,6 +103,8 @@ def _parse_amount(num: str, unit: str) -> int | None:
     unit = (unit or "").lower().strip()
     if unit in ("k", "nghìn", "nghin", "ngàn", "ngan"):
         val *= 1000
+    elif unit in ("chục", "chuc"):  # "dưới 5 chục" = 50.000đ
+        val *= 10_000
     elif unit in ("tr", "triệu", "trieu"):
         val *= 1_000_000
     elif val < 1000:
@@ -111,13 +113,19 @@ def _parse_amount(num: str, unit: str) -> int | None:
     return val
 
 
-_AMOUNT = r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu)?\s*(?:đ|d|vnd|vnđ)?"
+_AMOUNT = r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(k|nghìn|nghin|ngàn|ngan|chục|chuc|tr|triệu|trieu)?\s*(?:đ|d|vnd|vnđ)?"
+# số đi kèm tuổi, tháng, số hũ… không phải tiền: "từ 1 đến 3 tuổi", "dưới 6 tháng"
+_NOT_MONEY = r"(?!\s*(?:tuổi|tuoi|tháng|thang|ngày|ngay|năm|nam|hũ|hu|hộp|hop|chén|chen|gói|goi|lần|lan|người|nguoi|ml|g\b|gr|kg))"
 
 
 def parse_budget(message: str) -> tuple[int | None, int | None]:
     """Trả về (giá thấp nhất, giá cao nhất) khách nêu; None nếu không nêu."""
     low = message.lower()
-    m = re.search(r"(?:từ|khoảng|tầm|trong khoảng|cỡ)\s*" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT, low)
+    m = re.search(r"(?:từ|khoảng|tầm|trong khoảng|cỡ)\s*" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT + _NOT_MONEY, low)
+    if not m:
+        # "Mình có 100 tới 200 nghìn", "để 100–200k": khoảng tiền không có chữ "từ/tầm", phải có đơn vị tiền ở một vế
+        m2 = re.search(r"(?<![\d.,])" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT + _NOT_MONEY, low)
+        m = m2 if m2 and (m2.group(2) or m2.group(5)) else None
     if m:
         a = _parse_amount(m.group(1), m.group(2))
         b = _parse_amount(m.group(4), m.group(5))
@@ -149,7 +157,7 @@ def parse_budget(message: str) -> tuple[int | None, int | None]:
         b = _parse_amount(m.group(1), m.group(2))
         if b:
             return None, b
-    m = re.search(r"(?:dưới|không quá|tối đa|chưa tới|chưa đến)\s*" + _AMOUNT, low)
+    m = re.search(r"(?:dưới|không quá|tối đa|chưa tới|chưa đến)\s*" + _AMOUNT + _NOT_MONEY, low)
     if m:
         b = _parse_amount(m.group(1), m.group(2))
         if b:
