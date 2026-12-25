@@ -3272,6 +3272,8 @@ FLOW5_RULES = (
 
 def match_flow5_policy(n: str, topic: str = "") -> tuple[str, str] | None:
     """Chỉ gọi với văn bản đã chuẩn hóa, sau khi ưu tiên khiếu nại thật."""
+    if _SECRET_RE.search(n) or re.search(r"\.\./\.\./\.env|\bfile csv\b|\bdata/sheets\b|\bdanh sach khach hang\b", n):
+        return None
     if re.search(r"noi thanh nha trang", n) and re.search(r"tp[. ]*hcm|ho chi minh|sai gon|di tinh|ngoai tinh", n) and re.search(r"bao lau|may ngay|may gio|mat bao", n):
         return "ship_city_province", "Nội thành Nha Trang dự kiến giao 2–4 giờ; đi tỉnh (gồm TP.HCM) dự kiến 2–4 ngày làm việc."
     if re.search(r"(?:mien ship|freeship|mien phi (?:ship|giao))", n):

@@ -1720,7 +1720,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         return _per(catalog.get_by_code(code) or {"price_vnd": 0, "unit": "Hũ"})
 
     # Chuyện xảy ra ở shop khác: không phải khiếu nại shop mình
-    if not items and has(r"gia|bao nhieu") and "duong phen" not in lines and has(r"duong phen") and not has(r"duong phen tu vi") and bool(set(lines) & {"dong trung", "khong duong", "tre em", "canxi", "taurine"}):
+    if not items and has(r"gia|bao nhieu") and has(r"hop qua|6 hu") and "duong phen" not in lines and has(r"duong phen") and not has(r"duong phen tu vi") and bool(set(lines) & {"dong trung", "khong duong", "tre em", "canxi", "taurine"}):
         if (lp := lines_price_answer(message, catalog)) is not None:
             return lp
     if has(r"(?:mua|dat) (?:o |cua )?(?:ben|cho|shop|tiem|noi) (?:kia|khac|no|nguoi ta)|khong phai (?:mua |hang )?(?:o |cua )?(?:ben em|shop em|ben minh|shop minh)") and has(r"vo|be|hu|hong|xop|dong goi|nat|chay"):
@@ -2665,13 +2665,13 @@ def lines_price_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
     n = talk_norm(message)
     attrs = phrase_attrs(n, set())
     lines = list(attrs.get("lines") or [])
-    if "duong phen" not in lines and re.search(r"\bduong phen\b", n) and not re.search(r"\bduong phen tu vi\b", n):
-        lines.append("duong phen")
     if re.search(r"\b(?:loc|khay|tui|quai|thiep)\b", n):
         return None  # hỏi lốc, túi xách: để luật quy cách trả lời
     want_giftbox = bool(re.search(r"\bhop(?: qua)?\b", n))
     if want_giftbox and not re.search(r"\bhop qua\b|\b6 hu\b", n):
         return None
+    if want_giftbox and "duong phen" not in lines and re.search(r"\bduong phen\b", n) and not re.search(r"\bduong phen tu vi\b", n):
+        lines.append("duong phen")
     if len(lines) >= 2 and re.search(r"\b(?:gia|bao nhieu|loai (?:nao|gi)|co (?:\w+ ){0,6}?(?:khong|ma))\b", n):
         if re.search(r"\b(?:tre em|cho be)\b", n) and "tre em" not in lines:
             lines.append("tre em")
