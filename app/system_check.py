@@ -112,6 +112,19 @@ def _check_general(settings: Settings) -> list[dict[str, str]]:
     else:
         items.append(_item("session_secret", "Khóa bảo mật phiên chat", "ok", "Đã đặt khóa riêng."))
 
+    if (settings.STAFF_NOTIFY_WEBHOOK_URL or "").strip():
+        items.append(_item("staff_notify", "Báo nhân viên khi bot chuyển", "ok", "Đã đặt kênh báo: mỗi phiếu chuyển nhân viên được gửi tới kênh này."))
+    else:
+        items.append(
+            _item(
+                "staff_notify",
+                "Báo nhân viên khi bot chuyển",
+                "warn",
+                "Chưa đặt STAFF_NOTIFY_WEBHOOK_URL: bot chuyển nhân viên nhưng không ai nhận được báo, phải tự mở /admin mới thấy.",
+                "Đặt STAFF_NOTIFY_WEBHOOK_URL trong .env tới kênh nhân viên (webhook n8n gửi Zalo/Telegram/email).",
+            )
+        )
+
     pub_url = (settings.PUBLIC_BASE_URL or "").strip().lower()
     if pub_url.startswith("https://") and not settings.SESSION_COOKIE_SECURE:
         items.append(
@@ -188,6 +201,7 @@ def _check_catalog(sheets_store: Any) -> list[dict[str, str]]:
             f"{len(policies)} mục." if policies else "Không có mục nào.",
         )
     )
+    items.append(_check_policy_keywords(policies))
     live = filter_live_promotions(promotions)
     items.append(
         _item(
@@ -237,6 +251,38 @@ def _check_catalog(sheets_store: Any) -> list[dict[str, str]]:
                 )
             )
     return items
+
+
+def _check_policy_keywords(policies: list[dict[str, Any]]) -> dict[str, str]:
+    """Mã chính sách trùng và từ khóa quá ngắn (dưới 3 chữ cái sau khi bỏ dấu) dễ khớp nhầm câu khách."""
+    from app.catalog_lookup import normalize_vn
+
+    seen: set[str] = set()
+    dup: list[str] = []
+    short: list[str] = []
+    for pol in policies:
+        pid = str(pol.get("policy_id") or "").strip()
+        if pid in seen:
+            dup.append(pid)
+        seen.add(pid)
+        for kw in str(pol.get("keywords") or "").split(","):
+            norm = normalize_vn(kw).strip()
+            if norm and len(norm.replace(" ", "")) < 3:
+                short.append(f"{pid} ('{kw.strip()}')")
+    if not dup and not short:
+        return _item("policy_keywords", "Từ khóa chính sách", "ok", "Không có mã trùng hay từ khóa quá ngắn.")
+    parts = []
+    if dup:
+        parts.append(f"mã trùng: {', '.join(dup[:5])}")
+    if short:
+        parts.append(f"từ khóa dưới 3 chữ cái: {', '.join(short[:5])}" + (f" và {len(short) - 5} mục khác" if len(short) > 5 else ""))
+    return _item(
+        "policy_keywords",
+        "Từ khóa chính sách",
+        "warn",
+        "Có " + "; ".join(parts) + ". Từ khóa quá ngắn dễ khớp nhầm câu khách (ví dụ 'hu' khớp 'hũ').",
+        "Sửa từ khóa trên tab Policies_FAQ (Google Sheet hoặc /admin) thành cụm từ đủ dài.",
+    )
 
 
 def _source_label(path: Path) -> str:

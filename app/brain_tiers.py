@@ -29,6 +29,7 @@ from typing import Any
 from app.ai_prompt_spec import (
     classify_message_domain,
     has_ambiguous_order_quantity,
+    is_greeting_message,
     is_inappropriate_or_abusive_message,
     is_prompt_injection_attempt,
     is_unrelated_general_query,
@@ -646,7 +647,7 @@ async def try_tier1_instant_brain(
         return None
 
     # ==================== NHÁNH CẤP 1A: CHÀO HỎI & BẢNG GIÁ NHANH ====================
-    if norm_msg in PURE_GREETING_PHRASES:
+    if norm_msg in PURE_GREETING_PHRASES or (not active_codes and is_greeting_message(message)):
         greet_pol = next(
             (p for p in catalog.policies if p["policy_id"] == "POL_TOP_GREET" and p.get("priority_tier") == 1),
             None,

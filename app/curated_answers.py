@@ -1419,9 +1419,18 @@ def shop_overview_answer(
     )
 
 
+# "trang này bán mấy nhóm đồ gì", "chuyên đồ ăn uống gì, kể theo nhóm", "tóm tắt mặt hàng chính", "danh mục"
+_OVERVIEW_ASK_RE = re.compile(
+    r"\b(?:ban|co|chuyen|kinh doanh)\b(?: \w+){0,4} (?:(?:may|nhung|cac) )?"
+    r"(?:nhom|mat hang|dong hang|loai hang|san pham|do|mon|hang)\b(?: \w+){0,3} (?:gi|nao)\b"
+    r"|\b(?:tom tat|liet ke|ke)\b(?: \w+){0,3} (?:mat hang|nhom|san pham|danh muc|cac dong)\b"
+    r"|\b(?:danh muc|mat hang chinh|nhom hang)\b"
+)
+
+
 def _r_shop_overview_and_menu(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     asks_price = n.strip() in ("gia sao shop", "gia sao", "gia sao vay", "gia sao em", "gia the nao shop", "shop gia sao")
-    if not asks_price and not _has(n, "menu", "shop minh ban gi", "shop ban gi", "ban nhung gi", "co nhung san pham gi", "co nhung mon gi"):
+    if not asks_price and not _has(n, "menu", "shop minh ban gi", "shop ban gi", "ban nhung gi", "co nhung san pham gi", "co nhung mon gi") and not _OVERVIEW_ASK_RE.search(n):
         return None
     if _specific(n) or _has(n, "nuoc mam", "muc kho", "saffron", "yen tho", "tinh che", "nhan sam"):
         return None

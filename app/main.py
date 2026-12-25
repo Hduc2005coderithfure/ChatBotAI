@@ -1844,6 +1844,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "gemini_vision_model": cfg.GEMINI_VISION_MODEL,
             "facebook_webhook_path": "/api/v1/webhooks/facebook",
             "facebook_page_token_configured": bool(cfg.FB_PAGE_ACCESS_TOKEN.strip()),
+            "staff_notify_configured": bool((cfg.STAFF_NOTIFY_WEBHOOK_URL or "").strip()),
             "local_orders_count": len(sheets.list_orders()),
             "local_support_count": len(sheets.list_support_requests()),
             "active_promotions_count": len(filter_live_promotions(sheets.load_promotions())),
@@ -2196,6 +2197,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 psid = ev["psid"]
                 mid = ev.get("mid")
                 kind = ev["kind"]
+                if kind == "staff_echo":
+                    # Nhân viên đã tự nhắn khách trong Hộp thư Page: bật tiếp quản để bot không nói chen.
+                    # Nhân viên tắt tiếp quản trên /admin khi muốn bot trả lời lại.
+                    try:
+                        sid_tk = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
+                        request.app.state.fb_session_psids[sid_tk] = psid
+                        if hasattr(storage, "set_human_takeover"):
+                            await storage.set_human_takeover(sid_tk, True)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Không bật được tiếp quản khi nhân viên nhắn từ Hộp thư Page: %s", type(exc).__name__)
+                    continue
                 ev_text = (ev.get("text") or "").strip()
                 ev_payload = (ev.get("payload") or "").strip()
 
