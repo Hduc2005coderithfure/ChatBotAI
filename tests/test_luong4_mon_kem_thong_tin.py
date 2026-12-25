@@ -90,3 +90,93 @@ async def test_gift_box_without_brand_with_purpose_tail_defaults_khanest(tmp_pat
     cart, _, reply = await _send(tmp_path, ["mik lấy 1 hộp yến đg fèn để đem biếu á"])
     assert cart == {"KN-YDP70HQ": 1}
     assert "DTNest" in reply and "290.000đ" in reply
+
+
+@pytest.mark.parametrize("message,name,addr", [
+    # tỉnh/thành đứng riêng là địa chỉ, không phải tên người nhận
+    ("Đặt 2 chén chè yến ngũ vị DTNest, TEST 4-25, 0900004025, 33 Hồng Bàng, Nha Trang, Khánh Hòa.", "TEST 4-25", "33 Hồng Bàng, Nha Trang, Khánh Hòa"),
+    # tên có chữ trùng món sau nhãn "người nhận"
+    ("Lấy giùm mình 1 lốc yến tứ vị DTNest, người nhận Ngọc Yến, 0900004002, địa chỉ 55 Lê Hồng Phong, Nha Trang, Khánh Hòa.", "Ngọc Yến", "55 Lê Hồng Phong, Nha Trang, Khánh Hòa"),
+    # "Phan" viết hoa là tên đường, không phải "phần"
+    ("Cho mình đặt 2 hũ lẻ yến đường phèn KhaNest, tên TEST 4-07, SĐT 0900004007, giao 49 Phan Đình Phùng, Nha Trang, Khánh Hòa.", "TEST 4-07", "49 Phan Đình Phùng, Nha Trang, Khánh Hòa"),
+    # "TP. Huế" không bị cắt câu
+    ("Mình lấy 1 hộp quà yến đông trùng hạ thảo DTNest tặng thầy, số điện thoại 0900004024, địa chỉ 108 Phan Bội Châu, TP. Huế, Thừa Thiên Huế.", None, "108 Phan Bội Châu, TP. Huế, Thừa Thiên Huế"),
+    # tên thử ở giữa câu, có nhãn và lời đệm
+    ("Ghi tên nhận hàng TEST 4-20 giúp mình nha.", "TEST 4-20", None),
+    # địa chỉ bắt đầu bằng chung cư, dính sau món
+    ("Đặt 1 hộp quà yến đông trùng hạ thảo DTNest giao về Chung cư Mường Thanh Viễn Triều, tầng 5 phòng 502, Nha Trang, Khánh Hòa.", None, "Chung cư Mường Thanh Viễn Triều, tầng 5 phòng 502, Nha Trang, Khánh Hòa"),
+])
+def test_split_never_takes_places_as_names(message, name, addr):
+    out = _split_order_contact(message)
+    assert out["name"] == name and out["addr"] == addr, out
+
+
+@pytest.mark.asyncio
+async def test_phone_only_message_does_not_record_garbage_name_or_address(tmp_path):
+    _, _, reply = await _send(tmp_path, ["Số 0900000621, giao một đợt vào thứ Sáu tuần tới tại Nha Trang nhé."])
+    assert "SĐT 0900000621" in reply and "địa chỉ" not in reply and "tên " not in reply
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("đặt 1 hũ sữa yến trẻ em DTNest", "DT-STK70"),  # sữa yến, không phải yến chưng trẻ em
+    ("đặt 1 khay 4 hũ sữa yến trẻ em DTNest", "DT-STK70C4"),
+    ("đặt 2 hũ yến trẻ em DTNest", "DT-YK70"),
+    ("đặt 1 hộp chè yến cao cấp Premium 4 chén DTNest", "HCYTT"),  # Premium là hộp HCYTT
+    ("đặt 1 hộp chè yến cao cấp 4 chén DTNest", "CYH4"),
+])
+def test_milk_and_premium_pick_the_right_product(message, expected):
+    cat = LocalCsvSheetsStore("seed", tempfile.mkdtemp()).load_catalog()
+    found, err = _extract_item_requests(message, cat, [], False, None)
+    assert err is None and [p["product_code"] for p, _ in found] == [expected]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns,expected,name", [
+    # câu đặt 3 món có sữa yến kèm thông tin nhận: ghi đủ 3 món
+    (["Đặt giúp chị 1 hũ sữa yến trẻ em DTNest, 1 hộp thạch thanh rong nho Okinawa 3 vị và 1 túi lưới thạch thanh rong nho 1kg; người nhận TEST 4-28, SĐT 0900004028, địa chỉ 12 Đống Đa, Nha Trang, Khánh Hòa."],
+     {"DT-STK70": 1, "TTRN": 1, "TTRN1000": 1}, "TEST 4-28"),
+    # tên gõ thường không dấu sau nhãn "ten"
+    (["cho minh dat 2 hu le yen dong trung ha thao dtnest", "ten tran quoc bao, sdt 0900004006, dia chi 42 Le Thanh Ton, Nha Trang, Khanh Hoa"],
+     {"DT-YDT70": 2}, "tran quoc bao"),
+    # đơn đang có, khách gửi riêng tên thử
+    (["Đặt 1 hộp quà yến tứ vị DTNest làm quà cưới nha shop, sđt 0900004022, giao 93 Phan Chu Trinh, Nha Trang, Khánh Hòa.", "Tên người nhận TEST 4-22 nhé."],
+     {"DT-YTV70HQ": 1}, "TEST 4-22"),
+    # "ở 19 …" là địa chỉ, "anh Tư" là tên
+    (["Đặt 1 khay màng co yến đường phèn DTNest nhé shop.", "Gửi anh Tư, số 0900004005, ở 19 Bùi Thị Xuân, TP. Quy Nhơn, Bình Định."],
+     {"DT-YDP70C": 1}, "Tư"),
+])
+async def test_names_and_items_kept_in_harder_messages(tmp_path, turns, expected, name):
+    cart, draft, _ = await _send(tmp_path, turns)
+    assert cart == expected and draft.get("customer_name") == name, (cart, draft.get("customer_name"))
+
+
+def test_address_cleanup_and_phone_length_notice():
+    from app.followup_answers import clean_address
+    from app.mvp_engine import _split_order_contact
+
+    assert clean_address("14 Lý Nam Đế, Nha Trang, Khánh Hòa, liên hệ qua mail test436@gmail.com") == "14 Lý Nam Đế, Nha Trang, Khánh Hòa"
+    assert clean_address("145 Cách Mạng Tháng 8, Quận 3, TP.HCM giúp chị nhé, chị gửi cho người thân") == "145 Cách Mạng Tháng 8, Quận 3, TP.HCM"
+    short = _split_order_contact("Lấy 1 khay 6 hũ yến trẻ em DTNest, tên TEST 4-32, sđt 090000432, địa chỉ 58 Hoàng Diệu, Nha Trang, Khánh Hòa.")
+    assert short and short["bad_phone"] == "090000432" and not short["phone"]
+    long_ = _split_order_contact("Đặt 1 hộp quà yến trẻ em DTNest, người nhận TEST 4-33, địa chỉ 81 Nguyễn Công Trứ, Đắk Lắk, đt 09000040339.")
+    assert long_ and long_["bad_phone"] == "09000040339" and not long_["phone"]
+
+
+def test_wrong_length_phone_says_too_few_or_too_many_digits(tmp_path):
+    import asyncio, httpx
+    from app.config import Settings
+    from app.main import create_app
+
+    app = create_app(Settings(_env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
+                              LOCAL_SQLITE_PATH=str(tmp_path / "a.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "s"), LOCAL_UPLOADS_DIR=str(tmp_path / "u"),
+                              GEMINI_API_KEY="", QWEN_ENABLED=False, N8N_WEBHOOK_URL="", RATE_LIMIT_MAX_REQUESTS=99999))
+
+    async def run(msg):
+        async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            await c.post("/api/v1/sessions", json={"reset": True})
+            return (await c.post("/api/v1/chat/messages", json={"message": msg})).json()
+
+    few = asyncio.run(run("Lấy 1 khay 6 hũ yến trẻ em DTNest, tên TEST 4-32, sđt 090000432, địa chỉ 58 Hoàng Diệu, Nha Trang, Khánh Hòa."))
+    assert "thiếu số" in few["reply"] and not (few["draft_order"] or {}).get("customer_phone")
+    many = asyncio.run(run("Đặt 1 hộp quà yến trẻ em DTNest, người nhận TEST 4-33, địa chỉ 81 Nguyễn Công Trứ, Đắk Lắk, đt 09000040339."))
+    assert "thừa số" in many["reply"] and not (many["draft_order"] or {}).get("customer_phone")

@@ -965,6 +965,12 @@ class CatalogStore:
         q_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", padded_norm_q)}
         q_weights |= {int(w) * 1000 for w in re.findall(r"\b([1-9]) ?(?:kg|ki|ky|kilo|can)\b", padded_norm_q)}
         q_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", padded_norm_q)}
+        # Chữ riêng chỉ có trong tên một món ("premium"): khách nói chữ đó là chỉ đúng món đó
+        tok_count: dict[str, int] = {}
+        for prod in self.products:
+            for tok in set(re.findall(r"[a-z]{5,}", prod.get("_norm_name") or "")):
+                tok_count[tok] = tok_count.get(tok, 0) + 1
+        q_unique = {tok for tok in re.findall(r"[a-z]{5,}", padded_norm_q) if tok_count.get(tok) == 1 and tok not in {"khanh", "trang", "thanh"}}  # bỏ chữ địa danh trong địa chỉ
 
         def _run_scoring(enforce_gift_only: bool) -> list[tuple[int, dict[str, Any]]]:
             out: list[tuple[int, dict[str, Any]]] = []
@@ -1002,6 +1008,13 @@ class CatalogStore:
                         score += 80
                     elif p_weights:
                         score -= 40
+                if " sua yen " in padded_norm_q or " yen sua " in padded_norm_q:
+                    score += 60 if "sua yen" in (prod.get("_norm_name") or "") else -40  # "hũ sữa yến trẻ em": dòng sữa yến, không phải yến chưng trẻ em
+                    p_khay = "khay" in (prod.get("_norm_name") or "") or "khay" in normalize_vn(str(prod.get("unit") or ""))
+                    if " khay " in padded_norm_q:
+                        score += 30 if p_khay else -30
+                if q_unique and q_unique & set(re.findall(r"[a-z]{5,}", prod.get("_norm_name") or "")):
+                    score += 150
                 if q_packs:
                     p_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", prod.get("_norm_name") or "")}
                     if p_packs & q_packs:
