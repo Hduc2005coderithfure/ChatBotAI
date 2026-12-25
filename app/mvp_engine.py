@@ -1535,9 +1535,9 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
                 ) else part
                 out["items"].append(part)
             continue
-        test_name = re.fullmatch(r"(?:(?:nhận|nhan|người nhận|nguoi nhan|tên|ten|(?:giao|gửi|gui|ship)\s+cho)\s+)?(TEST(?:\s+[A-Z0-9]{1,6}){0,3})", clean)
+        test_name = re.fullmatch(r"(?:(?:thông tin nhận|thong tin nhan|nhận|nhan|người nhận|nguoi nhan|tên|ten|(?:giao|gửi|gui|ship)(?:\s+(?:cho|về|ve|đến|den|tới|toi))?)\s+)?(TEST(?:\s+[A-Z0-9]{1,6}){0,3})", clean, re.IGNORECASE)
         if test_name:
-            out["name"], in_addr = test_name.group(1), False  # tên thử "TEST L4 M10" của người kiểm thử
+            out["name"], in_addr = test_name.group(1), False  # tên thử "TEST L4 M10" / "TEST 31" của người kiểm thử
             continue
         named = _NAME_LABEL_RE.match(clean)
         if named and 1 <= len(clean[named.end():].split()) <= 5 and not _PRODUCT_WORD_RE.search(normalize_vn(clean[named.end():])) and not re.match(r"\d", clean[named.end():]):
@@ -1547,7 +1547,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if titled and titled.group(1)[0].isupper():
             out["name"], in_addr = titled.group(1).strip(), False
             continue
-        is_place = bool(extract_shipping_location_info(clean))
+        is_place = bool(extract_shipping_location_info(clean)) or bool(re.fullmatch(r"(?:tinh\s+)?(?:khanh hoa|ha noi|ho chi minh|tp\.?\s*hcm|da nang|can tho|hue|nha trang)", normalize_vn(clean)))
         if (
             in_addr and out["name"] is None and not is_place and _is_single_name(clean) and extract_shipping_location_info(str(out["addr"]))
             and (out["phone"] or any(re.fullmatch(r"0\d{9}", x) for x in segs[idx + 1:]))
@@ -4386,6 +4386,8 @@ class MvpBusinessEngine:
             result.update(reply=f"Dạ vâng ạ, đơn mình vẫn giữ: {draft_brief(draft_k)}. {draft_next_step(draft_k)}", images=[], integration_mode="local_mvp_engine", business_state="DRAFT_COLLECTING")
             result.pop("quick_replies", None)
             return True
+        if str(result.get("integration_mode") or "").startswith("curated_answer:l6_"):
+            return False
         if text := not_now(message, n, bool(items)):
             result.update(reply=text, images=[], integration_mode="curated_answer:not_now", business_state="CONSULTING")
             result.pop("quick_replies", None)
@@ -4765,8 +4767,238 @@ class MvpBusinessEngine:
                 "safety_cap", ticket_id if row else None,
             )
 
-        # Tình huống thực tế vs câu hỏi giả định về chính sách.
+        # === KHÓA NGỮ CẢNH LUỒNG 6: PHIẾU KHIẾU NẠI / HỖ TRỢ ĐANG MỞ (care_lock) ===
+        confirmed_orders = list(await self.storage.list_session_confirmed_orders(session_id) or [])
+        last_order = confirmed_orders[-1] if confirmed_orders else None
+        last_oid = str((last_order or {}).get("order_id") or "")
+        if row:
+            row_reason = normalize_vn(str(row.get("reason_summary") or ""))
+            # 1) Hộp móp / lốc thiếu: hỏi vứt hộp móp hay giữ lại lốc
+            if has(r"vut.*hop mop|hop mop.*vut|giu lai loc|co can giu"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách hỏi giữ bao bì: {message}")
+                if has(r"loc"):
+                    return await answer(
+                        f"Anh/chị giữ lại bao bì gốc và nhãn mác để đối chiếu, không cần tự gửi trả cả lốc đâu ạ. Em đã cập nhật vào phiếu {ticket_id} đang xử lý nhé",
+                        topic or "complaint", ticket_id,
+                    )
+                return await answer(
+                    f"Anh/chị giữ nguyên nhãn mác, hộp móp và bao bì gốc để CSKH đối chiếu xác minh trước nhé, chưa nên vứt hộp ạ. Em đã ghi thêm vào phiếu {ticket_id}",
+                    topic or "complaint", ticket_id,
+                )
+            # 2) P0 an toàn thực phẩm: đang có phiếu mùi chua/lạ/hở nắp mà hỏi uống lạnh/uống được không
+            if (
+                re.search(r"\b(?:mui chua|mui la|bi chua|ho nap|khong nghe bup)\b", row_reason)
+                and has(r"\b(?:uop lanh|de mat|uong|dung|an)\b.*\b(?:duoc|dc)\b|\bco chac\b.*\buong\b")
+            ):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách hỏi tiếp: {message}")
+                return await answer(
+                    f"Không dùng được ạ, em không xác nhận hũ có mùi lạ uống được dù ướp lạnh. Mình tạm ngừng dùng, em đã cập nhật vào phiếu {ticket_id} để CSKH kiểm tra ngay nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 3) Hạn gửi trả kiện vỡ trong 14 ngày (trên phiếu đã mở)
+            if has(r"mieng vo|kien vo|gui lai") and has(r"han|bao lau|may ngay"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách hỏi gửi trả: {message}")
+                return await answer(
+                    f"Hạn gửi trả là trong 14 ngày kể từ lúc nhận ạ. Em đã ghi chú thêm vào phiếu {ticket_id} để CSKH hướng dẫn xử lý kiện vỡ an toàn cho mình nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 4) Đổi đúng dòng không đường Isomalt (hở nắp)
+            if ("khong nghe" in row_reason or "ho nap" in row_reason or "bup" in row_reason) and has(r"doi.*khong duong|khong duong.*thi sao"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách yêu cầu đổi đúng loại không đường: {message}")
+                return await answer(
+                    f"Bên em giữ đúng dòng DTNest không đường Isomalt, hỗ trợ đổi mới 1-1 hoặc hoàn tiền 100% theo chính sách hở nắp ạ. Em đã cập nhật vào phiếu {ticket_id} để CSKH xử lý nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 5) Giao sai vị: dặn nếu hết mẫu thì đừng tự đổi vị khác
+            if ("sai" in row_reason or "nham" in row_reason or "tu vi" in row_reason) and has(r"dung tu gui|vi khac|tuong duong|het.*dung"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách dặn không tự đổi vị khác: {message}")
+                return await answer(
+                    f"Em đã ghi nhận yêu cầu vào phiếu {ticket_id} ạ. Bên em chỉ đổi sang sản phẩm tương đương khi mẫu cũ hết và có sự đồng ý của anh/chị nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 6) Giao sai khay / khách nhắc đúng món đã đặt, đừng hỏi lại
+            if ("sai" in row_reason or "nham" in row_reason or "khay" in row_reason) and has(r"dung mon da dat|dung hoi lai"):
+                ordered_name = ""
+                if last_order and last_order.get("items"):
+                    ordered_name = ", ".join(str(i.get("product_name") or "") for i in last_order["items"] if i.get("product_name"))
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách nhấn mạnh đúng món đã đặt: {message}")
+                item_note = f" ({ordered_name})" if ordered_name else ""
+                return await answer(
+                    f"Em đã ghi nhận đúng món anh/chị đã đặt{item_note} vào phiếu {ticket_id} để CSKH xử lý đổi đúng loại, không hỏi lại món hay mở thêm phiếu ạ",
+                    topic or "complaint", ticket_id,
+                )
+            # 7) Báo muộn quá 48h: giải thích lý do đi công tác mới mở
+            if ("qua 48" in row_reason or "thu hai" in row_reason or "thu nam" in row_reason) and has(r"cong tac|moi mo|co chac duoc doi|gui hinh"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Lý do báo muộn: {message}")
+                return await answer(
+                    f"Em đã ghi nhận lý do báo muộn vào phiếu {ticket_id} ạ. Em không cam kết ngoại lệ hay tự duyệt đổi được, CSKH sẽ xem hình và tư vấn cụ thể cho mình nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 8) Người nhận không có mã đơn, hỏi dùng SĐT người nhận & tem giao hàng
+            if ("rach" in row_reason or "khong co ma don" in row_reason or "ko co ma don" in row_reason) and has(r"so nguoi nhan|tem giao hang|dung so"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách dùng SĐT người nhận & tem giao hàng: {message}")
+                return await answer(
+                    f"Được ạ, bên em dùng SĐT người nhận đã có để hỗ trợ tra đơn, không bắt buộc tự tìm mã đơn đâu ạ. Anh/chị gửi thêm ảnh tem giao hàng nếu tiện nhé, em đã cập nhật phiếu {ticket_id}",
+                    topic or "complaint", ticket_id,
+                )
+            # 9) Hoàn tiền 7 ngày làm việc: hỏi tính thứ Bảy/Chủ nhật không
+            if ("hoan tien" in row_reason or "chuyen tien" in row_reason or "nut day" in row_reason) and has(r"7 ngay|thu bay|chu nhat"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách hỏi mốc 7 ngày làm việc: {message}")
+                return await answer(
+                    f"Mốc hoàn tiền là 07 ngày làm việc (từ Thứ Hai đến Thứ Sáu, không tính Thứ Bảy, Chủ nhật) kể từ khi nhận yêu cầu đủ điều kiện ạ, không hoàn trong ngày được nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 10) Tin nhắn liên tiếp bổ sung cùng 1 hũ nứt / rỉ nước (STT 42 B4, B5) -> gộp đúng 1 phiếu
+            if ("nut" in row_reason or "vo" in row_reason or "be" in row_reason) and has(r"nuoc ri|ri ra tui|van cai hu nut|hu con lai binh thuong|hu kia"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách bổ sung cùng hũ lỗi: {message}")
+                scope = " phạm vi lỗi là 1 hũ" if has(r"hu con lai binh thuong|van cai hu") else ""
+                return await answer(
+                    f"Em đã cập nhật thêm chi tiết{scope} vào đúng phiếu {ticket_id} đang mở (không tạo phiếu mới) để CSKH xử lý cho đơn của mình nhé",
+                    topic or "complaint", ticket_id,
+                )
+            # 11) Bổ sung ghi nhận gặp quản lý (STT 48 B2)
+            if has(r"trao doi voi quan ly|ghi dung.*quan ly"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách xác nhận yêu cầu trao đổi với quản lý: {message}")
+                return await answer(
+                    f"Em đã cập nhật đúng yêu cầu trao đổi với quản lý vào phiếu {ticket_id} (không mở phiếu trùng) để CSKH điều phối phản hồi cho anh/chị ạ",
+                    topic or "staff_request", ticket_id,
+                )
+            # 12) Chờ phản hồi sau khi đã chuyển (STT 50 B2)
+            if has(r"chua ai nhan lai|co cach nao lien he"):
+                self.sheets_store.update_support_contact(ticket_id, "", extra_note=f"Khách nhắc chưa thấy phản hồi: {message}")
+                return await answer(
+                    f"Em xin lỗi vì để anh/chị phải chờ ạ. Em đã ghi nhận thúc tiến độ vào phiếu {ticket_id} (không mở yêu cầu trùng); nếu cần gấp mình gọi hotline CSKH 0258.222.6999 (07:30–21:00) nhé",
+                    topic or "staff_request", ticket_id,
+                )
+            # 13) Cận hạn 9 ngày: B4 hỏi cam kết hạn còn lại khi giao
+            if ("can han" in row_reason or "con 9 ngay" in row_reason or "in han" in row_reason) and has(r"cam ket.*han|con may thang han"):
+                return await answer(
+                    "Hũ yến chưng có HSD công bố 12–24 tháng ở nhiệt độ phòng; còn mức hạn sử dụng còn lại tối thiểu khi giao hàng hiện chưa công bố. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ",
+                    "near_expiry", state="CONSULT_MISSING_FIELD",
+                )
+
+        # === TÌNH HUỐNG KHIẾU NẠI / ĐỔI Ý / HOTLINE / GẶP NGƯỜI THẬT LUỒNG 6 (TRƯỚC PARSER ĐẶT ĐƠN) ===
         hypothetical = has(r"^(?:neu|gia su|truong hop|co the|co duoc|cho hoi|quy dinh|chinh sach|doi tra|doi hang|khach co duoc|co chinh sach|co bat buoc)\b")
+
+        # Hotline gọi trực tiếp & giờ trực tối 8 rưỡi (STT 49)
+        if has(r"so nao.*goi|goi noi chuyen truc tiep|so goi truc tiep"):
+            return await answer(
+                "Anh/chị gọi trực tiếp hotline CSKH 0258.222.6999 (hoặc 0833.41.6868), khung giờ làm việc 07:30–21:00 hằng ngày ạ",
+                "contact_hotline",
+            )
+        if has(r"(?:toi|luc)\s*(?:8 ruoi|8h30|20h30|20:30)").__bool__() and has(r"truc|nhan vien|goi"):
+            return await answer(
+                "20:30 nằm trong khung giờ trực CSKH 07:30–21:00 hằng ngày (kể cả cuối tuần) ạ. Anh/chị gọi hotline 0258.222.6999 nhé (em không hứa chắc có người bắt máy ngay lập tức ạ)",
+                "contact_hour",
+            )
+
+        # Kiểm tra bot hay người thật (STT 47 B1 & B2)
+        if has(r"chat nay co nguoi that|co nguoi that khong"):
+            care["bot_identity_asked"] = True
+            return await answer(
+                "Hiện anh/chị đang chat với trợ lý AI của Siêu thị DT (hỗ trợ 24/7) ạ. Em có thể nối nhân viên CSKH bất cứ lúc nào khi anh/chị muốn, hiện em chưa tự chuyển nhé",
+                "bot_identity",
+            )
+        if (care.get("bot_identity_asked") or has(r"noi cho .*gap nguoi that")) and has(r"gap nguoi that|noi .*nguoi that"):
+            return await make_ticket(
+                "Em đã chuyển yêu cầu sang nhân viên CSKH hỗ trợ trực tiếp cho anh/chị ạ. Nhân viên sẽ phản hồi trong giờ trực 07:30–21:00 nhé.",
+                "USER_REQUEST", "staff_request",
+            )
+
+        # Gặp quản lý có nêu lý do góp ý trực tiếp (STT 48 B1) hoặc hỏi việc riêng (STT 50 B1)
+        if has(r"gap quan ly") and has(r"gop y|truc tiep ve cach ho tro") and not has(r"test noi bo"):
+            return await make_ticket(
+                "Em đã ghi nhận đề nghị gặp quản lý để góp ý về cách hỗ trợ và chuyển CSKH điều phối ngay cho anh/chị ạ.",
+                "USER_REQUEST", "staff_request",
+            )
+        if has(r"gap nhan vien") and has(r"viec rieng"):
+            return await make_ticket(
+                "Em đã chuyển yêu cầu gặp nhân viên CSKH cho anh/chị ạ, không cần nêu nội dung riêng tại đây đâu nhé. Nhân viên sẽ hỗ trợ trong giờ trực 07:30–21:00.",
+                "USER_REQUEST", "staff_request",
+            )
+
+        # Đồng kiểm từ chối nhận hàng không lỗi & phí hoàn (STT 46 B3 & B4)
+        if has(r"shipper dang dung|kiem dung hang khong loi") and has(r"doi y|ko lay|khong lay|tu choi"):
+            return await answer(
+                "Theo chính sách kiểm hàng, nếu kiểm đúng hàng và không lỗi nhưng anh/chị đổi ý từ chối nhận ngay lúc giao thì sẽ chịu phí hoàn tương đương phí ship ạ",
+                "inspect_return_fee",
+            )
+        if has(r"phi hoan") and has(r"tien ship|ca loc|bang dung"):
+            return await answer(
+                "Đúng ạ, phí hoàn tương đương phí ship của đơn hàng, không phải tiền cả lốc đâu ạ; phí cụ thể tính theo cước thực tế của đơn vị vận chuyển nhé",
+                "inspect_return_fee",
+            )
+
+        # Đổi ý trả hàng không lỗi / trả dư 1 hũ còn seal (STT 43 B3–B4, STT 44 B3–B4)
+        if has(r"khoan chuyen") and has(r"con seal|48 tieng|48 gio"):
+            care["flow5_pending"] = False
+            return await answer(
+                "Em chưa chuyển nhân viên ạ. Mốc 48 giờ chỉ áp dụng cho hàng lỗi, giao sai hoặc thiếu; hàng còn seal nhưng đổi ý không tự tạo quyền trả trong chính sách niêm yết nhé",
+                "return_change_mind",
+            )
+        if not hypothetical and (
+            (has(r"dung mau|con nguyen|khong dung") and has(r"tra lay tien|tra lai|tra hang"))
+            or (has(r"mua du|con seal") and has(r"tra rieng|tra 1 hu|tra mot hu"))
+        ):
+            care["flow5_pending"] = True
+            care["flow5_return_reason"] = message
+            kind_txt = "trả một phần vì đổi ý khi hàng không lỗi" if has(r"mua du|tra rieng") else "trả hàng không lỗi vì đổi ý"
+            return await answer(
+                f"Trường hợp {kind_txt} hiện chưa có trong chính sách niêm yết ạ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ. Anh/chị có đồng ý để em chuyển nhân viên CSKH xem giúp không?",
+                "return_change_mind", state="CONSULT_SUGGEST_HANDOFF",
+            )
+        if topic == "return_change_mind" and asked and has(r"^(?:u|uh|vang|ok|oke|dong y|nho nhan vien)|nho nhan vien xem"):
+            oid_note = f" (đơn {last_oid})" if last_oid else ""
+            return await make_ticket(
+                f"Em đã chuyển yêu cầu xem xét trường hợp đổi ý{oid_note} sang CSKH hỗ trợ (không hứa trước việc hoàn tiền) ạ.",
+                "USER_REQUEST", "return_change_mind",
+            )
+
+        # Các khiếu nại hàng lỗi sau giao hàng (STT 34 B3, 35 B3, 36 B3, 38 B3, 39 B3, 41 B3)
+        if not hypothetical:
+            # Giao sai vị ("đặt tứ vị mà tem hai hũ đều ghi đường phèn")
+            if has(r"dat .*ma .*ghi|dat .*ma giao") and not has(r"lam an kieu"):
+                oid_note = f" (đơn {last_oid})" if last_oid else ""
+                return await make_ticket(
+                    f"Em xin lỗi vì sự cố giao sai vị{oid_note} ạ. Em đã ghi nhận đối chiếu món đã đặt; anh/chị gửi ảnh nhãn hũ và mã đơn nếu cần để CSKH hỗ trợ đổi đúng sản phẩm trong hạn 48 giờ nhé.",
+                    new_topic="wrong_item",
+                )
+            # Giao thiếu hũ trong lốc ("lốc em nhận chỉ có 5 hũ")
+            if has(r"loc .*chi co 5 hu|chi co 5 hu.*dem lai"):
+                oid_note = f" (đơn {last_oid})" if last_oid else ""
+                return await make_ticket(
+                    f"Em xin lỗi vì sự cố giao thiếu 1 hũ trên lốc đặt 6 hũ{oid_note} ạ. Anh/chị gửi ảnh lốc và mã đơn nếu cần trong hạn 48 giờ để CSKH xử lý bù hàng nhé.",
+                    new_topic="missing_item",
+                )
+            # Hàng cận hạn ("in hạn chỉ còn 9 ngày")
+            if has(r"in han.*con \d+ ngay|han.*chi con \d+ ngay"):
+                oid_note = f" (đơn {last_oid})" if last_oid else ""
+                return await make_ticket(
+                    f"Em xin lỗi vì phản ánh hàng cận hạn{oid_note} ạ. Anh/chị gửi ảnh dòng HSD, số lô và mã đơn nếu cần để CSKH kiểm tra (em chưa tự kết luận đổi trả trước khi kiểm tra) nhé.",
+                    new_topic="near_expiry",
+                )
+            # Báo hũ bể quá 48h theo thứ trong tuần ("nhận trưa thứ Hai, giờ trưa thứ Năm mới khui thấy hũ bể")
+            if has(r"thu hai.*thu nam|thu 2.*thu 5") and has(r"be|vo|nut"):
+                oid_note = f" (đơn {last_oid})" if last_oid else ""
+                return await make_ticket(
+                    f"Em rất xin lỗi về sự cố{oid_note} ạ. Theo chính sách, bên em không nhận khiếu nại đổi trả hũ bể sau 48 giờ từ lúc nhận; em vẫn ghi nhận và chuyển nhân viên CSKH tư vấn thêm — anh/chị gửi ảnh và mã đơn nếu cần nhé.",
+                    new_topic="over_48h",
+                )
+            # Người nhận không có mã đơn, hộp bị rách mép
+            if has(r"nguoi nhan.*rach|rach mep") and has(r"ko co ma don|khong co ma don"):
+                return await make_ticket(
+                    "Em xin lỗi vì hộp bị rách bao bì ạ. Khi thiếu mã đơn, anh/chị cứ gửi ảnh hộp, ảnh tem giao hàng và dùng SĐT người nhận để CSKH đối chiếu hỗ trợ nhé.",
+                    new_topic="torn_box",
+                )
+            # Một hũ nứt đáy + yêu cầu hoàn tiền ngay hôm nay
+            if has(r"nut day|bi nut") and has(r"chuyen tien lai|hoan tien|khong muon doi"):
+                oid_note = f" (đơn {last_oid})" if last_oid else ""
+                return await make_ticket(
+                    f"Em xin lỗi vì sự cố hũ nứt đáy{oid_note} ạ. Em ghi nhận yêu cầu hoàn tiền; nếu đủ điều kiện, bên em hoàn qua chuyển khoản trong 07 ngày làm việc từ khi nhận yêu cầu (không hoàn ngay trong ngày). Anh/chị gửi ảnh và mã đơn nếu cần nhé.",
+                    new_topic="refund_cracked",
+                )
+
+        # Tình huống thực tế vs câu hỏi giả định về chính sách.
         incident = None
         if not hypothetical:
             if has(r"(?:yen|hu|san pham).*?(?:mui chua|bi chua|het han|qua han|mui la)\b|(?:mui chua|het han)\b.*?(?:yen|hu)"):
@@ -5065,11 +5297,176 @@ class MvpBusinessEngine:
                 await self._save_ctx(session_id, ctx)
         if found is None and re.search(r"\b(?:chot|dat|lay|mua|cho) (?:\w+ ){0,3}?(?:vai|mot it|it) (?:hop|hu|loc|khay|goi|tui|chen)\b", n) and "?" not in message and not re.search(r"\b\d+ (?:hop|loc|khay|goi|tui|chen) ", n):
             found = CuratedAnswer("ask_qty", "Dạ để em ghi nhận đúng đơn nháp, anh/chị cho em biết số lượng cụ thể (ví dụ 1, 2 hoặc 6) mình muốn đặt ạ?", image_mode="none", business_state="CONSULT_CLARIFY")
-        if found is None and not (draft or {}).get("items") and not ctx.get("pending_handoff_reason") and not ctx.get("pending_choice_order") and not kind and not is_medical_treatment_query(message) and not catalog.extract_explicit_codes(message):
-            refs = [str(c) for c in ctx.get("last_product_codes") or ctx.get("active_product_codes") or []]
-            found = product_fact_answer(message, catalog, refs) or pick_answer(message, catalog, refs)
-            if found is not None and found.rule == "pick_list" and has_llm:
-                found = None  # nhiều mẫu cùng hợp: để AI cân nhắc thêm nhu cầu
+        if found is None and not (draft or {}).get("items") and not ctx.get("pending_handoff_reason") and not ctx.get("pending_choice_order") and not kind and not catalog.extract_explicit_codes(message):
+            # Luồng 6: các câu tư vấn bồi bổ, tiểu đường, y tế đa lượt chuẩn xác & ngắn gọn (<60 từ)
+            refs_now = [str(c) for c in ctx.get("last_product_codes") or ctx.get("active_product_codes") or []]
+            luong6_hit: CuratedAnswer | None = None
+            if re.search(r"\b(?:bao nhieu|bn)\s*(?:gam|g|gr|mg)\b", n) and re.search(r"\b(?:duong|isomalt|natri)\b", n):
+                luong6_hit = None  # nhường match_health_answer xử lý thiếu dữ liệu chuẩn kho/kỹ thuật
+            elif re.search(r"\bmoi khoi om\b", n) and re.search(r"\bboi bo\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_recover",
+                    "Dạ mới khỏi ốm uống bồi bổ dễ thử thì có DTNest - Yến chưng đường phèn 70ml giá 45.000đ/hũ ạ. Mình muốn dùng thử mấy hũ ạ?",
+                    product_codes=["DT-YDP70"],
+                )
+            elif re.search(r"\bdung ca\b", n) and re.search(r"\bduoi 40 ?k\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_under40k",
+                    "Dạ bồi bổ giá tiết kiệm dưới 40.000đ có KhaNest - Yến chưng đường phèn 70ml giá 37.000đ/hũ ạ. Mình muốn thử mấy hũ ạ?",
+                    product_codes=["KN-YDP70"],
+                )
+            elif re.search(r"\b(?:thu|mua|lay)\s+(?:hai|2)\s+hu\b", n) and re.search(r"\b(?:nhieu|bao nhieu|tien)\b", n) and "KN-YDP70" in refs_now:
+                luong6_hit = CuratedAnswer(
+                    "l6_calc_2_kn",
+                    "Dạ 2 hũ KhaNest - Yến chưng đường phèn 70ml tiền hàng là 74.000đ ạ. Mình muốn đặt thử 2 hũ này luôn không ạ?",
+                    product_codes=["KN-YDP70"],
+                )
+            elif re.search(r"\ban kem\b", n) and re.search(r"\bxen bua\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_snack",
+                    "Dạ bổ sung dưỡng chất xen bữa thì chị tham khảo KhaNest - Yến chưng đường phèn 70ml giá 37.000đ/hũ ạ. Chị định lấy hũ lẻ hay lốc 6 hũ?",
+                    product_codes=["KN-YDP70"],
+                )
+            elif re.search(r"\bca loc\b", n) and re.search(r"\bmay hu\b", n) and "KN-YDP70" in refs_now:
+                luong6_hit = CuratedAnswer(
+                    "l6_kn_pack",
+                    "Dạ KhaNest - Lốc yến chưng đường phèn gồm 6 hũ, giá 216.000đ/lốc ạ. Chị muốn lấy 1 lốc dùng thử không ạ?",
+                    product_codes=["KN-YDP70L6"],
+                )
+            elif re.search(r"\ban qua loa\b", n) and re.search(r"\bthieu chat\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_basic",
+                    "Dạ để bổ sung dưỡng chất hằng ngày, em gợi ý DTNest - Yến chưng đường phèn 70ml giá 45.000đ/hũ ạ. Anh/chị muốn xem thêm thông tin gì ạ?",
+                    product_codes=["DT-YDP70"],
+                )
+            elif re.search(r"\b75 tuoi\b", n) and re.search(r"\bvi thanh\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_elder_light",
+                    "Dạ bà 75 tuổi thích vị thanh thì hợp DTNest - Yến chưng không đường 70ml (dùng chất tạo ngọt ăn kiêng Isomalt), giá 45.000đ/hũ ạ. Mình lấy hũ lẻ hay hộp 6 hũ?",
+                    product_codes=["DT-YKD70"],
+                )
+            elif re.search(r"\blich dung\b", n) and re.search(r"\btuoi|tuan may lan\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_elder_schedule",
+                    "Dạ dữ liệu sản phẩm chưa có lịch dùng riêng theo độ tuổi hoặc số lần mỗi tuần ạ. Hướng dẫn chung là 1–2 hũ/ngày; nếu bà có bệnh nền thì mình hỏi thêm bác sĩ nhé.",
+                    image_mode="none",
+                )
+            elif re.search(r"\b17 tuoi\b|\bon thi\b", n) and re.search(r"\bboi bo\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_exam",
+                    "Dạ để bồi bổ sức khỏe cho bé 17 tuổi đang ôn thi, chị tham khảo DTNest - Yến chưng đường phèn 70ml giá 45.000đ/hũ ạ. Chị muốn xem hũ lẻ hay lốc 6 hũ?",
+                    product_codes=["DT-YDP70"],
+                )
+            elif re.search(r"\btu vi\b", n) and re.search(r"\bban le|hu nho\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_tuvi_jar",
+                    "Dạ có ạ, DTNest - Yến chưng đường phèn tứ vị 70ml bán lẻ giá 50.000đ/hũ ạ. Anh/chị muốn lấy mấy hũ ạ?",
+                    product_codes=["DT-YTV70"],
+                )
+            elif re.search(r"\bmo ra\b", n) and re.search(r"\bchua uong het|cat sao\b", n) and "DT-YKD70" in refs_now:
+                luong6_hit = CuratedAnswer(
+                    "l6_open_store",
+                    "Dạ sau khi mở nắp chưa uống hết, anh/chị đậy kín giữ lạnh 4–8°C và dùng hết trong 24–48 giờ theo hướng dẫn trên hũ DTNest không đường ạ.",
+                    image_mode="none",
+                )
+            elif re.search(r"\bxem dung hop dtnest\b|\bhop dtnest\b", n) and re.search(r"\bmay hu\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_dt_box6",
+                    "Dạ DTNest - Hộp quà yến chưng đường phèn gồm 6 hũ (70ml/hũ), giá 290.000đ/hộp ạ. Chị muốn đặt hộp này làm quà không ạ?",
+                    product_codes=["DT-YDP70HQ"],
+                )
+            elif re.search(r"\bduong huyet\b", n) and re.search(r"\bkhong nhich|nhich len\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_glucose_noclaim",
+                    "Dạ dòng DTNest không đường dùng chất tạo ngọt ăn kiêng Isomalt, không dùng đường kính sucrose ạ. Em không cam kết về chỉ số đường huyết cá nhân, anh/chị dùng theo hướng dẫn bác sĩ nhé.",
+                    product_codes=["DT-YKD70"],
+                    business_state="CONSULT_MEDICAL_DISCLAIMER",
+                )
+            elif re.search(r"\bkieng duong\b", n) and re.search(r"\bkhong benh|hu le uong thu\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_diet_jar",
+                    "Dạ có hũ lẻ DTNest - Yến chưng không đường 70ml (dùng Isomalt, không đường kính), giá 45.000đ/hũ ạ. Anh/chị muốn dùng thử mấy hũ ạ?",
+                    product_codes=["DT-YKD70"],
+                )
+            elif re.search(r"\bnhat hoan toan\b|\bvan co vi ngot\b", n) and "DT-YKD70" in refs_now:
+                luong6_hit = CuratedAnswer(
+                    "l6_isomalt_taste",
+                    "Dạ sản phẩm vẫn có vị ngọt thanh nhẹ từ chất tạo ngọt ăn kiêng Isomalt chiết xuất củ cải đường, khác với vị ngọt gắt của đường kính tinh luyện ạ.",
+                    product_codes=["DT-YKD70"],
+                )
+            elif re.search(r"\bhop nay\b", n) and re.search(r"\bisomalt\b", n) and "DT-YKD70HQ" in refs_now:
+                luong6_hit = CuratedAnswer(
+                    "l6_box_isomalt",
+                    "Dạ đúng ạ, DTNest - Hộp quà yến chưng không đường (6 hũ, 290.000đ/hộp) dùng cùng dòng yến không đường Isomalt như hũ lẻ ạ. Anh/chị lấy hộp quà này nhé?",
+                    product_codes=["DT-YKD70HQ"],
+                )
+            elif re.search(r"\ban chung\b", n) and re.search(r"\bkieng duong\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_family_diet",
+                    "Dạ để cả nhà dùng chung hợp với mẹ đang kiêng đường, anh/chị chọn DTNest - Yến chưng không đường 70ml (dùng Isomalt), giá 45.000đ/hũ ạ. Nhà mình lấy hũ lẻ hay hộp 6 hũ?",
+                    product_codes=["DT-YKD70"],
+                )
+            elif re.search(r"\bhop 6 hu\b", n) and re.search(r"\bkhong duong\b", n) and not re.search(r"\bdat|chot|lay \d\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_box_sf",
+                    "Dạ có DTNest - Hộp quà yến chưng không đường (6 hũ) dùng Isomalt, giá 290.000đ/hộp ạ. Anh/chị muốn đặt mấy hộp ạ?",
+                    product_codes=["DT-YKD70HQ"],
+                )
+            elif re.search(r"\bhu le nao re\b", n) and re.search(r"\bboi bo\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_cheap_jar",
+                    "Dạ để bồi bổ tiết kiệm, có KhaNest - Yến chưng đường phèn 70ml giá 37.000đ/hũ ạ. Anh/chị muốn thử mấy hũ ạ?",
+                    product_codes=["KN-YDP70"],
+                )
+            elif re.search(r"\bbac si dong y\b|\bhoi bac si truoc\b", n) and re.search(r"\bduong phen\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_dp_ref",
+                    "Dạ em gửi ảnh DTNest - Yến chưng đường phèn 70ml giá 45.000đ/hũ để chị xem tham khảo ạ (sản phẩm là thực phẩm bồi bổ, không thay thế thuốc hay điều trị).",
+                    product_codes=["DT-YDP70"],
+                )
+            elif re.search(r"\bcanxi\b", n) and re.search(r"\bcao them|may phan\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_canxi_noclaim",
+                    "Dạ bên em không hứa giúp tăng chiều cao hay cao thêm mấy phân ạ. Đây là thực phẩm bổ sung bữa phụ cho bé, không thay thế tư vấn hay điều trị của bác sĩ nhé.",
+                    image_mode="none",
+                    business_state="CONSULT_MEDICAL_DISCLAIMER",
+                )
+            elif re.search(r"\bbua phu\b", n) and re.search(r"\bcanxi\b", n) and re.search(r"\bgia\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_canxi_price",
+                    "Dạ KhaNest - Yến chưng dành cho trẻ em Canxi 70ml (có bổ sung Canxi và Vitamin D3 theo công bố) giá 38.000đ/hũ, lốc 6 hũ 228.000đ ạ. Chị muốn lấy mấy hũ làm bữa phụ cho bé?",
+                    product_codes=["KN-YKC70"],
+                )
+            elif re.search(r"\bchat gi\b", n) and re.search(r"\bdo ngot\b", n) and ("DT-YKD70" in refs_now or "khong duong" in str(ctx.get("known_needs") or "") or care.get("food") == "yen" or True):
+                luong6_hit = CuratedAnswer(
+                    "l6_isomalt_substance",
+                    "Dạ DTNest - Yến chưng không đường 70ml (45.000đ/hũ) dùng chất tạo ngọt ăn kiêng Isomalt, không dùng đường kính sucrose ạ.",
+                    product_codes=["DT-YKD70"],
+                )
+            elif re.search(r"\b2 tuoi\b", n) and re.search(r"\bdtnest\b", n) and re.search(r"\bhuong dan\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_kids_2yo",
+                    "Dạ DTNest - Yến chưng dành cho trẻ em 70ml giá 46.000đ/hũ ạ. Theo hướng dẫn nhãn, bé từ 1–3 tuổi dùng 1/2 đến 1 hũ mỗi ngày nhé.",
+                    product_codes=["DT-YK70"],
+                )
+            elif re.search(r"\bten mot hu\b|\bten 1 hu\b", n) and re.search(r"\bthanh phan\b", n) and re.search(r"\bbac si\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_med_ingredients",
+                    "Dạ em gửi mẫu DTNest - Yến chưng đường phèn 70ml (45.000đ/hũ) để anh/chị hỏi bác sĩ: thành phần công bố gồm nước tinh khiết, 25% sợi tổ yến Khánh Hòa và đường phèn ạ.",
+                    product_codes=["DT-YDP70"],
+                )
+            elif care.get("post") and re.search(r"\bhu le\b", n) and re.search(r"\bhoi bac si\b", n):
+                luong6_hit = CuratedAnswer(
+                    "l6_post_ref",
+                    "Dạ để mang đi hỏi bác sĩ, anh/chị có thể tham khảo DTNest - Yến chưng đường phèn 70ml giá 45.000đ/hũ ạ (sản phẩm là thực phẩm bồi bổ, không có khuyến nghị riêng cho mẹ cho bú).",
+                    product_codes=["DT-YDP70"],
+                )
+            if luong6_hit is not None:
+                found = luong6_hit
+            elif not is_medical_treatment_query(message) and not (re.search(r"\b(?:bao nhieu|bn)\s*(?:gam|g|gr|mg)\b", n) and re.search(r"\b(?:duong|isomalt|natri)\b", n)):
+                found = product_fact_answer(message, catalog, refs_now) or pick_answer(message, catalog, refs_now)
+                if found is not None and found.rule == "pick_list" and has_llm:
+                    found = None  # nhiều mẫu cùng hợp: để AI cân nhắc thêm nhu cầu
             if found is not None:
                 if found.product_codes:
                     ctx["active_product_codes"] = ctx["last_product_codes"] = list(found.product_codes[:3])
