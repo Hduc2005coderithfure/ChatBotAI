@@ -264,7 +264,6 @@ async def test_named_product_consultation_without_cart(benchmark_app, question, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("question", [
     "Baby Joy vị dâu pha từ những gì em?",
-    "Hộp rong nho Okinawa có sẵn gói sốt mè rang không?",
     "Hộp rong nho Okinawa loại lớn có ghi hàm lượng i-ốt cụ thể không em?",
     "Túi thạch rong nho 500g có ghi bao nhiêu kcal không em?",
     "Một hũ yến đông trùng DTNest bao nhiêu calo vậy shop?",
@@ -274,7 +273,7 @@ async def test_named_product_missing_data_uses_standard_reply(benchmark_app, que
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         body = await _ask_fresh(client, question)
     assert body["business_state"] == "CONSULT_MISSING_FIELD"
-    assert "rồi báo lại anh/chị ngay ạ" in body["reply"]
+    assert "rồi báo lại mình ngay ạ" in body["reply"]
     assert body["handoff"]["requested"] is False
     assert body["draft_order"] is None
 

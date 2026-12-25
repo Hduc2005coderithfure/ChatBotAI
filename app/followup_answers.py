@@ -1551,16 +1551,13 @@ def polish_reply(text: str, who: str | None = None) -> str:
     s = re.sub(r"\.\.(?!\.)", ".", s)
     term = who if who in ("anh", "chị") else None
     # Trước tên khách: chưa rõ anh hay chị thì giữ "anh/chị Tên" (quy tắc shop gọi anh/chị, không gọi "bạn")
-    fixed_sentence = re.escape(R4_SENTENCE) + r"(?=\.?$)"
 
     def _call(m: re.Match) -> str:
-        if m[1] is None:
-            return m[0]
         named = bool(m[2]) and m[2].isupper()  # "anh/chị Lan": chữ hoa đầu tên (dải À-Ỹ có cả chữ thường nên xét isupper)
         polite = m.string[max(0, m.start() - 8):m.start()].lower().endswith(("xin lỗi ", "cảm ơn ", "chào "))
         word = term or ("anh/chị" if named or polite else "mình")
         return (word[:1].upper() + word[1:] if m[1] == "Anh" else word) + (m[0][len(m[1]) + 4:])
-    s = re.sub(rf"{fixed_sentence}|\b(Anh|anh)/chị\b(?: (\w))?", _call, s)
+    s = re.sub(r"\b(Anh|anh)/chị\b(?: (\w))?", _call, s)
     return _drop_repeated_a(s)
 
 
@@ -2576,6 +2573,10 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     if is_price and (is_percent or is_storage or is_usage or is_unknown_amount):
         return None
 
+    # Câu hỏi giá nêu nhiều vị hoặc yêu cầu theo thứ tự cụ thể: nhường cho luồng đọc nhiều món.
+    flavors_asked = re.findall(r"\b(?:duong phen|khong duong|dong trung|tu vi|ngu vi|rong nho|dau|xoai|vai|viet quat)\b", n)
+    if (is_price or list_formats) and (len(set(flavors_asked)) >= 2 or asks(r"theo thu tu")):
+        return None
     products = _consultation_products(n, catalog, refs, variants=list_formats)
     if not products:
         if is_storage and asks(r"yen chung") and asks(r"uong con|con nua hu") and not asks(r"be|tre em"):
@@ -2587,7 +2588,12 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     if stock_question and (out := [p for p in products if not p["in_stock"]]) and len(products) == 1:
         product = out[0]
         listed = f" Giá niêm yết {_per(product)} ạ." if is_price else ""
-        return CuratedAnswer("product_out_of_stock", f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}",
+        alt = next(
+            (p for p in catalog.products if p["in_stock"] and group_of(p["product_code"]) == group_of(product["product_code"]) and p["product_code"] != product["product_code"]),
+            None,
+        )
+        suggest = f" Mình có thể tham khảo {alt['product_name']} ({_per(alt)}) ạ." if alt else ""
+        return CuratedAnswer("product_out_of_stock", f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}{suggest}",
                              extra_image_codes=[product["product_code"]])
 
     if list_formats and asks(r"loc") and asks(r"co (?:ban )?loc.*khong") and not any(product_kind(p) == "loc" for p in products):
