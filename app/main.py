@@ -79,6 +79,7 @@ from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
     carries_full_order,
+    gives_address_only,
     is_pending_choice_answer,
     MvpBusinessEngine,
     compute_shipping_policy,
@@ -1348,7 +1349,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if active_draft_check is None:
                     route_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
                     post_order_local_route = bool(
-                        has_post_order_signal(user_msg) and not (carries_full_order(user_msg) and not await request.app.state.storage.list_session_confirmed_orders(session_id))
+                        has_post_order_signal(user_msg) and not ((carries_full_order(user_msg) or gives_address_only(tidy_order(tidy_message(user_msg)))) and not await request.app.state.storage.list_session_confirmed_orders(session_id))
                         or route_ctx.get("pending_post_order_confirm")
                     )
             except Exception as route_err:
@@ -1392,6 +1393,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if not post_order_local_route and "?" not in original_message and carries_full_order(original_message, need_all=False):
                 # Tin có đủ món và thông tin nhận hàng: ghi đơn ngay, không để lớp trả lời câu hỏi bắt nhầm một chữ trong tin ("Đà Nẵng" -> "chỗ nắng")
                 placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, original_message)
+                if placed is not None:
+                    placed["brain_tier"] = classify_response_brain_tier(placed["business_state"], placed["integration_mode"])
+                    return _enrich_bot_result(placed, original_message)
+            if not post_order_local_route and gives_address_only(told := tidy_order(tidy_message(original_message))) and not await request.app.state.storage.list_session_confirmed_orders(session_id):
+                placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, told)
                 if placed is not None:
                     placed["brain_tier"] = classify_response_brain_tier(placed["business_state"], placed["integration_mode"])
                     return _enrich_bot_result(placed, original_message)

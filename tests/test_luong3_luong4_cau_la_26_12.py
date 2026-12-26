@@ -90,3 +90,19 @@ def test_suggestions_follow_budget_person_and_what_was_refused(tmp_path, turns, 
 def test_comparing_loose_jars_with_the_box_never_adds_to_cart(tmp_path):
     replies, cart, _, _ = run(tmp_path, ["tui né đường kính, có kiểu mua thử với kiểu đem biếu hông?", "6 hũ mua rời mắc hơn hộp quà hay rẻ hơn ta?"])
     assert not cart and "20.000đ" in replies[-1]
+
+
+@pytest.mark.parametrize("turns,addr", [
+    (["Gửi ở phòng bảo vệ giùm em nha. Chỗ giao 17 Nguyễn Huệ, TP. Hồ Chí Minh.", "0900000088 - TEST 88. Cho mình 1 hộp thạch thanh rong nho Okinawa 15 cây."], "17 Nguyễn Huệ, TP. Hồ Chí Minh"),
+    (["Giao 12 Triệu Việt Vương, Hà Nội, 0900000089, TEST 89 nhận. Em cần 3 hũ lẻ yến đường phèn KhaNest 70ml."], "12 Triệu Việt Vương, Hà Nội"),
+    (["Giao 28 An Dương Vương, TP. Hồ Chí Minh, TEST 90 nhận, 0900000090. Lấy 1 hộp rong nho Okinawa 100g 5 gói."], "28 An Dương Vương, TP. Hồ Chí Minh"),
+])
+def test_address_given_first_or_named_after_money_words_is_kept(tmp_path, turns, addr):
+    _, cart, draft, _ = run(tmp_path, turns)
+    assert cart and draft["shipping_address"] == addr
+
+
+@pytest.mark.parametrize("message", ["Đi Hà Nội mất mấy ngày?", "Địa chỉ shop ở đâu vậy"])
+def test_shipping_questions_are_not_read_as_an_address(message):
+    from app.mvp_engine import gives_address_only
+    assert not gives_address_only(message)

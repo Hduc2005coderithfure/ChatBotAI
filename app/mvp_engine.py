@@ -1451,7 +1451,7 @@ _PRODUCT_WORD_RE = re.compile(
     r"\b(?:yen|rong nho|thach|che|baby joy|dtnest|khanest|okinawa|khasea|dong trung|tu vi|duong phen|khong duong|canxi|taurine|kids)\b"
 )
 _NOT_ADDR_UNIT = (
-    r"(?!\s*(?:hũ|hủ|hộp|họp|lốc|lóc|khay|gói|túi|chén|thố|cái|phần|món|loại|đơn|người|bé|tuổi|tháng|giờ|ngày|lần|tiếng|phút|tuần|năm|(?-i:đồng)|triệu|nghìn|ngàn|"
+    r"(?!\s*(?:hũ|hủ|hộp|họp|lốc|lóc|khay|gói|túi|chén|thố|cái|phần|món|loại|đơn|người|bé|tuổi|giờ|ngày|lần|tiếng|phút|tuần|(?-i:tháng|năm|đồng|triệu|nghìn|ngàn)|"
     r"(?-i:hu|hop|loc|goi|tui|chen|tho|cai|phan|mon|loai|don|nguoi|be|tuoi|thang|gio|ngay|lan|tieng|phut|tuan|nam|dong|trieu|nghin|ngan)|ml|gr?|kg|h|k|tr|thoi|thôi|nữa|nua)\b)"
 )
 _STREET_WORDS = r"(?:đường|duong|phố|pho|hẻm|hem|ngõ|ngo|ngách|ngach|thôn|thon|ấp|ap|khu phố|khu pho|kp|chung cư|chung cu|tòa|toa|xã|xa|phường|phuong|quận|quan|huyện|huyen|thị trấn|thi tran|khách sạn|khach san|khu đô thị|tầng|phòng|lô|block|tháp)"
@@ -1714,6 +1714,8 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         return None
     if out["phone"] and not out["name"] and (who := cued_name(text)):
         out["name"] = who  # "ship 8 Trần Phú cho chị Thảo 0912…"
+    if out["addr"]:
+        out["addr"] = re.sub(r"(?:,\s*(?:người nhận|nhận|đứng tên))+\s*$", "", out["addr"], flags=re.IGNORECASE)  # "Giao 280 An Dương Vương, TP.HCM, TEST 9 nhận": chữ "nhận" của tên
     return out
 
 
@@ -2019,6 +2021,14 @@ def carries_full_order(message: str, need_all: bool = True) -> bool:
     if not need_all:  # tên người nhận viết gọn cũng tính, miễn có món kèm số lượng
         return bool(parts and parts["items"] and (parts["addr"] or parts["phone"]) and (parts["phone"] or parts["name"]) and any(_has_product_word(x) and re.search(r"\d|\b(?:một|hai|ba|bốn|cặp)\b", x, re.IGNORECASE) for x in parts["items"]) and not re.search(r"\bgoi (?:em|minh|chi|anh|toi) la\b", normalize_vn(message)) and not re.search(r"\b(?:đổi|sửa|thay|bớt|bỏ|hủy|huỷ|xóa|xoá)\b", message, re.IGNORECASE))
     return bool(parts and parts["items"] and parts["phone"] and parts["addr"] and any(_has_product_word(x) for x in parts["items"]))
+
+
+def gives_address_only(message: str) -> bool:
+    """Khách gửi trước chỗ giao, chưa chọn món ("Để ở bảo vệ giúp mình. Địa chỉ 72 Nguyễn Huệ, TP.HCM"): là thông tin nhận hàng, không phải hỏi giao mấy ngày."""
+    if "?" in message or not re.search(r"\b(?:địa chỉ|đ/c)(?: (?:là|ở|nhận|giao|của (?:em|mình|chị|anh)))*\s*:?\s+(?:số\s+)?\d", message, re.IGNORECASE):
+        return False
+    parts = _split_order_contact(message)
+    return bool(parts and parts["addr"] and "," in parts["addr"] and not parts["items"] and not parts["phone"] and not parts["name"] and not _has_product_word(message) and all(not re.search(r"\d", r) for r in parts["rest"]))
 
 
 def is_pending_choice_answer(message: str, ctx: dict[str, Any]) -> bool:
@@ -7227,7 +7237,7 @@ class MvpBusinessEngine:
             # chỉ tin có tên mà chưa có SĐT/địa chỉ; tin có SĐT đã có luồng khác đọc đúng
             early_contact = bool(parts["name"]) and "?" not in message and normalize_vn(parts["name"]).split()[0] not in {"gi", "ai", "nao", "sao"} and not (parts["phone"] or parts["bad_phone"] or parts["addr"]) and (
                 str(parts["name"]).startswith("TEST") or re.search(r"\b(?:tên|ten)\b", message, re.IGNORECASE)
-            )
+            ) or not has_items and gives_address_only(message)
             if has_items or not (filler and early_contact):
                 return None
         only_addr = parts["addr"] and not (parts["name"] or parts["phone"] or parts["bad_phone"])
