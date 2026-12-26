@@ -525,7 +525,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         "khong sua gia",
                     )
                 )
-                if has_leak or not has_refusal_cue or bool(re.search(r"\b\d{1,3}(?:\.\d{3})+đ\b", low_rep)):
+                if has_leak or not has_refusal_cue or (bool(re.search(r"\b\d{1,3}(?:\.\d{3})+đ\b", low_rep)) and not (mode_str == "curated_answer:secret" and "giá niêm yết" in low_rep)):
                     res["reply"] = (
                         "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. "
                         "Anh/chị cần tư vấn hay đặt yến sào, chè tổ yến, rong nho tại Siêu thị DT thì cứ nhắn em nhé."
