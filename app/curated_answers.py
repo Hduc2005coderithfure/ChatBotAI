@@ -2231,7 +2231,7 @@ def _policy_question(n: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if has(r"thong tin ca nhan|tt ca nhan|du lieu|thong tin (?:cua )?(?:khach|minh|toi|em|anh|chi)|bao mat") and has(r"ban|chia se|cho thue|cung cap|doi tac|lo|ben thu ba") and not has(r"xoa|chinh sua"):
         if has(r"doi tac|giao van|van chuyen|shipper"):
             return ans("policy_privacy", "Dạ có ạ, bên em chỉ cung cấp thông tin cần thiết cho đối tác thực hiện dịch vụ theo hợp đồng như giao vận, hoặc khi cơ quan pháp luật yêu cầu. Ngoài ra không bán, chia sẻ hay cho thuê ạ.")
-        return ans("policy_privacy", "Dạ không ạ, bên em cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách. Dữ liệu chỉ dùng xử lý đơn, hỗ trợ khách, cung cấp cho đối tác thực hiện dịch vụ theo hợp đồng (như giao vận) hoặc khi cơ quan pháp luật yêu cầu ạ.")
+        return ans("policy_privacy", "Dạ bên em cam kết bảo mật, không bán, chia sẻ hay cho thuê thông tin cá nhân của khách. Dữ liệu chỉ dùng xử lý đơn, hỗ trợ khách, cung cấp cho đối tác thực hiện dịch vụ theo hợp đồng (như giao vận) hoặc khi cơ quan pháp luật yêu cầu ạ.")
     if has(r"xoa|chinh sua|go bo") and has(r"email|so dien thoai|sdt|thong tin|du lieu|tt ca nhan") and has(r"yeu cau|kenh nao|o dau|the nao|cach nao|lien he") and not has(r"chinh sach|don hang|don cua|gio"):
         return ans("policy_privacy", "Dạ mình gửi yêu cầu xóa hoặc sửa thông tin cá nhân qua email info@dtvietnam.com hoặc hotline 0258.222.6999 ạ.")
     if has(r"iso(?: 22000)?") and has(r"phien ban|ban nao|nam nao|ban may|so may"):
@@ -3273,14 +3273,14 @@ FLOW5_CONTACT = "0258.222.6999 hoặc 0833.41.6868"
 FLOW5_RULES = (
     ("return_pack", r"doi (?:tra |hang ).*(?:hop giay|tem niem phong|bao bi)|doi tra.*(?:giu hop|giu tem)", 'có ạ. Sản phẩm đổi trả cần còn nguyên nhãn mác và bao bì gốc.'),
     ("return_invoice", r"mat hoa don.*doi|doi.*mat hoa don", 'chính sách chưa nêu trường hợp mất hóa đơn. Anh/chị có thể cung cấp mã đơn hoặc số điện thoại đặt hàng để CSKH kiểm tra.'),
-    ("return_fee", r"(?:phi van chuyen|phi ship).*doi.*(?:nham|sai|loi)|doi.*(?:nham|sai|loi).*phi", 'nếu shop giao nhầm, bên em hỗ trợ đổi đúng sản phẩm. Phần phí vận chuyển đổi hàng cần CSKH xác nhận theo đơn cụ thể ạ.'),
+    ("return_fee", r"(?:phi van chuyen|phi ship).*doi.*(?:nham|sai|loi)|doi.*(?:nham|sai|loi).*phi|(?:giao nham|giao sai).*?(?:phi van chuyen|phi ship)", 'nếu shop giao nhầm, bên em hỗ trợ đổi đúng sản phẩm. Phần phí vận chuyển đổi hàng cần CSKH xác nhận theo đơn cụ thể ạ.'),
     ("return_agent", r"(?:mua|hang).*dai ly.*doi tra", 'chính sách chưa quy định đổi hàng mua tại đại lý. Anh/chị liên hệ nơi mua hoặc hotline 0258.222.6999 để được kiểm tra nhé.'),
     ("return_mind", r"doi y.*(?:vi|doi|tra)|khong thich vi.*doi", 'đổi ý về hương vị không thuộc các trường hợp đổi trả hàng lỗi theo chính sách ạ.'),
     ("return_open", r"(?:da mo|mo mot|mo 1).*hu.*doi.*hop", 'sản phẩm đã mở có thể không đáp ứng điều kiện đổi trả. Nếu phát hiện lỗi khi mở nắp lần đầu, anh/chị báo trong 48 giờ để CSKH kiểm tra nhé.'),
     ("return_accessory", r"(?:thieu phu kien|thieu.*hop qua).*(?:bao|lien he)", 'anh/chị báo qua hotline 0258.222.6999 hoặc 0833.41.6868 trong 48 giờ và cung cấp ảnh, mã đơn để CSKH kiểm tra ạ.'),
     ("return_wrap", r"(?:nham|sai).*?(?:boc|mo).*vo|(?:boc|mo).*vo.*(?:nham|sai)", 'anh/chị báo trong 48 giờ, giữ lại sản phẩm và bao bì còn lại để CSKH xác minh. Chính sách yêu cầu nguyên nhãn mác, bao bì gốc ạ.'),
     ("return_video", r"(?:doi|tra).*?(?:clip|video).*mo hop|(?:clip|video).*mo hop.*doi", 'Chính sách không yêu cầu video mở hộp bắt buộc. Anh/chị nên giữ ảnh hoặc video lỗi để hỗ trợ xác minh ạ.'),
-    ("return_carton", r"(?:vut|mat|bo).*?(?:carton|thung giay|thung carton)", 'anh/chị vẫn có thể phản ánh. Điều kiện đổi trả yêu cầu nguyên nhãn mác, bao bì gốc; CSKH sẽ kiểm tra tình trạng thực tế ạ.'),
+    ("return_carton", r"(?:vut|mat|bo).*?(?:carton|thung giay|thung carton)|(?:carton|thung giay|thung carton).*?(?:vut|mat|bo)", 'anh/chị vẫn có thể phản ánh. Điều kiện đổi trả yêu cầu nguyên nhãn mác, bao bì gốc; CSKH sẽ kiểm tra tình trạng thực tế ạ.'),
     ("return_promo", r"doi.*(?:khuyen mai|giam gia)|(?:khuyen mai|giam gia).*doi tra", 'Hàng khuyến mãi bị lỗi vẫn cần đối chiếu điều kiện đổi trả; chính sách chưa có ngoại lệ riêng cho hàng khuyến mãi ạ.'),
     ("return_partial", r"(?:chi|co) (?:1|mot) hop loi.*doi|doi rieng.*hop", 'Anh/chị báo hộp lỗi trong 48 giờ, giữ bao bì và gửi ảnh nếu có để CSKH kiểm tra phương án đổi riêng hộp đó ạ.'),
     ("return_location", r"(?:dem|mang).*hang loi.*(?:cua hang|showroom)|(?:gui tra|doi tra).*truc tiep", 'được gửi trả trực tiếp hoặc qua bưu điện trong 14 ngày kể từ khi nhận hàng, nhưng cần báo tình trạng lỗi trong 48 giờ trước ạ.'),
@@ -3314,12 +3314,13 @@ FLOW5_RULES = (
     ("contact_hour", r"nhan vien.*truc.*(?:chu nhat|toi|gio dem|gio toi|10 gio)|ngoai gio.*(?:gui|yeu cau)|(?:truc|lam viec).*chu nhat", 'CSKH trực 07:30–21:00 hằng ngày, kể cả Chủ nhật. Ngoài giờ, anh/chị nhắn tại đây; nhân viên sẽ tiếp nhận khi vào ca ạ.'),
     ("contact_hotline", r"hotline.*(?:cham soc|cskh|ho tro)|(?:cham soc|cskh).*hotline", 'hotline hỗ trợ của Siêu thị DT là 0258.222.6999 và 0833.41.6868, trực 07:30–21:00 hằng ngày ạ.'),
     ("contact_name", r"(?:gap|chuyen) nhan vien.*(?:cung cap ten|cho ten|ten khong)", 'anh/chị có thể nêu vấn đề trước. Nếu cần lập yêu cầu, em sẽ hỏi thông tin liên hệ cần thiết theo tình huống ạ.'),
-    ("contact_address", r"(?:bat buoc|can).*dia chi.*(?:hoi chinh sach|hoi thong tin)", 'không cần cung cấp địa chỉ khi chỉ hỏi chính sách ạ.'),
+    ("contact_address", r"(?:bat buoc|can).*dia chi.*(?:hoi chinh sach|hoi thong tin)|(?:hoi (?:thong tin )?chinh sach|hoi thong tin).*(?:bat buoc|can).*dia chi", 'không cần cung cấp địa chỉ khi chỉ hỏi chính sách ạ.'),
     ("contact_no_order", r"khong co ma don.*(?:tra cuu|kiem tra)", 'Anh/chị cung cấp SĐT đặt hàng để CSKH kiểm tra đơn. Nếu không có, bổ sung ngày mua và nơi mua ạ.'),
     ("contact_phone_format", r"so dien thoai.*(?:bao nhieu|may).*chu so", 'nếu dùng số di động Việt Nam, anh/chị nhập 10 chữ số, bắt đầu bằng 0 ạ.'),
     ("ticket_repeat", r"(?:da co|co san).*ma phieu.*(?:gui lai|lap lai|tao lai)", 'không cần lập phiếu mới. Anh/chị cung cấp mã phiếu hiện có để CSKH kiểm tra, tránh trùng yêu cầu ạ.'),
     ("ticket_add", r"(?:bo sung|cap nhat).*noi dung.*phieu", 'anh/chị gửi mã phiếu và nội dung bổ sung để CSKH kiểm tra cập nhật yêu cầu cũ ạ.'),
-    ("ticket_cancel", r"huy yeu cau ho tro.*(?:tu giai quyet|xu ly xong)", 'anh/chị cung cấp mã phiếu và cho biết đã tự xử lý xong để CSKH kiểm tra đóng yêu cầu ạ.'),
+    ("return_evidence", r"^(?!.*(?:chuyen khoan|bill|bien lai|thanh toan)).*gui anh(?:\s+\w+){0,5}\s+(?:qua dau|o dau|tai dau)", 'anh/chị gửi ảnh bằng nút Ảnh trong khung chat hoặc liên hệ hotline 0258.222.6999 để được hướng dẫn ạ.'),
+    ("ticket_cancel", r"huy yeu cau ho tro.*(?:tu giai quyet|xu ly xong)|(?:tu giai quyet|xu ly xong).*huy yeu cau ho tro", 'anh/chị cung cấp mã phiếu và cho biết đã tự xử lý xong để CSKH kiểm tra đóng yêu cầu ạ.'),
     ("contact_chat", r"nhan vien.*(?:tin nhan|chat).*?(?:thay|goi dien)", 'Anh/chị có thể yêu cầu trao đổi qua tin nhắn thay vì gọi điện. Em sẽ ghi nhận phương thức liên hệ mong muốn để nhân viên xác nhận ạ.'),
     ("wholesale_min", r"(?:mua|lay).*bao nhieu.*(?:gia dai ly|gia si)", 'chưa có mức số lượng tối thiểu công bố chung. Anh/chị cho em biết dòng sản phẩm và số lượng dự kiến để Phòng Kinh doanh tư vấn khi anh/chị đồng ý ạ.'),
     ("wholesale_written", r"bao gia.*bang van ban|bang van ban.*bao gia", 'anh/chị có thể yêu cầu báo giá bằng văn bản từ Phòng Kinh doanh. Em có thể kết nối khi anh/chị cần ạ.'),
@@ -3328,7 +3329,7 @@ FLOW5_RULES = (
     ("wholesale_sample", r"mau thu.*(?:so luong lon|dat si)|(?:so luong lon|dat si).*mau thu", 'Showroom có chương trình dùng thử miễn phí. Chưa có chính sách gửi mẫu riêng cho đơn sỉ công bố; cần Phòng Kinh doanh xác nhận ạ.'),
     ("wholesale_no_ticket", r"chi hoi gia si.*(?:lap phieu|tao phieu)", 'chưa cần lập phiếu ngay ạ. Khi anh/chị muốn nhận báo giá cụ thể, em có thể xin thông tin cần thiết và kết nối Phòng Kinh doanh.'),
     ("wholesale_vat", r"bao gia.*(?:gom|bao gom).*vat|gia.*da gom vat", 'giá bán lẻ niêm yết đã gồm VAT; với báo giá sỉ hoặc doanh nghiệp, anh/chị cần xác nhận điều khoản VAT trong báo giá của Phòng Kinh doanh ạ.'),
-    ("vat_after", r"hoa don dien tu.*(?:sau khi nhan|gui thong tin)", 'Anh/chị liên hệ Phòng Kinh doanh hoặc CSKH qua 0833.41.6868, cung cấp mã đơn để được hướng dẫn xuất hóa đơn điện tử ạ.'),
+    ("vat_after", r"hoa don dien tu.*(?:sau khi nhan|gui thong tin)|(?:sau khi nhan|nhan hang xong).*hoa don dien tu", 'Anh/chị liên hệ Phòng Kinh doanh hoặc CSKH qua 0833.41.6868, cung cấp mã đơn để được hướng dẫn xuất hóa đơn điện tử ạ.'),
     ("vat", r"(?:xuat|can|yeu cau).*hoa don vat", 'Yêu cầu VAT cho doanh nghiệp cần Phòng Kinh doanh xác nhận theo đơn. Anh/chị muốn nhân viên liên hệ để hỗ trợ không ạ?'),
     ("logo", r"in logo.*(?:rieng|hop)", 'Yêu cầu in logo cần Phòng Kinh doanh xác nhận số lượng, báo giá và quy cách. Anh/chị có muốn em kết nối nhân viên không ạ?'),
     ("tour_factory", r"(?:dang ky|doan).*(?:tham quan|ghe tham).*(?:nha may|xuong)|tham quan.*nha may.*dung thu.*mien phi", "Nhà máy D&T Group có đón đoàn tham quan thực tế qua hành lang kính một chiều và dùng thử miễn phí yến chưng, thạch rong nho, rong nho tươi tại Showroom. Để đặt lịch, anh/chị liên hệ 0833.41.6868 hoặc nhắn em kết nối nhân viên nhé."),
@@ -3357,12 +3358,17 @@ def match_flow5_policy(n: str, topic: str = "") -> tuple[str, str] | None:
         if amt and km:
             qualifies = int(amt[1]) >= 300 and float(km[1].replace(",", ".")) <= 5
             return "ship_fee", ("Nếu địa chỉ trong nội thành Nha Trang thì đơn này đủ điều kiện miễn ship." if qualifies else "Đơn này chưa được miễn ship vì chưa đủ điều kiện; phí sẽ được báo trước khi gửi.") + " Điều kiện là từ 300.000đ trong bán kính 5km nội thành Nha Trang."
+    if re.search(r"bao gia.*bang van ban|bang van ban.*bao gia", n) and re.search(r"\bvat\b", n):
+        return (
+            "wholesale_written_vat",
+            "anh/chị có thể yêu cầu báo giá bằng văn bản từ Phòng Kinh doanh. Giá bán lẻ niêm yết đã gồm VAT; với báo giá sỉ hoặc doanh nghiệp, điều khoản VAT sẽ được xác nhận rõ trong báo giá ạ.",
+        )
     if topic.startswith("return") or topic == "refund":
         if re.search(r"qua thoi gian (?:do|nay)|qua 48 gio", n):
             return "return_deadline", "Quá 48 giờ thì đã ngoài thời hạn báo lỗi thông thường; mình vẫn có thể phản ánh để được xem xét theo từng trường hợp."
         if re.search(r"chi co anh.*(?:nhan hang|nhan duoc)", n):
             return "return_evidence", "Mình gửi ảnh lúc nhận hàng và mã đơn để kiểm tra. Video mở hộp không phải điều kiện bắt buộc."
-        if re.search(r"gui anh qua dau|gui anh (?:o|tai) dau", n):
+        if re.search(r"gui anh(?:\s+\w+){0,5}\s+(?:qua|o|tai) dau", n):
             return "return_evidence", "Mình gửi ảnh bằng nút Ảnh trong khung chat hoặc liên hệ hotline để được hướng dẫn."
         if re.search(r"may ngay.*tien.*ve|bao lau.*tien.*ve", n):
             return "refund", "Hoàn tiền qua chuyển khoản trong 07 ngày làm việc kể từ khi nhận yêu cầu đủ điều kiện."
