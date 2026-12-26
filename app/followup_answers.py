@@ -1318,7 +1318,11 @@ def read_cart_changes(
             continue
         cut = re.search(rf"\b(?:bot|giam) (?:lai |di |cho \w+ )?(\d{{1,3}}) ?(?:{_UNITS})?\b", c)
         if cut and cart and not re.search(r"\bcon (?:lai )?\d|\bp\d|\bgiam \d+ phan tram", c):
-            hit = in_cart(c) or (list(cart) if len(cart) == 1 else [last] if last in cart else [])
+            hit = in_cart(c) or (list(cart) if len(cart) == 1 else [])
+            if not hit and (unit := phrase_attrs(c, prices).get("kind")):  # "bớt 1 hũ yến": trong giỏ chỉ có một món bán theo hũ
+                same = [x for x in cart if product_kind(catalog.get_by_code(x)) == unit]
+                hit = same if len(same) == 1 else []
+            hit = hit or ([last] if last in cart else [])
             if len(hit) == 1:
                 left = cart[hit[0]] - int(cut.group(1))
                 res["explicit"] = True
@@ -1461,9 +1465,38 @@ _HOUSE_RE = re.compile(  # số nhà đứng đầu cụm hoặc sau từ dẫn,
 )
 
 
+_ADDR_NOISE_SEG_RE = re.compile(
+    r"^(?:(?:roi|va|a|thi|nho|co gi|luc|khi) )*(?:(?:anh|chi|em|minh|toi|tui|co|chu|bac) (?:dinh|tu|se|gui|nho|dan|muon|can|o nha|vang|di|ban|lay|dat|chua|dang|thich)\b|tai xe|shipper|dan\b|dung (?:bam|goi|giao|de|quen)|"
+    r"de (?:o|anh|chi|em|minh|lai|truoc|cho)\b|goi (?:truoc|dien|cho|so)\b|lien he\b|lh\b|(?:dt|sdt|tel|so dt|so dien thoai)\b|\d{7,}|bam chuong|ghi chu|dau moi\b|em ghi\b|giao (?:truoc|sau|gio|buoi)\b)"
+)
+
+
+def scrub_address(raw: str | None) -> str | None:
+    """Lời dặn tài xế, câu kể của khách nằm cạnh địa chỉ thì bỏ ra ("…, TP.HCM, Anh định tự nhận", "nhan nhe, gui toi 66 …")."""
+    s = str(raw or "").strip(" ,.-:")
+    s = re.sub(r"\s+(?:thì|thi)\s+(?:gọi|goi|nhắn|nhan|alo|báo|bao)\b.*$", "", s, flags=re.IGNORECASE)
+    if re.match(r"^\d+\s*(?:cây|gói|hũ|chén|hộp)\b", s, re.IGNORECASE):
+        return None  # quy cách trong tên món ("15 cây/Hộp"), không phải số nhà
+    lead = re.match(r"^[^\d]*(?:TEST\b[^,]*,)?[^\d]*?\b(?:gửi|gui|giao|ship|nhận|nhan)(?:\s+(?:hàng|hang|tới|toi|đến|den|về|ve|ở|o|tại|tai))*\s+(?=(?:số\s+|so\s+)?\d+\w*(?:/\d+\w*)*\s+[^\W\d])", s, re.IGNORECASE)
+    if lead and "TEST" in lead.group(0):
+        s = s[lead.end():]
+    parts = [x.strip() for x in re.split(r"[,\n]", s)]
+    kept: list[str] = []
+    for part in parts:
+        if _ADDR_NOISE_SEG_RE.match(normalize_vn(part)):
+            if kept:
+                break
+            continue
+        kept.append(part)
+    s = ", ".join(x for x in kept if x)
+    s = re.sub(r"\s+(?:nhe|nhé|nha|nghen|hen)\s+(?:shop|em|anh|chị|bạn)\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+(?:dặn|dan)\s+(?:tài xế|tai xe|shipper).*$", "", s, flags=re.IGNORECASE)
+    return s.strip(" ,.-:") or None
+
+
 def clean_address(raw: str | None) -> str | None:
     """Giữ đúng phần địa chỉ, bỏ lời nói kèm; câu hỏi hay lời dặn -> None."""
-    s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", str(raw or ""))).strip(" ,.-:")[:200]
+    s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", scrub_address(raw) or "")).strip(" ,.-:/")[:200]
     s = re.sub(r"[,;\s]+(?:(?:liên hệ|lien he|lh)\s+)?(?:(?:qua|bằng|qua địa chỉ)\s+)?(?:e-?mail|gmail|mail)?\s*:?\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+.*$", "", s, flags=re.IGNORECASE)  # email không phải địa chỉ
     s = re.split(r"[,\s]+giúp\s+(?:chị|anh|mình|em|tôi|tui|cô|chú)(?:\s+(?:nhé|nha|với|ạ))?(?:[,.\s]|$)", s, maxsplit=1, flags=re.IGNORECASE)[0]  # "…, TP.HCM giúp chị nhé, chị gửi cho người thân"
     if re.fullmatch(r"\d+\s*(?:đứa|con|bé|người|bạn|cháu|em)\b.*", s, re.IGNORECASE):

@@ -1,0 +1,92 @@
+"""Luồng 3 và 4 (26/12/2026): các nguyên nhân sai tìm được từ 4 bộ câu lạ (L3n, L3p, L4n, L4p). Tên, SĐT trong test khác bộ đo."""
+import asyncio
+
+import pytest
+
+from tests.test_luong4_dat_mon_kieu_khac import _chat
+
+
+def run(tmp_path, turns):
+    return asyncio.run(_chat(tmp_path, turns))
+
+
+# --- Luồng 4: số lượng, quy cách, thông tin nhận hàng ---
+@pytest.mark.parametrize("message,cart", [
+    ("Mình lấy một khay màng co 6 hũ yến đường phèn DTNest. Giao 12 Lê Lợi, Huế, TEST 71, 0900000071.", {"DT-YDP70C": 1}),
+    ("Hai hộp 12 gói thạch mềm rong nho Okinawa nhé. TEST 72, 0900000072, giao 36 Lý Thường Kiệt, Hà Nội.", {"TM4V": 2}),
+    ("Em lấy một hộp rong nho Okinawa 240g loại 12 gói nha, ghi TEST 73, gửi 72 Lê Thánh Tôn, TP.HCM.", {"DT-RH240": 1}),
+    ("Gửi cho TEST 74 qua 0900000074 tại 58 Quốc Tử Giám, Hà Nội hai hộp rong nho Okinawa loại 100g, mỗi hộp 5 gói nhé.", {"DT-RH100": 2}),
+    ("Gửi 1 chén chè yến rong nho DTNest qua 1 Bạch Đằng, Đà Nẵng nha, TEST 75 nhận, lấy kèm 2 chén chè yến ngũ vị DTNest nữa, số 0900000075.", {"CYRN": 1, "CYNV": 2}),
+    ("Nhận hộp chè yến cao cấp DTNest 2 chén, một hộp thôi nhé. Người nhận TEST 76, 2 Hùng Vương, Đà Nẵng, 0900000076.", {"CYH2": 1}),
+    ("Cho mẹ em dùng, 3 hũ lẻ không đường DTNest 70ml. Đến 2 Hải Triều, TP.HCM thì gọi trước cho em qua 0900000077, tên trên đơn TEST 77 nha.", {"DT-YKD70": 3}),
+])
+def test_full_order_in_one_message_reads_quantity_not_pack_size(tmp_path, message, cart):
+    _, got, draft, _ = run(tmp_path, [message])
+    assert got == cart
+    assert str(draft["customer_name"]).startswith("TEST 7") and draft["shipping_address"] and "gọi" not in draft["shipping_address"]
+
+
+def test_street_named_dong_khoi_is_an_address_not_money(tmp_path):
+    _, _, draft, _ = run(tmp_path, ["TEST 81 lấy 2 hũ lẻ yến đường phèn DTNest 70ml, 0900000081, 1 Đồng Khởi, TP.HCM."])
+    assert draft["shipping_address"] == "1 Đồng Khởi, TP.HCM"
+
+
+ORDER = "TEST 82, 0900000082, 9 Lê Lợi, Huế, "
+
+
+@pytest.mark.parametrize("first,second,cart", [
+    ("1 khay màng co yến đường phèn DTNest 6 hũ", "Hủy khay giúp mình, thay bằng 1 lốc DTNest đường phèn 6 hũ có quai xách nha.", {"DT-YDP70L6": 1}),
+    ("1 hộp rong nho Okinawa 100g 5 gói và 4 hũ yến đường phèn KhaNest 70ml", "Bớt đi 1 hũ yến nhé, hộp rong nho vẫn giao nguyên.", {"DT-RH100": 1, "KN-YDP70": 3}),
+    ("2 hũ yến không đường DTNest 70ml", "Số nhận là 0900000083. À đổi cả 2 hũ thành yến đường phèn DTNest 70ml giúp em.", {"DT-YDP70": 2}),
+])
+def test_edit_before_confirming_changes_only_what_was_said(tmp_path, first, second, cart):
+    _, got, _, _ = run(tmp_path, [ORDER + first, second])
+    assert got == cart
+
+
+def test_new_address_with_a_note_for_the_shipper_is_saved(tmp_path):
+    _, _, draft, _ = run(tmp_path, [ORDER + "2 hộp rong nho Okinawa 100g 5 gói", "Đổi chỗ giao sang 17 Tràng Tiền, Hà Nội nha. Shipper tới thì gọi trước."])
+    assert draft["shipping_address"].startswith("17 Tràng Tiền, Hà Nội")
+
+
+def test_order_without_pack_type_asks_then_keeps_quantity_and_contact(tmp_path):
+    replies, _, draft, _ = run(tmp_path, ["Giao 1 Lê Duẩn, Huế cho TEST 84, 0900000084. Mình đặt 2 yến chưng đường phèn DTNest.", "Ý mình là khay màng co 6 hũ ấy."])
+    assert "quy cách nào" in replies[0]
+    assert [(i["product_code"], i["qty"]) for i in draft["items"]] == [("DT-YDP70C", 2)]
+    assert draft["shipping_address"] == "1 Lê Duẩn, Huế"
+
+
+@pytest.mark.parametrize("message", [
+    "Giao 56 Nguyễn Du, Hà Nội, 0900000085, tên TEST 85. Món em chọn là yến đông trùng hạ thảo DTNest hũ lẻ 70 ml, số hũ em chưa nhắn nha.",
+    "Giao 28 Lê Lợi, Huế, TEST 86 nhận, 0900000086. Rong nho Okinawa hộp 5 gói 100g, SL 0.",
+])
+def test_missing_or_zero_quantity_is_asked_never_guessed(tmp_path, message):
+    replies, cart, _, _ = run(tmp_path, [message])
+    assert not cart and "số lượng" in replies[0]
+
+
+def test_one_bad_quantity_does_not_drop_the_other_item(tmp_path):
+    replies, cart, _, _ = run(tmp_path, ["Anh lấy 1 chén chè yến ngũ vị DTNest và -2 hũ DTNest đông trùng hạ thảo 70ml. TEST 87, 1 Tràng Tiền, Hà Nội, 0900000087."])
+    assert cart == {"CYNV": 1} and "đông trùng" in replies[0]
+
+
+# --- Luồng 3: gợi ý theo ngân sách, người dùng ---
+@pytest.mark.parametrize("turns,has,hasnt", [
+    (["thằng cháu vừa tròn 3, hũ nhỏ có mấy kiểu để lựa?"], ["trẻ em"], ["480.000đ"]),
+    (["ông nội sinh nhật, có hộp yến người lớn chưa tới 350k không em?"], ["Hộp quà"], ["70ml: 37.000đ", "380.000đ"]),
+    (["dì tui dặn đừng mua yến phèn nữa, cho coi hũ lẻ với"], ["không đường"], ["Yến chưng đường phèn 70ml"]),
+    (["kiếm hộp quà cho sếp, ví 400k"], ["380.000đ"], ["480.000đ", "600.000đ"]),
+    (["chị đang kiêng ngọt, xem giúp yến hũ lẻ và hộp quà", "6 hũ rời với nguyên hộp bên nào rẻ tiền hàng hơn?"], ["270.000đ", "290.000đ", "20.000đ"], []),
+    (["Cho xem chè yến chén lẻ tầm 100 đến 200k", "đổi sang hộp 2 chén thì thêm bao nhiêu so với mua mỗi vị 1 chén?"], ["220.000đ", "250.000đ", "30.000đ"], []),
+    (["bé 6 tháng bắt đầu tập ăn, cho nếm miếng yến được không?"], ["dưới 1 tuổi", "chưa nên"], ["38.000đ"]),
+])
+def test_suggestions_follow_budget_person_and_what_was_refused(tmp_path, turns, has, hasnt):
+    replies, cart, _, _ = run(tmp_path, turns)
+    assert not cart
+    assert all(x in replies[-1] for x in has), replies[-1]
+    assert not any(x in replies[-1] for x in hasnt), replies[-1]
+
+
+def test_comparing_loose_jars_with_the_box_never_adds_to_cart(tmp_path):
+    replies, cart, _, _ = run(tmp_path, ["tui né đường kính, có kiểu mua thử với kiểu đem biếu hông?", "6 hũ mua rời mắc hơn hộp quà hay rẻ hơn ta?"])
+    assert not cart and "20.000đ" in replies[-1]
