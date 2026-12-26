@@ -852,6 +852,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and not detect_adverse_reaction_report(message)
         )
         result: dict[str, Any] | None = None
+        # Xét cả câu trước khi tách ý để câu ngoài lề không làm mất sản phẩm
+        # đang xem, và phần yêu cầu bị từ chối không đi vào bộ ghi đơn/phiếu.
+        if (action == "chat" and message and not has_img and not is_mock_n8n
+                and not request.app.state.sheets_store.simulate_read_error
+                and not detect_adverse_reaction_report(message)):
+            guarded = await request.app.state.mvp_engine.try_handle_flow6_context(session_id, message)
+            if guarded is not None:
+                guarded["brain_tier"] = classify_response_brain_tier(guarded["business_state"], guarded["integration_mode"])
+                return guarded
         if can_multi:
             active_draft = await request.app.state.storage.get_active_draft(session_id)
             ctx_pre = await request.app.state.mvp_engine._load_ctx(session_id)
@@ -910,6 +919,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         focus_before = await _talk_focus(request, session_id) if action == "chat" else None
+        original_chat = str(payload.get("message") or "") if action == "chat" else ""
         if action == "chat" and isinstance(payload, dict) and payload.get("message"):
             try:
                 clear_msg = await request.app.state.mvp_engine.rewrite_followup(session_id, str(payload["message"]))
@@ -919,6 +929,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 pass
         result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
+            if (result.get("business_state") == "DRAFT_READY" and original_chat != payload.get("message")
+                    and re.search(r"\bhop (?:luc nay|khong duong do)\b.*\b(?:cod|nhan hang tra tien)\b", normalize_vn(original_chat))):
+                result["reply"] += "\nMình thanh toán khi nhận hàng (COD). Phí giao sẽ được báo trước khi gửi ạ."
             try:
                 if not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_"):
                     await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
@@ -931,7 +944,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if who and who != engine_ctx.get("talk_who"):
                     engine_ctx["talk_who"] = who
                     await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
-                result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+                if result.get("business_state") != "CONSULT_MISSING_FIELD" or "bộ phận kho/kỹ thuật" not in str(result.get("reply")):
+                    result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
             except Exception as style_err:
                 logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:
