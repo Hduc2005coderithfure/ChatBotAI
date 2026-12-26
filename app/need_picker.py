@@ -41,7 +41,7 @@ _KIND_RES: list[tuple[str, str]] = [
     ("loc", r"loc(?! (?:lai|giup|vai|cho|ra|theo|may|hai|2|3|ba))"),
     ("khay", r"khay"),
     ("hop", r"(?<!phu )(?<!thich )(?<!ket )(?<!truong )hop(?! (?:voi (?:nguoi|be|ong|ba|me|minh|tui|em)|y|ly|cho|nhat|hon|de|moc|gu|khau vi)\b)|(?:voi|hay|hoac|va) hop|mua bieu"),
-    ("chen", r"(?<!\d )(?<!hai )(?<!bon )(?<!may )chen|mot chen|1 chen"),
+    ("chen", r"(?<!\d )(?<!hai )(?<!bon )(?<!may )chen(?! (?:anh|hinh|vo|vao)\b)|mot chen|1 chen"),
 ]
 _FLAVORS = {"dau": "vi dau", "dua luoi": "vi dua luoi", "xoai": "vi xoai", "vai": "vi vai", "viet quat": "vi viet quat"}
 _FLAVOR_SAID = {"dau": r"dâu\b", "dua luoi": r"dưa lưới|dua luoi", "xoai": r"xoài|xoai\b", "vai": r"vải\b", "viet quat": r"việt quất|viet quat"}
@@ -54,14 +54,14 @@ _ASK_RE = re.compile(
 )
 # Câu của việc khác (sau bán, chính sách, sỉ, cam kết): không phải nhờ gợi ý món
 _NOT_MINE_RE = re.compile(
-    r"\b(?:ship|phi giao|voucher|ma giam|khuyen mai|uu dai|giam gia|chiet khau|(?<!bac )si|dai ly|(?<!thuc )vat|hoa don|in logo|nhan vien|doi tra|hoan tien|khieu nai|don (?:hang|cua|minh|do|nay)|"
+    r"\b(?:ship|phi giao|voucher|ma giam|khuyen mai|uu dai|giam gia|chiet khau|(?<!bac )si|dai ly|(?<!thuc )(?<!an )vat|hoa don|in logo|nhan vien|doi tra|hoan tien|khieu nai|don (?:hang|cua|minh|do|nay)|"
     r"re nhat|dat nhat|dia chi|sdt|so dien thoai|chuyen khoan|tai khoan|thiep|loi chuc|viet tay|calo|kcal|cam ket|bao dam|dam bao|dong kiem|mo kien|nhiem cheo|hai quan|nhap canh|giay to|chung nhan|thay (?:the )?thuoc|(?:chua|khoi|tri|het) benh|tac dung|"
     r"doi thu|ben khac|cho khac|re the|dat the|mac the|gia that|gia goc|ha duong|moi giao|vua giao|mop|bep|nut|be nat|ho nap|hong|hu hong)\b"
 )
 # Hỏi thông tin về món (cách dùng, bảo quản, mang máy bay): chỉ là gợi ý món khi cùng câu có nêu khoảng tiền
 _INFO_RE = re.compile(
     r"\b(?:bao quan|de duoc bao lau|han su dung|hsd|date|xach tay|ky gui|may bay|theo nhan|nhan ghi|huong dan|lieu|lac|muc nao|chung nao|la tu dau|tu dau|vi sao|tai sao|gia (?:bao nhieu|sao|the nao)|(?<!xem )(?<!cho )may hu|may chen|gom|la gi|khac (?:gi|nhau|cho)|"
-    r"tuoi may|ngay (?:uong|dung)|uong may|dung duoc khong|bao nhieu|may thang|mot tuan|tuan may|vo tu|bao nhieu (?:gam|phan tram))\b"
+    r"tuoi may|ngay (?:uong|dung)|uong may|dung duoc khong|bao nhieu|may thang|mot tuan|tuan may|vo tu|bao nhieu (?:gam|phan tram)|sot me|nuoc cham|xac nhan)\b"
 )
 _ORDER_RE = re.compile(
     r"\b(?:dat(?! (?:hon|the|nhat|qua))|chot|len don|giao (?:cho|den|toi|ve))\b|^(?:cho|lay|mua)(?: \w+)? (?:\d+|mot|hai|ba|bon|nam|sau) (?:hu|hop|loc|khay|goi|chen|tui)\b|\blay (?:luon )?(?:\d+|mot|hai|ba) (?:hu|hop|loc|khay|goi|chen|tui)\b(?! (?:la|thi|re|dat)\b)"
@@ -75,13 +75,16 @@ _FOLLOW_RE = re.compile(
 )
 _DIFF_RE = re.compile(r"\b(?:lech|chenh|hon kem|cung gia|re (?:tien (?:hang )?)?hon|bot duoc|them bao nhieu so|re hon|dat hon|mac hon|hon nhau|cao hon|thap hon|venh|chenh lech|bot bao nhieu so|hon (?:\w+ ){0,4}bao nhieu)\b")
 
+_SO_VOI_RE = re.compile(r"\bso (?:cai|goi|hop|hu|loc|khay|loai|mau|thu)\b.*\b(?:voi|va)\b")  # "so cái zip với hộp nhỏ"
+
 _ELDER = r"ong ba|ong (?:noi|ngoai|em|minh|anh|chi|cu)|ba (?:noi|ngoai|em|minh|cu)|cha me|bo me|ba me|lon tuoi|nguoi gia|(?:cho|bieu|tham|mua cho|tang) (?:ong|ba|bo|me|cha|ma|tia|thay|co giao|cu)|bac (?:tui|toi|minh|em)|(?:cong|nha) cu|(?:me|bo|ba|cha) (?:em|minh|chi|anh|chong|vo|toi)"
 _BOSS = r"sep|doi tac|cap tren|khach hang|vip"
 _SICK = r"tieu duong|duong huyet|dieu tri|benh nen|huyet ap|uong thuoc"
 _PREG = r"bau|mang thai|thai ky|co thai"
+_EARLY_RE = re.compile(r"\b(?:bau|thai) (?:\w+ ){0,2}?(?:[1-3]|mot|hai|ba) (?:thang|tuan)\b|\b(?:3|ba) thang dau\b|\bthang (?:thu )?(?:nhat|hai|ba|[1-3])\b(?! (?:tuoi|\d))|\bnghen\b")
 _ALLERGY = r"di ung"
 _VEGAN = r"an chay|chay truong|thuan chay|do chay"
-_GIFT = r"bieu|tang|(?:mua|lam|hop|mon|tui|goi|chuong|chon|bo|tien) qua|qua (?:bieu|tang|tet|cho|cap)|tham|chuc tet|ghe nha"
+_GIFT = r"bieu|tang|(?:mua|lam|hop|mon|tui|goi|chuong|chon|bo|tien) qua|qua (?:bieu|tang|tet|cho|cap)|tham|chuc tet|ghe nha|di chuc"
 
 
 _NOT_MONEY = r"(?! ?(?:k\b|đ\b|đồng\b|tr\b|triệu|nghìn|ngàn|nghin|ngan|trăm|tram|ml|g\b|gr|gam|gram|%|hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|cây|phần|món|mẫu|loại|kiểu|người|bé|đứa|tuổi|tuần|tháng|ngày|năm|giờ|phút|lần|hu\b|hop\b|loc\b|goi\b|tui\b|chen\b|mon\b|mau\b|loai\b|nguoi\b|tuoi\b|thang\b|ngay\b|phan\b|t\b|th\b|\d|[.,/]\d))"
@@ -90,6 +93,18 @@ _NUM_VI = {"một": "1", "mot": "1", "hai": "2", "ba": "3", "bốn": "4", "bon":
 # Cách nói miệng, tiếng địa phương -> cách nói chuẩn mà các bộ đọc phía dưới hiểu
 _SAY: tuple[tuple[str, Any], ...] = (
     (r"\b(?:đc|dc|đk|đựoc)\b", "được"),
+    (r"\blọc\b", "tìm"),  # bỏ dấu thì "lọc" lẫn với "lốc"
+    (r"\b(?:trong |ở )?bếp\b", "ở nhà"),  # bỏ dấu thì "bếp" lẫn với "bẹp"
+    (r"\bthầy u\b", "bố mẹ"), (r"^u (?=(?:nhà |bên )?(?:em|mình|tui|tôi|anh|chị)\b)", "mẹ "),
+    (r"\b(?:xách|mang|đem|kiếm) quà\b", "biếu quà"),  # có dấu mới chắc là quà, "xách qua" thì không
+    (r"\b(?:dạng|loại|kiểu) (?:xách |mang |đem )?(?:đi )?(?:thăm|biếu|tặng|làm quà)\b", "hộp quà biếu"),
+    (r"\b(?:dạng|loại|kiểu) nhiều hũ\b", "lốc hay khay"),
+    (r"\b(?:cả|nguyên) lố\b", "cả lốc"),
+    (r"\b(?:ngại|khỏi|đừng|(?:chứ )?(?:không|ko|k|hông|hong|chưa)(?: (?:muốn|cần|dám))?) (?:ôm|rinh|vác|khuân)(?: (?:cả|nguyên|luôn))* (lốc|khay|hộp|thùng)\b", r"không lấy \1"),
+    (r"\b(hộp(?: quà)?|lốc|khay|thố)(?: (?:đẹp|cứng|sang|xịn))? (?:phí|tốn|uổng)(?: tiền)?\b", r"không lấy \1"),
+    (r"(?<!thị )(?<!shop )(?<!hàng )\b(?-i:DT)\b(?! ?nest|-)", "DTNest"), (r"\b(hũ|hộp|lốc|khay) dt\b(?! ?nest)", r"\1 DTNest"),
+    (r"\b(\d{2,3}k) (?:trở |đổ |đo |do )?(?:lui|xuống dưới)\b", r"\1 đổ lại"),
+    (r"\b(?:cùng lắm|cung lam)(?= \d)", "tối đa"), (r"\b(?:còn|con) (?:có|co|mỗi|moi|chỉ|chi)(?= \d{2,3}\b)", "còn"),
     (r"\b(?:nghía|soi)(?= )", "xem"), (r"\blọ\b", "hũ"), (r"\btem(?= (?:đúng|giá))", "giá"),
     (r"\b(\d{1,2})th\b", r"\1 tháng"), (r"\bnửa triệu\b", "500k"), (r"\bđổ lui\b", "đổ lại"),
     (r"\b(?:ví|ngân quỹ|khóa|khoá)(?= (?:tối đa |tầm )?\d)", "ngân sách"),
@@ -98,6 +113,7 @@ _SAY: tuple[tuple[str, Any], ...] = (
     (r"\b(?:né|đừng lấy|tránh|(?:không|ko|k|hong|hông)(?: (?:muốn|thích))?(?: (?:dùng|lấy|ăn|uống))?)(?: (?:loại|dòng|món|thứ|có))* đường phèn\b", "kiêng đường"),
     (r"\b(?:chán|ngán)(?= (?:loại|dòng|món|vị|hũ|hộp|cái)\b)", "không thích"),
     (r"\bnhích (?:được |lên |thêm )*(?=\d)", "tối đa "),
+    (r"(?<!đường )(?<!duong )\bphèn\b", "đường phèn"),
     (r"\brong (?=(?:đóng|kiểu|dạng|trộn|với|okinawa)\b)", "rong nho "),
     (r"\b(\d{2,3}) (?:đổ lại|đổ xuống|trở xuống|trở lại)\b", r"\1k đổ lại"),
     (r"\bnửa (?:củ|triệu)\b|\bnua (?:cu|trieu)\b", "500k"),
@@ -112,7 +128,7 @@ _SAY: tuple[tuple[str, Any], ...] = (
     (r"\b(?:đừng|không lấy|bỏ|trừ|khỏi)(?: (?:hộp|loại|dòng|hàng|món|mấy|cái))*(?: riêng)? (?:cho|của) (?:trẻ(?: em| nhỏ)?|bé|con nít)\b", "không lấy yến trẻ em"),
     (r"\bngại(?: cả)? (?=hộp|lốc|khay)", "không lấy "),
     (r"\b(?:tờ|to) (\d{2,3})\b" + _NOT_MONEY, r"có \1k"),
-    (r"\b(dưới|duoi|trên|tren|trần|tran|tối đa|toi da|không quá|khong qua|tầm|tam|khoảng|khoang|còn(?: đúng)?|con(?: dung)?|xuống(?: còn)?|xuong(?: con)?|góp|gop|dư|du|mức|muc|lên|len) (\d{2,3})\b" + _NOT_MONEY, r"\1 \2k"),
+    (r"\b(dưới|duoi|trên|tren|trần|tran|tối đa|toi da|không quá|khong qua|tầm|tam|khoảng|khoang|còn(?: đúng)?|con(?: dung)?|xuống(?: còn)?|xuong(?: con)?|ngân sách|góp|gop|dư|du|mức|muc|lên|len) (\d{2,3})\b" + _NOT_MONEY, r"\1 \2k"),
     (r"\b(?:dư|du|góp|gop|cầm|cam|dùng|có đúng|co dung) (?=\d{2,4}k\b)", "có "),
     (r"\b(?:chị|anh|cô|chú|bác|bà|ông|mẹ|bố|ba|má|mạ|ổng|bả|thầy|nhà|em|mình|tui|tôi|lại|cứ|\w+ lại) chê\b", "không thích"),
     (r"(?<![^\W_])((?:cái |món |mấy )?(?:hộp quà|hộp|lốc|khay|thố|chè|zip|gói zip))(?: làm)? chi cho (?:phí|tốn|mệt)\b", r"không lấy \1"),
@@ -126,7 +142,7 @@ _SAY: tuple[tuple[str, Any], ...] = (
     (r"\b(?:loại|dòng|mẫu|yến) (?:cho người )?kiêng\b(?! (?:ngọt|đường))|\bchất ngọt ăn kiêng\b|\bchat ngot an kieng\b", "loại không đường"),
     (r"\b(?:nửa năm|nua nam|sáu tháng|sau thang)\b", "6 tháng tuổi"),
     (r"\b(\d{1,2}) ?th\b", r"\1 tháng"),
-    (r"\b(?:lên|được|tròn) (ba|bốn|năm|sáu|hai)\b(?! (?:hũ|hộp|lốc|khay|gói|túi|trăm|mẫu|loại|món|tháng|tuần|mươi))", lambda m: f"{_NUM_VI[m[1].lower()]} tuổi"),
+    (r"\b(?:lên|được|tròn) (ba|bốn|năm|sáu|hai)\b(?! (?:hũ|hộp|lốc|khay|gói|túi|trăm|mẫu|loại|món|tháng|tuần|mươi|miếng|muỗng|bữa|lần|ngày|năm|người|đứa|bé|cái|chén|vị|ba|bốn))", lambda m: f"{_NUM_VI[m[1].lower()]} tuổi"),
     (r"\b(?:nhóc|cu cậu|cu tí|cu tèo|cậu nhóc|bé út|tụi nhỏ|sắp nhỏ|ma đen|thôi nôi|thoi noi)\b", "bé"),
     (r"\b(?:thầy|thay|cô|co) (?:cũ|cu|chủ nhiệm|chu nhiem|giáo|giao)\b|\bcảm ơn (?:cô|thầy)\b", "biếu thầy cô giáo"),
     (r"\b(?:cha|ba|bố|má|mẹ|mạ|ông|bà|nội|ngoại) (?:tui|tớ|t|tao|mị|tau)\b|\b(?:biếu|cho|né|đem cho|mua cho) (?:nội|ngoại)\b|\b(?:nội|ngoại) (?:né|kiêng|thích|khoái|dặn)\b", _ELDER_MARK),
@@ -135,8 +151,19 @@ _SAY: tuple[tuple[str, Any], ...] = (
 )
 
 
+_VEGAN_LINES = ("rong_nho", "thach", "thach_mem")
+_BRANDS = ("khanest", "dtnest", "okinawa", "khasea")
+
+
+def _brands_in(n: str) -> list[str]:
+    t = n.replace("kha nest", "khanest").replace("dt nest", "dtnest")
+    return [b for b in _BRANDS if re.search(rf"\b{b}\b", t)]
+
+
 def _plain_talk(message: str) -> str:
     t = unicodedata.normalize("NFC", message or "")
+    if not t.isascii():  # gõ có dấu thì "rong" đứng riêng là rong nho (không lẫn "rộng", "ròng")
+        t = re.sub(r"(?i)(?<!bán )(?<!hàng )\brong\b(?! (?:nho|biển|chơi|rêu))", "rong nho", t)
     elder = False
     for pat, rep in _SAY:
         if rep is _ELDER_MARK:
@@ -194,6 +221,8 @@ def reason_of(p: dict[str, Any]) -> str:
     elif line == "rong_nho":
         unit = normalize_vn(str(p.get("unit") or ""))
         parts.append("chia 5 gói nhỏ 20g" if "5 goi" in unit else "hộp lớn 12 gói" if "12 goi" in unit else "túi zip gọn" if "zip" in unit else "rong nho biển Ninh Hòa")
+    elif line == "nuoc_yen" and (m := re.search(r"(?:nước ép|cốt) [^,]+", str(p.get("ingredients") or ""))):
+        parts.append(f"{m.group(0)}, có tổ yến")
     elif line == "yen_tuoi":
         parts.append("thố lớn 800g, đậm sợi yến")
     elif line in ("thach", "thach_mem"):
@@ -224,8 +253,11 @@ def _split_excluded(n_raw: str) -> tuple[str, str]:
         out.append(m.group(1))
         return " "
 
-    item = r"(?:hop qua|goi zip|hop|loc|khay|tho|zip|yen tre em|sua yen|che|dong trung|tu vi|duong phen|khong duong)"
-    n_raw = re.sub(rf"\b(?:khong (?:lay|thich|muon)|bo|cat|dung (?:mua|dua|lay)) ({item}(?: {item})?|rong nho|rong|thach)\b(?! (?:vao|trong|tu lanh))", grab, n_raw)
+    pack = r"(?:hop qua|goi zip|hop|loc|khay|tho|zip)"
+    line = r"(?:yen tre em|sua yen|che|dong trung|tu vi|duong phen|khong duong|(?:khanest|dtnest|okinawa|khasea)(?! (?:canxi|taurine|lysine|loai|dong|vi)\b))"
+    fill = r"(?: (?:han|luon|het|bot|giup|may|cai|dong|hang|hieu|ben))*"
+    # "bỏ đông trùng, lốc tứ vị với khay...": tên dòng đứng trước thì chữ "lốc" sau nó là ý khác
+    n_raw = re.sub(rf"\b(?:khong (?:lay|thich|muon)|bo|cat|gat|dung (?:mua|dua|lay)){fill} ({pack}(?: {line})?|{line}|rong nho|rong|thach)\b(?! (?:vao|trong|tu lanh))", grab, n_raw)
     kept = re.sub(r"\b(?:khong(?! duong)|ko|dung|khoi|chang)(?: \w+)? (?:lay|thich|muon|can|xem|chon|mua|quen)\b((?: (?!(?:chi|nhung|ma|cho|em|thi)\b)[a-z0-9]+){1,5})", grab, n_raw)
     kept = re.sub(r"\b(?:bo|gat) ((?:[a-z0-9]+ ){1,4}?)(?:ra|di|luon|nhe|nha)\b", grab, kept)
     kept = re.sub(r"\bthay vi (?:mua |lay |chon )?((?:[a-z0-9]+ ?){1,2})", grab, kept)
@@ -243,10 +275,10 @@ def _amounts(message: str, n: str) -> tuple[int | None, int | None]:
     text = re.sub(r"(?i)\b(\d{2,3})(?=\s*(?:-|–|đến|tới|den|toi)\s*\d{2,4}k)", r"\1k", text)
     text = re.sub(r"(?i)(\d{2,4}k)\s*(?:-|–|đến|tới|den|toi)\s*(\d{2,3})\b(?!k)", r"\1 đến \2k", text)
     low = text.lower()
-    m = re.search(r"\btrên\s*(\d{2,4})k.{0,30}?(?:tới|đến|dưới|tối đa|không quá)\s*(\d{2,4})k", low)
+    m = re.search(r"\b(?:trên|tren|hơn|hon)\s*(\d{2,4})k.{0,30}?(?:tới|đến|dưới|tối đa|không quá|trần|toi da|toi|den|duoi|khong qua|tran)\s*(\d{2,4})k", low)
     if m:
         return int(m.group(1)) * 1000 + 1, int(m.group(2)) * 1000
-    m = re.search(r"\b(\d{2,4})k\s*(?:-|–|đến|tới|den|toi)?\s*(\d{2,4})k", low)
+    m = re.search(r"\b(\d{2,4})k\s*(?:-|–|đến|tới|den|toi)?\s*(?:hơn |hon |khoảng |khoang |tầm |tam )?(\d{2,4})k", low)
     if m:
         a, b = sorted((int(m.group(1)) * 1000, int(m.group(2)) * 1000))
         return a, b
@@ -256,7 +288,7 @@ def _amounts(message: str, n: str) -> tuple[int | None, int | None]:
     m = re.search(r"(?:đúng|dung)\s*(\d{2,4})k", low)
     if m and re.search(r"\b(?:tien|vi|gia|ngan sach|mot (?:hop|mon|hu)|baby ?joy|danh|hu|phai)\b", n):
         return int(m.group(1)) * 1000, int(m.group(1)) * 1000
-    m = re.search(r"(?:tối đa|không quá|trần|còn|chỉ có|có|ngân sách|tầm|khoảng|xuống|trong|toi da|khong qua|tran|con|co|cỡ|ngan sach|tam|khoang|xuong|lên|len)\s*(?:còn |là |xuống |tầm |khoảng )?(\d{2,4})k", low)
+    m = re.search(r"(?:tối đa|không quá|trần|còn|chỉ có|có|ngân sách|tầm|khoảng|xuống|trong|toi da|khong qua|tran|con|co|cỡ|ngan sach|tam|khoang|xuong|lên|len|nới|noi)\s*(?:còn |là |xuống |tầm |khoảng |tới |đến |toi |den |lên )?(\d{2,4})k", low)
     if m:
         return None, int(m.group(1)) * 1000
     lo, hi = parse_budget(text)
@@ -329,6 +361,9 @@ def read_need(message: str) -> dict[str, Any]:
         kinds.remove("hu")
     if "hu" in kinds and {"hop", "loc", "khay"} & set(kinds) and not re.search(r"\bhu (?:le|roi)\b|\b(?:mua|ban) (?:le|thu)\b|\bhu (?:voi|hay|hoac|va)\b|\b(?:voi|hay|hoac|va) (?:\w+ )?hu\b", n) and re.search(r"\bhop (?:yen )?(?:\w+ )?hu\b", n):
         kinds.remove("hu")  # "hộp yến hũ 70ml": là hộp
+    gift = bool(re.search(rf"\b(?:{_GIFT})\b", n))
+    if "hu" in kinds and gift and re.search(r"\b(?:yen hu|hu yen)\b", n) and not re.search(r"\bhu (?:le|roi|nho)\b|\b(?:mua|ban) (?:le|thu)\b|\b(?:\d+|mot|hai|vai|may) hu\b", n):
+        kinds.remove("hu")  # mua quà mà nói "yến hũ": chỉ loại yến, không phải xin hũ lẻ
     if "hu" in kinds and set(lines) and set(lines) <= {"rong_nho", "thach", "thach_mem", "che", "nuoc_yen"} and not re.search(r"\bhu\b", n):
         kinds.remove("hu")  # "rong nho mua thử": không phải hũ
     want = re.search(r"\b(hai|2|ba|3) (?:mau|kieu|co|phuong an|mon|loai|lua chon|quy cach|vi|hop|hu|goi|cach|dong)\b", n)
@@ -339,13 +374,15 @@ def read_need(message: str) -> dict[str, Any]:
         "no_named": [[k, next((b for b in ("khanest", "dtnest") if b in dropped.replace("kha nest", "khanest").replace("dt nest", "dtnest")), "")] for k, pat in _MUST.items() if re.search(rf"\b(?:{pat})\b", dropped)],
         "no_flavors": [k for k in _FLAVORS if re.search(rf"\b{k}\b", dropped)] + [k for k in _FLAVORS if re.search(rf"\bbo (?:vi )?{k} (?:de|lay|sang|qua)\b", n_all)],
         "flavors": [],
-        "brand": next((b for b in ("khanest", "dtnest", "okinawa", "khasea") if b in n.replace("kha nest", "khanest").replace("dt nest", "dtnest")), None),
+        "brand": next(iter(_brands_in(n)), None),
+        "no_brands": [b for part in dropped.split(" ; ") for b in _brands_in(part) if not _hits(list(_MUST.items()), part) and not _lines_in(part)],
+        "snack": bool(re.search(r"\ban vat\b", n)),
         "must": [k for k, pat in _MUST.items() if re.search(rf"\b(?:{pat})\b", n)],
         "size": (re.findall(r"\b(?:5|12) goi\b|\b(?:100|240|500|1000) ?gr?\b|\b4 chen\b", n) or [None])[0],
         "packs": bool(re.search(r"\b(?:chia (?:san|goi|nho|nhieu|lat nhat)|goi nho|nhieu goi|tung goi)\b", n)),
         "want": (_NUM.get(want.group(1)) or int(want.group(1))) if want else None,
         "single": bool(re.search(r"\b(?:dung |chi )?(?:mot|1) (?:hop|goi|hu|mon|bo|tui)\b", n)),
-        "gift": bool(re.search(rf"\b(?:{_GIFT})\b", n)), "yen": bool(re.search(r"\byen\b", n)),
+        "gift": gift, "yen": bool(re.search(r"\byen\b", n)),
         "sick": bool(re.search(rf"\b(?:{_SICK})\b", n_all)), "allergy": bool(re.search(rf"\b(?:{_ALLERGY})\b", n_all)),
         "both": bool(re.search(r"\bchung (?:mot |1 )?hop\b", n)),
         "asks_many": bool(re.search(r"\b(?:cac|vai|may|it|nhieu|hai|2|3|ca) (?:mau|kieu|co|loai|vi|hu|hop|goi|cach|mon|dong|lua chon|quy cach|phuong an)\b|\bca (?:hu|hop)\b|\bhoac\b|\bdeu duoc\b", n)),
@@ -375,16 +412,18 @@ def _merge(old: dict[str, Any], new: dict[str, Any], n: str) -> dict[str, Any]:
     for key in ("must", "flavors", "brand"):
         if new[key]:
             out[key] = new[key]
-    for key in ("no_lines", "no_kinds", "no_flavors"):
+    for key in ("no_lines", "no_kinds", "no_flavors", "no_brands"):
         out[key] = list(dict.fromkeys(list(old.get(key) or []) + new[key]))
     out["no_named"] = [*(old.get("no_named") or []), *new["no_named"]]
     out["no_lines"] = [x for x in out["no_lines"] if x not in new["lines"]]
     out["no_kinds"] = [x for x in out["no_kinds"] if x not in new["kinds"]]
+    out["no_brands"] = [x for x in out["no_brands"] if x != new["brand"]]
+    out["brand"] = None if out.get("brand") in out["no_brands"] else out.get("brand")
     out["lines"] = [x for x in out.get("lines") or [] if x not in out["no_lines"]]
     out["kinds"] = [x for x in out.get("kinds") or [] if x not in out["no_kinds"]]
     if new["kinds"] or new["lines"]:
         out["gift_box"] = new["gift_box"]
-    for key in ("six", "loose", "gift", "yen", "sick", "allergy", "packs"):
+    for key in ("six", "loose", "gift", "yen", "sick", "allergy", "packs", "snack"):
         out[key] = bool(out.get(key) or new[key])
     for key in ("want", "single", "both", "asks_many", "ask_line", "ask_gap"):
         out[key] = new.get(key)
@@ -400,7 +439,7 @@ def _candidates(need: dict[str, Any], catalog: CatalogStore) -> list[dict[str, A
     elif need["sick"] and not set(lines) & {"rong_nho", "che", "thach", "thach_mem"}:
         lines = ["khong_duong"]
     elif who == "chay":
-        lines = [x for x in lines if x in ("rong_nho", "thach", "thach_mem")] or ["rong_nho"]
+        lines = [x for x in lines if x in _VEGAN_LINES] or (["thach", "rong_nho"] if need.get("snack") else ["rong_nho"])
     elif not lines and who in ("lon_tuoi", "bau"):
         lines = ["duong_phen", "khong_duong", "tu_vi"] if kinds != ["hop"] else [*_ADULT_YEN]
     elif not lines and need["yen"] and (kinds or need["six"]):
@@ -419,8 +458,10 @@ def _candidates(need: dict[str, Any], catalog: CatalogStore) -> list[dict[str, A
             continue
         if kinds and kind not in kinds and not (kinds == ["hop"] and line == "yen_tuoi" and not need["six"] and (need["low"] or 0) >= 500_000):
             continue
-        if need["brand"] and need["brand"] not in name:
+        if need["brand"] and need["brand"] not in name or any(b in name for b in need.get("no_brands") or []):
             continue
+        if who == "bau" and not need["brand"] and not need["lines"] and "khanest" in name:
+            continue  # hướng dẫn cho mẹ bầu của shop chỉ nêu các dòng DTNest
         if any(k in name and b in name for k, b in need.get("no_named") or []):
             continue  # "chán loại Canxi KhaNest": bỏ đúng món đó
         if need.get("gift_box") and kind == "hop" and line in ("rong_nho", "nuoc_yen", "thach", "thach_mem"):
@@ -484,7 +525,7 @@ def choose(need: dict[str, Any], catalog: CatalogStore) -> list[tuple[dict[str, 
         line = product_line(p)
         order = need["lines"].index(line) if line in need["lines"] else 9
         box = 0 if need.get("gift") and product_kind(p) == "hop" else 1
-        return (0 if not elder_first or line == "khong_duong" else 1, box, order if len(need["lines"]) > 1 else 0, -int(p["price_vnd"]) if top else int(p["price_vnd"]) * q)
+        return (0 if not elder_first or line == "khong_duong" else 1, box, order if len(need["lines"]) > 1 else 0, -int(p["price_vnd"]) if top else int(p["price_vnd"]) * q, not reason_of(p))
 
     fits.sort(key=rank)
     picked: list[tuple[dict[str, Any], int]] = []
@@ -492,7 +533,7 @@ def choose(need: dict[str, Any], catalog: CatalogStore) -> list[tuple[dict[str, 
         for x in fits:  # khách nêu hai nhóm hàng (chè và yến): mỗi nhóm có ít nhất một món
             if len(picked) < limit and not any(_family(x[0]) == _family(y[0]) for y in picked):
                 picked.append(x)
-    for level in range(3):  # lần 1: khác dòng và khác quy cách; lần 2: khác một trong hai; lần 3: lấy nốt
+    for level in (0, 0.5, 1, 2):  # khác dòng và khác quy cách; khác dòng; khác một trong hai; lấy nốt
         for x in fits:
             if len(picked) >= limit or any(x[0] is y[0] for y in picked):
                 continue
@@ -500,6 +541,8 @@ def choose(need: dict[str, Any], catalog: CatalogStore) -> list[tuple[dict[str, 
             same_line = any(product_line(y[0]) == line for y in picked)
             same_kind = any(product_kind(y[0]) == kind for y in picked)
             if level == 0 and picked and (same_line and len({product_line(f[0]) for f in fits}) > 1 or len(need["kinds"]) > 1 and same_kind):
+                continue
+            if level == 0.5 and same_line:
                 continue
             if level == 1 and any(product_line(y[0]) == line and product_kind(y[0]) == kind for y in picked):
                 continue
@@ -512,7 +555,7 @@ def _money_head(need: dict[str, Any]) -> str:
     if low is not None and low == high:
         return f"đúng {fmt_vnd(high)}"
     if low is not None and high is not None:
-        return f"từ {fmt_vnd(low - 1 if low % 1000 else low)} đến {fmt_vnd(high)}"
+        return f"trên {fmt_vnd(low - 1)}, tối đa {fmt_vnd(high)}" if low % 1000 else f"từ {fmt_vnd(low)} đến {fmt_vnd(high)}"
     if high is not None:
         return f"dưới {fmt_vnd(high + 1)}" if (high + 1) % 1000 == 0 else f"tối đa {fmt_vnd(high)}"
     return f"từ {fmt_vnd(low)}" if low is not None else ""
@@ -540,6 +583,8 @@ def _render(rule: str, need: dict[str, Any], picks: list[tuple[dict[str, Any], i
         notes.append("Về dây chuyền sản xuất, thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ.")
     if need.get("ask_gap") and len(picks) == 2 and (gap := abs(int(picks[0][0]["price_vnd"]) * picks[0][1] - int(picks[1][0]["price_vnd"]) * picks[1][1])):
         notes.append(f"Hai mẫu chênh nhau {fmt_vnd(gap)} ạ.")
+    if need.get("fly"):
+        notes.append("Bay nội địa thì yến hũ 70ml và rong nho đều xách tay hoặc ký gửi được ạ.")
     ask = "Mình thích mẫu nào ạ?" if len(picks) > 1 else "Mình xem mẫu này được không ạ?"
     body = "\n".join(_row(p, q) for p, q in picks)
     return CuratedAnswer(rule=rule, reply=f"{head}\n{body}\n{' '.join([*notes, ask])}", product_codes=[str(p["product_code"]) for p, _ in picks], image_mode="products")
@@ -552,7 +597,7 @@ def _pointed(message: str, old: dict[str, Any], catalog: CatalogStore) -> list[d
     whole = _hits(_KIND_RES, _norm(message)) or old.get("kinds") or []
     for part in re.split(r"\b(?:với|và|hay|hoặc|voi|va)\b", unicodedata.normalize("NFC", message).lower()):
         n = _split_excluded(_norm(part))[0]
-        lines, colors = _lines_in(n), _colors_in(part)
+        lines, colors = _lines_in(re.sub(r"\b(?:kieng|tranh|han che) (?:duong|ngot|do ngot)\b", " ", n)) or _lines_in(n), _colors_in(part)
         kinds = _hits(_KIND_RES, n) or whole
         brand = next((b for b in ("khanest", "dtnest", "okinawa", "khasea") if b in n), None)
         if not lines and not colors and not brand:
@@ -569,8 +614,47 @@ def _pointed(message: str, old: dict[str, Any], catalog: CatalogStore) -> list[d
     return out
 
 
+_FLY_RE = re.compile(r"\b(?:máy bay|chuyến bay|may bay|chuyen bay|mai bay|bay (?:ra|vào|về|từ|chuyến) (?!ăn|chia|bàn))")  # xét chữ có dấu: "bày ra" không phải đi máy bay
+_ABROAD_RE = re.compile(r"\b(?:nuoc ngoai|xuat canh)\b|\b(?:sang|qua|di) (?:uc|my|nhat|han|canada|sing\w*|thai|dai loan|phap|duc|anh quoc)\b")
 _MISSING = "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ"
 _CUSTOMS = "Dạ tổ yến mang ra nước ngoài thì tùy quy định kiểm dịch của nước nhập cảnh, em không dám bảo đảm được qua ạ."
+
+
+def _same_price_pair(message: str, n: str, old: dict[str, Any], catalog: CatalogStore) -> list[dict[str, Any]]:
+    """"Hai hũ 45k khác nhau sao", "hai lọ KhaNest cùng 38k": đúng hai món cùng giá, cùng quy cách trong nhóm khách đang xem."""
+    if not re.search(r"\b(?:hai|2) (?:hu|hop|loc|khay|goi|chen|mau|loai|mon)\b", n) or not (m := re.search(r"(?i)\b(\d{2,3}) ?(?:k|nghìn|ngàn|nghin|ngan)\b", spell_money(message))):
+        return []
+    kept = _split_excluded(n)[0]
+    kinds, brand = _hits(_KIND_RES, kept), next(iter(_brands_in(kept)), None)
+    seen = {product_line(p) for c, _ in old.get("shown") or [] if (p := catalog.get_by_code(c))}
+    group = seen | ({"tre_em", "sua_yen"} if old.get("who") == "be" else {*_ADULT_YEN} if seen & {*_ADULT_YEN} else set())
+    fit = [p for p in catalog.products if p.get("in_stock") and int(p["price_vnd"]) == int(m[1]) * 1000 and product_line(p) in group and (not kinds or product_kind(p) in kinds) and (not brand or brand in normalize_vn(str(p["product_name"])))]
+    fit = [p for p in fit if not _refused(p, old)]
+    return fit if len(fit) == 2 else []
+
+
+def _refused(p: dict[str, Any], need: dict[str, Any]) -> bool:
+    """Món thuộc dòng, quy cách, hãng hoặc vị khách đã nói là không lấy."""
+    name = normalize_vn(str(p.get("product_name") or ""))
+    return (
+        product_line(p) in (need.get("no_lines") or []) or product_kind(p) in (need.get("no_kinds") or []) or any(b in name for b in need.get("no_brands") or [])
+        or any(_FLAVORS[f] in name for f in need.get("no_flavors") or []) or any(k in name and b in name for k, b in need.get("no_named") or [])
+    )
+
+
+def _remember_refused(old: dict[str, Any], message: str) -> dict[str, Any]:
+    """Khách vừa hỏi so sánh vừa bỏ bớt ("bỏ KhaNest, nới tới 280k, khay với lốc chênh bao nhiêu"): nhớ phần bỏ và mức tiền mới."""
+    new = read_need(message)
+    out = dict(old)
+    for key in ("no_lines", "no_kinds", "no_flavors", "no_brands"):
+        out[key] = list(dict.fromkeys([*(old.get(key) or []), *new[key]]))
+    if new["brand"]:
+        out["no_brands"] = [b for b in out["no_brands"] if b != new["brand"]]
+    if out.get("brand") in out["no_brands"]:
+        out["brand"] = None
+    out["lines"] = [x for x in out.get("lines") or [] if x not in out["no_lines"]]
+    out["kinds"] = [x for x in out.get("kinds") or [] if x not in out["no_kinds"]]
+    return out
 
 
 def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
@@ -617,6 +701,11 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             total, price = sum(int(p["price_vnd"]) for p in cups), int(box["price_vnd"])
             return say("need_diff", f"Dạ mua lẻ mỗi vị 1 chén là {' + '.join(fmt_vnd(int(p['price_vnd'])) for p in cups)} = {fmt_vnd(total)}, {box['product_name']} giá {fmt_vnd(price)}, chênh {fmt_vnd(abs(price - total))} ạ. Mình chọn cách nào ạ?", [box, *cups])
     pointed = _pointed(message, old, catalog)
+    if len(pointed) == 1 and shown and (this := re.search(r"\b(hop|hu|loc|khay) (?:nay|kia|do|vua roi)\b", n)) and re.search(r"\bso (?:voi|sanh)\b|\bkhac\b|\bcung\b", n):
+        # "so với hộp đường phèn thì hộp này...": "hộp này" là món đang xem, đúng quy cách khách nói
+        lines_seen, brand = {product_line(p) for p, _ in shown} - {product_line(pointed[0])}, str(pointed[0]["product_name"]).split(" ")[0]
+        fit = [p for p in [*[p for p, _ in shown], *catalog.products] if p.get("in_stock") and product_kind(p) == this[1] and product_line(p) in lines_seen and str(p["product_name"]).startswith(brand)]
+        pointed = [*pointed, *fit[:1]] if len(lines_seen) == 1 else pointed
     if re.search(r"\b(?:tinh vao|nam trong|vua khit|vua tien|qua tien|vuot tien|(?:con )?(?:phu hop|hop) muc tien|lot (?:vao )?(?:tam|muc))\b", n) and pointed:
         new_low, new_high = _amounts(message, n)
         in_question = re.search(r"\b(?:tran|xuong|con|neu|phai)\b", n) and (new_low or new_high)
@@ -645,6 +734,17 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         return say("need_meal", "Dạ không nên ạ, yến trẻ em là để dùng thêm ở bữa phụ sáng hoặc xế chiều, bé vẫn cần bữa ăn chính. Bé 1–3 tuổi dùng 1/2 đến 1 hũ mỗi ngày ạ.", [p for p, _ in shown][:2])
     if old.get("who") != "be" and shown and re.search(r"\bthay (?:luon |cho |han )?(?:bua|com)\b", n):
         return say("need_meal", "Dạ yến chưng là thực phẩm bồi bổ, không khuyến nghị dùng thay bữa chính và không cam kết giảm cân ạ. Mình nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng về chế độ ăn nhé.", [p for p, _ in shown][:2])
+    count = re.search(r"\b(\d{1,2}|hai|ba|bon|nam|sau) (hu|hop|goi|chen|tui|loc|khay)\b", n)
+    if count and shown and re.search(r"\b(?:vua (?:khit|du|tien|tui)|du (?:tien|khong|ko|k)|khit|lot|co du|qua tien|vuot)\b", n) and (cap := _amounts(message, n)[1] or old.get("high")):
+        lines_said = _lines_in(n)
+        same = [p for p, _ in shown if product_kind(p) == count[2] and (not lines_said or product_line(p) in lines_said)]
+        if len(same) == 1:
+            p, qty = same[0], int(count[1]) if count[1].isdigit() else _NUM[count[1]]
+            total = int(p["price_vnd"]) * qty
+            gap = int(cap) - total
+            ends = f"còn dư {fmt_vnd(gap)}" if gap > 0 else "vừa đúng số tiền" if gap == 0 else f"thiếu {fmt_vnd(-gap)}"
+            old["high"] = int(cap)
+            return say("need_total", f"Dạ {qty} {_LABEL[count[2]]} {p['product_name']} là {qty} × {fmt_vnd(int(p['price_vnd']))} = {fmt_vnd(total)}, mình có {fmt_vnd(int(cap))} thì {ends} (chưa gồm phí giao) ạ. Mình chọn mẫu này không ạ?", [p])
     unit = re.search(r"\bduoc may (hu|hop|goi|chen|tui|loc)\b", n)
     if unit and shown and (cap := _amounts(message, n)[1] or old.get("high")):
         line = product_line(shown[0][0])
@@ -654,15 +754,26 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             count = int(cap) // int(p["price_vnd"])
             old["high"] = int(cap)
             return say("need_count", f"Dạ {fmt_vnd(int(cap))} lấy được tối đa {count} {_LABEL[unit[1]]} {p['product_name']}: {count} × {fmt_vnd(int(p['price_vnd']))} = {fmt_vnd(count * int(p['price_vnd']))} (chưa gồm phí giao) ạ. Mình lấy mấy {_LABEL[unit[1]]} ạ?", [p])
-    if re.search(r"\b(?:may|bao nhieu|so) (?:gam|gram)\b", n) and re.search(r"\b(?:duong|ngot|isomalt)\b", n) and shown:
-        return CuratedAnswer("need_missing", _MISSING, [str(p["product_code"]) for p, _ in shown][:2], image_mode="products", business_state="CONSULT_MISSING_FIELD")
+    if re.search(r"\b(?:may|bao nhieu|bao|bn|so) (?:gam|gram|g)\b", n) and re.search(r"\b(?:duong|ngot|isomalt|iso)\b", n) and shown:
+        asked = _hits(_KIND_RES, n)
+        near = [p for p, _ in shown if product_kind(p) in asked] or [p for p, _ in shown]
+        sick = " Đang uống thuốc hoặc điều trị thì mình hỏi bác sĩ điều trị trước khi dùng nhé." if re.search(rf"\b(?:{_SICK})\b", n) else ""
+        return CuratedAnswer("need_missing", f"{_MISSING}.{sick}" if sick else _MISSING, [str(p["product_code"]) for p in near][:2], image_mode="products", business_state="CONSULT_MISSING_FIELD")
     colors = _colors_in(message)
     if colors and pointed and re.search(r"\bmay hu\b|\bquai\b|\btui\b", n) and product_kind(pointed[0]) == "hop":
         p = pointed[0]
         count = re.search(r"(\d) (?:hũ|chén)", str(p["product_name"]))
         bag = ", kèm quai hoặc túi xách để biếu" if re.search(r"\b(?:quai|tui)\b", n) else ""
         return say("need_box", f"Dạ hộp màu {colors[0]} là {p['product_name']}, gồm {count.group(0) if count else 'đủ bộ'}, giá {fmt_vnd(int(p['price_vnd']))}{bag} ạ. Mình chọn mẫu này nhé?", [p])
-    if re.search(r"\b(?:ty le|phan tram|bao nhieu %)\b", n) and re.search(r"\byen\b", n) and shown or len(shown) >= 2 and re.search(r"\b(?:co|luong|nhieu|to) yen (?:nhu|ngang|bang) nhau\b", n):
+    if len(pointed) >= 2 and re.search(r"%|\bphan tram\b|\bty le\b", f"{message.lower()} {n}") and re.search(r"\byen\b", n):
+        rows = [(p, m.group(1)) for p in pointed[:3] if (m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")))]
+        if len(rows) == len(pointed[:3]):
+            head = f"Dạ đều là {rows[0][1]}% tổ yến theo thành phần công bố ạ:" if len({x for _, x in rows}) == 1 else "Dạ theo thành phần công bố ạ:"
+            body = "\n".join(f"- {p['product_name']}: {pct}% tổ yến, {'ngọt bằng Isomalt, ' if product_line(p) == 'khong_duong' else 'dùng đường phèn, ' if 'đường phèn' in str(p.get('ingredients') or '').lower() else ''}{_per_unit(p)}" for p, pct in rows)
+            calm = re.search(r"\bkieng (?:duong|ngot)\b", n) or old.get("who") == "kieng_ngot" or old.get("sick")
+            tail = "Mình kiêng đường thì chọn mẫu dùng Isomalt nhé." if calm and any(product_line(p) == "khong_duong" for p, _ in rows) else "Mình thích mẫu nào ạ?"
+            return say("need_pct", f"{head}\n{body}\n{tail}", [p for p, _ in rows])
+    if (re.search(r"\b(?:ty le|phan tram)\b", n) or "%" in message) and re.search(r"\byen\b", n) and shown or len(shown) >= 2 and re.search(r"\b(?:co|luong|nhieu|to) yen (?:nhu|ngang|bang) nhau\b", n):
         rows = [(p, m.group(1)) for p, _ in shown if (m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")))]
         if rows:
             body = "\n".join(f"- {p['product_name']}: {pct}% tổ yến" for p, pct in rows)
@@ -684,7 +795,9 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
     if left := re.search(r"\b(?:bo|tru|khong lay|gat) (?:dong |hang |hieu )?(khanest|dtnest|okinawa|khasea)\b", n):
         rest = [(p, q) for p, q in shown if left[1] not in normalize_vn(str(p["product_name"]))]
         two, pointed = (rest, []) if len(rest) == 2 else (two, pointed)
-    if shown and (len(two) != 2 or re.search(r"\bhop\b.*\b(?:6|sau) hu (?:le|roi)\b|\b(?:6|sau) hu (?:le|roi)\b.*\bhop\b", n)) and (_DIFF_RE.search(n) or re.search(r"\bkhac (?:nhau|moi)\b", n)):
+    if len(two) == 2 and len({k for k in kinds if k != "hu"}) >= 2 and product_kind(two[0][0]) == product_kind(two[1][0]):
+        two = []  # hỏi khay với lốc mà mới có hai khay: tìm đủ hai quy cách
+    if shown and (len(two) != 2 or re.search(r"\bhop\b.*\b(?:6|sau) hu (?:le|roi)\b|\b(?:6|sau) hu (?:le|roi)\b.*\bhop\b", n)) and (_DIFF_RE.search(n) or re.search(r"\bkhac (?:nhau|moi)\b", n) or _SO_VOI_RE.search(n)):
         two = _pair_from(n, kinds, shown, old, catalog) or two
     if len(stay) == 2 and len(shown) > 2:
         two = stay  # "gạt vị sữa ra, còn 2 món kia lệch nhau mấy k"
@@ -692,8 +805,9 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         base, near = pointed[0], [(p, q) for p, q in shown if p is not pointed[0] and product_kind(p) == product_kind(pointed[0])]
         near.sort(key=lambda x: str(x[0]["product_name"]).split(" ")[0] != str(base["product_name"]).split(" ")[0])
         two = [(base, 1), near[0]] if near else two
-    if re.search(r"\bkhac (?:cho nao|nhau|gi|sao|vi|moi|cai gi|vo)\b|\bso (?:cho|giup|gium|sanh)\b.*\bvoi\b|\bcung (?:dong|loai) (?:ha|a|khong|phai khong|(?:dung|chuan) khong)\b", n) and ("?" in message or re.search(r"\bso (?:cho|giup|gium|sanh)\b", n)):
-        pair = pointed if len(pointed) == 2 else [p for p, _ in two] if len(two) == 2 else []
+    twins = _same_price_pair(message, n, old, catalog)
+    if re.search(r"\bkhac (?:\w+ ){0,3}(?:cho nao|ra sao|the nao)\b|\bkhac (?:cho nao|nhau|gi|sao|vi|moi|cai gi|vo)\b|\bso (?:cho|giup|gium|sanh)\b.*\bvoi\b|\bcung (?:dong|loai) (?:ha|a|khong|phai khong|(?:dung|chuan) khong)\b", n) and ("?" in message or re.search(r"\bso (?:cho|giup|gium|sanh)\b", n)):
+        pair = twins or pointed if len(twins or pointed) == 2 else [p for p, _ in two] if len(two) == 2 else []
         brand = next((b for b in ("khanest", "dtnest", "okinawa", "khasea") if b in n), None)
         if brand and not pair and len(mine := [p for p, _ in shown if brand in normalize_vn(str(p["product_name"]))]) == 2:
             pair = mine  # "hai lốc KhaNest khác chỗ nào": đúng hai mẫu của hãng đó vừa gợi ý
@@ -706,9 +820,11 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             same = pair[0]["price_vnd"] == pair[1]["price_vnd"]
             head = "Dạ hai mẫu cùng giá nhưng khác nhau ạ:" if same else "Dạ hai mẫu khác nhau ạ:"
             tail = f"\nHai mẫu chênh nhau {fmt_vnd(gap)}." if gap else ""
+            if old.get("who") == "bau":
+                tail += "\nMẹ bầu nên hỏi bác sĩ sản khoa trước khi dùng ạ."
             keep = " Mình cần loại không đường thì chọn mẫu dùng Isomalt nhé." if "khong_duong" in (old.get("lines") or []) and any(product_line(p) == "khong_duong" for p in pair) else " Mình thích mẫu nào ạ?"
             return say("need_vs", head + "\n" + "\n".join(_row(p, 1) for p in pair) + tail + "\n" + keep.strip(), pair)
-    if len(two) == 2 and (_DIFF_RE.search(n) or re.search(r"\btiet kiem\b|\bgap (?:doi|may)\b", n)):
+    if len(two) == 2 and (_DIFF_RE.search(n) or _SO_VOI_RE.search(n) or re.search(r"\btiet kiem\b|\bgap (?:doi|may)\b", n)):
         (a, qa), (b, qb) = sorted(two, key=lambda x: int(x[0]["price_vnd"]) * x[1])
         ca, cb = int(a["price_vnd"]) * qa, int(b["price_vnd"]) * qb
         if ca == cb:
@@ -722,14 +838,20 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         if old.get("who") == "be" and re.search(r"\b(?:nua hu|may hu|huong dan)\b", n):
             guide = " Bé 1 đến 3 tuổi dùng 1/2 đến 1 hũ mỗi ngày, vào bữa phụ sáng hoặc xế chiều ạ."
         taste = " Hai hộp đều có 2 chén rong nho và 2 chén ngũ vị, bản Premium khác ở hộp thiết kế cao cấp." if product_line(a) == product_line(b) == "che" and "premium" in normalize_vn(str(b["product_name"])) and "4 chen" in normalize_vn(str(a["product_name"])) else ""
+        if qa == qb == 1 and product_line(a) == product_line(b) == "rong_nho":
+            ga, gb = (re.search(r"(\d+) ?g", normalize_vn(str(p.get("unit") or ""))) for p in (a, b))
+            if ga and gb and ga[1] == gb[1]:
+                taste = f" Hai loại đều {ga[1]}g, {_LABEL[product_kind(b)]} thì {reason_of(b)}."
         return say("need_diff", f"Dạ {na} giá {fmt_vnd(ca)}, rẻ hơn {nb} ({fmt_vnd(cb)}) là {fmt_vnd(cb - ca)} ạ.{taste}{guide} Mình chọn mẫu nào ạ?", [a, b])
     return None
 
 
 def _pair_from(n: str, kinds: list[str], shown: list[tuple[dict[str, Any], int]], old: dict[str, Any], catalog: CatalogStore) -> list[tuple[dict[str, Any], int]]:
     """Hai món khách đang so: "khay với lốc", "hộp với 6 hũ rời", "cỡ 5 gói so với 12". Ưu tiên món vừa gợi ý, thiếu thì lấy đúng dòng, đúng hãng đó trong danh mục."""
-    base = shown[0][0]
-    peers = [p for p in catalog.products if p.get("in_stock") and product_line(p) == product_line(base) and str(p["product_name"]).split(" ")[0] == str(base["product_name"]).split(" ")[0]]
+    base = next((p for p, _ in shown if product_line(p) == "rong_nho"), shown[0][0]) if re.search(r"\bzip\b", n) else shown[0][0]
+    kept, dropped = _split_excluded(n)
+    off = {**old, "no_brands": [*(old.get("no_brands") or []), *_brands_in(dropped)]}
+    named = _brands_in(kept)[:1] or list(dict.fromkeys(b for p, _ in shown if not _refused(p, off) for b in _brands_in(normalize_vn(str(p["product_name"])))))
     packs = list(dict.fromkeys(re.findall(r"\b(5|12)\b", n)))
     if product_line(base) == "rong_nho" and len(packs) == 2:
         both = [next((p for p in catalog.products if p.get("in_stock") and product_line(p) == "rong_nho" and f"{x} goi" in normalize_vn(str(p["product_name"]))), None) for x in packs]
@@ -738,17 +860,24 @@ def _pair_from(n: str, kinds: list[str], shown: list[tuple[dict[str, Any], int]]
         both = [next((p for p in catalog.products if p.get("in_stock") and x in normalize_vn(str(p["product_name"]))), None) for x in ("premium", "cao cap 4 chen")]
         return [(p, 1) for p in both] if all(both) else []
     want = [(k, 1) for k in kinds if k != "hu"]
+    if product_line(base) == "rong_nho" and re.search(r"\b(?:zip|goi zip)\b", n) and "hop" in kinds:
+        want = [("goi", 1), ("hop", 1)]
     if re.search(r"\b(?:6|sau) (?:hu|cai)\b", n) and re.search(r"\bhu (?:\w+ )?(?:le|roi)\b", n):
         want.append(("hu", 6))
     if len(want) != 2:
         return []
-    out = []
-    for kind, q in want:
-        hit = next((p for p, _ in shown if product_kind(p) == kind and p in peers), None) or next((p for p in peers if product_kind(p) == kind), None)
-        if hit is None:
-            return []
-        out.append((hit, q))
-    return out
+    parts = re.split(r"\b(?:voi|va|hay|hoac)\b", kept)
+    for brand in named:  # cùng một hãng mới dễ so; hãng đầu không đủ hai quy cách thì xét hãng kế
+        mates = [p for p in catalog.products if p.get("in_stock") and brand in _brands_in(normalize_vn(str(p["product_name"]))) and not _refused(p, off)]
+        out = []
+        for kind, q in want:
+            said = next((x for part in parts if _hits(_KIND_RES, part) == [kind] and (x := _lines_in(part))), None)
+            fit = [p for p in mates if product_kind(p) == kind and product_line(p) in (said or [product_line(base)])]  # "lốc tứ vị": theo đúng dòng khách nêu
+            if fit:
+                out.append((next((p for p, _ in shown if p in fit), None) or min(fit, key=lambda p: int(p["price_vnd"])), q))
+        if len(out) == 2:
+            return out
+    return []
 
 
 def _per_unit(p: dict[str, Any]) -> str:
@@ -759,7 +888,7 @@ def _kid_guide(n: str, need: dict[str, Any], catalog: CatalogStore) -> CuratedAn
     """"Bé 7 tuổi dùng hũ DTNest yến trẻ em theo nhãn thế nào": đọc đúng hướng dẫn ghi trên món khách hỏi."""
     if need["age"] is None or need["age"] < 1 or need["age"] >= 16 or not set(need["lines"]) & {"tre_em", "sua_yen"} or not need["brand"]:
         return None
-    if not re.search(r"\b(?:theo nhan|nhan ghi|huong dan|lieu dung|dung the nao|ngay may|may hu|chung nhom|nhom|het (?:lun|luon)|chia (?:nua|doi|ra)|nua hu)\b", n):
+    if not re.search(r"\b(?:theo nhan|nhan ghi|huong dan|lieu dung|dung the nao|ngay may|may hu|chung nhom|nhom|het (?:lun|luon)|chia (?:nua|doi|ra)|nua (?:hu|hay)|(?:ca|nguyen) hu|hay nguyen)\b", n):
         return None
     p = next((x for x in catalog.products if product_line(x) in need["lines"] and product_kind(x) == "hu" and need["brand"] in normalize_vn(str(x["product_name"]))), None)
     guide = str((p or {}).get("usage_guide") or "").strip().rstrip(".")
@@ -781,6 +910,7 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
     if _BUY_QTY_RE.search(n) and not _LOOK_RE.search(n) and "?" not in message and _amounts(message, n) == (None, None):
         return None
     if old and (more := _ask_about_shown(message, n, old, catalog)) is not None:
+        old = _remember_refused(old, message)
         ctx["need"] = {**old, "shown": [[c, 1] for c in more.product_codes]} if more.rule in ("need_within", "need_box") else old
         return more
     if not old and re.search(r"\b(?:6|sau) hu\b", n) and re.search(r"\b(?:roi|le)\b", n) and re.search(r"\bhop\b", n) and _DIFF_RE.search(n):
@@ -809,15 +939,19 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
     if old and old.get("high") and (plus := re.search(r"\bthem (?:duoc |vo |vao )?(\d{2,3})k\b", n)):
         new["low"], new["high"] = None, int(old["high"]) + int(plus.group(1)) * 1000  # "thêm được 40k": cộng vào số tiền đã nói
     budget = new["low"] is not None or new["high"] is not None
-    about = new["lines"] or new["kinds"] or new["six"] or new["yen"] or new["flavors"] or budget and (new["want"] or new["asks_many"]) or new["who"] in ("be", "lon_tuoi") and re.search(r"\b(?:loai|mon|mau|dong) (?:nao|cho|gi)\b", n)
+    exact = budget and new["low"] == new["high"] and re.search(r"\b(?:mon|mau|loai|thu|hang) (?:nao|gi)\b|\bco (?:gi|chi)\b", n)
+    about = exact or budget and (new["gift"] or new["snack"] and new["who"]) or new["lines"] or new["kinds"] or new["six"] or new["yen"] or new["flavors"] or budget and (new["want"] or new["asks_many"]) or new["who"] in ("be", "lon_tuoi") and re.search(r"\b(?:loai|mon|mau|dong) (?:nao|cho|gi)\b", n)
     if not budget and _INFO_RE.search(n) and not (new["want"] or 0) >= 2 and not re.search(r"\bmoi cach\b", n):
         return None
     if not budget and re.search(r"\b(?:coi|xem|gui|cho|xin) (?:\w+ )?(?:hinh|anh)\b", n) and re.search(r"\b(?:hình|ảnh)\b", message, re.IGNORECASE):
         return None  # xin hình một món: việc của lớp ảnh, không gợi ý lại
     fresh = bool((budget or new["who"]) and about and (_ASK_RE.search(n) or budget and len(n.split()) >= 5))  # "tầm 250-400k, dạng nhiều hũ để trong bếp": nêu tiền và kiểu món là đang nhờ gợi ý
-    changed = budget or new["lines"] or new["kinds"] or new["no_lines"] or new["no_kinds"] or new["must"] or new["flavors"] or new["both"] or new["want"]
+    changed = budget or new["lines"] or new["kinds"] or new["no_lines"] or new["no_kinds"] or new["no_brands"] or new["must"] or new["flavors"] or new["both"] or new["want"]
     follow = bool(old and changed and (_FOLLOW_RE.search(n) or new["both"] or new["lines"] and _ASK_RE.search(n) and not _INFO_RE.search(n)))
     if not fresh and not follow:
+        return None
+    if new["who"] == "bau" and _EARLY_RE.search(n):
+        ctx["need"] = {**new, "shown": []}  # 3 tháng đầu hoặc đang nghén: chưa gợi ý yến dù có nêu tiền
         return None
     if new["who"] == "bau" and not budget and not new["sick"] and len(new["lines"]) < 2 and not (new["asks_many"] and new["kinds"] and re.search(r"\bthang (?:thu )?(?:[4-9]|tu|nam|sau|bay|tam|chin)\b", n)):
         ctx["need"] = {**new, "shown": []}  # lớp chăm sóc mẹ bầu trả lời; nhớ nhu cầu cho lượt sau
@@ -841,6 +975,7 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
             codes = list(dict.fromkeys(str(p["product_code"]) for x in pairs for p in x))[:3]
             ctx["need"] = {**need, "shown": [[c, 1] for c in codes]}
             return CuratedAnswer("need_combo", f"Dạ {_money_head(need)} thì ghép được:\n{body}\nMình thích cặp nào ạ?", codes, image_mode="products")
+    need["fly"] = bool(_FLY_RE.search(unicodedata.normalize("NFC", message).lower())) and not _ABROAD_RE.search(n)
     picks = choose(need, catalog)
     if len(picks) == 1 and fresh and not new["who"] and re.search(r"\bco (?:\w+ ){1,8}?(?:khong|ko|k|hong)\b", n):
         need["yes_no"] = True  # "chỉ có 40k thì có hũ nào không": câu có/không về một món; lớp cũ đã nêu giá món thì giữ
@@ -855,7 +990,7 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         )
     ctx["need"] = {**need, "shown": [[str(p["product_code"]), q] for p, q in picks]}
     ans = _render("need_pick", need, picks, say_money=budget, lead=lead)
-    if re.search(r"\b(?:nuoc ngoai|xuat canh)\b|\b(?:sang|qua|di) (?:uc|my|nhat|han|canada|sing\w*|thai|dai loan|phap|duc|anh quoc)\b", n):
+    if _ABROAD_RE.search(n):
         ans = CuratedAnswer(ans.rule, f"{ans.reply}\n{_CUSTOMS}", ans.product_codes, image_mode=ans.image_mode)
     return ans
 
@@ -896,13 +1031,19 @@ def breaks_need(reply: str, mode: str, need: dict[str, Any], picks: list[str], c
         off = sum(bool(k and (k[0] in need["no_kinds"] or need["kinds"] and k[0] not in need["kinds"])) for k in lines_said)
         other = [ln for x in re.findall(r"(?m)^- (.*?)(?:\(|:)", reply) if (ln := _lines_in(normalize_vn(x))) and need["yen"] and "che" in ln and "che" not in need["lines"]]
         return off * 2 >= len(rows) or bool(other)
+    if any(_refused(p, need) for p in said):
+        return True  # món khách đã nói không lấy
+    if need.get("who") == "chay" and any(product_line(p) not in _VEGAN_LINES for p in said):
+        return True  # món có tổ yến cho người ăn chay
+    if need.get("who") == "be" and any(product_line(p) in _ADULT_YEN and product_line(p) not in (need.get("lines") or []) for p in said):
+        return True  # yến người lớn cho bé
     if not said and need.get("flavors") and picks:
         return True  # khách nêu đúng vị mà câu cũ chỉ kể chung
     if not said:  # câu cũ gọi tắt tên dòng khách hỏi và có giá ("Thạch rong nho 216.000đ"): giữ
         return not (rows or re.search(r"\d{2,3}\.000đ", reply)) or not set(_lines_in(normalize_vn(reply))) & {*(need.get("lines") or []), *({"thach_mem"} if "thach" in (need.get("lines") or []) else set())}
     if high is not None and any(int(p["price_vnd"]) > int(high) for p in said):
         return True
-    if low is not None and all(int(p["price_vnd"]) < int(low) for p in said):
+    if low is not None and (any if local and len(said) > 1 else all)(int(p["price_vnd"]) < int(low) for p in said):
         return True
     fit = {str(p["product_code"]) for p in _candidates(need, catalog)}
     kids = sum(product_line(p) in ("tre_em", "sua_yen") for p in said)

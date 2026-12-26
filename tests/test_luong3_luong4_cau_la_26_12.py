@@ -124,3 +124,49 @@ def test_guest_is_called_anh_or_chi_not_minh(tmp_path, turns, word):
 def test_guest_own_words_are_not_rewritten():
     from app.followup_answers import call_guest
     assert call_guest('Dạ em ghi chú: "gửi bảo vệ hộ mình". Mình xem lại đơn nhé.') == 'Dạ em ghi chú: "gửi bảo vệ hộ mình". Anh/chị xem lại đơn nhé.'
+@pytest.mark.parametrize("turns,has,hasnt", [
+    # khoảng tiền "trên X tối đa Y", "chưa tới N chục", "đúng số tiền" (tem = giá, không phải tem chống giả)
+    (["Trên 400k tối đa 700k có hộp chè yến nào không em?"], ["480.000đ", "600.000đ"], ["250.000đ"]),
+    (["chi can hop che yen tren 400k toi da 700k, co mau nao"], ["480.000đ", "600.000đ"], ["250.000đ"]),
+    (["quà biếu đối tác tầm 500k tới hơn 1 triệu, gợi ý giúp mình"], ["600.000đ"], ["480.000đ", "380.000đ"]),
+    (["em kiếm món nào tem đúng 290k để biếu dì"], ["290.000đ"], ["mã vạch"]),
+    # món, hãng khách đã loại không quay lại; so sánh thì tính ra chênh lệch
+    (["bé 6 tuổi, xem lốc với khay giúp chị", "gạt hãng KhaNest ra, khay với lốc lệch mấy đồng?"], ["266.000đ", "276.000đ", "10.000đ"], ["KhaNest"]),
+    (["cho xem hũ yến lẻ dưới 55k", "bỏ KhaNest đi, còn lại mẫu nào?"], ["DTNest"], ["KhaNest"]),
+    (["lọc giúp mình yến từ 200 đến 300k, không cần hộp", "bỏ đông trùng, lốc tứ vị với khay chênh bao nhiêu?"], ["254.000đ", "300.000đ", "46.000đ"], ["Hộp quà"]),
+    (["mình cần món giá đúng 290k để biếu", "hai hộp 290k đó khác nhau chỗ nào?"], ["Isomalt", "đường phèn", "cùng giá"], []),
+    (["cháu gái ăn chay, tìm đồ ăn vặt dưới 100k giúp mình", "so gói zip với hộp Okinawa nhỏ giúp mình"], ["70.000đ", "85.000đ", "15.000đ"], ["Chè"]),
+    (["bạn em ăn chay, mua đồ ăn vặt tối đa 115k thì có gì"], ["bột rau câu thực vật"], ["Chè"]),
+    # tính tiền theo số hũ, % tổ yến, số gam chưa công bố
+    (["cho xem hũ yến lẻ không đường dưới 55k", "còn có 95, 2 hũ rời đủ không?"], ["90.000đ", "còn dư 5.000đ"], []),
+    (["mẹ kiêng đường, xem hũ không đường với tứ vị", "hũ tứ vị với hũ không đường có cùng % yến không?"], ["đều là 30%", "Isomalt"], []),
+    (["mẹ kiêng đường, xem hũ yến không đường", "1 hũ có mấy gam isomalt vậy, mẹ đang uống thuốc huyết áp"], ["kiểm tra lại với bộ phận kho/kỹ thuật", "bác sĩ điều trị"], []),
+    (["cô mình kiêng đường, cho xem hộp quà yến không đường", "so với hộp DTNest đường phèn thì hộp này khác % yến ra sao?"], ["25%", "30%"], ["70ml: "]),
+    # đối tượng dùng
+    (["bầu tháng thứ 6 rồi, coi mấy hũ yến dưới 50k"], ["45.000đ", "bác sĩ sản khoa"], ["50.000đ/hũ"]),
+    (["em bầu 2 tháng, xem hũ yến dưới 60k giúp em"], ["bác sĩ"], ["45.000đ/hũ", "50.000đ/hũ"]),
+    (["bé 5 tuổi ăn thử, kiếm hũ lẻ chứ không ôm lốc nha"], ["trẻ em"], ["(6 hũ)", "(4 hũ)"]),
+    # quà mang theo khi bay trong nước: có cả yến lẫn rong nho, đúng tiền
+    (["mai bay ra Hà Nội, xách quà tầm 300k, cho coi yến hũ với rong"], ["Rong nho", "Hộp quà", "xách tay"], ["70ml: "]),
+])
+def test_refused_items_price_range_and_comparisons(tmp_path, turns, has, hasnt):
+    replies, cart, _, _ = run(tmp_path, turns)
+    assert not cart
+    assert all(x in replies[-1] for x in has), replies[-1]
+    assert not any(x in replies[-1] for x in hasnt), replies[-1]
+
+
+@pytest.mark.parametrize("message", [
+    "DT có ship Đà Nẵng không?", "sản phẩm có tem chống giả không shop?", "hàng bị bẹp hộp thì sao", "rong nho chấm sốt mè, có xác nhận thuần chay không?", "shop bày ra nhiều loại quá",
+])
+def test_other_questions_are_not_taken_by_the_suggestion_layer(message):
+    from app.catalog_lookup import CatalogStore
+    from app.need_picker import answer_need
+
+    assert answer_need(message, {}, CatalogStore.from_csv_dir("seed")) is None
+
+
+def test_percent_compare_only_names_sugar_written_in_the_ingredients(tmp_path):
+    """Yến trẻ em, sữa yến không ghi đường phèn trong thành phần thì bot không được nói là dùng đường phèn."""
+    replies, _, _, _ = run(tmp_path, ["bé nhà chị 4 tuổi, tìm hũ yến trẻ em dưới 65k", "hũ yến trẻ em DTNest với hũ sữa yến DTNest có cùng % yến không?"])
+    assert "đường phèn" not in replies[-1].lower()

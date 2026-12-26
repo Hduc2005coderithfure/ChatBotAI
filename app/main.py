@@ -653,7 +653,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 pass  # câu cũ đã nói thẳng là chưa có mẫu trong mức này
             elif (
                 state_now == "CONSULTING" or state_now == "CONSULT_NO_BUDGET_MATCH" and ans.rule == "need_pick"
-                or state_now == "CONSULT_MEDICAL_DISCLAIMER" and (need.get("sick") or need.get("high")) and re.search(r"\b(?:xem|chọn)\b", str(message).lower())
+                or state_now in ("CONSULT_SUGGEST_HANDOFF", "CONSULT_CLARIFY") and ans.rule == "need_pick" and (need.get("low") or need.get("high")) and str(result.get("integration_mode") or "") in ("local_mvp_engine", "curated_answer:ask_qty")
+                or state_now == "CONSULT_MEDICAL_DISCLAIMER" and (need.get("sick") or need.get("high")) and re.search(r"\b(?:xem|chọn|coi|chon|lựa|tìm|gợi ý|goi y)\b", str(message).lower())
                 or state_now == "CONSULT_MISSING_FIELD" and ans.rule == "need_pick" and (need.get("ask_line") or need.get("high") or str(result.get("integration_mode") or "").startswith("curated_answer:missing_field"))
                 or str(result.get("integration_mode") or "") == "curated_answer:bulk_vat" and not re.search(r"\b(?:vat|hóa đơn|hoá đơn|sỉ|logo|công ty)\b", str(message).lower())
             ):
