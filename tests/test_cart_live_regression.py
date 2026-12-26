@@ -719,7 +719,7 @@ async def test_same_messenger_account_still_gets_saved_contact(shop):
     await confirm(shop, await say(shop, "An Mẫu, 0900000001, Số 11 đường Kiểm Thử, Nha Trang"))
     await start()
     r = await say(shop, "Cho mình 1 hũ yến tứ vị DTNest")
-    assert "An Mẫu" in r["reply"] and "Đây có phải là thông tin của mình" in r["reply"]
+    assert "An Mẫu" in r["reply"] and "Đây có phải là thông tin của anh/chị" in r["reply"]
 
 
 @pytest.mark.asyncio

@@ -74,7 +74,7 @@ from app.gemini_chat import (
     refine_llm_domain_kind,
 )
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
-from app.followup_answers import guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
+from app.followup_answers import call_guest, guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
@@ -1066,6 +1066,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     engine_ctx["talk_who"] = who
                     await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
                 result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+                mode_now = str(result.get("integration_mode") or "")
+                if mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
+                    engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
+                ):
+                    result["reply"] = call_guest(result["reply"], who or engine_ctx.get("talk_who"))
             except Exception as style_err:
                 logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:

@@ -106,3 +106,21 @@ def test_address_given_first_or_named_after_money_words_is_kept(tmp_path, turns,
 def test_shipping_questions_are_not_read_as_an_address(message):
     from app.mvp_engine import gives_address_only
     assert not gives_address_only(message)
+
+
+# --- Xưng hô luồng 3, 4: bot xưng "em", gọi khách "anh/chị", biết rồi thì gọi đúng ---
+@pytest.mark.parametrize("turns,word", [
+    (["cho xem hộp quà yến dưới 300k"], "anh/chị"),
+    (["chị muốn xem hộp quà yến dưới 300k"], "chị"),
+    (["lấy 2 hộp rong nho Okinawa 100g 5 gói"], "anh/chị"),
+    (["anh muốn mua 2 hộp rong nho Okinawa 100g 5 gói"], "anh"),
+])
+def test_guest_is_called_anh_or_chi_not_minh(tmp_path, turns, word):
+    replies, _, _, _ = run(tmp_path, turns)
+    assert word in replies[-1].lower() and "mình" not in replies[-1].lower()
+    assert word == "anh/chị" or "anh/chị" not in replies[-1].lower()
+
+
+def test_guest_own_words_are_not_rewritten():
+    from app.followup_answers import call_guest
+    assert call_guest('Dạ em ghi chú: "gửi bảo vệ hộ mình". Mình xem lại đơn nhé.') == 'Dạ em ghi chú: "gửi bảo vệ hộ mình". Anh/chị xem lại đơn nhé.'

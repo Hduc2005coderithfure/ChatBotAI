@@ -1579,6 +1579,18 @@ def _drop_repeated_a(text: str) -> str:
     return "\n".join(lines)
 
 
+def call_guest(text: str, who: str | None = None) -> str:
+    """Luồng 3, 4 gọi khách là "anh"/"chị", chưa rõ thì "anh/chị", không gọi "mình" (duc chốt 26/12/2026). Giữ nguyên lời dặn khách viết và tên món."""
+    term = who if who in ("anh", "chị") else "anh/chị"
+
+    def _swap(m: re.Match) -> str:
+        return term[:1].upper() + term[1:] if m[0][0] == "M" else term
+
+    parts = re.split(r"(\"[^\"]*\")", str(text or ""))  # phần trong ngoặc kép là lời khách
+    done = "".join(p if p.startswith("\"") else re.sub(r"(?<!một )(?<!chúng )\b[Mm]ình\b", _swap, p) for p in parts)
+    return re.sub(r"\b(anh/chị|anh|chị) (?=\1\b)", "", done)
+
+
 def polish_reply(text: str, who: str | None = None) -> str:
     """Văn phong CSKH: bỏ gạch dài, "&", ngoặc kép cong, "**", "nhé ạ", dấu "!" cuối câu, "anh/chị" cứng nhắc. Không đổi số, mã, tiền."""
     s = str(text or "")
