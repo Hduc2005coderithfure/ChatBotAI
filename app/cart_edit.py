@@ -1,0 +1,257 @@
+"""Luồng 4: đọc câu sửa giỏ (đổi vị, đổi loại, bỏ rồi lấy món khác, nhiều việc trong một câu) và các câu đọc lại đơn.
+
+Chỉ nhận khi hiểu hết mọi chữ trong câu; còn chữ lạ thì trả None cho lớp sau, không sửa giỏ nửa vời.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from app.catalog_lookup import CatalogStore, normalize_vn
+from app.followup_answers import product_kind
+from app.need_picker import product_line
+
+_FLAVOR = r"dau|xoai|vai|dua luoi|viet quat"
+_BRAND = {"khanest": "khanest", "kha nest": "khanest", "dtnest": "dtnest", "dt nest": "dtnest", "okinawa": "okinawa", "khasea": "khasea", "baby joy": "baby joy"}
+_LINE = (  # xét theo thứ tự: tên dài trước
+    ("nuoc_yen", r"nuoc trai cay(?: yen sao)?(?: rong nho)?"), ("sua_yen", r"sua yen"), ("tre_em", r"(?:yen )?(?:cho |danh cho )?(?:tre em|em be|be)"),
+    ("che", r"che(?: to)?(?: yen)?"), ("khong_duong", r"khong duong|isomalt"), ("dong_trung", r"dong trung(?: ha thao)?"), ("tu_vi", r"(?:duong phen )?tu vi"),
+    ("duong_phen", r"duong phen"), ("thach_mem", r"thach mem(?: rong nho)?"), ("thach", r"thach(?: thanh)?(?: rong nho)?"), ("rong_nho", r"rong nho(?: tach nuoc)?"),
+)
+_KIND = (("hop", r"hop(?: qua)?"), ("loc", r"loc"), ("khay", r"khay(?: mang co)?"), ("hu", r"hu(?: le| roi)?"), ("goi", r"goi(?: zip)?|zip"), ("tui", r"tui(?: luoi)?|bich"), ("chen", r"chen"), ("tho", r"tho"))
+_UNIT = r"hu|hop(?: qua)?|loc|khay|goi|tui|bich|chen|phan|cai"
+_TOKEN = (("500gr", r"(?:500|nua) ?(?:gr|gram|gam|g|ky|kg)|nua ky"), ("1000gr", r"1000 ?(?:gr|gram|gam|g)|1 ?(?:kg|ky|ki)"), ("240gr", r"240 ?(?:gr|gram|gam|g)|12 goi"), ("5 goi", r"5 goi"), ("premium", r"premium"), ("canxi", r"canxi"), ("taurine", r"taurine(?: (?:va )?lysine)?|lysine"), ("ngu vi", r"ngu vi"))
+_FILLER = set(
+    "da vang ok oke uh u um shop oi em e anh a chi c minh m mk tui toi ban nha nhe nhen nghen nghe ne hen di giup gium dum ho cho luon thoi lai ra cai mon loai vi dong hang hieu "
+    "do nay ay kia la thi ma voi va roi nua dung chi duoc xin y dinh muon can lay yen chung 70ml giup gui co the con".split()
+)
+_NUM = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "nam": 5, "sau": 6}
+
+
+@dataclass(frozen=True)
+class CartEdit:
+    ops: tuple[tuple[str, str, int | None], ...]
+    note: str = ""
+
+
+@dataclass
+class _Said:
+    line: str | None
+    kind: str | None
+    brand: str | None
+    tokens: tuple[str, ...]
+    qty: int | None
+    rest: str
+
+    @property
+    def named(self) -> bool:
+        return bool(self.line or self.kind or self.brand or self.tokens)
+
+
+def _name(p: dict[str, Any]) -> str:
+    return normalize_vn(str(p["product_name"]))
+
+
+def _read(text: str) -> _Said:
+    """Tách một cụm nói về món thành dòng, quy cách, hãng, vị/cỡ, số lượng; chữ không hiểu để ở rest."""
+    t = f" {text} "
+    tokens: list[str] = []
+    qty = None
+    t = re.sub(r"\b(loc|khay|hop qua|hop|loai) (?:(\w+ \w+|\w+) )?(?:6|sau|4) hu\b", lambda m: f"{m[1]} {m[2] or ''} ", t)
+    if m := re.search(rf"\b(\d{{1,2}}|{'|'.join(_NUM)}) ({_UNIT})\b(?! zip \d)", t):
+        if not (m[2] == "goi" and m[1] in ("5", "12") and re.search(r"\bhop\b", t[: m.start()])):
+            qty = int(m[1]) if m[1].isdigit() else _NUM[m[1]]
+            t = t[: m.start()] + f" {'' if m[2] in ('phan', 'cai') else m[2]} " + t[m.end():]
+    for key, pat in _TOKEN:
+        t, hit = re.subn(rf"\b(?:{pat})\b", " ", t)
+        if hit:
+            tokens.append(key)
+    brand = None
+    for word, key in _BRAND.items():
+        t, hit = re.subn(rf"\b{word}\b", " ", t)
+        brand = brand or (key if hit else None)
+    for m in re.finditer(rf"\b({_FLAVOR})\b", t):
+        tokens.append(f"vi {m[1]}")
+    t = re.sub(rf"\b(?:{_FLAVOR})\b", " ", t)
+    line = None
+    for key, pat in _LINE:
+        if m := re.search(rf"\b(?:{pat})\b", t):
+            line = line or key
+            t = t[: m.start()] + " " + t[m.end():]
+            if key == "che" and re.search(r"\brong nho\b", t):
+                tokens.append("che yen rong nho")
+                t = re.sub(r"\brong nho\b", " ", t)
+            break
+    kind = None
+    for key, pat in _KIND:
+        t, hit = re.subn(rf"\b(?:{pat})\b", " ", t)
+        kind = kind or (key if hit else None)
+    if qty is None and (m := re.search(r"\b(\d{1,2})\b", t)):
+        qty = int(m[1])
+        t = t[: m.start()] + " " + t[m.end():]
+    return _Said(line, kind, brand, tuple(dict.fromkeys(tokens)), qty, " ".join(w for w in t.split() if w not in _FILLER))
+
+
+def _fits(p: dict[str, Any], line: str | None, kind: str | None, brand: str | None, tokens: tuple[str, ...]) -> bool:
+    name = _name(p)
+    return (not line or product_line(p) == line) and (not kind or product_kind(p) == kind) and (not brand or name.startswith(brand)) and all(t in name for t in tokens)
+
+
+def _in_cart(said: _Said, cart: list[dict[str, Any]]) -> dict[str, Any] | None:
+    hits = [p for p in cart if _fits(p, said.line, said.kind, said.brand, said.tokens)] if said.named else []
+    return hits[0] if len(hits) == 1 else None
+
+
+def _target(old: dict[str, Any], said: _Said, catalog: CatalogStore) -> dict[str, Any] | None:
+    """Món mới = món cũ thay bằng những điểm khách vừa nói; không ra đúng một món thì None."""
+    if not said.named:
+        return None
+    line = said.line or product_line(old)
+    kept = [t for t, _ in _TOKEN if t in ("canxi", "taurine") and t in _name(old)] if line == product_line(old) and not said.tokens else []
+    tokens = (*said.tokens, *kept)
+    if any(t.startswith("vi ") for t in tokens) and line != "nuoc_yen":
+        return None
+    old_brand = _name(old).split(" ")[0]
+    kinds = [said.kind] if said.kind else [product_kind(old)] if not any(t in ("premium", "240gr", "500gr", "1000gr", "5 goi") for t in said.tokens) else [None]
+    for brand in [said.brand] if said.brand else [old_brand, None]:
+        hits = [p for p in catalog.products if p is not old and p["product_code"] != old["product_code"] and _fits(p, line, kinds[0], brand, tokens)]
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            return None
+    return None
+
+
+def _clauses(message: str) -> list[str] | None:
+    raw = unicodedata.normalize("NFC", message or "").lower()
+    if "?" in raw or re.search(r"\d{8,}|\d[.,]\d|\bđôi\b", raw):
+        return None
+    raw = re.sub(r"[,;.]?\s*(?:mà\s+)?(?:nếu|lỡ|ma neu|neu|lo)\s+(?:\w+\s+)?(?:không có|hết|khong co|het)(?:\s+(?:hàng|hang))?\s*(?:thì|thi|,)", " neuhet ", raw)
+    raw = re.sub(r"\b(?:rồi|với lại|nhưng|đồng thời)\b|\bcòn (?=(?!lại|đúng|có|mỗi|\d|một|hai|ba|bốn|năm|sáu)\S)|\b(?:và|với) (?=[^,;.]*\b(?:còn|lấy|bỏ|đổi|thêm|bớt)\b)", " ; ", raw)
+    parts = [re.sub(r"\s+", " ", normalize_vn(re.sub(r"[^\w\s]", " ", x))).strip() for x in re.split(r"[,;.\n+]", raw)]
+    return [re.sub(r"\b(?:hop|tui|loc|khay|hu) nha\b", lambda m: m[0][:-4], x) for x in parts if x and x != "con"] or None
+
+
+def read_cart_edit(message: str, draft: dict[str, Any] | None, catalog: CatalogStore) -> CartEdit | None:
+    """"Đổi vị vải sang dưa lưới, thạch còn 1 túi" -> các phép sửa giỏ; không chắc từng chữ thì None."""
+    items = (draft or {}).get("items") or []
+    have = {str(i["product_code"]): int(i["qty"]) for i in items}
+    cart = [p for c in have if (p := catalog.get_by_code(c))]
+    parts = _clauses(message) if cart else None
+    if not parts or len(message) > 260:
+        return None
+    after = dict(have)
+    notes: list[str] = []
+    sold_out: list[str] = []
+    dropped: dict[str, Any] | None = None
+    last: dict[str, Any] | None = None
+    swaps = done = 0
+
+    def swap(old: dict[str, Any], text: str, moved: int | None) -> bool:
+        nonlocal swaps, last
+        first, _, alt = text.partition("neuhet")
+        said = _read(first)
+        new = _target(old, said, catalog) if not said.rest else None
+        if new is not None and not new.get("in_stock"):
+            other = _read(re.sub(r"\b(?:thay|doi)(?: bang| sang| qua)?\b", " ", alt)) if alt.strip() else None
+            spare = _target(old, other, catalog) if other and not other.rest else None
+            if spare is None or not spare.get("in_stock"):
+                left = [str(p["product_name"]).split("(")[-1].rstrip(")") if product_line(p) == "nuoc_yen" else str(p["product_name"]) for p in catalog.products if p.get("in_stock") and p is not old and product_line(p) == product_line(new) and product_kind(p) == product_kind(new)]
+                sold_out.append(f"{new['product_name']} đang tạm hết hàng ạ." + (f" Bên em có {', '.join(left[:4])}." if left else ""))
+                return False
+            notes.append(f"{new['product_name']} đang tạm hết hàng nên em lấy {spare['product_name']} ạ.")
+            new, said = spare, other
+        if new is None:
+            return False
+        if not said.qty and product_line(new) == product_line(old) and {product_kind(old), product_kind(new)} & {"hu"} and product_kind(old) != product_kind(new):
+            return False  # "6 hũ đổi sang lốc": lớp quy đổi hũ ra lốc tính số lượng
+        o, c, had = str(old["product_code"]), str(new["product_code"]), have[str(old["product_code"])]
+        some = moved if moved and moved < had else None
+        after[o] = had - some if some else 0
+        after[c] = after.get(c, 0) + (said.qty or some or had)
+        last, swaps = new, swaps + 1
+        return True
+
+    for part in parts:
+        if m := re.fullmatch(r"(.*?)\b(?:doi|thay|chuyen)\b(.*?)\b(?:sang|qua(?! tang| bieu)|thanh|bang)\b(.+)", re.sub(r"\bthach thanh\b", "thach", part.replace("hop qua", "hopqua"))):
+            lead, a, b = (x.replace("hopqua", "hop qua").strip() for x in m.groups())
+            said = _read(f"{lead} {a}")
+            if said.rest:
+                return None
+            old = _in_cart(said, cart)
+            if old is None and not said.named:
+                options = [p for p in cart if after.get(str(p["product_code"])) and _target(p, _read(b.partition("neuhet")[0]), catalog)]
+                old = dropped or (options[0] if len(options) == 1 else None)
+            if old is None or not after.get(str(old["product_code"]), 0) and old is not dropped or not swap(old, b, said.qty):
+                return CartEdit((), sold_out[0]) if sold_out else None
+            dropped, done = None, done + 1
+            continue
+        if re.search(r"\b(?:bo|khong lay|khong mua|thoi khong)\b", part) and not re.search(r"\b(?:bo (?:vao|trong|them|ngoai))\b", part):
+            said = _read(re.sub(r"\b(?:bo|khong lay|khong mua|thoi khong)\b", " ", part))
+            old = _in_cart(said, cart)
+            if said.rest or old is None or said.qty and said.qty != have[str(old["product_code"])]:
+                return None
+            after[str(old["product_code"])], dropped, done = 0, old, done + 1
+            continue
+        if dropped is not None and re.search(r"\b(?:lay|muon|thay|doi|cho)\b", part):
+            full = _read(part)
+            if len(parts) == 2 and full.line and full.kind and full.qty:
+                return None  # "bỏ hộp quà, lấy 2 hũ đường phèn": món mới nói đủ tên, lớp đặt hàng đã đọc được
+            took = re.sub(r"\b(?:thay(?: bang| vao| the)?|doi(?: sang| qua)?)\b", " ", part, count=1) if "neuhet" not in part.split("thay")[0] else part
+            if swap(dropped, took, None):
+                dropped, done = None, done + 1
+                continue
+        if re.search(r"\bneuhet\b", part):
+            return None
+        adding, less = re.search(r"\bthem\b", part), re.search(r"\b(?:rut|bot|giam)\b(?! (?:con|xuong))", part)
+        said = _read(re.sub(r"\b(?:them|rut|bot|giam|con|xuong|chi lay|lay)\b", " ", part))
+        if said.rest or not said.qty:
+            return None
+        item = _in_cart(said, [*cart, *([last] if last else [])]) if said.named else last
+        if item is None and last is not None and _fits(last, said.line, said.kind, said.brand, said.tokens):
+            item = last
+        if item is None and adding:
+            fresh = [p for p in catalog.products if p.get("in_stock") and _fits(p, said.line, said.kind, said.brand, said.tokens)] if said.line else []
+            item = fresh[0] if len(fresh) == 1 else None
+        if item is None or not adding and str(item["product_code"]) not in after or not re.search(r"\b(?:con|lay|xuong|chi|them|rut|bot|giam|dung)\b", part):
+            return None
+        code = str(item["product_code"])
+        now = after.get(code, 0)
+        after[code] = now + said.qty if adding else now - said.qty if less else said.qty
+        if after[code] < 1:
+            return None
+        last, done = item, done + 1
+    if not swaps and done < 2 or after == have or not any(after.values()):
+        return None
+    ops = [("remove", c, None) for c in have if not after.get(c)] + [("set", c, q) for c, q in after.items() if q and q != have.get(c)]
+    return CartEdit(tuple(ops), " ".join(notes))
+
+
+_HALF_RE = re.compile(r"^Dạ Siêu thị DT chỉ lên đơn theo số lượng nguyên dương")
+
+
+def bad_phone_note(message: str) -> str:
+    """"09000051137" -> báo rõ thừa hay thiếu mấy số, để khách biết chỗ sai."""
+    for m in re.finditer(r"(?<![\d.])0\d{7,12}(?!\d|\.\d)", message or ""):
+        if len(m[0]) != 10:
+            return f"Số {m[0]} có {len(m[0])} chữ số, {'thừa' if len(m[0]) > 10 else 'thiếu'} {abs(len(m[0]) - 10)} số ạ."
+    return ""
+
+
+def read_back(reply: str, message: str, note: str, note_is_new: bool, draft: dict[str, Any] | None) -> str:
+    """Đọc lại đơn cho đủ: lời dặn giao hàng, SĐT sai chỗ nào; câu nửa hộp thì trả lời gọn."""
+    out = str(reply or "")
+    items = (draft or {}).get("items") or []
+    if items and _HALF_RE.match(out):
+        return "Dạ bên em chỉ lên đơn theo số lượng nguyên dương (1, 2, 3), không tách nửa hộp ạ. Giỏ em vẫn giữ như cũ, anh/chị lấy mấy phần để em sửa lại?"
+    asks_phone = re.search(r"(?<![^\s])[^.\n]*cho em xin[^.\n]*số điện thoại", out)
+    if asks_phone and "chưa hợp lệ" not in out and "chữ số, th" not in out and (wrong := bad_phone_note(message)):
+        out = f"{out[: asks_phone.start()]}{wrong} {out[asks_phone.start():].lstrip()}"
+    if note and f'"{note}"' not in out and "ghi chú giao hàng" not in out.lower() and (note_is_new or items and "Giao tới:" in out):
+        line = f'Ghi chú giao hàng: "{note}".'
+        at = re.search(r"\n?(?:Anh/[Cc]hị|Mình|Chị|Anh) (?:vui lòng |giúp em )?(?:kiểm tra|cho em xin)", out)
+        out = f"{out[: at.start()].rstrip()}\n{line}\n{out[at.start():].lstrip()}" if at else f"{out.rstrip()}\n{line}"
+    return out

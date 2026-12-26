@@ -1722,7 +1722,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
 _DELIVERY_NOTE_RE = re.compile(
     r"\b(?:truoc|sau|tu|khoang|tam) \d{1,2} ?(?:h|gio)\b|\bgio (?:hanh chinh|lam viec)\b|\b(?:buoi|ca) (?:sang|trua|chieu|toi)\b|\bngoai gio\b"
     r"|\b(?:gui|de|giao|dua) (?:o |lai |cho |tai )?(?:chu |anh |co )?(?:truc )?(?:bao ve|le tan|quay|cong|hang xom|phong bao ve|nguoi nha)\b"
-    r"|\b(?:bam|nhan) chuong\b|\bne chuong\b|\bgoi (?:truoc|dien truoc) (?:khi|roi)\b|\b(?:dung|khong|ko) (?:bam|nhan) chuong\b"
+    r"|\b(?:bam|nhan) chuong\b|\bne chuong\b|\bgoi (?:(?:em|anh|chi|minh|tui|toi|dien|dt) ){0,2}truoc (?:khi|roi)\b|\b(?:dung|khong|ko) (?:bam|nhan) chuong\b"
     r"|\b(?:boc|che|goi|dong) (?:kin|ky|can than)\b|\b(?:dung|khong|ko) (?:de lo|ghi gia|kem hoa don|de gia)\b|\bdoan ra\b"
     r"|\bghi chu\b|\bdan (?:shipper|ship|ben giao)\b|\bnhan (?:shipper|ship)\b|\bvang nha\b|\bkhoa quay\b"
 )
@@ -1740,6 +1740,18 @@ def delivery_note_in(message: str) -> str | None:
     note = re.sub(r"\s*(?:giúp|giùm|hộ|dùm)\s+(?:mình|chị|em|anh|tôi|tui)?(?=\s*(?:nhé|nha|nhen|nghen|ạ)?[\s.!🎁🛡️😅]*$)", "", note, flags=re.IGNORECASE)
     note = re.sub(r"[\s,]*(?:nhé|nha|nhen|nghen|ạ|nhe)?[\s.!]*[^\w\s]*$", "", note).strip(" ,.")
     return note[:160] if len(note) >= 6 else None
+
+
+def order_notes(message: str) -> str | None:
+    """Lời dặn giao hàng nằm chung tin với món, tên, SĐT, địa chỉ: chỉ lấy đúng các vế là lời dặn."""
+    if "?" in (message or ""):
+        return None
+    found = []
+    for part in re.split(r"[,;\n]|\.(?=\s|$)", message or ""):
+        note = re.sub(r"\s+(?:với|vs|nhé|nha|ạ)$", "", delivery_note_in(part) or "")
+        if note and not re.search(r"\b\d+[/\w]* (?:đường )?[A-ZĐÀ-Ỹ]", note) and not re.search(r"\bbot\b|\bmien (?:phi|tien|ship)\b|\bgiam gia\b|\btien hang\b", normalize_vn(note)) and note not in found:
+            found.append(note)
+    return ", ".join(found)[:160] or None
 
 
 def _order_text_from_parts(items: list[str]) -> str:
@@ -8799,6 +8811,7 @@ class MvpBusinessEngine:
             ctx_after["profile_declined_in_draft"] = False
             ctx_after["candidate_profile"] = None
             ctx_after["pending_post_order_confirm"] = None
+            ctx_after["pending_delivery_note"] = None  # lời dặn đã vào đơn này, đơn sau không dùng lại
             rec_oids = list(ctx_after.get("recent_confirmed_order_ids") or [])
             if order_id not in rec_oids:
                 rec_oids.append(order_id)

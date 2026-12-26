@@ -45,7 +45,7 @@ from app.followup_answers import (
     split_multi_questions,
 )
 from app.need_picker import answer_need, breaks_need, covers_message, whole_need_message
-from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
+from app.curated_answers import CuratedAnswer, build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
@@ -75,11 +75,14 @@ from app.gemini_chat import (
 )
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import call_guest, guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
+from app.cart_edit import read_back, read_cart_edit
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
     carries_full_order,
     gives_address_only,
+    order_notes,
+    repeated_order_ask,
     is_pending_choice_answer,
     MvpBusinessEngine,
     compute_shipping_policy,
@@ -497,7 +500,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def _enrich_bot_result(res: dict[str, Any], user_message: str = "") -> dict[str, Any]:
         if res.get("reply") and not is_mock_reply_passthrough(res):
             res["reply"] = strip_in_stock_mentions(sanitize_plain_text_reply(str(res["reply"])), user_message)
-        if user_message and not is_mock_reply_passthrough(res) and is_security_or_secret_probe(user_message):
+        cart_edit = res.pop("_cart_edit", False)  # "đổi vải sang dâu" bỏ dấu giống "đổi vai": đã đọc đủ từng chữ là câu sửa giỏ
+        if user_message and not cart_edit and not is_mock_reply_passthrough(res) and is_security_or_secret_probe(user_message):
             res["images"] = []
             mode_str = str(res.get("integration_mode") or "")
             if mode_str != "curated_answer:price_fixed":
@@ -1066,8 +1070,25 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if who and who != engine_ctx.get("talk_who"):
                     engine_ctx["talk_who"] = who
                     await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
+                said_now, cart_now = str(payload.get("message") or ""), result.get("draft_order") or {}
+                if cart_now:
+                    fresh_note = order_notes(said_now) if not str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_")) else None
+                    kept = str(engine_ctx.get("pending_delivery_note") or "")
+                    is_new = bool(fresh_note) and fresh_note not in kept
+                    if is_new:
+                        kept = f"{kept}; {fresh_note}" if kept else str(fresh_note)
+                        engine_ctx["pending_delivery_note"] = kept
+                    last_said = engine_ctx.get("last_order_said") or {}
+                    if last_said.get("at") and time.time() - float(last_said["at"]) < 5 and carries_full_order(said_now):
+                        engine_ctx["last_order_said"] = {**last_said, "text": normalize_vn(said_now)}  # nhớ nguyên câu khách gửi để nhận ra tin gửi trùng
+                    await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
+                    result["reply"] = read_back(str(result.get("reply") or ""), said_now, kept, is_new, cart_now)
                 result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
                 mode_now = str(result.get("integration_mode") or "")
+                seen = [str(c) for c, _ in (engine_ctx.get("need") or {}).get("shown") or []][:2]
+                if seen and not result.get("images") and mode_now in ("curated_answer:product_fact", "curated_answer:care_allergy"):
+                    # Luồng 3 hỏi thêm về mẫu vừa gợi ý: gửi lại ảnh đúng các mẫu đó
+                    result["images"] = build_curated_images(CuratedAnswer("need_seen", "", seen, image_mode="products"), request.app.state.sheets_store.load_catalog())
                 if mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
                     engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
                 ):
@@ -1137,6 +1158,18 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             n = talk_norm(message)
             words = set(n.split())
             reason = "local_guard"
+            if draft and "[TEST_" not in message and (edit := read_cart_edit(message, draft, catalog)):
+                act, reason = "sua_don", "answered"
+                ops = tuple(CartOp(*op) for op in edit.ops)
+                result = await engine.answer_reading(session_id, "sửa đơn", TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn"), checked=True) if ops else None
+                if not ops:  # món muốn đổi sang đang hết: giữ giỏ, báo rõ và mời chọn món khác
+                    kept = engine._plain_talk(session_id, f"Dạ {edit.note} Đơn em vẫn giữ {draft_brief(draft)}, anh/chị muốn đổi sang loại nào ạ?", draft)
+                    return {**kept, "_cart_edit": True}, None
+                if result is not None:
+                    result["integration_mode"], result["_cart_edit"] = "local_mvp_engine", True
+                    if edit.note:
+                        result["reply"] = f"Dạ {edit.note} " + re.sub(r"^Dạ,?\s*(\w)", lambda m: m[1].upper(), str(result["reply"]))
+                    return result, None
             if not state.settings.TURN_READER_ENABLED and (drop := read_drop(message, ctx, draft, catalog) or read_flavors(message, ctx, draft, catalog)):
                 act = "bo_mon"
                 result = await engine.answer_reading(session_id, "sửa đơn", drop, checked=True)
@@ -1396,6 +1429,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 promo_now := _draft_promo_answer(request.app.state.sheets_store, session_id, original_message, await request.app.state.storage.get_active_draft(session_id))
             ) is not None:
                 return _enrich_bot_result(promo_now, original_message)
+            if not post_order_local_route and carries_full_order(original_message):
+                # Gửi trùng cả món lẫn thông tin nhận trong 1 phút: giữ giỏ, hỏi một lần có muốn thêm không
+                engine_now, draft_now = request.app.state.mvp_engine, await request.app.state.storage.get_active_draft(session_id)
+                ctx_now = await engine_now._load_ctx(session_id)
+                if again := repeated_order_ask(ctx_now, original_message, draft_now, request.app.state.sheets_store.load_catalog()):
+                    ctx_now["last_order_said"] = {**ctx_now["last_order_said"], "at": 0}
+                    await engine_now._save_ctx(session_id, ctx_now)
+                    asked = engine_now._plain_talk(session_id, again, draft_now)
+                    asked["brain_tier"] = classify_response_brain_tier(asked["business_state"], asked["integration_mode"])
+                    return _enrich_bot_result(asked, original_message)
             if not post_order_local_route and "?" not in original_message and carries_full_order(original_message, need_all=False):
                 # Tin có đủ món và thông tin nhận hàng: ghi đơn ngay, không để lớp trả lời câu hỏi bắt nhầm một chữ trong tin ("Đà Nẵng" -> "chỗ nắng")
                 placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, original_message)
