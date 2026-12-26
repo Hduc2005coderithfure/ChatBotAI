@@ -25,10 +25,8 @@ from app.ai_prompt_spec import (
     is_prompt_injection_attempt,
     sanitize_plain_text_reply,
 )
-from app.answer_coverage import curated_covers_question, is_product_info_rule
 from app.brain_tiers import (
     classify_response_brain_tier,
-    must_stay_on_local_brain,
     select_llm_brain_route,
     try_tier1_instant_brain,
 )
@@ -45,7 +43,7 @@ from app.followup_answers import (
     resolve_order_unit,
     split_multi_questions,
 )
-from app.curated_answers import CuratedAnswer, build_curated_images, match_curated_answer, strip_in_stock_mentions
+from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
@@ -381,33 +379,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.uploads_dir = uploads_dir
     app.add_middleware(GZipMiddleware, minimum_size=500)
 
-    async def _open_draft_hint(request: Request) -> str:
-        """Tin bị chặn (quá dài, nhắn quá nhanh): nhắc đúng việc còn thiếu của đơn đang mở, để khách không tưởng mất đơn."""
-        try:
-            from app.followup_answers import draft_next_step
-
-            raw = (request.headers.get("X-Session-Token") or request.cookies.get(request.app.state.settings.SESSION_COOKIE_NAME) or "").strip()
-            if not raw:
-                return ""
-            sess = await request.app.state.storage.get_session_by_token_hash(hash_session_token(raw, request.app.state.settings.SESSION_SECRET_KEY))
-            draft = await request.app.state.storage.get_active_draft(sess["session_id"]) if sess else None
-            if not draft or draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
-                return ""
-            step = draft_next_step(draft)
-            return f" Đơn của mình em vẫn giữ nguyên ạ. {step}".rstrip() if step else ""
-        except Exception:
-            return ""
-
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    async def validation_exception_handler(_: Request, exc: RequestValidationError):
         first_msg = "Dữ liệu đầu vào không hợp lệ."
         for err in exc.errors():
             msg = err.get("msg", "")
             if msg:
                 first_msg = msg.replace("Value error, ", "")
                 break
-        if "vượt quá giới hạn" in first_msg:
-            first_msg += await _open_draft_hint(request)
         return JSONResponse(
             status_code=422,
             content={
@@ -429,10 +408,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         )
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(request: Request, exc: HTTPException):
+    async def http_exception_handler(_: Request, exc: HTTPException):
         detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
-        if detail.get("error_code") == "RATE_LIMITED":
-            detail = {**detail, "message": str(detail.get("message") or "") + await _open_draft_hint(request)}
         return JSONResponse(
             status_code=exc.status_code,
             content={
@@ -601,37 +578,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "brain_tier": "TIER_1_INSTANT",
         }
 
-    def _attach_product_images(request: Request, result: dict[str, Any]) -> None:
-        """Câu viết sẵn nói về 1–4 món mà chưa có ảnh (giá, quy cách, thành phần, bảo quản): kèm ảnh đúng các món đó."""
-        mode = str(result.get("integration_mode") or "")
-        if result.get("images") or not mode.startswith("curated_answer:") or (result.get("handoff") or {}).get("requested"):
-            return
-        if not is_product_info_rule(mode.split(":", 1)[1], str(result.get("business_state") or "")):
-            return
-        catalog = request.app.state.sheets_store.load_catalog()
-        found = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
-        if not found:
-            # câu trả lời hay bỏ phần ngoặc của tên ("Khay màng co … trẻ em" thay vì "… trẻ em (6 hũ)"): nhận khi chỉ khớp đúng 1 món
-            text = f" {normalize_vn(str(result.get('reply') or '').replace(' - ', ' '))} "
-            short: dict[str, list[str]] = {}
-            for p in catalog.products:
-                nm = normalize_vn(re.sub(r"\s*\([^)]*\)", "", str(p.get("product_name") or "")).replace(" - ", " ")).strip()
-                if len(nm) >= 12:
-                    short.setdefault(nm, []).append(str(p["product_code"]))
-            found = [codes[0] for nm, codes in short.items() if len(codes) == 1 and f" {nm} " in text][:4]
-        if 1 <= len(found) <= 4:
-            result["images"] = build_curated_images(CuratedAnswer(mode.split(":", 1)[1], str(result.get("reply") or ""), product_codes=found), catalog)
-
-    def _curated_part_only(result: dict[str, Any], message: str) -> bool:
-        """Câu viết sẵn chỉ đáp một phần câu hỏi: bỏ để lớp sau trả lời đủ ý."""
-        mode = str(result.get("integration_mode") or "")
-        if not mode.startswith("curated_answer:") or result.get("draft_order") or (result.get("handoff") or {}).get("requested"):
-            return False
-        if curated_covers_question(message, str(result.get("reply") or ""), mode.split(":", 1)[1], str(result.get("business_state") or "")):
-            return False
-        logger.info("Bỏ câu viết sẵn chưa đủ ý | mode=%s", mode)
-        return True
-
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
     ) -> dict[str, Any] | None:
@@ -734,11 +680,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ans = match_curated_answer(
                 user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
             )
-        if ans is not None and not curated_covers_question(user_msg, ans.reply, ans.rule, ans.business_state):
-            # Câu viết sẵn chỉ đáp một phần (hỏi giá + ml mà chỉ báo ml, hỏi cách dùng mà báo giá): nhường lớp sau
-            logger.info("Bỏ câu viết sẵn chưa đủ ý | rule=%s", ans.rule)
-            ans = None
-            ctx["promo_followup"] = False
         remember_budget(ctx, user_msg)
         pref_before = dict(ctx.get("order_pref") or {})
         update_order_pref(ctx, user_msg)
@@ -980,19 +921,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
             try:
                 if not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_"):
-                    before_soft = dict(result)
                     await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
-                    # Bước xem lại thay bằng câu viết sẵn mà câu đó lại thiếu ý khách hỏi: giữ câu trả lời trước
-                    if result.get("integration_mode") != before_soft.get("integration_mode") and _curated_part_only(result, str(payload.get("message") or "")):
-                        result.clear()
-                        result.update(before_soft)
                     await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
             except Exception as soft_err:
                 logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
-            try:
-                _attach_product_images(request, result)
-            except Exception as img_err:
-                logger.warning("Bỏ qua gắn ảnh món: %s", type(img_err).__name__)
             try:
                 engine_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
                 who = guess_address_term(str(payload.get("message") or ""))
@@ -1317,8 +1249,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             except Exception as direct_err:
                 logger.warning("Bỏ qua lớp chặn đầu: %s", type(direct_err).__name__, exc_info=True)
                 direct = None
-            if direct is not None and _curated_part_only(direct, original_message):
-                direct = None
             if direct is not None:
                 direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
                 return _enrich_bot_result(direct, original_message)
@@ -1328,8 +1258,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 return _enrich_bot_result(promo_now, original_message)
             if not post_order_local_route:
                 reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
-                if reading_reply is not None and _curated_part_only(reading_reply, original_message):
-                    reading_reply = None
                 if reading_reply is not None:
                     reading_reply["brain_tier"] = classify_response_brain_tier(reading_reply["business_state"], reading_reply["integration_mode"])
                     return _enrich_bot_result(reading_reply, original_message)
@@ -1344,14 +1272,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             except Exception as talk_err:
                 logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
                 heard = None
-            if heard is not None and _curated_part_only(heard, user_msg):
-                heard = None
             if heard is not None:
                 heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
                 return _enrich_bot_result(heard, user_msg)
             cared = await request.app.state.mvp_engine.try_handle_care_turn(session_id, user_msg)
-            if cared is not None and _curated_part_only(cared, user_msg):
-                cared = None
             if cared is not None:
                 cared["brain_tier"] = classify_response_brain_tier(cared["business_state"], cared["integration_mode"])
                 return _enrich_bot_result(cared, user_msg)
@@ -1442,8 +1366,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             except Exception as talk_err:
                 logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
                 heard = None
-            if heard is not None and _curated_part_only(heard, user_msg):
-                heard = None
             if heard is not None:
                 heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
                 return _enrich_bot_result(heard, user_msg)
@@ -1524,9 +1446,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         )
                         is not None
                     ):
-                        force_local_vision_flow = True
-                    elif must_stay_on_local_brain(user_msg, active_draft=pre_draft, ctx=pre_ctx):
-                        # Bước nhận đơn: chỉ bộ não tại máy đọc lại đơn và giữ đúng tên, SĐT, địa chỉ
                         force_local_vision_flow = True
                 except Exception:
                     pass
@@ -1904,7 +1823,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "gemini_vision_model": cfg.GEMINI_VISION_MODEL,
             "facebook_webhook_path": "/api/v1/webhooks/facebook",
             "facebook_page_token_configured": bool(cfg.FB_PAGE_ACCESS_TOKEN.strip()),
-            "staff_notify_configured": bool((cfg.STAFF_NOTIFY_WEBHOOK_URL or "").strip()),
             "local_orders_count": len(sheets.list_orders()),
             "local_support_count": len(sheets.list_support_requests()),
             "active_promotions_count": len(filter_live_promotions(sheets.load_promotions())),
@@ -2257,17 +2175,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 psid = ev["psid"]
                 mid = ev.get("mid")
                 kind = ev["kind"]
-                if kind == "staff_echo":
-                    # Nhân viên đã tự nhắn khách trong Hộp thư Page: bật tiếp quản để bot không nói chen.
-                    # Nhân viên tắt tiếp quản trên /admin khi muốn bot trả lời lại.
-                    try:
-                        sid_tk = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
-                        request.app.state.fb_session_psids[sid_tk] = psid
-                        if hasattr(storage, "set_human_takeover"):
-                            await storage.set_human_takeover(sid_tk, True)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("Không bật được tiếp quản khi nhân viên nhắn từ Hộp thư Page: %s", type(exc).__name__)
-                    continue
                 ev_text = (ev.get("text") or "").strip()
                 ev_payload = (ev.get("payload") or "").strip()
 

@@ -1400,11 +1400,6 @@ _PRODUCTISH_RE = re.compile(
 _PLACE_NAME_RE = re.compile(r"\b(?:cam (?:lam|ranh|duc|hai)|dien khanh|ninh hoa|van ninh|van gia|khanh (?:vinh|son|hoa)|nha trang|vinh (?:hai|phuoc|nguyen|truong|hoa|phuong|thai|luong|ngoc|hiep|trung|thanh)|phuoc (?:hai|long|tien|hoa|tan|dong)|da (?:lat|nang)|ha noi|sai gon|hcm|binh (?:duong|dinh|thuan)|ninh thuan|phu yen|dak lak|hue|can tho|vung tau|dong nai|lam dong|gia lai|quang (?:nam|ngai))\b")
 
 
-_SURNAME_WORDS = frozenset(
-    "nguyen tran le pham hoang huynh phan vu vo dang bui do ho ngo duong ly dinh truong lam mai dao doan trinh ha luong luu cao chau ta to thai quach tang".split()
-)
-
-
 def clean_person_name(raw: str | None) -> str | None:
     """Giữ đúng phần tên: "là Nguyễn Thị Yến em ơi" -> "Nguyễn Thị Yến"; câu nói thường -> None."""
     s = unicodedata.normalize("NFC", str(raw or "")).strip()
@@ -1432,10 +1427,7 @@ def clean_person_name(raw: str | None) -> str | None:
     low = [w.lower() for w in words]
     if re.search(r"\b(?:giữ nguyên|như cũ|không đổi|vẫn vậy)\b", " ".join(low)):
         return None
-    titled_full = bool(low) and normalize_vn(low[0]) in _SURNAME_WORDS and (
-        len(words) >= 2 and all(w[:1].isupper() for w in words) or len(words) >= 3 and all(w.islower() for w in words)
-    )  # "Tran Quoc Bao", "tran quoc bao": họ tên đủ, chữ "bao" là tên chứ không phải "bao nhiêu"
-    if not 1 <= len(words) <= 6 or (any(w in _NAME_BAD for w in low) and not titled_full) or (len(words) == 1 and low[0] in _NAME_TAIL):
+    if not 1 <= len(words) <= 6 or any(w in _NAME_BAD for w in low) or (len(words) == 1 and low[0] in _NAME_TAIL):
         return None
     name = " ".join(words)
     if re.search(r"[^\w\s.'\-]", name) or not re.search(r"[^\W\d_]", name) or re.search(r"(?<![^\W\d_])'|'(?![^\W\d_])", name):
@@ -1464,8 +1456,6 @@ _HOUSE_RE = re.compile(  # số nhà đứng đầu cụm hoặc sau từ dẫn,
 def clean_address(raw: str | None) -> str | None:
     """Giữ đúng phần địa chỉ, bỏ lời nói kèm; câu hỏi hay lời dặn -> None."""
     s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", str(raw or ""))).strip(" ,.-:")[:200]
-    s = re.sub(r"[,;\s]+(?:(?:liên hệ|lien he|lh)\s+)?(?:(?:qua|bằng|qua địa chỉ)\s+)?(?:e-?mail|gmail|mail)?\s*:?\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+.*$", "", s, flags=re.IGNORECASE)  # email không phải địa chỉ
-    s = re.split(r"[,\s]+giúp\s+(?:chị|anh|mình|em|tôi|tui|cô|chú)(?:\s+(?:nhé|nha|với|ạ))?(?:[,.\s]|$)", s, maxsplit=1, flags=re.IGNORECASE)[0]  # "…, TP.HCM giúp chị nhé, chị gửi cho người thân"
     if re.fullmatch(r"\d+\s*(?:đứa|con|bé|người|bạn|cháu|em)\b.*", s, re.IGNORECASE):
         return None  # "nhà 3 đứa" là số người, không phải địa chỉ
     if re.search(r"[,;]\s*(?:người nhận|nguoi nhan)\b", s, re.IGNORECASE):
@@ -2600,10 +2590,6 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     if (is_price or list_formats) and (len(set(flavors_asked)) >= 2 or asks(r"theo thu tu")):
         return None
     products = _consultation_products(n, catalog, refs, variants=list_formats)
-    # Hỏi giá 2 quy cách trong một câu ("lốc với hộp") mà chỉ tìm được ít món hơn: nhường cho luồng đọc nhiều món
-    packs_asked = {"hu" if k in ("hu le", "mot hu", "1 hu") else k for k in re.findall(r"\b(khay|loc|hop|hu le|mot hu|1 hu)\b", n)}
-    if is_price and len(packs_asked) >= 2 and len(products) < len(packs_asked) and asks(r"\b(?:voi|va|lan|ca|moi)\b"):
-        return None
     if not products:
         if is_storage and asks(r"yen chung") and asks(r"uong con|con nua hu") and not asks(r"be|tre em"):
             policy = next((p["content"] for p in catalog.policies if p["policy_id"] == "POL_TOP_SHELFLIFE"), "")
@@ -2796,9 +2782,7 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     raw = unicodedata.normalize("NFC", spell_money(message))
     cut = re.sub(r"(?i)[,;]?\s*(?:chứ |chu )?(?:không|khong|ko) (?:phải|phai|lấy|lay|mua|muốn|muon)\b[^,.;?!]*|\bthay vì\b[^,.;?!]*", " ", raw)
     n = re.sub(r"\bx[eé] le\b", " ", talk_norm(cut))
-    if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua)(?: (?:cho|giup|gium) (?:minh|em|chi|anh|toi|tui))? \d", n) or re.search(
-        r"^(?:(?:em|minh|chi|anh|toi|tui) )?(?:lay|dat|mua|danh|cot|gom|can)(?: (?:cho|giup|gium))?(?: (?:minh|em|chi|anh|toi|tui))? (?:\d{1,3}|mot|hai|ba|bon|nam|sau|cap|doi) (?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n
-    ) or _NOT_PICK_RE.search(n) or not _WANT_RE.search(n):
+    if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua) \d", n) or _NOT_PICK_RE.search(n) or not _WANT_RE.search(n):
         return None
     if re.search(r"\b(?:danh sach|cac vi|nhung loai)\b", n) and "hop qua" in n and not re.search(r"\b(?:duong phen|khong duong|tu vi|dong trung|tre em)\b", n):
         return None

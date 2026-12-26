@@ -156,7 +156,7 @@ def _read_swap(n: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> 
     if not source:
         return None
     old = phrase_attrs(talk_norm(source['product_name']), set())
-    taste = re.fullmatch(r'(?:(?:het|vi|\d{1,2}|hop|baby joy|luon) )*(dau|xoai|vai|dua luoi)(?: (?:di|nha|nhe|em|a|het|luon|shop|oi|voi|giup \w+|cho \w+))*', after)
+    taste = re.fullmatch(r'(?:(?:het|vi|\d{1,2}|hop|baby joy|luon) )*(dau|xoai|vai|dua luoi)(?: (?:di|nha|nhe|em|a|het|luon|cho \w+))*', after)
     if taste and normalize_vn(source['product_name']).startswith('baby joy '):  # "ý nhầm là dâu": đổi vị, giữ số hộp
         new = [p for p in catalog.products if p['in_stock'] and p != source and re.search(rf'^baby joy .*\bvi {taste[1]}\b', normalize_vn(p['product_name']))]
         if len(new) != 1:

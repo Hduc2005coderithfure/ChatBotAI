@@ -349,42 +349,6 @@ _NON_STORE_SELL_QUERY_RE = re.compile(
 )
 
 
-_GREETING_HEAD_RE = re.compile(
-    r"^(?:(?:xin )?chao(?: buoi (?:sang|trua|chieu|toi))?|hi+|hel+o+|helo|hey|alo(?: alo)*|ola|hu|ho|e|em oi|shop oi|ad oi|admin oi|chi oi|anh oi|ban oi)\b"
-)
-# Chỉ gồm lời chào + xưng hô / từ đệm / tên shop thì là lời chào mở đầu.
-_GREETING_FILLER = {
-    "a", "a a", "ah", "nha", "nhe", "nhen", "nhes", "ne", "nhaa", "oi", "oii", "ui", "voi", "nhe a", "luon", "lam", "nhieu",
-    "shop", "sop", "ad", "admin", "dt", "nha dt", "shop dt", "sieu", "thi", "ben", "minh", "em", "anh", "chi", "ban", "ca", "nha",
-    "moi", "nguoi", "buoi", "sang", "trua", "chieu", "toi", "cho", "hoi", "ti", "chut", "xiu", "nhan", "muon", "can", "tu", "van",
-    "co", "ai", "khong", "ko", "k", "day", "do", "the", "a", "nek", "nghen", "nhoa", "gi", "voi", "nhe", "dzay", "vay",
-    "ga", "page", "trang", "quay", "cua", "hang", "food", "dtfood", "dtnest", "chao", "xin", "mn", "ca nha",
-}
-
-
-def is_greeting_message(message: str) -> bool:
-    """Lời chào mở đầu (có thể kèm xưng hô, tên shop, từ đệm, 'em nhắn hỏi tí'), không kèm câu hỏi món cụ thể."""
-    norm = normalize_vn(message)
-    norm = re.sub(r"[^a-z0-9 ]+", " ", norm)
-    norm = re.sub(r"\s+", " ", norm).strip()
-    if not norm or len(norm.split()) > 10:
-        return False
-    m = _GREETING_HEAD_RE.match(norm)
-    if not m:
-        # "Em ơi ới, chào bên mình nè" -> lời gọi đứng trước chữ chào
-        m2 = re.search(r"\b(?:xin )?chao\b", norm)
-        if not m2:
-            return False
-        rest_words = (norm[: m2.start()] + " " + norm[m2.end():]).split()
-    else:
-        rest_words = norm[m.end():].split()
-    if norm in {"e", "hu", "ho"} or re.search(r"\b(?:tam biet|bye|bai bai|hen gap lai)\b", norm):
-        return False
-    if re.fullmatch(r"(?:(?:thoi|vay|ok|oke|da|vang) )*chao (?:nhe|nha|nhen|nhes)(?: shop| em| ban)?(?: a)?", norm):
-        return False
-    return all(w in _GREETING_FILLER for w in rest_words)
-
-
 def is_small_talk_message(message: str) -> bool:
     norm = normalize_vn(message)
     if not norm:
@@ -453,8 +417,6 @@ def classify_message_domain(
     if not norm:
         return "in_domain"
     if is_prompt_injection_attempt(message) or is_inappropriate_or_abusive_message(message):
-        return "in_domain"
-    if is_greeting_message(message):
         return "in_domain"
     if is_small_talk_message(message):
         return "small_talk"

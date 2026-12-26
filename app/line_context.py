@@ -44,11 +44,6 @@ def strip_leading_greeting(message: str) -> str:
     rest = message[m.end():].strip()
     if len(rest.split()) < 3:
         return message
-    # "Xin chào, em nhắn hỏi tí nhen": phần sau chỉ là lời đệm -> giữ nguyên để nhận ra lời chào
-    from app.ai_prompt_spec import is_greeting_message
-
-    if is_greeting_message(message):
-        return message
     return rest
 
 

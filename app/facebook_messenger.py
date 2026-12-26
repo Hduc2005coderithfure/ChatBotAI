@@ -31,10 +31,6 @@ from app.sanitizer import hash_session_token, short_session_id
 logger = logging.getLogger("chatbot_dt.facebook")
 
 FB_MAX_TEXT_LEN = 1900
-# Gắn vào mọi tin bot gửi; Meta trả lại trong message_echoes để phân biệt tin của bot với tin nhân viên gõ.
-FB_BOT_ECHO_METADATA = "dt_bot"
-# Tin nhân viên gõ trong Hộp thư Page / Meta Business Suite có app_id này hoặc không có app_id.
-FB_PAGE_INBOX_APP_IDS = {"", "263902037430900"}
 FB_ATTACHMENT_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "fb_attachment_cache.json"
 _ATT_CACHE_LOCK = threading.Lock()
 _ATT_MEM_CACHE: dict[str, str] | None = None
@@ -162,26 +158,6 @@ def parse_facebook_webhook_events(payload: dict[str, Any]) -> list[dict[str, Any
             # 1. Bỏ qua tin nhắn do chính Fanpage gửi đi (chống vòng lặp vô tận)
             if isinstance(msg, dict):
                 if msg.get("is_echo"):
-                    # Nhân viên tự trả lời khách trong Hộp thư Page -> báo để bot tạm dừng (tiếp quản);
-                    # tin do bot (có metadata) hoặc công cụ khác (app_id riêng) gửi thì bỏ qua.
-                    customer_id = str((messaging.get("recipient") or {}).get("id") or "").strip()
-                    if (
-                        customer_id
-                        and customer_id != page_id
-                        and str(msg.get("metadata") or "") != FB_BOT_ECHO_METADATA
-                        and str(msg.get("app_id") or "") in FB_PAGE_INBOX_APP_IDS
-                    ):
-                        events.append(
-                            {
-                                "psid": customer_id,
-                                "page_id": page_id,
-                                "mid": str(msg.get("mid") or "").strip() or None,
-                                "kind": "staff_echo",
-                                "text": str(msg.get("text") or "").strip(),
-                                "payload": None,
-                                "image_urls": [],
-                            }
-                        )
                     continue
                 mid = str(msg.get("mid") or "").strip() or None
                 qr = msg.get("quick_reply")
@@ -617,7 +593,7 @@ def build_messenger_outbound_messages(
     chunks = _split_messenger_text(reply_text)
     quick_replies = _build_quick_replies(result)
     for idx, chunk in enumerate(chunks):
-        msg_obj: dict[str, Any] = {"text": chunk, "metadata": FB_BOT_ECHO_METADATA}
+        msg_obj: dict[str, Any] = {"text": chunk}
         if idx == len(chunks) - 1 and quick_replies:
             msg_obj["quick_replies"] = quick_replies
         outbound.append(
@@ -634,8 +610,7 @@ def build_messenger_outbound_messages(
             "attachment": {
                 "type": "image",
                 "payload": {"url": full_url, "is_reusable": True},
-            },
-            "metadata": FB_BOT_ECHO_METADATA,
+            }
         }
         if img_idx == len(valid_image_urls) - 1 and quick_replies:
             img_msg["quick_replies"] = quick_replies

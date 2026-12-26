@@ -103,8 +103,6 @@ def _parse_amount(num: str, unit: str) -> int | None:
     unit = (unit or "").lower().strip()
     if unit in ("k", "nghìn", "nghin", "ngàn", "ngan"):
         val *= 1000
-    elif unit in ("chục", "chuc"):  # "dưới 5 chục" = 50.000đ
-        val *= 10_000
     elif unit in ("tr", "triệu", "trieu"):
         val *= 1_000_000
     elif val < 1000:
@@ -113,19 +111,13 @@ def _parse_amount(num: str, unit: str) -> int | None:
     return val
 
 
-_AMOUNT = r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(k|nghìn|nghin|ngàn|ngan|chục|chuc|tr|triệu|trieu)?\s*(?:đ|d|vnd|vnđ)?"
-# số đi kèm tuổi, tháng, số hũ… không phải tiền: "từ 1 đến 3 tuổi", "dưới 6 tháng"
-_NOT_MONEY = r"(?!\s*(?:tuổi|tuoi|tháng|thang|ngày|ngay|năm|nam|hũ|hu|hộp|hop|chén|chen|gói|goi|lần|lan|người|nguoi|ml|g\b|gr|kg))"
+_AMOUNT = r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(k|nghìn|nghin|ngàn|ngan|tr|triệu|trieu)?\s*(?:đ|d|vnd|vnđ)?"
 
 
 def parse_budget(message: str) -> tuple[int | None, int | None]:
     """Trả về (giá thấp nhất, giá cao nhất) khách nêu; None nếu không nêu."""
     low = message.lower()
-    m = re.search(r"(?:từ|khoảng|tầm|trong khoảng|cỡ)\s*" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT + _NOT_MONEY, low)
-    if not m:
-        # "Mình có 100 tới 200 nghìn", "để 100–200k": khoảng tiền không có chữ "từ/tầm", phải có đơn vị tiền ở một vế
-        m2 = re.search(r"(?<![\d.,])" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT + _NOT_MONEY, low)
-        m = m2 if m2 and (m2.group(2) or m2.group(5)) else None
+    m = re.search(r"(?:từ|khoảng|tầm|trong khoảng|cỡ)\s*" + _AMOUNT + r"\s*(?:đến|tới|-|–)\s*(hơn\s*)?" + _AMOUNT, low)
     if m:
         a = _parse_amount(m.group(1), m.group(2))
         b = _parse_amount(m.group(4), m.group(5))
@@ -157,7 +149,7 @@ def parse_budget(message: str) -> tuple[int | None, int | None]:
         b = _parse_amount(m.group(1), m.group(2))
         if b:
             return None, b
-    m = re.search(r"(?:dưới|không quá|tối đa|chưa tới|chưa đến)\s*" + _AMOUNT + _NOT_MONEY, low)
+    m = re.search(r"(?:dưới|không quá|tối đa|chưa tới|chưa đến)\s*" + _AMOUNT, low)
     if m:
         b = _parse_amount(m.group(1), m.group(2))
         if b:
@@ -1427,18 +1419,9 @@ def shop_overview_answer(
     )
 
 
-# "trang này bán mấy nhóm đồ gì", "chuyên đồ ăn uống gì, kể theo nhóm", "tóm tắt mặt hàng chính", "danh mục"
-_OVERVIEW_ASK_RE = re.compile(
-    r"\b(?:ban|co|chuyen|kinh doanh)\b(?: \w+){0,4} (?:(?:may|nhung|cac) )?"
-    r"(?:nhom|mat hang|dong hang|loai hang|san pham|do|mon|hang)\b(?: \w+){0,3} (?:gi|nao)\b"
-    r"|\b(?:tom tat|liet ke|ke)\b(?: \w+){0,3} (?:mat hang|nhom|san pham|danh muc|cac dong)\b"
-    r"|\b(?:danh muc|mat hang chinh|nhom hang)\b"
-)
-
-
 def _r_shop_overview_and_menu(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     asks_price = n.strip() in ("gia sao shop", "gia sao", "gia sao vay", "gia sao em", "gia the nao shop", "shop gia sao")
-    if not asks_price and not _has(n, "menu", "shop minh ban gi", "shop ban gi", "ban nhung gi", "co nhung san pham gi", "co nhung mon gi") and not _OVERVIEW_ASK_RE.search(n):
+    if not asks_price and not _has(n, "menu", "shop minh ban gi", "shop ban gi", "ban nhung gi", "co nhung san pham gi", "co nhung mon gi"):
         return None
     if _specific(n) or _has(n, "nuoc mam", "muc kho", "saffron", "yen tho", "tinh che", "nhan sam"):
         return None
