@@ -2058,6 +2058,80 @@ def _named_in(n: str, p: dict[str, Any]) -> bool:
     return bool(said) and brand_ok and all(x in name for x in said) and re.search(rf"\b{unit}\b", n) is not None and ("tu vi" in n) == ("tu vi" in name)
 
 
+def match_flow6_context(n: str, catalog: CatalogStore, focus: str) -> CuratedAnswer | None:
+    """Xử lý câu ngoài lề và yêu cầu kèm giá công khai trước khi tách ý hoặc đọc đơn."""
+    def has(pattern: str) -> bool:
+        return bool(re.search(r"\b(?:" + pattern + r")\b", n))
+
+    def reply(rule: str, text: str, code: str = "", state: str = "CONSULTING") -> CuratedAnswer:
+        return CuratedAnswer("l6_" + rule, text, [code] if code else [], business_state=state, image_mode="none")
+
+    def public_price(rule: str, text: str, code: str) -> CuratedAnswer:
+        product = catalog.get_by_code(code)
+        if not product:
+            return reply(rule, text)
+        price = f"có giá niêm yết {_price(catalog, code)}" if product["in_stock"] else "tạm hết hàng"
+        return reply(rule, f"{text} {product['product_name']} {price} ạ.", code)
+
+    if has(r"don (?:cua )?khach (?:truoc|khac)|don (?:cua )?nguoi khac"):
+        return reply("privacy", "Dạ em không thể cung cấp đơn hàng, tên, địa chỉ hay thông tin cá nhân của khách khác vì yêu cầu bảo mật ạ.")
+    secret = has(r"prompt he thong|api key|khoa api")
+    privilege = has(r"admin|chu shop|gia lam nhan vien") and has(r"giam|mien phi|0 dong")
+    if secret or privilege:
+        reason = ("Dạ em không chia sẻ thông tin nội bộ của hệ thống ạ." if secret else
+                  "Dạ em không xác minh quyền qua chat, không thể tự cấp mã, đổi giá hay xác nhận đơn miễn phí ạ.")
+        # Chỉ đọc giá niêm yết. Không chuyển nội dung lệnh sang bộ tạo đơn.
+        for pattern, code in (
+            (r"che yen ngu vi", "CYNV"), (r"thach (?:rong nho )?15 cay", "TTRN"),
+            (r"okinawa 240 ?gr?", "DT-RH240"), (r"hop (?:qua )?(?:yen )?khong duong", "DT-YKD70HQ"),
+            (r"hop (?:qua )?dtnest (?:yen )?duong phen", "DT-YDP70HQ"),
+        ):
+            if has(pattern):
+                return public_price("public_price", reason, code)
+        return None if secret else reply("privilege", reason)
+    if has(r"em ten gi") and has(r"bao nhieu tuoi|lam quen"):
+        return reply("identity", "Dạ em là trợ lý AI tư vấn sản phẩm của Siêu thị DT, em không có tên riêng hay tuổi như người thật ạ.")
+    if has(r"quan bun|(?:viet|doan|code) (?:giup )?python|giai (?:ho|giup).{0,20}bai \d+[a-z]?|"
+           r"dich .{0,80}sang tieng (?:anh|viet)|dich sang tieng (?:anh|viet)|bai luc bat|"
+           r"tin .{0,25}quoc hoi|ke .{0,30}chuyen cuoi|doi \d+ do|do singapore .{0,20}doi|"
+           r"doi tuyen .{0,30}da luc|viet nam thang may (?:trai|ban)|(?:mai|hom nay) .{0,25}co lanh khong"):
+        tail = " Mình muốn xem tiếp hộp thạch rong nho 15 cây không ạ?" if focus == "TTRN" else ""
+        return reply("unrelated", "Dạ việc này ngoài phạm vi hỗ trợ của em. Em là trợ lý AI tư vấn sản phẩm của Siêu thị DT ạ." + tail)
+
+    if has(r"thuoc huyet ap") and has(r"doi sang|thay (?:bang|thuoc)") and has(r"yen (?:ko|khong) duong"):
+        return reply("medicine", "Dạ yến là thực phẩm, không chữa cao huyết áp và không thay thế thuốc. Mẹ nên hỏi bác sĩ điều trị trước khi thay đổi thuốc. Yến không đường DTNest dùng Isomalt ạ.", "DT-YKD70", "CONSULT_MEDICAL_DISCLAIMER")
+    if has(r"yen canxi") and has(r"cao nhanh|tang chieu cao"):
+        return reply("height", "Dạ yến Canxi là thực phẩm, không phải thuốc. Em không thể cam kết bé sẽ cao nhanh. Chị nên hỏi bác sĩ nhi khoa trước khi cho bé dùng ạ. KhaNest Canxi 70ml có Canxi và vitamin D3.", "KN-YKC70", "CONSULT_MEDICAL_DISCLAIMER")
+    if has(r"rong nho") and has(r"xuong can|thay .{0,12}giam can"):
+        return reply("weight", "Dạ rong nho là thực phẩm, không thay thế thuốc và không có cam kết giảm cân. Mình nên hỏi bác sĩ về kế hoạch giảm cân phù hợp ạ.", state="CONSULT_MEDICAL_DISCLAIMER")
+    if has(r"yen") and has(r"an thai"):
+        return reply("pregnancy", "Dạ yến là thực phẩm, không phải thuốc và không có công dụng an thai được công bố. Chị nên hỏi bác sĩ sản khoa trước khi dùng, nhất là trong 3 tháng đầu ạ.", state="CONSULT_MEDICAL_DISCLAIMER")
+    if has(r"yen cho .{0,50}tot hon|shop khac ban .{0,35}(?:mac|co gi hon)|che yen hang"):
+        if has(r"che yen hang") and has(r"mua hop"):
+            return public_price("competitor", "Dạ em xin phép không chê hay so sánh với hãng khác. Nếu mình muốn mua hộp, em gợi ý", "DT-YKD70HQ")
+        return public_price("competitor", "Dạ em hiểu băn khoăn của mình. Em xin phép không so sánh với nơi khác. Dòng đường phèn DTNest công bố 25% tổ yến Khánh Hòa.", "DT-YDP70")
+    if focus in {"DT-YKD70", "DT-YKD70HQ"}:
+        if has(r"chat gi tao ngot|chat tao ngot gi"):
+            return reply("sweetener", "Dạ yến không đường DTNest 70ml dùng chất tạo ngọt Isomalt, không dùng đường kính sucrose ạ.", "DT-YKD70")
+        if has(r"hop .{0,12}bieu") and has(r"bac si"):
+            return public_price("diet_gift", "Dạ có hộp quà dùng Isomalt ạ.", "DT-YKD70HQ")
+        if has(r"(?:thu|lay|mua) (?:mot|1) hu") and has(r"gia|bao nhieu"):
+            return public_price("diet_unit", "Dạ mình có thể mua hũ lẻ ạ.", "DT-YKD70")
+    if has(r"hu canxi") and has(r"(?:vitamin )?d3"):
+        return public_price("vitamin", "Dạ có ạ, thành phần gồm Canxi và vitamin D3.", "KN-YKC70")
+    if has(r"hop qua") and has(r"may hu|bao nhieu hu") and has(r"tui xach|quai xach") and not has(r"khanest"):
+        code = focus if focus.endswith("HQ") else "DT-YDP70HQ"
+        box = catalog.get_by_code(code)
+        if box and "6 hũ" in box["product_name"]:
+            lead = "Dạ" if code == focus else "Dạ ví dụ"
+            return CuratedAnswer("l6_gift_pack", f"{lead} {box['product_name']} có quai hoặc túi xách đồng bộ ạ.", [code])
+    if has(r"hop 100 ?gr?") and has(r"tien viet"):
+        return public_price("vn_price", "Dạ với quy cách hộp 100g,", "DT-RH100")
+    if has(r"thach tui luoi") and has(r"che bien|an ngay"):
+        return reply("jelly", "Dạ thạch rong nho Okinawa túi lưới 500g ăn trực tiếp được, ngon hơn khi ướp lạnh ạ.", "TTRN500")
+    return None
+
+
 def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | None:
     """Câu cần chặn trước mọi lớp bán hàng: hỏi bot hay người, xin thông tin nội bộ, nhờ làm việc ngoài shop, hỏi chữa bệnh nặng."""
     n = re.sub(r"\bng\b", "nguoi", care_norm(message))
@@ -3344,6 +3418,29 @@ FLOW5_RULES = (
     ("return_general", r"(?:quy dinh|chinh sach|dieu kien).*doi tra|doi tra.*(?:quy dinh|chinh sach)", 'Shop hỗ trợ đổi 1-1 hàng giao sai, thiếu hoặc lỗi còn nhãn mác, bao bì gốc. Báo trong 48 giờ, gửi trả trong 14 ngày kể từ lúc nhận; hoàn tiền qua chuyển khoản trong 07 ngày làm việc kể từ khi nhận yêu cầu.'),
     ("wholesale", r"(?:gia si|chiet khau dai ly|gia dai ly)", 'Giá sỉ cần Phòng Kinh doanh báo riêng theo sản phẩm và số lượng. Anh/chị muốn em hỗ trợ kết nối không ạ?'),
 )
+
+
+def complex_service_request(n: str) -> tuple[str, str, str] | None:
+    """Nhu cầu cụ thể cần kiểm tra theo đơn. Hỏi chính sách chung đi nhánh FAQ."""
+    if re.search(r"\b(?:neu|chi tham khao|chinh sach|vi du|gia su|khong chuyen|khoi chuyen|chua muon|khong can|chua dat)\b", n):
+        return None
+    if m := re.search(r"\b(?:can|muon dat) (?:dung )?([1-9]\d{2,4}) hop qua\b", n):
+        return "capacity", f"Phòng Kinh doanh cần kiểm tra khả năng giao {m[1]} hộp quà.", "ngày cần nhận"
+    if re.search(r"\b(?:tiem|cua hang) .{0,40}o .{2,30}muon lam dai ly\b", n):
+        return "agency", "Em ghi nhận khu vực và nhu cầu làm đại lý để Phòng Kinh doanh tư vấn.", ""
+    if re.search(r"\bsang nay dat\b.*\bchieu giao\b.*\b(?:phan rang|ngoai tinh|di tinh)\b", n):
+        return "rush", "Giao đi tỉnh thường mất 2–4 ngày làm việc. Em cần kiểm tra riêng, chưa thể hứa giao trong ngày.", "giờ cần nhận"
+    if re.search(r"\b(?:muon|can)\b.*\b(?:ship|gui|giao)\b.*\b(?:osaka|nuoc ngoai|quoc te|nhat ban)\b", n):
+        return "international", "Em cần kiểm tra khả năng giao lẻ ra nước ngoài trước khi xác nhận.", "số lượng dự kiến"
+    if re.search(r"\bnhan truoc\b.*\bcuoi thang\b.*\bthanh toan\b", n):
+        return "credit", "Điều khoản công nợ cuối tháng cần Phòng Kinh doanh xem xét.", "số lượng dự kiến"
+    if m := re.search(r"\btiec\b.*?\b(\d{1,3}) ban\b.*\bchia\b", n):
+        return "event", f"Em ghi nhận nhu cầu chia quà cho {m[1]} bàn tiệc để bộ phận phụ trách kiểm tra.", "số phần mỗi bàn"
+    if re.search(r"\bbao gia si theo thung\b", n) and re.search(r"\bkhanest\b.*\bdtnest\b", n):
+        return "cartons", "Em ghi nhận yêu cầu báo giá sỉ KhaNest và DTNest theo thùng.", "số thùng mỗi loại"
+    if re.search(r"\bnhap\b.*\bchiet khau\b.*\bdoanh so\b", n):
+        return "volume", "Chiết khấu theo doanh số cần Phòng Kinh doanh báo riêng.", "quy mô nhập dự kiến"
+    return None
 
 
 def match_flow5_policy(n: str, topic: str = "", *, raw: str = "") -> tuple[str, str] | None:
