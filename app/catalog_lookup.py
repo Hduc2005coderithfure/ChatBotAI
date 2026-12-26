@@ -251,6 +251,11 @@ _ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"\b(ở|chỗ|bên)\s+mô\b", r"\1 đâu"), (r"\b(loại|cái|món|hộp|hũ|hàng)\s+mô\b", r"\1 nào"), (r"\b(?:rứa|dzậy|zậy|dậy(?=\s*[?.!]|\s*$))", "vậy"),
         (r"\b(?:hông|hổng)\b(?!\s+\d)", "không"), (r"(?<!le )(?<!lê )(?<!thi )(?<!thị )\bhong(?=\s*(?:[?.!,]|$|(?:vay|em|con|co|shop|ban|chau)\b))", "không"), (r"\bkhác chi\b", "khác gì"), (r"\blà chi\b", "là gì"), (r"\bchừng nớ\b", "nhiêu đó"),
         (r"\bbao tiền\b", "bao nhiêu tiền"), (r"\bbây nhiêu(?=\s+(?:phút|tiền|ngày|hũ))", "bao nhiêu"), (r"\bloại ni\b", "loại này"),
+        (r"\b(?:loại|cỡ)\s+(?:ký|kí|ki|kilo)\b", "loại 1kg"),
+        # Động từ đặt hàng kiểu khác ở đầu câu: "Dành mình 2 hũ…", "Cột cho chị 1 túi…", "Em cần 2 hộp…"
+        (r"^(?:dành|cột|gom|để)\s+(?:cho\s+)?(mình|chị|em|anh|tôi|tui)\b(?=\s+\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip))", r"lấy cho \1"),
+        (r"^((?:em|mình|tôi|tui|chị|anh)\s+)cần(?=\s+\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip))", r"\1lấy"),
+        (r"^(?=\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip)\b[^?]*\bcho\s+(?:mình|em|chị|anh|tôi|tui)\b)", "lấy "),  # "2 hũ … cho mình"
         # Nối nhiều món trong một câu
         (r"\s+(?:với|vs|\+)\s+(?=\d+\s+(?:hộp|hũ|lốc|khay|thạch|túi|gói|chén|thố))", " và "),
         (r"\b(\d+)\s+thạch(?:\s+rong\s+nho)?\s+3\s+vị\b", r"\1 hộp thạch rong nho 3 vị"),
@@ -271,15 +276,47 @@ def spell_money(message: str) -> str:
 _HUNDREDS = {**{str(i): i for i in range(1, 10)}, "một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
 
 
+# Số lượng viết bằng chữ ngay trước quy cách: "hai hũ", "cặp hộp", "một túi" -> số.
+# "hộp sáu hũ", "hộp bốn chén" là tên quy cách nên giữ nguyên; câu hỏi cũng giữ nguyên để không đổi câu trả lời tư vấn.
+_ORDER_NUM_WORD_RE = re.compile(
+    r"(?<!hộp )(?<!lốc )(?<!khay )\b(một|hai|cặp|đôi|ba|bốn|năm|sáu)\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", re.IGNORECASE
+)
+_ORDER_NUM_WORDS = {"một": "1", "hai": "2", "cặp": "2", "đôi": "2", "ba": "3", "bốn": "4", "năm": "5", "sáu": "6"}
+
+
+# Câu hỏi thông tin (kể cả một vế đã tách, không còn dấu "?") hoặc xin xem ảnh: không phải câu đặt món
+_ASKING_RE = re.compile(r"\?|\b(?:gì|sao|khác|gồm|bao nhiêu|thế nào|loại nào|cái nào|coi|xem|hình|ảnh)\b", re.IGNORECASE)
+_CHE_BOX_RE = re.compile(r"\bhộp\s+(?:đôi|2|hai|bốn|4)\s+(?:chè|chén)(?:\s+(?:yến|tổ yến))?(?:\s+cao cấp)?", re.IGNORECASE)
+_CHE_FLAVOR_NOTE_RE = re.compile(
+    r"\s*\(?\s*(?:\d|một|hai)\s+(?:chén\s+)?rong nho\s*(?:,|và|với|\+)?\s*(?:\d|một|hai)\s+(?:chén\s+)?ngũ vị\s*\)?", re.IGNORECASE
+)
+
+
+def canon_che_box(text: str) -> str:
+    """"hộp đôi chè yến (1 rong nho, 1 ngũ vị)", "hộp 2 chè yến cao cấp" -> "hộp chè yến 2 chén"; bỏ phần ghi vị trong hộp
+    (chữ "ngũ vị" trong phần ghi chú làm bot chọn nhầm chén lẻ ngũ vị)."""
+    m = _CHE_BOX_RE.search(text or "")
+    if not m or _ASKING_RE.search(text) or re.search(r"\bchén lẻ\b", text, re.IGNORECASE):
+        return text  # "bỏ 2 chén lẻ, đổi thành 1 hộp 2 chè yến": khách đang tách chén lẻ với hộp, để bộ đọc giỏ xử lý
+    n = 4 if re.search(r"\b(?:bốn|4)\b", m.group(0), re.IGNORECASE) else 2
+    out = text[:m.start()] + f"hộp chè yến {n} chén" + text[m.end():]
+    return re.sub(r"\s{2,}", " ", _CHE_FLAVOR_NOTE_RE.sub("", out, count=1)).strip()
+
+
 def fix_order_typos(message: str) -> str:
     """Sửa lỗi gõ và viết tắt phổ biến trong câu đặt hàng trước khi mọi tầng xử lý đọc câu.
 
     Câu có SĐT, đường dẫn hoặc mã hàng thì giữ nguyên để không làm sai tên, địa chỉ, mã sản phẩm.
     """
     text = unicodedata.normalize("NFC", message or "")
+    boxed = canon_che_box(text)  # tên hộp chè đổi được cả khi câu có SĐT
+    if boxed != text and not re.search(r"https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
+        text, message = boxed, boxed
     if not text or re.search(r"\d{8,}|https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
         return message
     out = spell_money(text)
+    if not _ASKING_RE.search(text):
+        out = _ORDER_NUM_WORD_RE.sub(lambda m: _ORDER_NUM_WORDS[m.group(1).lower()] + " ", out)
     for pattern, repl in _ORDER_TYPO_RULES:
         out = pattern.sub(repl, out)
     out = re.sub(
@@ -423,6 +460,8 @@ def _parse_money_token(num_str: str, unit_str: str) -> int | None:
 def parse_budget_range(query: str) -> tuple[int | None, int | None]:
     # "1 dòng" (dòng sản phẩm) không phải "1 đồng": đổi trước khi bỏ dấu để không hiểu nhầm thành tiền
     query = re.sub(r"(?i)\bdòng\b", "loại", query)
+    # "từ 1 đến 3 tuổi", "bé 6 tháng": số tuổi không phải tiền
+    query = re.sub(r"(?i)(?:\b(?:từ|tu)\s*)?\b\d{1,2}\s*(?:(?:đến|tới|den|toi|-|–)\s*\d{1,2}\s*)?(?:tuổi|tuoi|tháng|thang)\b", " ", query)
     # Gộp số tiền có dấu chấm phân cách nghìn (250.000đ -> 250000đ) trước khi chuẩn hóa dấu
     dot_collapsed = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", query)
     range_ready_query = re.sub(
@@ -965,6 +1004,12 @@ class CatalogStore:
         q_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", padded_norm_q)}
         q_weights |= {int(w) * 1000 for w in re.findall(r"\b([1-9]) ?(?:kg|ki|ky|kilo|can)\b", padded_norm_q)}
         q_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", padded_norm_q)}
+        # Chữ riêng chỉ có trong tên một món ("premium"): khách nói chữ đó là chỉ đúng món đó
+        tok_count: dict[str, int] = {}
+        for prod in self.products:
+            for tok in set(re.findall(r"[a-z]{5,}", prod.get("_norm_name") or "")):
+                tok_count[tok] = tok_count.get(tok, 0) + 1
+        q_unique = {tok for tok in re.findall(r"[a-z]{5,}", padded_norm_q) if tok_count.get(tok) == 1 and tok not in {"khanh", "trang", "thanh"}}  # bỏ chữ địa danh trong địa chỉ
 
         def _run_scoring(enforce_gift_only: bool) -> list[tuple[int, dict[str, Any]]]:
             out: list[tuple[int, dict[str, Any]]] = []
@@ -1002,6 +1047,13 @@ class CatalogStore:
                         score += 80
                     elif p_weights:
                         score -= 40
+                if " sua yen " in padded_norm_q or " yen sua " in padded_norm_q:
+                    score += 60 if "sua yen" in (prod.get("_norm_name") or "") else -40  # "hũ sữa yến trẻ em": dòng sữa yến, không phải yến chưng trẻ em
+                    p_khay = "khay" in (prod.get("_norm_name") or "") or "khay" in normalize_vn(str(prod.get("unit") or ""))
+                    if " khay " in padded_norm_q:
+                        score += 30 if p_khay else -30
+                if q_unique and q_unique & set(re.findall(r"[a-z]{5,}", prod.get("_norm_name") or "")):
+                    score += 150
                 if q_packs:
                     p_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", prod.get("_norm_name") or "")}
                     if p_packs & q_packs:
@@ -2099,6 +2151,15 @@ _SHIPPING_SPECIAL_EDGE_RE = re.compile(
 )
 
 
+def _is_street_before(tail: str) -> bool:
+    """Chữ đứng trước tên tỉnh là số nhà ("31 thai nguyen") hoặc "đường/phố": tên tỉnh đó là tên đường. Số quận/phường ("quan 10 tp hcm") thì không."""
+    if re.search(r"\b(?:duong|pho|hem|kiet|ngo)\s+$", tail):
+        return True
+    return bool(re.search(r"(?:^|\s)\d+[a-z]?(?:/\d+)*\s+$", tail)) and not re.search(
+        r"\b(?:quan|phuong|huyen|xa|thon|to|khu|lo|tang|km|q|p)\s+\d+[a-z]?(?:/\d+)*\s+$", tail
+    )
+
+
 def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
     """
     Nhận diện địa chỉ hoặc khu vực/tỉnh thành nhận hàng khách cung cấp trong tin nhắn.
@@ -2151,7 +2212,8 @@ def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
         }
 
     for pat, city_label in _PROVINCIAL_PLACES_MAP:
-        if re.search(pat, raw_norm):
+        # "31 Thái Nguyên, Nha Trang", "đường Hà Nội": tên tỉnh đứng ngay sau số nhà hoặc chữ "đường/phố" là tên đường
+        if any(not _is_street_before(raw_norm[:m.start()]) for m in re.finditer(pat, raw_norm)):
             dist_m = re.search(
                 r"\b((?:quận|quan|huyện|huyen|thành phố|tp\.?)\s+[A-Za-zÀ-ỹ0-9]+(?:\s+[A-Za-zÀ-ỹ0-9]+)?)",
                 message,

@@ -27,6 +27,7 @@ from app.ai_prompt_spec import (
 )
 from app.brain_tiers import (
     classify_response_brain_tier,
+    must_stay_on_local_brain,
     select_llm_brain_route,
     try_tier1_instant_brain,
 )
@@ -379,14 +380,33 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.uploads_dir = uploads_dir
     app.add_middleware(GZipMiddleware, minimum_size=500)
 
+    async def _open_draft_hint(request: Request) -> str:
+        """Tin bị chặn (quá dài, nhắn quá nhanh): nhắc đúng việc còn thiếu của đơn đang mở, để khách không tưởng mất đơn."""
+        try:
+            from app.followup_answers import draft_next_step
+
+            raw = (request.headers.get("X-Session-Token") or request.cookies.get(request.app.state.settings.SESSION_COOKIE_NAME) or "").strip()
+            if not raw:
+                return ""
+            sess = await request.app.state.storage.get_session_by_token_hash(hash_session_token(raw, request.app.state.settings.SESSION_SECRET_KEY))
+            draft = await request.app.state.storage.get_active_draft(sess["session_id"]) if sess else None
+            if not draft or draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
+                return ""
+            step = draft_next_step(draft)
+            return f" Đơn của mình em vẫn giữ nguyên ạ. {step}".rstrip() if step else ""
+        except Exception:
+            return ""
+
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(_: Request, exc: RequestValidationError):
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
         first_msg = "Dữ liệu đầu vào không hợp lệ."
         for err in exc.errors():
             msg = err.get("msg", "")
             if msg:
                 first_msg = msg.replace("Value error, ", "")
                 break
+        if "vượt quá giới hạn" in first_msg:
+            first_msg += await _open_draft_hint(request)
         return JSONResponse(
             status_code=422,
             content={
@@ -408,8 +428,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         )
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(_: Request, exc: HTTPException):
+    async def http_exception_handler(request: Request, exc: HTTPException):
         detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
+        if detail.get("error_code") == "RATE_LIMITED":
+            detail = {**detail, "message": str(detail.get("message") or "") + await _open_draft_hint(request)}
         return JSONResponse(
             status_code=exc.status_code,
             content={
@@ -1447,6 +1469,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         is not None
                     ):
                         force_local_vision_flow = True
+                    elif must_stay_on_local_brain(user_msg, active_draft=pre_draft, ctx=pre_ctx):
+                        # Bước nhận đơn: chỉ bộ não tại máy đọc lại đơn và giữ đúng tên, SĐT, địa chỉ
+                        force_local_vision_flow = True
                 except Exception:
                     pass
 
@@ -1823,6 +1848,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "gemini_vision_model": cfg.GEMINI_VISION_MODEL,
             "facebook_webhook_path": "/api/v1/webhooks/facebook",
             "facebook_page_token_configured": bool(cfg.FB_PAGE_ACCESS_TOKEN.strip()),
+            "staff_notify_configured": bool((cfg.STAFF_NOTIFY_WEBHOOK_URL or "").strip()),
             "local_orders_count": len(sheets.list_orders()),
             "local_support_count": len(sheets.list_support_requests()),
             "active_promotions_count": len(filter_live_promotions(sheets.load_promotions())),
@@ -2175,6 +2201,17 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 psid = ev["psid"]
                 mid = ev.get("mid")
                 kind = ev["kind"]
+                if kind == "staff_echo":
+                    # Nhân viên đã tự nhắn khách trong Hộp thư Page: bật tiếp quản để bot không nói chen.
+                    # Nhân viên tắt tiếp quản trên /admin khi muốn bot trả lời lại.
+                    try:
+                        sid_tk = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
+                        request.app.state.fb_session_psids[sid_tk] = psid
+                        if hasattr(storage, "set_human_takeover"):
+                            await storage.set_human_takeover(sid_tk, True)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Không bật được tiếp quản khi nhân viên nhắn từ Hộp thư Page: %s", type(exc).__name__)
+                    continue
                 ev_text = (ev.get("text") or "").strip()
                 ev_payload = (ev.get("payload") or "").strip()
 
