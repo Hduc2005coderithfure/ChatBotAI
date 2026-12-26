@@ -4452,6 +4452,9 @@ class MvpBusinessEngine:
             return False
         if str(result.get("integration_mode") or "") in ("curated_answer:tho_800", "curated_answer:multi_intent"):
             return False
+        # Không để câu trả lời chung cho dữ liệu thiếu làm mất lưu ý sức khỏe.
+        if result.get("business_state") == "CONSULT_MISSING_FIELD" and str(result.get("integration_mode") or "").startswith("curated_answer:care_"):
+            return False
         # Khách hỏi hai ý trong một câu ("giá bao nhiêu và ngâm ra bao nhiêu gam"): giữ câu trả lời đủ ý đã có.
         if ("\n- " in reply or "kiểm tra lại với bộ phận kho" in reply) and re.search(r"\bva\b", n) and len(set(re.findall(r"\b(?:bao nhieu|nhung gi|the nao|calo|kcal|thanh phan|phan tram|gia)\b", n))) >= 2:
             return False
@@ -4820,7 +4823,9 @@ class MvpBusinessEngine:
                     return await answer(f"Em đã bổ sung nội dung vào phiếu {supplied}, không tạo phiếu mới", "ticket_status", supplied)
                 return await answer("Em chưa lưu được nội dung bổ sung. Mình thử lại sau nhé", "ticket_status")
             status = {"NEW": "đang chờ tiếp nhận", "IN_PROGRESS": "đang xử lý", "RESOLVED": "đã xử lý", "CLOSED": "đã đóng", "CANCELLED": "đã hủy", "DONE": "đã xử lý"}.get(owned.get("status"), None)
-            if has(r"huy|dong phieu") and not has(r"chua|khong|neu|co the"):
+            if (has(r"\b(?:huy|dong phieu)\b")
+                    and not has(r"\b(?:dung|khoan|chua|khong|ko|neu|co the|da huy)\b")
+                    and owned.get("status") in {"NEW", "IN_PROGRESS"}):
                 if self.sheets_store.update_support_status(supplied, "CANCELLED"):
                     care["await_contact"] = False
                     ctx["pending_support_id"] = None
@@ -5050,6 +5055,14 @@ class MvpBusinessEngine:
 
         # Các khiếu nại hàng lỗi sau giao hàng (STT 34 B3, 35 B3, 36 B3, 38 B3, 39 B3, 41 B3)
         if not hypothetical:
+            # So số lượng trước khi suy ra giao sai vị từ cụm "đặt ... mà giao".
+            count = re.search(r"\bdat (\d+) hu\b.*?\b(?:nhan|giao)\b.*?\b(?:chi |co |duoc )+(\d+) hu\b", n)
+            if count and int(count[1]) > int(count[2]):
+                missing = int(count[1]) - int(count[2])
+                return await make_ticket(
+                    f"Em xin lỗi về sự cố. Đơn giao thiếu {missing} hũ. Anh/chị cho em xin SĐT hoặc mã đơn để CSKH kiểm tra nhé.",
+                    new_topic="missing_item",
+                )
             # Giao sai vị ("đặt tứ vị mà tem hai hũ đều ghi đường phèn"), không nuốt câu giao thiếu số lượng ("đặt 6 hũ mà giao tới chỉ có 5 hũ")
             if has(r"dat .*ma .*ghi|dat .*ma giao") and not has(r"lam an kieu|(?:chi co|co) \d+ hu|thieu \d+ hu"):
                 oid_note = f" (đơn {last_oid})" if last_oid else ""
@@ -5111,9 +5124,6 @@ class MvpBusinessEngine:
                 incident = "Anh/chị không dùng hũ vỡ, giữ bao bì và gửi SĐT hoặc mã đơn (báo trong 48 giờ) để kiểm tra đổi 1-1 nếu đủ điều kiện. CSKH sẽ liên hệ trong giờ làm việc 07:30–21:00."
             if has(r"muon hoan tien"):
                 incident = "Báo lỗi trong 48 giờ, gửi trả trong 14 ngày từ lúc nhận; hoàn tiền đủ điều kiện qua chuyển khoản trong 7 ngày làm việc từ khi nhận yêu cầu. Mình cho em xin mã đơn nhé."
-            count = re.search(r"dat (\d+) hu.*(?:nhan|giao).*?(?:co|chi) (\d+) hu", n)
-            if count and int(count[1]) > int(count[2]):
-                incident = f"Đơn giao thiếu {int(count[1])-int(count[2])} hũ. Anh/chị cho em xin SĐT hoặc mã đơn để CSKH kiểm tra nhé."
             return await make_ticket("Em xin lỗi về sự cố. " + incident, new_topic="safety_cap" if has(r"khong nghe tieng bup|nap.*khong keu bup|nap.*bi phong|nap.*bi ho") else "complaint")
         if row and has(r"(?:nhan hang.*hom qua.*doi|khong gui duoc anh|can gui anh san pham)"):
             if has(r"khong gui duoc anh"):
@@ -5160,7 +5170,7 @@ class MvpBusinessEngine:
         # Yêu cầu báo giá cụ thể của doanh nghiệp khác với hỏi giá tham khảo.
         if is_wholesale_request(message) and has(r"\b(?:co quan|cong ty|doanh nghiep|cua hang|dai ly)\b") and has(r"\b(?:can|muon|yeu cau) bao gia si\b"):
             return None  # nhánh direct_turn tạo phiếu cho Phòng Kinh doanh
-        matched = match_flow5_policy(n, topic)
+        matched = match_flow5_policy(n, topic, raw=message)
         # Câu hỏi gộp calo và thành phần sản phẩm khác cần bộ tư vấn đầy đủ.
         if matched and matched[0] == "kcal" and has(r"thanh phan") and has(r"baby joy"):
             return None
@@ -5375,6 +5385,15 @@ class MvpBusinessEngine:
                 res["reply"] = "Dạ em đã chuyển nhân viên và ghi lại số của mình ạ. Nhân viên sẽ gọi cho mình trong giờ làm việc (07:30–21:00) nhé."
             return res
         found = match_guard_answer(message, catalog)
+        # Câu hỏi về an toàn phải đi trước phần tra giá, thành phần và khuyến mãi.
+        if found is None and not kind and not wants_staff:
+            if (re.search(r"\b(?:di ung hai san|khang sinh|natri)\b", n)
+                    or (care.get("allergy") and re.search(r"\bday chuyen\b", n))):
+                if health := await self.try_handle_care_turn(session_id, message):
+                    return health
+            if (re.search(r"\b(?:tieu duong|dai thao duong)\b", n)
+                    and re.search(r"\bhu\b.*\b(?:nao|de thu|uong thu)\b", n)):
+                return await self.medical_consultation(session_id, message)
         seen = [str(c) for c in ctx.get("last_product_codes") or []]
         if found is not None and found.rule == "price_fixed" and "tứ vị" in found.reply and len(seen) == 1 and (p := catalog.get_by_code(seen[0])):
             found = replace(found, reply=f"Dạ giá niêm yết em không thay đổi được ạ. {p['product_name']} giá {format_vnd(int(p['price_vnd']))}. Mình lấy mấy phần để em lên đơn đúng giá nhé.")
@@ -5494,10 +5513,11 @@ class MvpBusinessEngine:
                     "Dạ đúng ạ, DTNest - Hộp quà yến chưng không đường (6 hũ, 290.000đ/hộp) dùng cùng dòng yến không đường Isomalt như hũ lẻ ạ. Anh/chị lấy hộp quà này nhé?",
                     product_codes=["DT-YKD70HQ"],
                 )
-            elif re.search(r"\ban chung\b", n) and re.search(r"\bkieng duong\b", n):
+            elif (re.search(r"\ban chung\b", n) and re.search(r"\bkieng duong\b", n)
+                    and (jar := catalog.get_by_code("DT-YKD70")) and jar.get("in_stock")):
                 luong6_hit = CuratedAnswer(
                     "l6_family_diet",
-                    "Dạ để cả nhà dùng chung hợp với mẹ đang kiêng đường, anh/chị chọn DTNest - Yến chưng không đường 70ml (dùng Isomalt), giá 45.000đ/hũ ạ. Nhà mình lấy hũ lẻ hay hộp 6 hũ?",
+                    f"Dạ nhà mình có người kiêng đường thì có thể chọn {jar['product_name']} (dùng Isomalt), giá {format_vnd(int(jar['price_vnd']))}/hũ ạ. Nhà mình lấy hũ lẻ hay hộp 6 hũ?",
                     product_codes=["DT-YKD70"],
                 )
             elif re.search(r"\bhop 6 hu\b", n) and re.search(r"\bkhong duong\b", n) and not re.search(r"\bdat|chot|lay \d\b", n):

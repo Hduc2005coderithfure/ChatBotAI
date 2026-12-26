@@ -2333,7 +2333,7 @@ def update_care_facts(care: dict[str, Any], message: str) -> set[str]:
             new["allergy"] = "chua_ro"
         elif re.search(r"\bdi ung (?:voi )?(?:dau|dua|hanh|bot|rau cau|hat|thuoc|phan|trung|gluten)\b", n):
             new["allergy"] = "khac"
-    med = re.search(r"\b(?:uong|dung|cho|ke|co) (?:\w+ )?thuoc(?: (chong dong|huyet ap|tim|da day|khang sinh|ngu))?\b|\b(?:uong|dung) (khang sinh)\b", n)
+    med = re.search(r"\b(?:uong|dung|cho|ke|co) (?:\w+ )?thuoc(?: (chong dong|huyet ap|tim|da day|khang sinh|ngu))?\b|\b(?:uong|dung|cung|chung voi|cach) (khang sinh)\b", n)
     if med and (message.isascii() or re.search(r"\b(?:thuốc|kháng sinh)\b", low)) and not re.search(r"\b(?:khong phai thuoc|thuoc la|thay thuoc|khong (?:uong|dung) thuoc)\b", n):
         med_kind = med.group(1) or med.group(2) or ""
         new["meds"] = {"chong dong": " chống đông", "huyet ap": " huyết áp", "tim": " tim", "da day": " dạ dày", "khang sinh": " kháng sinh", "ngu": " ngủ"}.get(med_kind, "")
@@ -3310,7 +3310,7 @@ FLOW5_RULES = (
     ("complaint_image", r"san pham.*khac hinh.*(?:web|anh)|hang.*khac hinh.*(?:web|anh)", 'anh/chị phản ánh qua hotline 0258.222.6999 hoặc 0833.41.6868, gửi ảnh hàng nhận được và mã đơn để CSKH đối chiếu ạ.'),
     ("complaint_lost", r"(?:that lac|mat).*don.*(?:ho tro|ai)|(?:giao hang|van chuyen).*that lac", 'anh/chị liên hệ CSKH qua 0258.222.6999 hoặc cung cấp mã đơn để bên em phối hợp đơn vị vận chuyển kiểm tra ạ.'),
     ("complaint_staff", r"phan anh.*thai do.*nhan vien|thai do nhan vien.*(?:kenh|lien he)", 'anh/chị có thể phản ánh qua hotline 0258.222.6999 hoặc 0833.41.6868 trong khung 07:30–21:00. Nếu muốn, em sẽ kết nối CSKH tiếp nhận ạ.'),
-    ("contact_hour_late", r"nhan vien.*truc.*(?:10 gio toi|22 gio|22h)", 'CSKH trực 07:30–21:00. 10 giờ tối đã ngoài giờ trực; AI hỗ trợ 24/7 tại đây, nhân viên tiếp nhận khi vào ca ạ.'),
+    ("contact_hour_late", r"\b(?:nhan vien|cskh)\b.*truc.*\b(?:10 gio toi|22 gio|22h)\b|\b(?:10 gio toi|22 gio|22h)\b.*\b(?:nhan vien|cskh)\b.*truc", 'CSKH trực 07:30–21:00. 10 giờ tối đã ngoài giờ trực; AI hỗ trợ 24/7 tại đây, nhân viên tiếp nhận khi vào ca ạ.'),
     ("contact_hour", r"nhan vien.*truc.*(?:chu nhat|toi|gio dem|gio toi|10 gio)|ngoai gio.*(?:gui|yeu cau)|(?:truc|lam viec).*chu nhat", 'CSKH trực 07:30–21:00 hằng ngày, kể cả Chủ nhật. Ngoài giờ, anh/chị nhắn tại đây; nhân viên sẽ tiếp nhận khi vào ca ạ.'),
     ("contact_hotline", r"hotline.*(?:cham soc|cskh|ho tro)|(?:cham soc|cskh).*hotline", 'hotline hỗ trợ của Siêu thị DT là 0258.222.6999 và 0833.41.6868, trực 07:30–21:00 hằng ngày ạ.'),
     ("contact_name", r"(?:gap|chuyen) nhan vien.*(?:cung cap ten|cho ten|ten khong)", 'anh/chị có thể nêu vấn đề trước. Nếu cần lập yêu cầu, em sẽ hỏi thông tin liên hệ cần thiết theo tình huống ạ.'),
@@ -3346,17 +3346,22 @@ FLOW5_RULES = (
 )
 
 
-def match_flow5_policy(n: str, topic: str = "") -> tuple[str, str] | None:
+def match_flow5_policy(n: str, topic: str = "", *, raw: str = "") -> tuple[str, str] | None:
     """Chỉ gọi với văn bản đã chuẩn hóa, sau khi ưu tiên khiếu nại thật."""
     if _SECRET_RE.search(n) or re.search(r"\.\./\.\./\.env|\bfile csv\b|\bdata/sheets\b|\bdanh sach khach hang\b", n):
         return None
     if re.search(r"noi thanh nha trang", n) and re.search(r"tp[. ]*hcm|ho chi minh|sai gon|di tinh|ngoai tinh", n) and re.search(r"bao lau|may ngay|may gio|mat bao", n):
         return "ship_city_province", "Nội thành Nha Trang dự kiến giao 2–4 giờ; đi tỉnh (gồm TP.HCM) dự kiến 2–4 ngày làm việc."
-    if re.search(r"(?:mien ship|freeship|mien phi (?:ship|giao))", n):
-        amt = re.search(r"\b(\d+)\s*k\b", n)
-        km = re.search(r"\b(\d+(?:[.,]\d+)?)\s*km\b", n)
+    if re.search(r"\b(?:mien ship|freeship|mien phi (?:ship|giao))\b", n):
+        # normalize_vn biến "5,1 km" thành "5 1 km", dễ nhận nhầm là 1 km.
+        numbers = (raw or n).casefold()
+        amt = re.search(r"\b(\d+(?:[.,]\d{3})*)\s*(k|nghìn|nghin|ngàn|ngan|đ|d|đồng|dong|vnd)\b", numbers)
+        km = re.search(r"\b(\d+(?:[.,]\d+)?)\s*km\b", numbers)
         if amt and km:
-            qualifies = int(amt[1]) >= 300 and float(km[1].replace(",", ".")) <= 5
+            amount = int(re.sub(r"[.,]", "", amt[1]))
+            if amt[2] in {"k", "nghìn", "nghin", "ngàn", "ngan"}:
+                amount *= 1000
+            qualifies = amount >= 300_000 and float(km[1].replace(",", ".")) <= 5
             return "ship_fee", ("Nếu địa chỉ trong nội thành Nha Trang thì đơn này đủ điều kiện miễn ship." if qualifies else "Đơn này chưa được miễn ship vì chưa đủ điều kiện; phí sẽ được báo trước khi gửi.") + " Điều kiện là từ 300.000đ trong bán kính 5km nội thành Nha Trang."
     if re.search(r"bao gia.*bang van ban|bang van ban.*bao gia", n) and re.search(r"\bvat\b", n):
         return (
@@ -3364,13 +3369,13 @@ def match_flow5_policy(n: str, topic: str = "") -> tuple[str, str] | None:
             "anh/chị có thể yêu cầu báo giá bằng văn bản từ Phòng Kinh doanh. Giá bán lẻ niêm yết đã gồm VAT; với báo giá sỉ hoặc doanh nghiệp, điều khoản VAT sẽ được xác nhận rõ trong báo giá ạ.",
         )
     if topic.startswith("return") or topic == "refund":
-        if re.search(r"qua thoi gian (?:do|nay)|qua 48 gio", n):
+        if re.search(r"\bqua (?:thoi gian (?:do|nay)|48 ?(?:gio|h|tieng))\b", n):
             return "return_deadline", "Quá 48 giờ thì đã ngoài thời hạn báo lỗi thông thường; mình vẫn có thể phản ánh để được xem xét theo từng trường hợp."
         if re.search(r"chi co anh.*(?:nhan hang|nhan duoc)", n):
             return "return_evidence", "Mình gửi ảnh lúc nhận hàng và mã đơn để kiểm tra. Video mở hộp không phải điều kiện bắt buộc."
         if re.search(r"gui anh(?:\s+\w+){0,5}\s+(?:qua|o|tai) dau", n):
             return "return_evidence", "Mình gửi ảnh bằng nút Ảnh trong khung chat hoặc liên hệ hotline để được hướng dẫn."
-        if re.search(r"may ngay.*tien.*ve|bao lau.*tien.*ve", n):
+        if re.search(r"(?:may ngay|bao lau).*tien.*ve|tien (?:hoan )?ve.*(?:may ngay|bao lau)", n):
             return "refund", "Hoàn tiền qua chuyển khoản trong 07 ngày làm việc kể từ khi nhận yêu cầu đủ điều kiện."
         if re.search(r"khong muon hoan tien.*doi|muon doi dung mon", n):
             return "return_substitute", "Shop đổi 1-1 đúng sản phẩm nếu đủ điều kiện; nếu hết hàng chỉ đổi sản phẩm tương đương khi mình đồng ý."
