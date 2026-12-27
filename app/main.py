@@ -31,6 +31,9 @@ from app.brain_tiers import (
     select_llm_brain_route,
     try_tier1_instant_brain,
 )
+from app.contact_fix import fields_to_reenter
+from app.message_buffer import MessageBuffer, merge_events
+from app.scope_gate import SPAM_FROM, judge_scope, scope_reply
 from app.config import Settings, get_settings
 from app.followup_answers import (
     clean_question_noise,
@@ -310,6 +313,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.fb_http_client = fb_http_client
         app.state.fb_session_psids = {}
         app.state.fb_recent_turns = {}
+        app.state.fb_message_buffer = MessageBuffer(settings.FB_MERGE_WAIT_SECONDS, settings.FB_MERGE_MAX_SECONDS)
 
         async def _support_sync_worker() -> None:
             # Không làm khách chờ n8n/Sheets; lỗi mạng giữ lại outbox để thử sau.
@@ -972,6 +976,38 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]
             await engine._save_ctx(session_id, ctx)
 
+    async def _gate_turn(request: Request, session_id: str, message: str, guarded: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Cổng phạm vi và yêu cầu nhập lại thông tin nhận hàng: chạy trước mọi lớp trả lời và trước Gemini/Qwen."""
+        engine, storage = request.app.state.mvp_engine, request.app.state.storage
+        draft = await storage.get_active_draft(session_id)
+        ctx = await engine._load_ctx(session_id)
+        if guarded is None and draft and (fields := fields_to_reenter(message)):
+            return await engine.ask_contact_again(session_id, draft, fields)
+        refused = bool(guarded) and str(guarded.get("integration_mode") or "").endswith("l6_unrelated")
+        kind = "out" if refused else "pass" if guarded else judge_scope(message, waiting_for_info=bool(draft))
+        if kind == "out" and not refused and not is_prompt_injection_attempt(message):
+            # Nhóm đã viết sẵn câu trả lời cho việc này (website, hàng shop không bán...): nhường, chỉ đếm số lần
+            written = match_curated_answer(message, engine.sheets_store.load_catalog())
+            refused = written is not None and written.rule == "unrelated"
+            kind = "pass" if written is not None and not refused else kind
+        if kind == "unclear" and (draft or {}).get("items"):
+            kind = "pass"  # đang có giỏ: câu hỏi lại sẵn có nhắc luôn giỏ của khách
+        if kind == "pass":
+            if ctx.get("off_scope_count"):
+                ctx["off_scope_count"] = 0
+                await engine._save_ctx(session_id, ctx)
+            return None
+        focus = ctx.get("talk_focus") or next(iter(ctx.get("last_product_codes") or []), "")
+        product = engine.sheets_store.load_catalog().get_by_code(focus) if focus else None
+        reply = scope_reply(kind, ctx, (product or {}).get("product_name") or "")
+        await engine._save_ctx(session_id, ctx)
+        if refused and int(ctx["off_scope_count"]) < SPAM_FROM:
+            return None  # giữ câu từ chối sẵn có của luồng 6
+        result = engine._plain_talk(session_id, reply, draft)
+        result.update(integration_mode=f"curated_answer:scope_{kind}", business_state="BROWSE_PAUSED")
+        result["brain_tier"] = classify_response_brain_tier(result["business_state"], result["integration_mode"])
+        return result
+
     async def dispatch_action(
         request: Request,
         action: str,
@@ -1003,6 +1039,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 and not request.app.state.sheets_store.simulate_read_error
                 and not detect_adverse_reaction_report(message)):
             guarded = await request.app.state.mvp_engine.try_handle_flow6_context(session_id, message)
+            gated = await _gate_turn(request, session_id, message, guarded)
+            if gated is not None:
+                return gated
             if guarded is not None:
                 guarded["brain_tier"] = classify_response_brain_tier(guarded["business_state"], guarded["integration_mode"])
                 return guarded
@@ -1220,6 +1259,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if not locked and lock is not None:
             lock.release()
         return locked, lock
+
+    async def _wait_chat_lock(request: Request, session_id: str, seconds: float = 60.0) -> tuple[bool, asyncio.Lock | None]:
+        """Tin đến lúc bot đang trả lời tin trước thì chờ tới lượt, không bỏ."""
+        until = time.monotonic() + seconds
+        while True:
+            locked, lock = await _acquire_chat_lock(request, session_id)
+            if locked or time.monotonic() >= until:
+                return locked, lock
+            await asyncio.sleep(0.2)
 
     async def _try_turn_reader(request: Request, session_id: str, message: str) -> tuple[dict | None, str | None]:
         customer_said = message  # câu khách gõ, giữ lại khi các bước dưới viết lại câu
@@ -2468,10 +2516,29 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and (cfg.FB_PAGE_ACCESS_TOKEN or "").strip().startswith("EAA")
         )
 
-        async def _process_fb_events() -> dict[str, Any]:
+        def _is_repeat_fb_turn(ev: dict[str, Any]) -> bool:
+            """Chống trả lời trùng 2 lần khi chủ Page vừa nối Meta Webhook trực tiếp vừa bật cầu nối AhaChat/Smax."""
+            dedup_text = normalize_vn(
+                (ev.get("text") or "").strip() or (ev.get("payload") or "").strip() or ("img" if ev.get("image_urls") else "")
+            )
+            if not dedup_text:
+                return False
+            now_m = time.monotonic()
+            recent_map: dict[str, float] = request.app.state.fb_recent_turns
+            for k_old, ts_old in list(recent_map.items()):
+                if now_m - ts_old > 12.0:
+                    recent_map.pop(k_old, None)
+            turn_key = f"{ev['psid']}:{dedup_text}"
+            if now_m - recent_map.get(turn_key, -100.0) < 8.0:
+                return True
+            recent_map[turn_key] = now_m
+            return False
+
+        async def _process_fb_events(events: list[dict[str, Any]]) -> dict[str, Any]:
             processed_count = 0
             all_outbound_previews: list[dict[str, Any]] = []
             delivery_reports: list[dict[str, Any]] = []
+            held_outbound: list[dict[str, Any]] = []
 
             for ev in events:
                 psid = ev["psid"]
@@ -2490,19 +2557,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     continue
                 ev_text = (ev.get("text") or "").strip()
                 ev_payload = (ev.get("payload") or "").strip()
-
-                # Chống trả lời trùng 2 lần khi chủ Page vừa nối Meta Webhook trực tiếp vừa bật cầu nối AhaChat/Smax
-                dedup_text = normalize_vn(ev_text or ev_payload or ("img" if ev.get("image_urls") else ""))
-                if is_real_meta_traffic and dedup_text:
-                    now_m = time.monotonic()
-                    recent_map: dict[str, float] = request.app.state.fb_recent_turns
-                    for k_old, ts_old in list(recent_map.items()):
-                        if now_m - ts_old > 12.0:
-                            recent_map.pop(k_old, None)
-                    turn_key = f"{psid}:{dedup_text}"
-                    if turn_key in recent_map and (now_m - recent_map[turn_key]) < 8.0:
-                        continue
-                    recent_map[turn_key] = now_m
 
                 # Bật ngay hiệu ứng dấu '...' (đang gõ) trên điện thoại khách trong lúc hệ thống xử lý
                 if is_real_meta_traffic:
@@ -2549,8 +2603,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     if cached:
                         continue
 
-                locked, reader_lock = await _acquire_chat_lock(request, sid)
+                locked, reader_lock = await _wait_chat_lock(request, sid)
                 if not locked:
+                    logger.warning("Bỏ một tin Messenger vì phiên bận quá lâu | psid=%s", psid[:8])
                     continue
 
                 try:
@@ -2725,6 +2780,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     cfg.PUBLIC_BASE_URL,
                     allow_relative_images=is_local_sim,
                 )
+                on_cart = str(result.get("business_state") or "").startswith("DRAFT_") or result.get("draft_order") is None
+                if held_outbound and not on_cart:
+                    outbound = held_outbound + outbound  # khách chỉ hỏi thêm, không sửa giỏ: gửi cả câu ghi nhận giỏ
+                held_outbound = []
+                if ev.get("followed_by_change") and on_cart:
+                    held_outbound = outbound  # khách đổi ý ngay ở dòng sau: chờ kết quả cuối cùng
+                    processed_count += 1
+                    continue
                 report = (
                     {"sent": False, "mode": "local_simulator_preview", "count": len(outbound)}
                     if is_local_sim
@@ -2743,14 +2806,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         # Với tin nhắn thật từ Meta (Token EAA...), trả HTTP 200 tức thì (<15ms) và chạy xử lý ở nền để không kẹt cổng
         if is_real_meta_traffic:
-            asyncio.create_task(_process_fb_events())
+            for ev in events:
+                if ev["kind"] == "staff_echo":
+                    asyncio.create_task(_process_fb_events([ev]))  # nhân viên vào trả lời: dừng bot ngay, không chờ
+                elif not _is_repeat_fb_turn(ev) and request.app.state.fb_message_buffer.add(ev["psid"], ev, _process_fb_events):
+                    # Bật ngay dấu "..." trên điện thoại khách trong lúc chờ gộp tin
+                    asyncio.create_task(send_facebook_typing_on(ev["psid"], cfg, request.app.state.fb_http_client))
             return {
                 "status": "EVENT_RECEIVED",
                 "queued": len(events),
                 "mode": "async_background",
             }
 
-        return await _process_fb_events()
+        return await _process_fb_events(merge_events(events))
 
     @app.api_route("/api/v1/webhooks/ahachat", methods=["GET", "POST"])
     @app.api_route("/api/v1/webhooks/bridge", methods=["GET", "POST"])
@@ -2853,7 +2921,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if fwd_host and "127.0.0.1" not in fwd_host and "localhost" not in fwd_host and "testserver" not in fwd_host:
             effective_base_url = f"https://{fwd_host}" if "trycloudflare.com" in fwd_host or fwd_proto == "https" else f"{fwd_proto}://{fwd_host}"
 
-        locked = await storage.acquire_session_lock(sid)
+        for _ in range(100):  # tin đến lúc bot đang trả lời tin trước: chờ tới lượt, không bỏ
+            locked = await storage.acquire_session_lock(sid)
+            if locked:
+                break
+            await asyncio.sleep(0.2)
         if not locked:
             return {"messages": []}
 

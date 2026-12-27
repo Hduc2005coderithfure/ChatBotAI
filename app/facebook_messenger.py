@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.messenger_titles import fit_titles
 from app.config import Settings
 from app.catalog_lookup import normalize_vn
 from app.mvp_engine import format_vnd
@@ -509,19 +510,22 @@ def _build_quick_replies(result: dict[str, Any]) -> list[dict[str, str]]:
             raw_msg = str(item.get("message") or item.get("text") or raw_lbl).strip()
             if not raw_lbl or not raw_msg:
                 continue
-            clipped = raw_lbl if len(raw_lbl) <= 20 else (raw_lbl[:19].rstrip() + "…")
-            if clipped in seen_titles:
+            if "…" in raw_lbl and " đặt " in raw_msg:
+                # Nhãn web đã cắt tên món: lấy lại tên đầy đủ để ghi vào danh sách đánh số
+                name = re.sub(r"^.* đặt \d+ ", "", raw_msg)
+                raw_lbl = f"{' '.join(raw_lbl.split()[:2])} {name}"
+            if raw_lbl in seen_titles:
                 continue
-            seen_titles.add(clipped)
+            seen_titles.add(raw_lbl)
             mapped.append(
                 {
                     "content_type": "text",
-                    "title": clipped,
+                    "title": raw_lbl,
                     "payload": f"ASK|{raw_msg[:900]}",
                 }
             )
         if mapped:
-            if "👩‍💼 Gặp nhân viên" not in seen_titles and len(mapped) < 11:
+            if not any("nhân viên" in t for t in seen_titles) and len(mapped) < 11:
                 mapped.append(
                     {
                         "content_type": "text",
@@ -614,8 +618,11 @@ def build_messenger_outbound_messages(
             valid_image_urls.append(full_url)
 
     # 1. GỬI CHỮ TRƯỚC (chia nhỏ nếu > 1900 ký tự, gắn Quick Replies vào đoạn chữ cuối)
+    # Nút quá 20 ký tự bị Facebook cắt: dùng tên ngắn, món tên dài thì ghi đủ trong tin và nút là "Chọn số 1"
+    quick_replies, numbered_choices = fit_titles(_build_quick_replies(result), reply_text)
+    if numbered_choices:
+        reply_text = f"{reply_text}\n\n{numbered_choices}"
     chunks = _split_messenger_text(reply_text)
-    quick_replies = _build_quick_replies(result)
     for idx, chunk in enumerate(chunks):
         msg_obj: dict[str, Any] = {"text": chunk, "metadata": FB_BOT_ECHO_METADATA}
         if idx == len(chunks) - 1 and quick_replies:

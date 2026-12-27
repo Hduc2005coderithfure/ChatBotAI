@@ -356,8 +356,9 @@ async def test_three_brain_bidirectional_failover_qwen_and_gemini(tmp_path: Path
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             await client.post("/api/v1/sessions", json={"reset": True})
 
-            # Ca 1: Qwen đang bảo trì (503) -> câu ngoài lề tự động chuyển lên Gemini trả lời thành công
-            r_up = (await client.post("/api/v1/chat/messages", json={"message": "chơi cầu lông không"})).json()
+            # Ca 1: Qwen đang bảo trì (503) -> câu xã giao tự động chuyển lên Gemini trả lời thành công
+            # (câu ngoài lề như "chơi cầu lông không" giờ bị cổng phạm vi từ chối, không gọi AI)
+            r_up = (await client.post("/api/v1/chat/messages", json={"message": "dạo này em khỏe không"})).json()
             assert r_up["integration_mode"] == "gemini_direct_api"
             assert r_up["images"] == []
 

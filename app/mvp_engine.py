@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 import httpx
 
+from app.contact_fix import FULLER_ADDRESS_ASK, address_line, is_vague_address, join_vague_address, reenter_reply
 from app.ai_prompt_spec import (
     build_off_topic_safe_reply,
     classify_message_domain,
@@ -4514,6 +4515,24 @@ class MvpBusinessEngine:
         await self._save_ctx(session_id, ctx)
         return self._plain_talk(session_id, reply, await self.storage.get_active_draft(session_id))
 
+    async def ask_contact_again(self, session_id: str, draft: dict[str, Any], fields: list[str]) -> dict[str, Any]:
+        """Khách báo nhập sai SĐT/địa chỉ mà chưa gửi giá trị mới: bỏ giá trị cũ, giữ giỏ, xin lại."""
+        kept = {k: (None if k in fields else draft.get(k)) for k in ("customer_name", "customer_phone", "shipping_address")}
+        fresh = await self.storage.save_or_update_draft(
+            session_id=session_id, **kept, items=draft.get("items") or [],
+            subtotal_vnd=int(draft.get("subtotal_vnd") or 0), shipping_fee_vnd=draft.get("shipping_fee_vnd"),
+            shipping_fee_note=draft.get("shipping_fee_note"), total_vnd=int(draft.get("total_vnd") or 0), is_ready=False,
+            discount_vnd=int(draft.get("discount_vnd") or 0), voucher_code=draft.get("voucher_code"),
+            promotion_meta={k: draft.get(k) for k in ("subtotal_after_discount_vnd", "promotion_summary", "upsell_hint", "applied_promotions", "free_gifts") if draft.get(k) is not None},
+        )
+        ctx = await self._load_ctx(session_id)
+        ctx["pending_contact"] = None
+        ctx.pop("vague_address", None)
+        await self._save_ctx(session_id, ctx)
+        result = self._plain_talk(session_id, reenter_reply(fields), fresh)
+        result["business_state"] = "DRAFT_COLLECTING"
+        return result
+
     def _plain_talk(self, session_id: str, reply: str, draft: dict[str, Any] | None) -> dict[str, Any]:
         return {
             "status": "ok", "reply": reply,
@@ -8372,6 +8391,7 @@ class MvpBusinessEngine:
         ask_all_missing: bool = False,
         hold_draft: bool = False,
     ) -> dict[str, Any]:
+        extracted_addr = extracted_addr or address_line(raw_message)
         # Mọi luồng đều qua đây: chỉ lưu phần tên, địa chỉ thật, không lưu câu nói của khách
         extracted_name = clean_person_name(extracted_name) if extracted_name else None
         extracted_addr = clean_address(extracted_addr) if extracted_addr else None
@@ -8569,6 +8589,14 @@ class MvpBusinessEngine:
                 f"Số điện thoại '{invalid_phone}' chưa hợp lệ{how} (cần đúng 10 chữ số, bắt đầu bằng số 0)."
             )
 
+        # Địa chỉ quá sơ sài ("Nih Thân"): hỏi thêm một lần trước khi cho chốt
+        address_label = "địa chỉ nhận hàng chi tiết"
+        if extracted_addr and ctx.get("vague_address"):
+            shipping_address = join_vague_address(str(ctx.pop("vague_address")), extracted_addr)
+        elif extracted_addr and is_vague_address(extracted_addr):
+            ctx["vague_address"] = extracted_addr
+            shipping_address, address_label = None, FULLER_ADDRESS_ASK
+
         missing_fields: list[str] = []
         if not merged_items:
             missing_fields.append("sản phẩm và số lượng cần mua")
@@ -8577,7 +8605,7 @@ class MvpBusinessEngine:
         if not customer_phone or not VALID_PHONE_RE.fullmatch(customer_phone):
             missing_fields.append("số điện thoại 10 chữ số")
         if not shipping_address:
-            missing_fields.append("địa chỉ nhận hàng chi tiết")
+            missing_fields.append(address_label)
 
         is_ready = len(missing_fields) == 0 and len(warnings) == 0 and not awaiting_prof_flag
 
