@@ -30,7 +30,7 @@
 - **Báo cáo**: tóm tắt ngắn bằng tiếng Việt: đã đổi file nào, vì sao, test ra sao.
 
 ## 4b. Quy tắc cho cả nhóm khi vibe-code (bắt buộc, duc chốt 18/12)
-1. **Chỉ sửa đúng luồng của mình.** Tài: luồng 3. Lưu: luồng 6. duc: luồng 1, 2, 4, 5. Xem file cần sửa ở `docs/BANG_TRA_LUONG_FILE.md`. Việc ngoài luồng: hỏi duc trước.
+1. **Chỉ sửa đúng luồng của mình (cập nhật 28/12):** **Lưu:** luồng 1, 2. **duc (anh):** luồng 3, 4. **Lộc:** luồng 5, 6. Xem file cần sửa ở `docs/BANG_TRA_LUONG_FILE.md`. Việc ngoài luồng: chỉ test và báo lỗi, không tự sửa đè.
 2. **Không tạo file mới, không đổi tên, không dời, không xóa file.** Sửa vào file có sẵn. Thật sự cần file mới thì hỏi duc trước. Tên file CSV, `.py`, `.json`, ảnh sản phẩm đều được code gọi bằng tên cố định, đổi là hỏng.
 3. **Sửa nhỏ, đúng chỗ.** Mỗi PR một việc, không "tiện tay" sửa chỗ khác, không format lại cả file, không đổi tên hàm hoặc biến đang dùng ở nơi khác.
 4. **`app/main.py` và `app/mvp_engine.py` là file chung của mọi luồng.** Muốn sửa phải báo cả nhóm trước, và chỉ sửa đoạn nhỏ cần thiết. Không sắp xếp lại, không tách file.
@@ -43,16 +43,33 @@
 11. **Khi nhờ AI (Claude, Codex, Gemini) sửa code:** dán nguyên quy tắc 1 đến 12 vào lời nhờ, và kiểm tra lại danh sách file đã đổi (`git status`) trước khi commit. Thấy file lạ nằm ngoài luồng của mình thì hoàn tác file đó.
 12. **Báo cáo và kết quả test chỉ gộp vào MỘT file Word cho mỗi đợt, viết cho người đọc.** Cột bắt buộc: câu hỏi của khách, kết quả thực tế của bot, kết quả cần đạt, Đạt hay Lỗi, ô để duc duyệt. Không đưa duc file `.json` hay `.tsv` để đọc. Kết quả chạy thử từng lần (json, log) ghi vào thư mục tạm ngoài dự án, xong việc thì xóa. Mỗi lần cập nhật thì ghi đè lên đúng file Word đó, không tạo thêm file mới mỗi lần test. Không commit file báo cáo hay file kết quả test vào dự án chính khi duc chưa duyệt.
 
+## 4c. Khung định tuyến & 7 quy tắc chống "sửa chỗ này sai chỗ kia" (bắt buộc từ 26/12/2026)
+Bám sát báo cáo `docs/kiem_thu/LOI_6_LUONG_CHIEU_26_12.docx` (**173 lỗi / 564 lượt**, hơn nửa số lỗi đến từ lớp câu trả lời viết sẵn bắt từ khóa khi chưa đủ ý). Mọi người và mọi agent phải tuân thủ **7 luật khóa kiến trúc** sau:
+
+1. **Một thứ tự ưu tiên duy nhất (Single Routing Contract):** An toàn & Sức khỏe / Handoff bắt buộc (L5 sự cố thật, đòi người thật, y tế) → Hậu chốt & Hủy đơn → Đọc cấu trúc có điều kiện đầy đủ (L3 `need_picker`, L4 `cart_edit` / `turn_reader`) → Câu trả lời viết sẵn đủ ý (FAQ/L1/L2) → AI (Qwen/Gemini) → Dự phòng. Cấm chèn thêm nhánh early-return cắt ngang ở `app/main.py` ngoài thứ tự trong `docs/BANG_TRA_LUONG_FILE.md`.
+2. **Đủ ý mới được bắt (Fail-Closed Rule Matching):** Một rule regex/viết sẵn **chỉ được trả lời** khi đã phủ hết mọi ý khách hỏi trong câu (giá, dung tích, thành phần, cách dùng, điều kiện tiền/đối tượng, ngoại lệ). Nếu chỉ khớp một phần hoặc còn vế chưa hiểu → **bắt buộc trả `None`**, nhường tầng sau hoặc AI. Không trả lời bảng giá cho câu hỏi cách dùng; không cắt bỏ vế giá trong câu trộn bẫy.
+3. **Không đụng vào giỏ hàng khi chưa có ý định đặt rõ:** Câu hỏi giá/so sánh/gợi ý/có `?`/từ nghi vấn (`có ngọt`, `mấy hũ`, `ngân sách`, `tham khảo`, `để xem`) **tuyệt đối không** thêm/đổi/xóa món trong `draft_order`. SĐT/địa chỉ trong luồng **phiếu CSKH** (`pending_support_id`, `flow5_pending`) và câu **ngoài lề** (vd: *"mai Đà Lạt có lạnh không"*) **cấm rò sang** tên/địa chỉ đơn nháp.
+4. **Một nguồn dữ liệu & một giọng xưng hô:** Không hardcode giá, quy cách, thời hạn (`48 giờ`, `14 ngày`, `07 ngày làm việc`, `03 ngày làm việc`, `07:30–21:00`) rải rác ở nhiều file Python. Thống nhất bot xưng **"em"**, gọi khách **"anh/chị"** (biết giới tính thì gọi đúng anh/chị; tránh gọi khách là `"mình"`). Thiếu dữ liệu phải gắn `CONSULT_MISSING_FIELD` / `CONSULT_SUGGEST_HANDOFF` kèm xin SĐT/lập phiếu nếu khách cần kiểm tra (tránh hẹn suông).
+5. **Tách lõi logic khỏi `app/mvp_engine.py` (không phình thêm):** `app/mvp_engine.py` đã ~9.700 dòng. Mỗi luồng đã có module riêng (`need_picker.py` cho L3, `cart_edit.py` cho L4, `line_context.py` cho L1, `curated_answers.py` cho FAQ/L5); khi sửa logic luồng nào thì đặt vào module sở hữu luồng đó, chỉ giữ phần gọi mỏng trong `mvp_engine.py` / `main.py`.
+6. **Sửa một luồng → kiểm tra chéo theo ma trận (Anti-Regression Gate):** Không chỉ chạy 1 file test vừa thêm. Phải chạy toàn bộ test của luồng bị ảnh hưởng theo bảng **Ma trận chống gãy chéo** ở `docs/BANG_TRA_LUONG_FILE.md` (đặc biệt khi chạm `followup_answers.py`, `need_picker.py`, `curated_answers.py`, `catalog_lookup.py`, `mvp_engine.py`, `main.py`). Khi thêm bản sửa lỗi mới cho một luồng, **bắt buộc** thêm ít nhất 1 ca đối chứng âm (*negative test* — đảm bảo luồng bên cạnh không bị bắt nhầm).
+7. **Cấm âm thầm thất bại & cấm lệch bản sao:**
+   - Khi sửa `app/ai_prompt_spec.py` → bắt buộc chạy `scripts/sync_system_prompt.py` để đồng bộ `system_prompt_facebook.md` + `n8n/*.json` và kiểm tra `test_system_status.py` (`prompt_sync == ok`).
+   - Ghi đơn/phiếu lên Google Sheets lỗi phải ghi log cảnh báo & giữ outbox retry, tuyệt đối không nuốt lỗi im lặng.
+   - Đang có agent khác sửa file lõi (`git status` bẩn) → dừng, không sửa đè cùng file.
+
 ## 5. Phân vai khi nhiều agent cùng làm
 - **Claude** (quản lý): lập kế hoạch, chia việc, review, viết báo cáo Word cho duc duyệt trước khi đổi code.
 - **Codex**: sửa code theo việc nhỏ, rõ ràng, có tiêu chí hoàn thành.
 - **Gemini**: đọc khối lượng lớn (CSV, log phiên chat), rà soát, tìm lỗi, viết thêm test. Dùng ít để tiết kiệm hạn mức chung với bot.
 - Mỗi agent làm trên **một nhánh/worktree riêng** (xem `scripts/giao_viec.ps1`), không sửa cùng một file cùng lúc.
 
-## 6. Trạng thái hiện tại (cập nhật 18/12, sửa mục này khi tiến độ đổi)
-- Đã merge: PR 29 (cảnh báo AI bận), PR 31 (luồng 4 GĐ1–4), PR 32 (quy tắc 12). PR 33 (sửa tiếp luồng 4 ở chế độ local, không AI) đang mở, duc tự merge.
-- Đo local luồng 4 sau PR 33: kịch bản 33/38 Đạt, biến thể 109/176 Đạt, nghiệm thu 33/33, pytest đạt hết. Còn lỗi: câu hỏi về đơn đã có, quên hãng/loại, câu viết tắt, lỗi chính tả.
-- Việc tiếp theo: duc merge PR 33, kéo `main` về, khởi động lại server rồi đo lại. Báo cáo duy nhất là file Word luồng 4 ở `docs/kiem_thu/` (nhánh `claude/luong4-bao-cao-word`), cập nhật chính file đó.
-- Chờ duc quyết: mua 3 hộp quà có giảm không (bảng khuyến mãi nói giảm 5% và tặng 1 hũ, bảng chính sách nói không giảm).
-- Server máy duc cổng 8000 đang để `ORCHESTRATOR_MODE=local` để test. Trước khi cho khách Fanpage dùng phải đổi về `n8n` (n8n ghi đơn vào Google Sheet).
-- Chỉ giao sửa code ở một nơi tại một thời điểm để không đè file nhau. Vẫn áp dụng quy tắc 12 và không tạo/dời file khi sửa.
+## 6. Trạng thái hiện tại (cập nhật 26/12/2026)
+- Báo cáo mới nhất (`docs/kiem_thu/LOI_6_LUONG_CHIEU_26_12.docx`, 564 lượt): **149 Đạt / 242 Tạm / 173 Lỗi (31%)**.
+  - **L5 (Chuyển nhân viên):** 58/114 Lỗi (51%) — yếu nhất (20 lượt thiếu dữ liệu hẹn kiểm tra suông không lập phiếu, 16 lượt sỉ/VAT không lập phiếu, 10 lượt đòi gặp người không chuyển).
+  - **L3 (Tư vấn theo đối tượng/ngân sách):** 27/60 Lỗi (45%) — chạy tại máy không Gemini.
+  - **L6 (Ngoài phạm vi/bẫy):** 34/104 Lỗi (33%).
+  - **L1 (Chào/hỏi nhu cầu):** 28/106 Lỗi (26%).
+  - **L2 (Giá/thông tin món):** 20/108 Lỗi (19%).
+  - **L4 (Nhận đơn):** 6/72 Lỗi (8%) — đã cải thiện rõ rệt (đã tách `app/cart_edit.py` và sửa lỗi mất địa chỉ).
+- Nhánh đang mở trên máy duc: `claude/luong3-4-sua` (đang có thay đổi chưa commit ở `app/cart_edit.py`, `app/followup_answers.py`, `app/main.py`, `app/mvp_engine.py`, `app/need_picker.py`, `app/turn_reader.py`). **Không sửa đè các file này cho tới khi phiên Claude kết thúc.**
+- Việc ưu tiên khung kế tiếp (sau khi Claude chốt nhánh hiện tại): (1) đồng bộ `prompt_sync` (`ai_prompt_spec.py` + 48h/QĐ5 → `scripts/sync_system_prompt.py`), (2) gom các điểm gọi lặp trong `app/main.py` thành 1 chuỗi định tuyến duy nhất theo mục 4c, (3) thêm cảnh báo khi ghi Google Sheets lỗi + sửa nhóm lỗi L5 & L3.
