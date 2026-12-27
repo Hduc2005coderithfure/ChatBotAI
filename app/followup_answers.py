@@ -1318,7 +1318,11 @@ def read_cart_changes(
             continue
         cut = re.search(rf"\b(?:bot|giam) (?:lai |di |cho \w+ )?(\d{{1,3}}) ?(?:{_UNITS})?\b", c)
         if cut and cart and not re.search(r"\bcon (?:lai )?\d|\bp\d|\bgiam \d+ phan tram", c):
-            hit = in_cart(c) or (list(cart) if len(cart) == 1 else [last] if last in cart else [])
+            hit = in_cart(c) or (list(cart) if len(cart) == 1 else [])
+            if not hit and (unit := phrase_attrs(c, prices).get("kind")):  # "bớt 1 hũ yến": trong giỏ chỉ có một món bán theo hũ
+                same = [x for x in cart if product_kind(catalog.get_by_code(x)) == unit]
+                hit = same if len(same) == 1 else []
+            hit = hit or ([last] if last in cart else [])
             if len(hit) == 1:
                 left = cart[hit[0]] - int(cut.group(1))
                 res["explicit"] = True
@@ -1400,6 +1404,11 @@ _PRODUCTISH_RE = re.compile(
 _PLACE_NAME_RE = re.compile(r"\b(?:cam (?:lam|ranh|duc|hai)|dien khanh|ninh hoa|van ninh|van gia|khanh (?:vinh|son|hoa)|nha trang|vinh (?:hai|phuoc|nguyen|truong|hoa|phuong|thai|luong|ngoc|hiep|trung|thanh)|phuoc (?:hai|long|tien|hoa|tan|dong)|da (?:lat|nang)|ha noi|sai gon|hcm|binh (?:duong|dinh|thuan)|ninh thuan|phu yen|dak lak|hue|can tho|vung tau|dong nai|lam dong|gia lai|quang (?:nam|ngai))\b")
 
 
+_SURNAME_WORDS = frozenset(
+    "nguyen tran le pham hoang huynh phan vu vo dang bui do ho ngo duong ly dinh truong lam mai dao doan trinh ha luong luu cao chau ta to thai quach tang".split()
+)
+
+
 def clean_person_name(raw: str | None) -> str | None:
     """Giữ đúng phần tên: "là Nguyễn Thị Yến em ơi" -> "Nguyễn Thị Yến"; câu nói thường -> None."""
     s = unicodedata.normalize("NFC", str(raw or "")).strip()
@@ -1427,7 +1436,10 @@ def clean_person_name(raw: str | None) -> str | None:
     low = [w.lower() for w in words]
     if re.search(r"\b(?:giữ nguyên|như cũ|không đổi|vẫn vậy)\b", " ".join(low)):
         return None
-    if not 1 <= len(words) <= 6 or any(w in _NAME_BAD for w in low) or (len(words) == 1 and low[0] in _NAME_TAIL):
+    titled_full = bool(low) and normalize_vn(low[0]) in _SURNAME_WORDS and (
+        len(words) >= 2 and all(w[:1].isupper() for w in words) or len(words) >= 3 and all(w.islower() for w in words)
+    )  # "Tran Quoc Bao", "tran quoc bao": họ tên đủ, chữ "bao" là tên chứ không phải "bao nhiêu"
+    if not 1 <= len(words) <= 6 or (any(w in _NAME_BAD for w in low) and not titled_full) or (len(words) == 1 and low[0] in _NAME_TAIL):
         return None
     name = " ".join(words)
     if re.search(r"[^\w\s.'\-]", name) or not re.search(r"[^\W\d_]", name) or re.search(r"(?<![^\W\d_])'|'(?![^\W\d_])", name):
@@ -1453,9 +1465,40 @@ _HOUSE_RE = re.compile(  # số nhà đứng đầu cụm hoặc sau từ dẫn,
 )
 
 
+_ADDR_NOISE_SEG_RE = re.compile(
+    r"^(?:(?:roi|va|a|thi|nho|co gi|luc|khi) )*(?:(?:anh|chi|em|minh|toi|tui|co|chu|bac) (?:dinh|tu|se|gui|nho|dan|muon|can|o nha|vang|di|ban|lay|dat|chua|dang|thich)\b|tai xe|shipper|dan\b|dung (?:bam|goi|giao|de|quen)|"
+    r"de (?:o|anh|chi|em|minh|lai|truoc|cho)\b|goi (?:truoc|dien|cho|so)\b|lien he\b|lh\b|(?:dt|sdt|tel|so dt|so dien thoai)\b|\d{7,}|bam chuong|ghi chu|dau moi\b|em ghi\b|giao (?:truoc|sau|gio|buoi)\b)"
+)
+
+
+def scrub_address(raw: str | None) -> str | None:
+    """Lời dặn tài xế, câu kể của khách nằm cạnh địa chỉ thì bỏ ra ("…, TP.HCM, Anh định tự nhận", "nhan nhe, gui toi 66 …")."""
+    s = str(raw or "").replace("đường\u2005", "").strip(" ,.-:")
+    s = re.sub(r"\s+(?:thì|thi)\s+(?:gọi|goi|nhắn|nhan|alo|báo|bao)\b.*$", "", s, flags=re.IGNORECASE)
+    if re.match(r"^\d+\s*(?:cây|gói|hũ|chén|hộp)\b", s, re.IGNORECASE):
+        return None  # quy cách trong tên món ("15 cây/Hộp"), không phải số nhà
+    lead = re.match(r"^[^\d]*(?:TEST\b[^,]*,)?[^\d]*?\b(?:gửi|gui|giao|ship|nhận|nhan)(?:\s+(?:hàng|hang|tới|toi|đến|den|về|ve|ở|o|tại|tai))*\s+(?=(?:số\s+|so\s+)?\d+\w*(?:/\d+\w*)*\s+[^\W\d])", s, re.IGNORECASE)
+    if lead and "TEST" in lead.group(0):
+        s = s[lead.end():]
+    parts = [x.strip() for x in re.split(r"[,\n]", s)]
+    kept: list[str] = []
+    for part in parts:
+        if _ADDR_NOISE_SEG_RE.match(normalize_vn(part)):
+            if kept:
+                break
+            continue
+        kept.append(part)
+    s = ", ".join(x for x in kept if x)
+    s = re.sub(r"\s+(?:nhe|nhé|nha|nghen|hen)\s+(?:shop|em|anh|chị|bạn)\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+(?:dặn|dan)\s+(?:tài xế|tai xe|shipper).*$", "", s, flags=re.IGNORECASE)
+    return s.strip(" ,.-:") or None
+
+
 def clean_address(raw: str | None) -> str | None:
     """Giữ đúng phần địa chỉ, bỏ lời nói kèm; câu hỏi hay lời dặn -> None."""
-    s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", str(raw or ""))).strip(" ,.-:")[:200]
+    s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", scrub_address(raw) or "")).strip(" ,.-:/")[:200]
+    s = re.sub(r"[,;\s]+(?:(?:liên hệ|lien he|lh)\s+)?(?:(?:qua|bằng|qua địa chỉ)\s+)?(?:e-?mail|gmail|mail)?\s*:?\s*[\w.+-]+@[\w-]+(?:\.[\w-]+)+.*$", "", s, flags=re.IGNORECASE)  # email không phải địa chỉ
+    s = re.split(r"[,\s]+giúp\s+(?:chị|anh|mình|em|tôi|tui|cô|chú)(?:\s+(?:nhé|nha|với|ạ))?(?:[,.\s]|$)", s, maxsplit=1, flags=re.IGNORECASE)[0]  # "…, TP.HCM giúp chị nhé, chị gửi cho người thân"
     if re.fullmatch(r"\d+\s*(?:đứa|con|bé|người|bạn|cháu|em)\b.*", s, re.IGNORECASE):
         return None  # "nhà 3 đứa" là số người, không phải địa chỉ
     if re.search(r"[,;]\s*(?:người nhận|nguoi nhan)\b", s, re.IGNORECASE):
@@ -1534,6 +1577,18 @@ def _drop_repeated_a(text: str) -> str:
                 prev = bool(m)
         lines.append(" ".join(pieces))
     return "\n".join(lines)
+
+
+def call_guest(text: str, who: str | None = None) -> str:
+    """Luồng 3, 4 gọi khách là "anh"/"chị", chưa rõ thì "anh/chị", không gọi "mình" (duc chốt 26/12/2026). Giữ nguyên lời dặn khách viết và tên món."""
+    term = who if who in ("anh", "chị") else "anh/chị"
+
+    def _swap(m: re.Match) -> str:
+        return term[:1].upper() + term[1:] if m[0][0] == "M" else term
+
+    parts = re.split(r"(\"[^\"]*\")", str(text or ""))  # phần trong ngoặc kép là lời khách
+    done = "".join(p if p.startswith("\"") else re.sub(r"(?<!một )(?<!chúng )\b[Mm]ình\b", _swap, p) for p in parts)
+    return re.sub(r"\b(anh/chị|anh|chị) (?=\1\b)", "", done)
 
 
 def polish_reply(text: str, who: str | None = None) -> str:
@@ -2782,7 +2837,9 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     raw = unicodedata.normalize("NFC", spell_money(message))
     cut = re.sub(r"(?i)[,;]?\s*(?:chứ |chu )?(?:không|khong|ko) (?:phải|phai|lấy|lay|mua|muốn|muon)\b[^,.;?!]*|\bthay vì\b[^,.;?!]*", " ", raw)
     n = re.sub(r"\bx[eé] le\b", " ", talk_norm(cut))
-    if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua) \d", n) or _NOT_PICK_RE.search(n) or not _WANT_RE.search(n):
+    if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua)(?: (?:cho|giup|gium) (?:minh|em|chi|anh|toi|tui))? \d", n) or re.search(
+        r"^(?:(?:em|minh|chi|anh|toi|tui) )?(?:lay|dat|mua|danh|cot|gom|can)(?: (?:cho|giup|gium))?(?: (?:minh|em|chi|anh|toi|tui))? (?:\d{1,3}|mot|hai|ba|bon|nam|sau|cap|doi) (?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n
+    ) or _NOT_PICK_RE.search(n) or not _WANT_RE.search(n):
         return None
     if re.search(r"\b(?:danh sach|cac vi|nhung loai)\b", n) and "hop qua" in n and not re.search(r"\b(?:duong phen|khong duong|tu vi|dong trung|tre em)\b", n):
         return None

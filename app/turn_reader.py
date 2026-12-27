@@ -156,7 +156,7 @@ def _read_swap(n: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> 
     if not source:
         return None
     old = phrase_attrs(talk_norm(source['product_name']), set())
-    taste = re.fullmatch(r'(?:(?:het|vi|\d{1,2}|hop|baby joy|luon) )*(dau|xoai|vai|dua luoi)(?: (?:di|nha|nhe|em|a|het|luon|cho \w+))*', after)
+    taste = re.fullmatch(r'(?:(?:het|vi|\d{1,2}|hop|baby joy|luon) )*(dau|xoai|vai|dua luoi)(?: (?:di|nha|nhe|em|a|het|luon|shop|oi|voi|giup \w+|cho \w+))*', after)
     if taste and normalize_vn(source['product_name']).startswith('baby joy '):  # "ý nhầm là dâu": đổi vị, giữ số hộp
         new = [p for p in catalog.products if p['in_stock'] and p != source and re.search(rf'^baby joy .*\bvi {taste[1]}\b', normalize_vn(p['product_name']))]
         if len(new) != 1:
@@ -847,7 +847,7 @@ _UNIT_WORDS = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui
 
 _ORDER_REWRITES: tuple[tuple[str, str], ...] = (
     (r"\b(?:bnh|bnhiu|bnhieu)\b", "bao nhiêu"), (r"\b(?:kg|ko|k|hok) ?(?:dg|đg)\b", "không đường"), (r"\b(?:dg|đg) (?:phen|phèn)\b", "đường phèn"), (r"(?<=\d )hq\b", "hộp quà"),
-    (r"(?<=\d )(?=phan [^\W\d]+ [^\W\d]+\s*,)", "đường "),  # "49 Phan Đình Phùng,": số nhà, không phải 49 phần
+    (r"(?<=\d )(?=phan [^\W\d]+ [^\W\d]+\s*,)", "đường\u2005"),  # dấu cách \u2005 đánh dấu chữ "đường" do bot thêm để đọc cho đúng, bỏ ra khi lưu địa chỉ; "49 Phan Đình Phùng,": số nhà, không phải 49 phần
     (r"^(?:nhóm|bên|nhà|lớp|công ty)? ?(?:em|mình|anh|chị|tôi) cần (?=\d{1,2} (?:hộp|hũ|lốc|khay|gói|túi|chén) )", "đặt "),
     (r"^(chốt)(?: đơn)?, không thêm [^,.;\d]{2,25}$", r"\1"),
     (r"\b(?:ngại|sợ|ngán|ngai|so|hạn chế đồ|han che do) (?:ngọt|ngot)\b", "kiêng ngọt"),
@@ -865,9 +865,57 @@ _ORDER_REWRITES: tuple[tuple[str, str], ...] = (
 )
 
 
+_UNIT_SAID = r"(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|bịch|zip)"
+_ORDER_TALK = (
+    # "Hủy khay giúp mình, thay bằng 1 lốc … có quai xách": đổi món, không phải hỏi về quai
+    (r"^(?:hủy|huỷ|bỏ) (?:cái )?(khay|lốc|hộp|hũ|gói|túi)\b[^,.]{0,25}[,.]\s*(?:thay|đổi)(?: (?:bằng|thành|qua|sang|lại))+\s+([^,.]+?)(?: có quai(?: xách)?)?(?: (?:nha|nhé|giúp mình|giúp em))*[\s.!]*$", r"đổi \1 thành \2"),
+    (r"[,.]?\s*(?:em |anh |chị )?bỏ (?:cái )?dấu trừ\b[^,.]*", ""),  # "hai hũ …, bỏ dấu trừ ở trước số 2": sửa số lượng gõ nhầm
+    (r"^((?:bớt|bỏ|thêm|đổi)\b[^,.]+)[,.]\s*[^,.]+? (?:vẫn |cứ )?(?:giao|giữ|để|lấy) nguyên(?: (?:nha|nhé|vậy))*[\s.!]*$", r"\1"),  # "bớt 1 hũ yến, hộp rong nho vẫn giao nguyên"
+    (r"[,.]?\s*tên (?:và|với) (?:số|sđt|điện thoại)(?: \w+)? (?:vẫn |giữ |như )+(?:thế|vậy|c[ũ]|nguyên)(?: (?:ạ|nha|nhé))*[\s.!]*$", ""),  # "Tên và số vẫn thế ạ"
+    (r"^(bớt|thêm) (?:cho |giúp |giùm )(?:em|mình|chị|anh|tui|tôi) (?=\d|một|hai|ba)", r"\1 "), (r"^(bớt [^,.]*?) trong \d{1,2} (?:hũ|hộp|lốc|khay|gói)(?: \w+)? (?:đó|này|kia)", r"\1"),
+    (r"^(bớt [^,.]+)[,.]\s*[^,.]+ (?:vẫn lấy|vẫn giữ|để nguyên)(?: (?:nha|nhé|ạ))*[\s.!]*$", r"\1"),
+    (r"^(?:vậy |thôi )*(?:để|lấy|ghi) ((?:\d{1,2}|một|hai|ba) (?:hộp|hũ|lốc|khay|gói|túi|chén))(?: \d{1,2} (?:gói|hũ|chén|cây))? là đủ(?: (?:ạ|rồi|nha|nhé))*[\s.!]*$", r"chỉ lấy \1 thôi"),
+    (r"^(lấy|cho|đặt|mua|ghi) (?:giùm|giúp|dùm)(?: (?:mình|em|chị|anh|tui))? (?=(?:\d{1,2}|một|hai|ba) )", r"\1 "), (r"\bloại chia (?=\d+ gói)", "loại "),
+    (r"^ý (?:mình|em|chị|anh|tui|tôi) là (?=(?:khay|lốc|hộp|hũ|gói|túi)\b)", "đổi thành "),
+    (r"\b(?:(bớt|giảm) (?:đi|lại)|(thêm) (?:vào|vô)) (?=(?:\d|một|hai|ba)\b)", r"\1\2 "),
+    # "Chỗ nhận là 36 Lý Thường Kiệt", "đổi chỗ nhận qua 1 Nguyễn Tất Thành": nói về địa chỉ, không phải số lượng
+    (r"(?:^(?:chị|anh|em|mình|cô|chú|bác) (?:muốn )?)?\b(đổi|chuyển|dời)(?: lại)? (?:chỗ|nơi|điểm) (?:nhận|giao)(?: hàng)?(?: (?:là|qua|sang|ở|tại|thành|về))*\s*:?\s+(?=(?:số )?\d+\w*(?:/\d+\w*)* [^\W\d])", r"\1 địa chỉ thành "),
+    (r"\b(?:chỗ|nơi|điểm) (?:nhận|giao)(?: hàng)?(?: (?:cụ thể|là|qua|sang|ở|tại|thành|về))*\s*:?\s+(?=(?:số )?\d+\w*(?:/\d+\w*)* [^\W\d])", "địa chỉ "),
+    # "Chị bỏ sót số cuối, phải là 09…", "Xóa giúp anh số cuối bị lặp, số đúng là 09…": gửi lại SĐT, không phải bỏ món
+    (rf"^(?!.*\b(?:{_UNIT_SAID[3:-1]}|yến|thạch|rong nho|chè|địa chỉ|giao|tên)\b)(?=.*\b(?:bỏ|xóa|xoá)\b)(?=.*\bsố\b)\D*(0\d{{9}})\D*$", r"sửa số điện thoại thành \1"),
+    (r"^(?:dạ |thôi |ờ )*(?:không|ko|khỏi) (?:cần )?(?:thêm|cộng|tăng)\b[^,.]*[,.]\s*(?:cứ |vẫn )?giữ nguyên\b.*$", "giữ nguyên đơn như cũ nha"),
+    # "Không thêm đâu em": "đâu" không phải vị dâu
+    (r"\b(không|ko|hông|chưa)((?: [^\W\d_]+){1,3}) đâu\b", r"\1\2"),
+    # "ở chỗ cũ vẫn giao đc nhưng phiếu để …": địa chỉ không đổi, không phải địa chỉ mới
+    (r"(?:\b(?:giao|ship|gửi|nhận)(?: hàng)? )?(?:\b(?:về|ở|tới|đến|qua|tại) )?\b(?:chỗ|địa chỉ|nhà|nơi) cũ (?:vẫn|cũng)(?: (?:giao|nhận|gửi|ship))?(?: (?:được|đc|dc|ok|bình thường))?(?:,? (?:nhưng|mà|còn))?", " "),
+    # "rút bớt đúng 1 gói zip", "rút một bịch" -> "bớt 1 gói zip"
+    (rf"\brút(?: bớt)?(?: lại)?(?: đúng)? (?=(?:\d+|một|hai|ba) {_UNIT_SAID}\b)", "bớt "),
+    # "…, cái hộp Khasea vẫn để nguyên giúp em": món không đổi thì không đọc thành món cần sửa
+    (r"(?<=[^,;]{6})[,;]\s*(?:còn |cái |món )*(?!\s|giỏ|đơn|tên|số|sđt|địa chỉ)[^,;.]{2,40}? (?:vẫn |thì |cứ )*(?:để|giữ) nguyên\b[^,;.]*", ""),
+    # "chọn nhầm quy cách rồi: vẫn yến đường phèn DTNest nhưng thay khay bằng 1 hộp quà" -> "đổi khay sang 1 hộp quà"
+    (rf"^.*?\b(?:thay|đổi) ((?:cái |món )?{_UNIT_SAID}(?: [^\W\d_]+){{0,5}}?) (?:bằng|thành|qua) (?=(?:\d+|một) {_UNIT_SAID}\b)", r"đổi \1 sang "),
+)
+
+
+_FORM_LABEL = r"\b(?:món|sản phẩm|sl|số lượng|đt|sđt|điện thoại|tên|người nhận|nhận|giao|địa chỉ|đ/c|dặn(?: tài xế| shipper)?|ghi chú|liên hệ)\s*:"
+
+
 def tidy_order(message: str) -> str:
     """Viết tắt và quy cách dễ làm đọc nhầm số lượng, địa chỉ: đưa về cách nói chuẩn trước khi mọi lớp đọc câu."""
     out = message
+    if len(re.findall(_FORM_LABEL, message, re.IGNORECASE)) >= 3:
+        # Phiếu "Giao: … Món: … SL: 2 hộp ĐT: … Tên: …" gửi liền một mạch: mỗi nhãn là một phần
+        out = message = re.sub(rf"[\s,;]+(?={_FORM_LABEL})", ", ", message, flags=re.IGNORECASE)
+    if "?" not in message:
+        for pat, rep in _ORDER_TALK:
+            if "cũ" in pat and re.search(r"\b(?:đổi|chuyển|khác|không|từ|sửa|thay)\b(?! lịch)", message, re.IGNORECASE):
+                continue  # "đổi từ chỗ cũ sang …", "không phải chỗ cũ": câu nói về đổi địa chỉ thật
+            new = re.sub(pat, rep, out, flags=re.IGNORECASE)
+            if len(new.split()) >= 3:  # "giao về địa chỉ cũ nha": bỏ đi thì hết câu, giữ nguyên
+                out = new
+        out = re.sub(r"\s{2,}", " ", out).strip()
+        # "Rong nho Okinawa hộp 5 gói 100g, SL 0", "… hũ lẻ SL -2": đưa số lượng sai lên trước món để lớp nhận đơn hỏi lại đúng món đó
+        out = re.sub(r"([^,.;:]*?\b(hũ|hộp|lốc|khay|gói|túi|chén)\b[^,.;:]*?)[,;]?\s*\b(?:sl|số lượng)\s*:?\s*(0|-\d{1,3})\b(?![.,]\d)", r" \3 \2 \1", out, flags=re.IGNORECASE).strip()
     for pat, rep in _ORDER_REWRITES:
         out = re.sub(pat, rep, out, flags=re.IGNORECASE)
     return out.strip() or message
