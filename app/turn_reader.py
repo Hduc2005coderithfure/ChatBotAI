@@ -177,7 +177,10 @@ def _read_swap(n: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> 
     for attrs in ({'kind': product_kind(source)}, {'lines': old.get('lines')}, {'brand': old.get('brand')}):
         key = next(iter(attrs))
         if len(hits) > 1 and not a.get(key) and attrs[key]:
-            hits = [p for p in hits if _product_matches(p, attrs)] or hits
+            same = [p for p in hits if _product_matches(p, attrs)]
+            if not same and key == 'kind' and attrs[key] in ('loc', 'khay'):
+                same = [p for p in hits if product_kind(p) == 'hop']  # không đường không có lốc: đổi sang hộp quà 6 hũ (duc duyệt câu 34)
+            hits = same or hits
     if len(hits) > 1 and old.get('lines') and a.get('kind') and not a.get('lines'):
         hits = [p for p in hits if phrase_attrs(talk_norm(p['product_name']), set()).get('lines') == old['lines']] or hits
     if len(hits) != 1:
@@ -340,6 +343,8 @@ def read_locally(message: str, ctx: dict, draft: dict | None, catalog: CatalogSt
     if re.search(r"(?<![\d.,])(?:\d{4,}|\d{1,3}(?:[.,]\d{3})+|\d+[.,]\d{1,2})\s*(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui|chen|tho)\b", message, re.IGNORECASE):
         return None  # số lượng quá lớn hoặc số lẻ: để lớp kiểm tra số lượng trả lời
     if re.search(r"\b(?:cao hon nua|dat hon nua|mac hon nua|nhom hop qua|danh sach hop qua)\b", normalize_vn(message)):
+        return None
+    if re.search(r"\bgiu nguyen\b", normalize_vn(message)) and not re.search(r"\b(?:them|bot|doi|bo|xoa)\b", normalize_vn(message)):
         return None
     ctx = _recall_topic(message, ctx)
     message = re.sub(r"\s*(?:nhé|nha|á|ấy|đó)?\s*[,.]\s*(?=(?:giá )?(?:bao nhiêu(?: tiền)?|bao tiền|bao nhiu|nhiêu(?: tiền)?|nhiu|giá sao|mấy tiền)(?: (?:vậy|em|shop|ạ|thế))*\s*\??$)", " ", message, flags=re.IGNORECASE)  # "loại 6 hũ nhé, bao tiền"
@@ -727,7 +732,7 @@ def english_question(message: str) -> str | None:
 def asks_total(message: str) -> bool:
     """"tổng mới", "cho xem tong", "tổng hàng pls"."""
     n = re.sub(r"\b(?:pls|please|nha|nhe|di|a|em|e|shop|voi|giup|cho|chi|anh|minh|xem|coi|lai|the|vay|gio|thi)\b", " ", talk_norm(message))
-    return bool(re.fullmatch(r"\s*(?:tong|total)(?: (?:cong|hang|don|tien|moi|bill|het|gio hang|don moi|don hang|tien hang))?(?:\s+(?:la )?bao nhieu(?: tien)?)?\s*", re.sub(r"\s+", " ", n)))
+    return bool(re.fullmatch(r"\s*(?:tong|total|tam tinh)(?: (?:cong|hang|don|tien|moi|bill|het|gio hang|don moi|don hang|tien hang|hien tai))?(?:\s+(?:la |dang |het )?bao nhieu(?: tien)?)?\s*", re.sub(r"\s+", " ", n)))
 
 
 def read_drop(message: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> TurnReading | None:
@@ -852,16 +857,32 @@ _ORDER_REWRITES: tuple[tuple[str, str], ...] = (
     (r"^(chốt)(?: đơn)?, không thêm [^,.;\d]{2,25}$", r"\1"),
     (r"\b(?:ngại|sợ|ngán|ngai|so|hạn chế đồ|han che do) (?:ngọt|ngot)\b", "kiêng ngọt"),
     (r"\byến chưng DTNest (?:dành )?cho (?:bé|trẻ em|trẻ)\b", "DTNest - Yến chưng dành cho trẻ em 70ml"),
-    (r"\bhộp (?:hai|2) chén chè yến\b", "hộp 2 chè yến cao cấp"), (r"^(?:(?:bên|em|mình|anh|chị|tôi|shop|cho|xem) )*(?:cần|xem|hỏi) hộp chè (?:yến )?premium\b.*$", "Hộp chè yến cao cấp Premium giá bao nhiêu"),
+    (r"\bhộp (?:hai|2) chén chè yến\b", "hộp 2 chè yến cao cấp"), (r"\bhộp (?:hai|2) chè yến\b(?! cao cấp)", "hộp 2 chè yến cao cấp"),
+    # "2 lốc sữa... à nhầm 2 lốc yến trẻ em": khách tự sửa ngay trong tin, chỉ lấy món nói sau
+    (rf"(?<![\w])(?:\d{{1,2}}|một|hai|ba|bốn|năm|sáu) {_UNIT_WORDS}\b[^,;\n.]*?(?:\.{{2,}}|…|,|-)?\s*(?:à|ý|ủa|ấy|ui|á)[, ]*(?:nhầm|lộn|quên|không phải|khoan)(?: rồi)?[, ]*(?:là |lấy )?(?=(?:\d{{1,2}}|một|hai|ba|bốn|năm|sáu) {_UNIT_WORDS}\b)", ""),
+    (r"\bvô (đơn|giỏ)\b", r"vào \1"),
+    # "2 hũ mỗi loại đường phèn với không đường của DTNest": mỗi loại 2 hũ
+    (rf"\b(\d{{1,2}}|một|hai|ba|bốn|năm|sáu) ({_UNIT_WORDS}) mỗi (?:loại|vị|thứ)[:,]? ([^,.;\d]{{3,25}}?) (?:với|và) ([^,.;\d]{{3,25}}?)(?: (?:của |bên )?(DTNest|KhaNest))?(?=\s*(?:[,.;]|$|nha|nhé|ạ))", r"\1 \2 \3 \5 và \1 \2 \4 \5"),
+    (r"^(?:số|sđt|sdt|đt)(?: (?:điện thoại|của (?:em|mình|anh|chị)))?[: ]+(?=0\d{6,11}\s*$)", ""),
+    (r"^(?:à |ý )?giao (?:qua|sang|về|tới) (?=(?:số )?\d+\w*(?:/\d+)* [^\W\d])([^,.;]+(?:, ?[^\d,.;]{2,30})*?)(?: (?:nhé|nha|ạ|em|shop))*[,. ]+(?:(?:hồi nãy|lúc nãy|nãy|chị|em|anh|mình) )*(?:ghi|nhắn|gửi|viết|đọc) (?:nhầm|lộn|sai)\b.*$", r"đổi địa chỉ sang \1"),
+    # "nước yến Baby Joy vị vải cho bé Bơ": tên hàng là Baby Joy; chữ "yến", "cho bé" không đổi nó thành yến trẻ em
+    (r"\b((?:\d{1,2}|một|hai|ba|bốn|năm|sáu) (?:hộp|chai|lốc|phần) )(?:nước (?:trái cây |ép )?(?:yến )?(?:sào )?(?:rong nho )?)?(baby ?joy[^,.;?\n]*?)(?: cho (?:mấy )?(?:bé|con|cháu|nhóc|cu|đứa)(?!\w)[^,.;?\n]*)?(?=[,.;\n]|$)", r"\1\2"),
+    # "đặt lốc yến đường phèn KhaNest": nói đủ quy cách và loại mà không nói số thì là 1
+    (r"^((?:(?:shop|em|dạ|ok|vậy|thế|thôi|à|ơi) )*(?:lấy|đặt|chốt|mua|gửi)(?: (?:cho|giúp|giùm|dùm|anh|chị|em|mình|tôi|tui|cô|chú))*) (?=(?:lốc|hộp quà|khay|hộp) (?!nào|gì|đó|này|kia)[^,.;?\d]*\b(?:đường phèn|không đường|tứ vị|đông trùng|canxi|taurine|premium|khasea|trẻ em)\b)(?!.*\b(?:bao nhiêu|nào|sao|gì|không|chưa|hay)\s*\??$)", r"\1 1 "),
+    (r"^(?:(?:ý|à|ui|chết|shop ơi|em ơi)[, ]+)*(?:sai|nhầm|lộn)(?: mất)? địa chỉ(?: rồi)?[^\w\d]*(?=(?:số )?\d+\w*(?:/\d+)* )(.+?)(?: mới (?:đúng|phải))?(?: (?:nha|nhé|ạ|em|shop))*[.!]*$", r"đổi địa chỉ sang \1"), (r"^(?:(?:bên|em|mình|anh|chị|tôi|shop|cho|xem) )*(?:cần|xem|hỏi) hộp chè (?:yến )?premium\b.*$", "Hộp chè yến cao cấp Premium giá bao nhiêu"),
     (r"^g(?:iá)? (500|1000|100)(?: ?g)? (?:bn|nhiu|bao nhiêu)\b.*$", r"túi \1g giá bao nhiêu"),
     (r"^(?:để )?(?:em|mình|anh|chị|tôi) gửi tên trước[,:]?\s*", "tên em là "),
     (r"^((?:đặt|lấy|mua|chốt) \d{1,2} [^;]{5,60}), ?cod\s*[;,](?=.*\d{9})", r"\1,"),
+    (r"\bhộp thạch(?: rong nho)? 15 cây\b", "hộp thạch thanh rong nho 3 vị"), (r"\bhộp thạch(?: rong nho)? 12 gói\b", "hộp thạch mềm rong nho 4 vị"),
     (r"\bkha ?nes\b", "KhaNest"), (r"\bthi[kc]\b", "thích"), (r"(?<=\d)mil\b", "ml"), (r"\b(hộp thạch[^,.;]{0,40}?) 15 cây\b", r"\1"), (r"\b(hộp thạch[^,.;]{0,40}?) 12 gói\b", r"\1"),
     (r"[,.;]?\s*(?:và )?(?:áp|tính|dùng)(?: luôn)? (?:ưu đãi|khuyến mãi)(?: theo)?(?: combo)?(?: giúp| cho)?(?: mình| em)?(?: nhé| nha| ạ| với)*(?=\s*[.!]?$)", ""),
     (r"\bnhận (?:tại|ở)(?= (?:số |số nhà )?\d+\w*(?:/\d+\w*)* )", "địa chỉ"),
     (r"\b(đổi|sửa|chuyển)(?: lại)? (?:sang|thành|qua) (?=(?:số |số nhà )?\d+\w*(?:/\d+\w*)* (?!(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|thố|cái|món|phần|đường phèn)\b)[^,]{2,40},[^\n]*(?:phường|quận|xã|huyện|thành phố|tp|tỉnh|nha trang|khánh hòa))", r"\1 địa chỉ thành "),
     (r"^(.+?)[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)\s*(?:và|,)\s*(chưa (?:gửi|chốt|đặt|xác nhận))\s*([.!]?)$", r"\2, \1\3"),
     (r"[,;]\s*(?:giỏ|đơn|món|tên|số(?: điện thoại)?|sđt)(?: hàng)? (?:thì )?(?:vẫn )?(?:giữ nguyên|như cũ|không đổi)", ""),
+    (r"^((?:(?:em|anh|chị|mình|shop|vậy|thế) )*(?:lấy )?thêm (?:\d{1,2}|một|hai|ba|bốn|năm|sáu)\b.+?)(?:[,;\s]+(?:nữa )?(?:là |cho |để )?(?:vừa )?(?:đủ|tròn|thành) \d{1,2} (?:hộp(?: quà)?|hũ|lốc|khay|gói|túi|chén|món|phần)(?: [^,.;?\n]{0,20})?)(?=\s*[.!]?$)", r"\1"),
+    (r"\bgom ((?:\d{1,2}|sáu|bốn|hai) (?:hũ|chén|gói) lẻ(?: đó)?)\s+thành\s+(.+?)(?:\s+cùng loại)?(?=\s+(?:cho|nha|nhé|em|ạ)|$)", r"đổi \1 sang \2"),
+    (r"^(?:(?:vậy|thế|à|ờ|ok) )*(?:tăng|nâng)(?: số lượng)? lên (?=\d{1,2} (?:hộp|hũ|lốc|khay|gói|túi|chén)\b)", "sửa thành "),
 )
 
 
@@ -918,7 +939,23 @@ def tidy_order(message: str) -> str:
         out = re.sub(r"([^,.;:]*?\b(hũ|hộp|lốc|khay|gói|túi|chén)\b[^,.;:]*?)[,;]?\s*\b(?:sl|số lượng)\s*:?\s*(0|-\d{1,3})\b(?![.,]\d)", r" \3 \2 \1", out, flags=re.IGNORECASE).strip()
     for pat, rep in _ORDER_REWRITES:
         out = re.sub(pat, rep, out, flags=re.IGNORECASE)
-    return out.strip() or message
+    return _drop_delivery_clause(out).strip() or message
+
+
+def _drop_delivery_clause(text: str) -> str:
+    """"1 hộp rong nho 5 gói Okinawa, giao giờ hành chính thôi nha": vế dặn giao không phải tên món.
+
+    Lời dặn được lưu riêng từ nguyên văn tin khách, nên ở đây chỉ bỏ vế đó để lớp đọc món không bị rối.
+    """
+    from app.mvp_engine import delivery_note_in
+
+    parts = re.split(r"(?<=[^\d])[,;]\s+", text)
+    if "?" in text or len(parts) != 2 or not re.search(rf"\b(?:\d{{1,2}}|một|hai|ba|bốn|năm|sáu) {_UNIT_WORDS}\b", parts[0], re.IGNORECASE):
+        return text
+    tail = parts[1]
+    if re.search(r"\d{3,}|\b\d+[/\w]* [A-ZĐÀ-Ỹ]", tail) or not re.match(r"(?:giao|gửi|để|gọi|đừng|trước|sau|bọc|gói|dặn|nhờ|nhớ)\b", tail, re.IGNORECASE) or not delivery_note_in(tail):
+        return text
+    return parts[0]
 
 
 def tidy_message(message: str) -> str:
@@ -1116,10 +1153,12 @@ def read_hypothetical(message: str, ctx: dict, draft: dict | None, catalog: Cata
     asked = re.sub(r"\s+(?:được|duoc|dc|đc)\s+(?:không|khong|ko|k|hông|hong)\b.*$", "", message, flags=re.IGNORECASE)
     if asked != message and (each := read_flavors(asked, ctx, draft, catalog)):
         return each  # "mỗi vị 1 hộp được ko": báo tiền, chờ khách đồng ý
-    if not _IF.search(message) or not re.search(r"\b(?:bao nhieu|tien|tong)\b|\b(?:het|sao|may)$", talk_norm(message)):
+    if not (_IF.search(message) or re.search(r"\b(?:thì|thi)\s+sao\b", message, re.IGNORECASE)) or not re.search(r"\b(?:bao nhieu|tien|tong)\b|\b(?:het|sao|may)$", talk_norm(message)):
         return None
     core = _IF.sub(" ", message)
-    core = re.sub(r"\s+(?:thì|thi)\b.*$|\s+(?:còn|con|hết|het|là|la)?\s*(?:bao nhiêu|bao nhieu|bao nhiu|nhiêu|nhiu|bn|mấy tiền)\b.*$", "", core, flags=re.IGNORECASE).strip(" ?,.")
+    core = re.sub(r"\s+(?:thì|thi)\b.*$|\s+(?:còn|con|hết|het|là|la)?\s*(?:bao nhiêu|bao nhieu|bao nhiu|nhiêu|nhiu|bn|mấy tiền)\b.*$", "", core, flags=re.IGNORECASE).strip(" ?,. ")
+    if re.search(r"\b(?:thêm|them|bớt|bot)\b", core, re.IGNORECASE):
+        core = re.sub(r"\s+(?:nữa\s+)?(?:thành|thanh|là|la|cho)\s+(?:đủ\s+|tròn\s+)?\d{1,2}\s+\w+\s*$", "", core, flags=re.IGNORECASE).strip(" ?,. ")
     reading = read_locally(core, ctx, draft, catalog) if core else None
     return reading if reading and reading.cart_ops else None
 

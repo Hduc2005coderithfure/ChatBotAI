@@ -274,3 +274,72 @@ def test_replies_stay_short(tmp_path):
     replies, _, _, _ = run(tmp_path, ["kiếm hộp quà biếu sếp, ngân sách 400k", f"1 lốc yến đường phèn KhaNest, {CONTACT}"])
     assert len(replies[0].split()) <= 60 and len(replies[1].split()) <= 60
     assert "cước vận chuyển" in replies[1] and "216.000đ" in replies[1]
+
+
+# --- Hồi quy 28/12/2026: các lỗi còn lại của L3/L3q/L4q ---
+@pytest.mark.parametrize("turns,has,hasnt", [
+    (["vi con chua toi 50k moi hu, yen nguoi lon lay mau nao coi thu ta?", "à thôi, t có 100 tới 200 một món, rẽ qua chè chén đi"], ["Rong nho", "Ngũ vị", "110.000đ"], ["rẻ nhất là"]),
+    (["Hai cụ nhà em mê yến hũ, em qua chơi xách hộp sáu hũ cho tươm, ngắm hộ em vài kiểu.", "Ông em 75 lại có bệnh nền, tính riêng cho ổng thì loại nào, uống mấy buổi mỗi tuần?"], ["bác sĩ", "chưa có lịch dùng riêng"], []),
+    (["Mình né đường kính thôi, có yến thanh thanh, mua lẻ được mà cũng có hộp đem cho người nhà k?", "lấy 6 hũ rời với nguyên hộp đó lệch sao á, vẫn cùng isomalt chứ?"], ["20.000đ", "Isomalt"], []),
+    (["Bé 7 tuổi nhà chị muốn đổi bữa xế, chị ngó hũ yến với hũ sữa yến trước nhé.", "Quên, bé từng dị ứng sữa. Hai hũ ấy có dùng chung dây chuyền sữa k, hũ thường chắc dùng được chứ?"], ["bộ phận kho/kỹ thuật", "bột sữa", "chưa bảo đảm an toàn", "bác sĩ"], []),
+    (["Qua thăm ngoại, chưa tới 300k, bả né đường kính. Coi giùm hũ với hộp cùng loại dễ lựa hen.", "kẹt tiền còn 120k thôi, vẫn mua cho ngoại, 1 hũ với 2 hũ tính sao?"], ["1 hũ giá 45.000đ", "2 hũ giá 90.000đ"], ["KhaNest"]),
+    (["nhóc 7t mê Baby Joy, em dư đúng 300k cho 1 hộp, quăng em vài vị xem hình với", "bạn nó kêu vị việt quất mới ngon, đổi qua vị đấy trong đúng 300 đc ko? ko thì bỏ vị dâu nha"], ["Việt quất", "Dưa lưới"], ["Vị Dâu"]),
+])
+def test_l3_fixes_28_12(tmp_path, turns, has, hasnt):
+    replies, cart, _, _ = run(tmp_path, turns)
+    assert not cart
+    assert all(x in replies[-1] for x in has), replies[-1]
+    assert not any(x in replies[-1] for x in hasnt), replies[-1]
+
+
+def test_l4_delivery_note_not_address_and_no_reconfirm_after_order(tmp_path):
+    from app.followup_answers import clean_address
+    assert clean_address("giờ hành chính gọi trước khi giao, không nghe máy thì gửi bảo vệ giùm e") is None
+    assert clean_address("12 Lê Lợi, Nha Trang, giờ hành chính") == "12 Lê Lợi, Nha Trang"
+    _, _, draft, _ = run(tmp_path, ["Cho e đặt 1 hộp quà yến chưng tứ vị DTNest, tên TEST 98, 0900000098. Giao giờ hành chính gọi trước khi giao, không nghe máy thì gửi bảo vệ giùm e"])
+    assert draft["shipping_address"] in (None, ""), draft["shipping_address"]
+
+
+@pytest.mark.asyncio
+async def test_l4_repeat_chot_don_after_confirmed_reminds_order_id(tmp_path):
+    import httpx
+    from app.config import Settings
+    from app.main import create_app
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="local", SESSION_SECRET_KEY="x" * 40, DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "a.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sh"), LOCAL_UPLOADS_DIR=str(tmp_path / "up"),
+        GEMINI_API_KEY="", QWEN_ENABLED=False, N8N_WEBHOOK_URL="", STAFF_NOTIFY_WEBHOOK_URL="",
+    ))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            r1 = (await cl.post("/api/v1/chat/messages", json={"message": "Chị lấy 4 gói zip rong nho Okinawa 100g nha, tên TEST 99, 0900000099, 77 Cách Mạng Tháng 8, Tân Bình, TP.HCM"})).json()
+            d = r1["draft_order"]
+            rc = (await cl.post("/api/v1/orders/confirm", json={"draft_id": d["draft_id"], "version": int(d.get("version") or 1)})).json()
+            oid = rc["reference_id"]
+            r2 = (await cl.post("/api/v1/chat/messages", json={"message": "ok chốt đơn giúp chị nha shop"})).json()
+            assert oid in r2["reply"] and "không bị lên đơn trùng" in r2["reply"], r2["reply"]
+            assert "Okinawa" not in r2["reply"]
+
+
+def test_l3_l4_sync_50_customers_regressions(tmp_path):
+    replies, cart, _, _ = run(tmp_path, [
+        "Nếu muốn mua thêm đồ ăn vặt chay dưới 130k thì có thạch nào?",
+        "Túi thạch 500g 60k với hộp 15 cây 70k chênh mấy k?",
+        "Túi 1kg 120k gấp mấy lần túi 500g 60k?",
+    ])
+    assert not cart and "10.000đ" in replies[1] and ("gấp 2" in replies[2] or "2 lần" in replies[2]), replies
+    replies_v, _, _, _ = run(tmp_path, ["Bà ngoại lại ăn chay trường, dưới 100k có món thực vật nào cho ngoại không?"])
+    assert "tổ yến" not in replies_v[0].lower() and "VAT" not in replies_v[0], replies_v[0]
+    replies_s, _, _, _ = run(tmp_path, ["Ngân sách 2 triệu, kiếm quà cho 8 nhân viên"])
+    assert "8" in replies_s[0] and "2.000.000đ" in replies_s[0], replies_s[0]
+    _, cart_l4, draft_l4, _ = run(tmp_path, [
+        "Mình lấy 1 lốc yến đường phèn KhaNest, tên Yến, 18 Hùng Vương, Huế",
+        "Nhầm thiếu 1 số, 0902000036 mới đúng nha",
+    ])
+    assert cart_l4 == {"KN-YDP70L6": 1} and draft_l4["customer_name"] == "Yến" and draft_l4["customer_phone"] == "0902000036"
+    _, cart_che, _, _ = run(tmp_path, [
+        "Đặt 1 hộp 2 chè yến cao cấp và 1 hộp chè yến cao cấp 4 chén, TEST 88, 0900000088, 12 Lê Lợi, Huế",
+        "Bỏ hộp 2 chén đi, giữ hộp 4 chén thôi",
+    ])
+    assert cart_che == {"CYH4": 1}

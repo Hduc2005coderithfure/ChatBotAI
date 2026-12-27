@@ -878,6 +878,8 @@ def _product_matches(p: dict[str, Any], a: dict[str, Any]) -> bool:
         return False
     if a.get("flavor") and a["flavor"] not in name:
         return False
+    if a.get("pack") and p.get("product_code") != {2: "CYH2", 4: "CYH4"}.get(a["pack"]):
+        return False
     return all(_line_in_name(line, name) for line in a.get("lines") or ())
 
 
@@ -927,11 +929,11 @@ def phrase_attrs(n: str, prices: set[int]) -> dict[str, Any]:
         a["kind"] = "hop" if kind == "hop qua" else kind
     elif re.search(r"\bzip\b", n):
         a["kind"] = "goi"
-    if "baby joy" in lines:
+    if "baby joy" in lines or re.search(r"\bhop\b.*\bvi (?:dau|xoai|vai|dua luoi|viet quat)\b|\bvi (?:dua luoi|viet quat)\b", n):
         a["flavor"] = next((f for w, f in _FLAVORS.items() if re.search(rf"\b(?:vi|joy|loai|hop) {w}\b|\b{w}$", n)), None)
-    m = re.search(r"\bhop (?:\w+ ){0,6}?([24]) (?:chen|che)\b", n)
+    m = re.search(r"\bhop (?:\w+ ){0,6}?([24]) (?:chen|che)\b|\bpack([24])\b", n)
     if m:
-        a["pack"] = int(m.group(1))
+        a["pack"] = int(m.group(1) or m.group(2))
     if a.get("brand") == "khasea":
         a.pop("kind", None)  # Khasea chỉ có một quy cách, khách hay gọi là "gói 100g"
         a.pop("size", None)
@@ -1035,6 +1037,9 @@ def resolve_product(
 ) -> list[dict[str, Any]]:
     """Món khách nói tới trong cụm n. Một phần tử = chắc chắn; nhiều = cần hỏi lại; rỗng = không rõ."""
     a = phrase_attrs(n, {int(p["price_vnd"]) for p in catalog.products})
+    if not a.get("flavor") and any(str(c).startswith("BJ") for c in [*(refs or []), *(cart or []), *([focus] if focus else [])]):
+        if fl := next((f for w, f in _FLAVORS.items() if re.search(rf"\bvi {w}\b", n)), None):
+            a["flavor"] = fl
     hits = find_products(a, catalog)
     pool = [p for c in refs if (p := catalog.get_by_code(c))]
     if not hits:
@@ -1118,7 +1123,7 @@ def split_clauses(message: str) -> list[tuple[str, str]]:
         if not n:
             continue
         if re.search(r"\b(?:loc|khay|hop qua|hop)\b(?: \w+){0,9}? (?:4|6) hu\b|\bhop (?:\w+ ){0,7}?(?:2|4) chen\b", n):  # "1 khay ... 6 hũ": 6 hũ là quy cách
-            n = re.sub(r"\b(?:4|6) hu\b|(?<=\w )(?:2|4) chen\b", lambda m: "chen cao cap" if "chen" in m.group(0) else " ", n)
+            n = re.sub(r"\b(?:4|6) hu\b|(?<=\w )([24]) chen\b", lambda m: f"pack{m.group(1)} chen cao cap" if m.group(1) else " ", n)
         n = re.sub(r"\s+", " ", n).strip()
         marks = [m.start() for m in re.finditer(rf"(?<![\w])\d{{1,3}} (?:{_UNITS}|rong nho|thach|che yen|sua yen|yen (?!trong)|dtnest|khanest|okinawa|khasea|baby joy|khong duong|duong phen|tu vi|dong trung|canxi|taurine|tre em)\b", n)]
         if len(marks) > 1 and not re.search(r"\b(?:thanh|qua(?! \w+ giao)|sang)\b|\b(?:con|len|xuong|du|bang) \d", n.replace("hop qua", "hop")):
@@ -1177,6 +1182,8 @@ def read_cart_changes(
     res: dict[str, Any] = {"set": {}, "remove": [], "unclear": [], "named": [], "explicit": False}
     message = re.sub(r"\b[Ss]ố (?:nhà )?\d+\w*(?:/\d+\w?)* (?=[A-ZĐÀ-Ỹ]|đường|thôn|hẻm|ấp|xóm|tổ)", "đường ", message)  # "số 9 Phan Bội Châu": số nhà, không phải số lượng
     message = re.sub(r"(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dt)\s*(?:là|mới|thành|sang)?\s*[:=]?\s*\+?\d[\d .-]*", " ", message, flags=re.IGNORECASE)  # số điện thoại (kể cả nhập dở) không phải số lượng
+    if re.search(r"\b(?:thêm|them|bớt|bot)\b", message or "", re.IGNORECASE):
+        message = re.sub(r"[,;\s]+(?:nữa\s+)?(?:là|cho)\s+(?:vừa\s+)?(?:đủ|tròn|đúng)\s+\d{1,2}\s+(?:hộp|hũ|lốc|khay|gói|túi|chén|món|phần)\b.*$", "", message or "", flags=re.IGNORECASE)
     whole = talk_norm(message)
     prices = {int(p["price_vnd"]) for p in catalog.products}
     raw_low = unicodedata.normalize("NFC", message or "").lower()
@@ -1216,6 +1223,8 @@ def read_cart_changes(
             continue  # "bác hỏi 6 hũ tứ vị cơ mà": đang hỏi
         if re.search(r"\b(?:tong(?: cong)? (?:la )?p\d|uu dai|ma giam|phi ship|tiet kiem|quy cach)\b", c) or re.search(r"\b(?:sai|nham) (?:\w+ )?\d+ (?:mon|cai)\b", c):
             continue
+        if re.search(r"\b(?:duoc tang|van tang|co tang|tang kem|qua tang)\b", c) and ("?" in (message or "") or re.search(r"\b(?:khong|chu|ha|nhi|chua|a)$", c)):
+            continue
         place = phrase_attrs(c, prices)
         if re.search(r"\b(?:dia chi|hem|phuong|duong(?! phen)|nha trang)\b", c) and not any(place.get(k) for k in ("lines", "brand", "kind")):
             continue  # "đổi địa chỉ thành 19 đường Hoa Mai": 19 là số nhà
@@ -1229,9 +1238,21 @@ def read_cart_changes(
         # Đổi món: "đổi 1 hũ qua không đường", "đổi hộp tứ vị sang đông trùng"
         sw = re.search(r"\b(?:doi|thay|chuyen)\b(.*?)\b(?:qua|sang|thanh|bang|lay)\b (.+)$", c)
         target = phrase_attrs(sw.group(2), prices) if sw and cart else {}
-        if any(target.get(k) for k in ("lines", "brand", "price", "size")):
+        if any(target.get(k) for k in ("lines", "brand", "price", "size", "flavor", "pack")):
             before = sw.group(1) if sw.group(1).strip() else c[: sw.start()]  # "2 hũ tứ vị đổi qua KhaNest": món cũ nói trước
             src = in_cart(before) if before.strip() else []
+            if not src and before.strip() and (b_kind := phrase_attrs(before, prices).get("kind")):
+                src = [x for x in cart if product_kind(catalog.get_by_code(x)) == b_kind]
+            part_all = clause_quantity(before)
+            if len(src) >= 2 and part_all and sum(cart[x] for x in src) == part_all:
+                old0 = catalog.get_by_code(src[0])
+                want_all = (find_products({"kind": product_kind(old0), **target}, catalog) if old0 else []) or find_products({k: v for k, v in target.items() if k != "kind"}, catalog)[:1]
+                if len(want_all) == 1 and want_all[0]["product_code"] not in src:
+                    res["remove"].extend(src)
+                    res["set"][want_all[0]["product_code"]] = clause_quantity(sw.group(2)) or 1
+                    res["explicit"] = swapped = True
+                    last = want_all[0]["product_code"]
+                    continue
             if len(src) != 1 and (len(cart) == 1 or last in cart):
                 src = [next(iter(cart)) if len(cart) == 1 else last]
             old = catalog.get_by_code(src[0]) if len(src) == 1 else None
@@ -1257,10 +1278,10 @@ def read_cart_changes(
                     res["explicit"] = swapped = True
                     last = new
                     continue
-        counted = re.search(r"\b(\d{1,2}) (?:(?:mon|loai|thu|hop|hu|goi) (?:do|ay|nay|kia|tren|hoi nay)|mon|loai)\b", c) or re.search(
-            r"\b(\d{1,2}) (?:hop qua|hop|hu|phan|goi)\b", c if re.search(r"\b(?:chot|xac nhan|dung roi|dung het)\b", c) else "")
+        counted = re.search(r"\b(\d{1,2}) (?:(?:mon|loai|thu|hop|hu|goi) (?:do|ay|nay|kia|tren|hoi nay|ban dau)|mon|loai)\b", c) or re.search(
+            r"\b(\d{1,2}) (?:hop qua|hop|hu|phan|goi)\b", c if re.search(r"\b(?:chot|xac nhan|dung roi|dung het|giu nguyen)\b", whole) else "")
         n_said = int(counted.group(1)) if counted else 0
-        whole_cart = n_said in (len(cart), sum(cart.values())) or re.search(r"\b(?:chot|xac nhan)\b", c)
+        whole_cart = n_said in (len(cart), sum(cart.values())) or re.search(r"\b(?:chot|xac nhan|giu nguyen)\b", whole)
         if len(cart) > 1 and n_said and whole_cart and not any(place.get(k) for k in ("brand", "price")) and not set(place.get("lines") or []) - {"tre em"} and not re.search(r"(?<!giam )\bthem\b|\b(?:bo|xoa|doi)\b", c):
             res["all_of_cart"] = True  # "chốt 3 món đó": nói cả đơn, không phải số lượng của một món
             continue
@@ -1293,7 +1314,7 @@ def read_cart_changes(
                 continue  # "Bỏ sữa yến ra. Chị không mua cái đó": cái đó là món vừa nói
             pick = pick_ordinal(c, list(cart))
             a = phrase_attrs(c, prices)
-            loose = {k: v for k, v in a.items() if k in ("lines", "brand", "size", "flavor") and v}
+            loose = {k: v for k, v in a.items() if k in ("lines", "brand", "size", "flavor", "pack") and v}
             if "che" in (loose.get("lines") or []) and not a.get("kind"):
                 loose["lines"] = ["che"]
             hit = [pick] if pick else in_cart(c)
@@ -1378,6 +1399,8 @@ def read_cart_changes(
         res["remove"] += [x for x in cart if x not in told and (only or product_kind(catalog.get_by_code(x)) in kinds)]
         res["explicit"] = True
     fresh = [x for x in res["set"] if x not in cart]
+    if cart and res["set"] and re.search(r"\b(?:doi|thay) (?:ca |het |toan bo )?(?:gio|don)\b.*\b(?:sang|qua|thanh|bang)\b", whole):
+        res["remove"], res["explicit"] = [x for x in cart if x not in res["set"]], True
     if len(cart) == 1 and len(fresh) == len(res["set"]) == 1 and not swapped and not res["remove"] and re.search(r"\b(?:doi|chuyen|thay)\b.*\b(?:sang|qua|thanh|lay)\b", whole) and not re.search(r"\b(?:them|dia chi)\b", whole):
         res["remove"], res["explicit"] = list(cart), True  # "đổi sang cái rẻ hơn, vẫn 3 hũ"
     res["remove"] = [x for x in dict.fromkeys(res["remove"]) if x not in res["set"] and x not in keep]
@@ -1416,7 +1439,7 @@ def clean_person_name(raw: str | None) -> str | None:
         return None  # mã HTML/SQL/script không phải tên người
     s = re.split(r"[.,;:!?\n()]", s)[0].strip()
     s = re.split(r"\s+(?:ở|tại)\s", s)[0].strip()  # "Đức ở Long An": chỉ lấy phần tên
-    s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:toi|minh|em|ten) la\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành)\s+", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^(?:(?:của\s+)?(?:bà|cô|chú|bác|ông|anh|chị|em|mình|tôi|mệ|cháu|người nhận)\s+)?(?:tên\s+)?là\s+|^(?:toi|minh|em|ten) la\s+|^(?:đầy đủ|tui|ghi(?: tên)?|thành|sang|qua)\s+", "", s, flags=re.IGNORECASE)
     s = re.split(r"\s+(?:sdt|sđt|đt|dt|số|so dien thoai)\b", s, flags=re.IGNORECASE)[0]
     s = re.sub(r"\s+(?:đầy đủ|thôi nghen|nghen|hỉ|hí)\b.*$", "", s)
     s = re.sub(r"^(?:giao|gửi|ship)(?:\s+(?:hàng|cho|tới))*\s+(?=[A-ZĐÀ-Ỹ]|(?:chị|anh|cô|chú|bác|bà|ông)\s)(?:(?:chị|anh|cô|chú|bác|bà|ông)\s+)?", "", s)  # "giao Phương"
@@ -1436,7 +1459,7 @@ def clean_person_name(raw: str | None) -> str | None:
     low = [w.lower() for w in words]
     if re.search(r"\b(?:giữ nguyên|như cũ|không đổi|vẫn vậy)\b", " ".join(low)):
         return None
-    titled_full = bool(low) and normalize_vn(low[0]) in _SURNAME_WORDS and (
+    titled_full = bool(low) and (normalize_vn(low[0]) in _SURNAME_WORDS or len(low) >= 3 and low[1] in ("thị", "văn")) and (
         len(words) >= 2 and all(w[:1].isupper() for w in words) or len(words) >= 3 and all(w.islower() for w in words)
     )  # "Tran Quoc Bao", "tran quoc bao": họ tên đủ, chữ "bao" là tên chứ không phải "bao nhiêu"
     if not 1 <= len(words) <= 6 or (any(w in _NAME_BAD for w in low) and not titled_full) or (len(words) == 1 and low[0] in _NAME_TAIL):
@@ -1467,7 +1490,7 @@ _HOUSE_RE = re.compile(  # số nhà đứng đầu cụm hoặc sau từ dẫn,
 
 _ADDR_NOISE_SEG_RE = re.compile(
     r"^(?:(?:roi|va|a|thi|nho|co gi|luc|khi) )*(?:(?:anh|chi|em|minh|toi|tui|co|chu|bac) (?:dinh|tu|se|gui|nho|dan|muon|can|o nha|vang|di|ban|lay|dat|chua|dang|thich)\b|tai xe|shipper|dan\b|dung (?:bam|goi|giao|de|quen)|"
-    r"de (?:o|anh|chi|em|minh|lai|truoc|cho)\b|goi (?:truoc|dien|cho|so)\b|lien he\b|lh\b|(?:dt|sdt|tel|so dt|so dien thoai)\b|\d{7,}|bam chuong|ghi chu|dau moi\b|em ghi\b|giao (?:truoc|sau|gio|buoi)\b)"
+    r"de (?:o|anh|chi|em|minh|lai|truoc|cho)\b|goi (?:truoc|dien|cho|so)\b|lien he\b|lh\b|(?:dt|sdt|tel|so dt|so dien thoai)\b|\d{7,}|bam chuong|ghi chu|dau moi\b|em ghi\b|giao (?:truoc|sau|gio|buoi)\b|gio hanh chinh\b|gio lam viec\b|ngoai gio\b|khong nghe may\b)"
 )
 
 
@@ -1509,7 +1532,7 @@ def clean_address(raw: str | None) -> str | None:
     if labels and len(s) - labels[-1].end() >= 5 and (re.search(r"\d", s[labels[-1].end():]) or _ADDR_PLACE_RE.search(normalize_vn(s[labels[-1].end():]))):
         s = s[labels[-1].end():]
     s = re.sub(
-        r"^[^\d,]{0,40}?(?<![^\W\d_])(?:ở|tại|về|tới|đến|là|qua|nhận|giao)\s+(?=(?:s[ốo]\s*(?:nhà\s*)?)?\d|(?:đường|hẻm|ngõ|thôn|xóm|ấp|khách sạn|chung cư)\b)",
+        r"^[^\d,]{0,40}?(?<![^\W\d_])(?:ở|tại|về|tới|đến|là|qua|nhận|giao|sang|thành)\s+(?=(?:s[ốo]\s*(?:nhà\s*)?)?\d|(?:đường|hẻm|ngõ|thôn|xóm|ấp|khách sạn|chung cư)\b)",
         "", s, flags=re.IGNORECASE,
     )
     had_prefix = False
@@ -1542,11 +1565,11 @@ def clean_address(raw: str | None) -> str | None:
         return None
     if re.search(r"(?<![^\W_])(?:hỏi|nhầm|chốt|đuôi|mua|ngâm|giảm|kiêng|ăn|uống)(?![^\W_])", s, re.IGNORECASE) or re.match(r"(?:ông|bà|cô|chú|bác|chị|anh|mệ|tui|tôi) ở ", s, re.IGNORECASE) and not re.search(r"\d", s):
         return None
-    if re.search(r"\b(?:duoc khong|co giao|co ship|bao nhieu|may gio)\b", talk_norm(s)) or re.search(r"\bpremium\b|\d (?:thuong|loai|mon|cai)\b", n):
+    if re.search(r"\b(?:duoc khong|co giao|co ship|bao nhieu|may gio|nhu cu|giu nguyen|khong doi|van vay)\b", talk_norm(s)) or re.search(r"\bpremium\b|\d (?:thuong|loai|mon|cai)\b", n):
         return None
     if not re.search(r"\d", s) and not (had_prefix and len(n.split()) >= 2) and (len(n.split()) < 2 or not _ADDR_PLACE_RE.search(n) and re.search(r"\b(?:noi|thay|nay gio|vua|hoi|dau|sao|khong|nghe|doc|ghi|goi|lay|can|muon|cam on|ba|me|con|chau)\b", n)):
         return None
-    if len(s) < 5 or _ADDR_BAD_RE.search(n) or re.match(r"^(?:goi truoc|giup|thoi|khong|sau \d|chieu|sang mai|moi ngay)\b", n):
+    if len(s) < 5 or _ADDR_BAD_RE.search(n) or re.match(r"^(?:goi truoc|giup|thoi|khong|sau \d|chieu|sang mai|moi ngay|gio hanh chinh|gio lam viec|ngoai gio|buoi (?:sang|trua|chieu|toi))\b", n):
         return None
     if not re.search(r"\d", s) and not _ADDR_PLACE_RE.search(n) and len(n.split()) > 6:
         return None
@@ -2298,7 +2321,7 @@ def talk_answer(
 
     # ----- Hỏi món rẻ nhất / đắt nhất -----
     extreme = -1 if _DEAR_RE.search(n) or has(r"dat tien|mac tien") and has(r"don|mon|loai|cai") else 1 if _CHEAP_RE.search(n) else 0
-    if extreme and not clause_quantity(n) and not has(r"sao|mac qua|dat qua|giam|cho khac|o dau|ship") and not re.search(r"\b(?:re|thap) hon (?:hop |loai |muc |gia )?(?:p)?\d", n):
+    if extreme and not clause_quantity(n) and not has(r"sao|mac qua|dat qua|giam|cho khac|o dau|ship") and not re.search(r"\b(?:re|thap) hon (?:hop |loai |muc |gia )?(?:p)?\d", n) and not re.search(r"\brẽ\s+(?:qua|sang|về|hướng)\b", message, re.IGNORECASE) and not re.search(r"\bre (?:qua|sang) (?:che|yen|rong|thach|hop|hu|loc|khay|baby)\b", n):
         pool = [p for p in find_products({k: v for k, v in attrs.items() if k != "price"}, catalog) if p.get("in_stock")] if attrs.get("lines") or attrs.get("brand") else []
         pool = pool or [p for c in refs if (p := catalog.get_by_code(c)) and len(refs) > 1]
         if attrs.get("kind"):
