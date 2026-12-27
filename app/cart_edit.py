@@ -129,7 +129,13 @@ def _target(old: dict[str, Any], said: _Said, catalog: CatalogStore) -> dict[str
             return hits[0]
         if hits:
             return None
+    if not said.kind and kinds[0] in ("loc", "khay"):  # dòng mới không có lốc/khay (yến không đường): lấy hộp quà 6 hũ (duc duyệt câu 34)
+        hits = [p for p in catalog.products if p.get("in_stock") and _fits(p, line, "hop", said.brand, tokens)]
+        return hits[0] if len(hits) == 1 else None
     return None
+
+
+_OTHER_PACK_RE = re.compile(r"^(?:(?:mà|à|ờ|ý|hay|thế|vậy|chị|anh|em|mình) )*(?:thôi|đổi ý|hay là)[, ]*(?:cho (?:chị|anh|em|mình) )?(?:lấy|qua|chuyển|đổi)(?: sang| qua| thành)? (lốc|khay|hộp quà|hũ lẻ)\b(?! (?:yến|của|dtnest|khanest|rong|thạch|chè|nào))", re.IGNORECASE)
 
 
 def _clauses(message: str) -> list[str] | None:
@@ -142,11 +148,46 @@ def _clauses(message: str) -> list[str] | None:
     return [re.sub(r"\b(?:hop|tui|loc|khay|hu) nha\b", lambda m: m[0][:-4], x) for x in parts if x and x != "con"] or None
 
 
+_UNIT_VI = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|phần|cái)"
+
+
+def plain_cart_talk(message: str, draft: dict[str, Any] | None) -> str | None:
+    """Khách đang có giỏ, nói tắt hoặc nói vòng: đưa về câu sửa giỏ chuẩn mà các lớp sau đã đọc đúng. None: để nguyên câu."""
+    items = (draft or {}).get("items") or []
+    raw = re.sub(r"(?:[\s,.!]|\b(?:nha|nhé|nhe|ạ|em|shop|giúp (?:anh|chị|mình|em)|đi)\b)+$", "", unicodedata.normalize("NFC", message or "").strip(), flags=re.IGNORECASE)
+    if not items or not raw or "?" in raw or len(raw) > 70 or re.search(r"\d{6,}", raw):
+        return None
+    if m := re.fullmatch(rf"(?:(?:thôi|à|ừ|không|ko) ?,? ?)*(?:vẫn|cứ|giữ)(?: (?:giữ|nguyên|lấy|là|để))* (\d{{1,2}})(?: {_UNIT_VI})?(?: (?:thôi|như cũ|như vậy))*", raw, re.IGNORECASE):
+        return "giữ nguyên đơn" if any(int(i["qty"]) == int(m[1]) for i in items) else None
+    if len(items) == 1 and (m := re.fullmatch(rf"(?:(?:thôi|à|hay|vậy) ?,? ?)*lấy (?:cái |loại )?({_UNIT_VI})? ?(?:lớn|nhỏ|to|bé)(?: hơn)?( [^,.]+)?", raw, re.IGNORECASE)):
+        return f"đổi sang {(m[1] or '').strip()}{m[2]}" if m[2] and re.search(r"\d", m[2]) else None  # đang có hộp 5 gói, "lấy hộp lớn 12 gói đi": đổi cỡ, không phải mua thêm
+    if re.fullmatch(r"(?:không|ko|thôi)(?: cần| thêm)*[, ]+(?:(?:cứ|vẫn|em) )*(?:giữ|để)(?: (?:nguyên|như|cũ|vậy|y|đơn|lúc nãy))+", raw, re.IGNORECASE):
+        return "giữ nguyên đơn"
+    if m := re.fullmatch(rf"(?:cho|để|lấy) (\d{{1,2}}|một|hai|ba) ({_UNIT_VI})( [^,.]+?)? (?:thành|sang|qua) ([^,.]+)", raw, re.IGNORECASE):
+        return f"đổi {m[1]} {m[2]}{m[3] or ''} sang {m[4]}"
+    if m := re.fullmatch(r"(?:(?:thôi|à|vậy) ?,? ?)*(?:tất cả|toàn bộ|hết) (?:đều )?(?:lấy|đổi|qua|sang|thành|đổi sang|chuyển sang) ([^,.\d]+?)(?: hết| luôn| thôi)*", raw, re.IGNORECASE):
+        return f"đổi hết sang {m[1]}"
+    if m := re.fullmatch(r"(?:(?:thôi|à) ?,? ?)*((?:bỏ|xóa|xoá) [^,.\d]+?)(?: luôn| hết| thôi| ra)+", raw, re.IGNORECASE):
+        return m[1] if re.search(r"\b(?:yến|thạch|rong|chè|nước|sữa|joy|hộp|lốc|khay|hũ|gói|túi)\b", m[1], re.IGNORECASE) else None
+    return None
+
+
+def confirm_less(message: str, draft: dict[str, Any] | None) -> str | None:
+    """"Thôi bớt lại 1 hộp thôi" khi giỏ có 2: có thể là còn 1, cũng có thể là bớt đi 1 – sửa còn 1 rồi hỏi lại cho chắc (duc duyệt câu 35)."""
+    items = (draft or {}).get("items") or []
+    m = re.search(rf"\b(?:bớt|giảm)(?: lại| xuống)?(?: còn| chỉ còn)? (\d{{1,2}}|một) ({_UNIT_VI}) thôi\b", unicodedata.normalize("NFC", message or ""), re.IGNORECASE)
+    if not m or len(items) != 1:
+        return None
+    return f"{m[1]} {m[2].lower()} {items[0].get('product_name')}"
+
+
 def read_cart_edit(message: str, draft: dict[str, Any] | None, catalog: CatalogStore) -> CartEdit | None:
     """"Đổi vị vải sang dưa lưới, thạch còn 1 túi" -> các phép sửa giỏ; không chắc từng chữ thì None."""
     items = (draft or {}).get("items") or []
     have = {str(i["product_code"]): int(i["qty"]) for i in items}
     cart = [p for c in have if (p := catalog.get_by_code(c))]
+    if len(cart) == 1 and (pack := _OTHER_PACK_RE.match(message or "")) and "?" not in message:
+        message = f"đổi sang {pack.group(1)}"  # "mà thôi lấy lốc cho dễ xách": đổi quy cách của món đang có
     parts = _clauses(message) if cart else None
     if not parts or len(message) > 260:
         return None

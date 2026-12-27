@@ -45,7 +45,7 @@ from app.followup_answers import (
     split_multi_questions,
 )
 from app.need_picker import answer_need, breaks_need, covers_message, whole_need_message
-from app.curated_answers import CuratedAnswer, build_curated_images, match_curated_answer, strip_in_stock_mentions
+from app.curated_answers import CuratedAnswer, build_curated_images, fmt_vnd, match_curated_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
@@ -75,14 +75,15 @@ from app.gemini_chat import (
 )
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import call_guest, guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
-from app.cart_edit import read_back, read_cart_edit
+from app.cart_edit import confirm_less, plain_cart_talk, read_back, read_cart_edit
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
     carries_full_order,
-    gives_address_only,
+    gives_address_only, gives_contact_for_cart,
     order_notes,
     repeated_order_ask,
+    unit_word,
     is_pending_choice_answer,
     MvpBusinessEngine,
     compute_shipping_policy,
@@ -630,7 +631,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         need = ctx.get("need")
         if ans is None and need:  # hai lượt không nhắc tới thì thôi dùng điều kiện cũ
             idle = int(need.get("idle") or 0) + 1 if need is before else 0
-            need = {**need, "idle": idle} if idle < 2 else None
+            need = {**need, "idle": idle} if idle < 4 else None
         elif ans is not None:
             need = {**(need or {}), "idle": 0}
         if ans is None and need == before:
@@ -656,13 +657,32 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             elif ans.rule == "need_none" and re.search(r"\bchưa có\b", str(result.get("reply") or "")):
                 pass  # câu cũ đã nói thẳng là chưa có mẫu trong mức này
             elif (
+                str(result.get("integration_mode") or "") == "curated_answer:bulk_vat" and not re.search(r"\b(?:vat|hóa đơn|hoá đơn|sỉ|logo|công ty)\b", str(message).lower())
+            ):
+                swap = True
+            elif (
+                state_now == "CONSULTING"
+                and str(result.get("integration_mode") or "").startswith(("curated_answer:", "local_mvp", "tier1_"))
+                and (
+                    ans.rule == "need_diff" and not re.search(r"chênh|lệch|rẻ hơn|đắt hơn|tiết kiệm|gấp \d|cùng giá", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_within" and not re.search(r"nằm trong|vừa mức|vừa tiền|không nằm trong|vượt mức", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_total" and not re.search(r"còn dư|vừa đúng|thiếu \d|vượt \d|trong mức|= \d", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_count" and not re.search(r"tối đa \d|được \d+ (?:hũ|hộp|gói|túi|lốc|chén|khay)", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_customs" and not re.search(r"hải quan|nhập cảnh|kiểm dịch", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_wrap" and not re.search(r"máy bay|xách tay|ký gửi|chống sốc", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_sugar" and "isomalt" not in str(result.get("reply") or "").lower()
+                    or ans.rule == "need_ing" and not re.search(r"thành phần|hạt sen|táo đỏ|isomalt|canxi|taurine", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_vs" and len(codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)) < 2
+                )
+            ):
+                swap = True
+            elif (
                 state_now == "CONSULTING" or state_now == "CONSULT_NO_BUDGET_MATCH" and ans.rule == "need_pick"
                 or state_now in ("CONSULT_SUGGEST_HANDOFF", "CONSULT_CLARIFY") and ans.rule == "need_pick" and (need.get("low") or need.get("high")) and str(result.get("integration_mode") or "") in ("local_mvp_engine", "curated_answer:ask_qty")
-                or state_now == "CONSULT_MEDICAL_DISCLAIMER" and (need.get("sick") or need.get("high")) and re.search(r"\b(?:xem|chọn|coi|chon|lựa|tìm|gợi ý|goi y)\b", str(message).lower())
-                or state_now == "CONSULT_MISSING_FIELD" and ans.rule == "need_pick" and (need.get("ask_line") or need.get("high") or str(result.get("integration_mode") or "").startswith("curated_answer:missing_field"))
-                or str(result.get("integration_mode") or "") == "curated_answer:bulk_vat" and not re.search(r"\b(?:vat|hóa đơn|hoá đơn|sỉ|logo|công ty)\b", str(message).lower())
+                or state_now == "CONSULT_MEDICAL_DISCLAIMER" and (need.get("sick") or need.get("high")) and re.search(r"\b(?:xem|chọn|coi|chon|lựa|tìm|gợi ý|goi y|loại nào|loai nao|mẫu nào|mau nao|món nào|mon nao|ngó|ngo|ngắm|ngam|kiếm|kiem)\b", str(message).lower())
+                or state_now == "CONSULT_MISSING_FIELD" and ans.rule != "need_missing" and (ans.rule != "need_pick" or need.get("ask_line") or need.get("high") or str(result.get("integration_mode") or "").startswith("curated_answer:missing_field"))
             ):
-                swap = state_now == "CONSULT_MEDICAL_DISCLAIMER" or breaks_need(str(result.get("reply") or ""), str(result.get("integration_mode") or ""), need, ans.product_codes, catalog)
+                swap = state_now == "CONSULT_MEDICAL_DISCLAIMER" or ans.rule != "need_pick" and state_now == "CONSULT_MISSING_FIELD" or breaks_need(str(result.get("reply") or ""), str(result.get("integration_mode") or ""), need, ans.product_codes, catalog)
         ctx = await engine._load_ctx(session_id, catalog)
         if ans is not None and not swap:
             told = codes_mentioned_in_reply(str((result or {}).get("reply") or ""), catalog)[:3]
@@ -684,7 +704,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "status": "ok", "reply": ans.reply, "business_state": ans.business_state, "reference_id": None, "session_id": session_id,
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
             "draft_order": draft, "images": build_curated_images(ans, catalog), "integration_mode": f"curated_answer:{ans.rule}",
-            "brain_tier": "TIER_1_INSTANT",
+            "brain_tier": str((result or {}).get("brain_tier") or "TIER_1_INSTANT"),
         }
 
     async def _try_curated_answer(
@@ -697,13 +717,29 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if active_draft is not None:
             # Đang có đơn nháp mà khách hỏi "giảm được bao nhiêu": báo đúng số tiền giảm của đơn
             if re.search(r"\b(?:giam (?:duoc )?(?:bao nhieu|nhieu|nhiu|may)|duoc giam bao nhieu|con bao nhieu sau giam)\b", normalize_vn(user_msg)):
-                disc = int(active_draft.get("discount_vnd") or 0)
-                after = int(active_draft.get("subtotal_after_discount_vnd") or 0)
-                text = (
-                    "Dạ đơn của mình được giảm " + f"{disc:,}".replace(",", ".") + "đ, còn " + f"{after:,}".replace(",", ".") + "đ (chưa gồm phí giao) ạ."
-                    if disc > 0
-                    else "Dạ đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ."
-                )
+                promos_d = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
+                v_ask, _ = extract_voucher_action_from_message(user_msg, promos_d)
+                vp = next((p for p in promos_d if v_ask and str(p.get("voucher_code") or "").upper() == v_ask.upper()), None)
+                if vp is not None:
+                    sub = int(active_draft.get("subtotal_vnd") or 0)
+                    min_s = int(vp.get("min_subtotal_vnd") or 0)
+                    if sub < min_s:
+                        text = f"Dạ mã {v_ask} áp dụng cho đơn từ {min_s:,}đ, đơn hiện tại {sub:,}đ nên chưa đủ mức áp mã này ạ.".replace(",", ".")
+                    else:
+                        is_pct = str(vp.get("discount_kind") or "").upper() == "PERCENT"
+                        raw_d = round(sub * float(vp.get("discount_value") or 0) / 100) if is_pct else int(vp.get("discount_value") or 0)
+                        cap_d = int(vp.get("max_discount_vnd") or 0)
+                        vd = min(cap_d, raw_d) if cap_d > 0 else raw_d
+                        pct_lbl = f" ({vp.get('discount_value')}%)" if is_pct else ""
+                        text = f"Dạ đơn {sub:,}đ áp mã {v_ask} được giảm {vd:,}đ{pct_lbl}, còn {sub - vd:,}đ (chưa gồm phí giao) ạ.".replace(",", ".")
+                else:
+                    disc = int(active_draft.get("discount_vnd") or 0)
+                    after = int(active_draft.get("subtotal_after_discount_vnd") or 0)
+                    text = (
+                        "Dạ đơn của mình được giảm " + f"{disc:,}".replace(",", ".") + "đ, còn " + f"{after:,}".replace(",", ".") + "đ (chưa gồm phí giao) ạ."
+                        if disc > 0
+                        else "Dạ đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ."
+                    )
                 return {
                     "status": "ok", "reply": text, "business_state": "CONSULTING", "reference_id": None,
                     "session_id": session_id,
@@ -1041,6 +1077,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         focus_before = await _talk_focus(request, session_id) if action == "chat" else None
+        said_short = str(payload.get("message") or "") if action == "chat" and not payload.get("uploaded_image") else ""
+        if said_short and len(said_short) <= 80 and "[TEST_" not in said_short:
+            try:
+                cart = await request.app.state.storage.get_active_draft(session_id)
+                plain = plain_cart_talk(said_short, cart) if (cart or {}).get("items") else await _take_last_offer(request, session_id, said_short)
+                if plain:  # đổi ngay từ đầu để mọi lớp phía sau, kể cả lớp soát câu trả lời, cùng đọc một câu
+                    payload = {**payload, "message": plain}
+            except Exception as plain_err:
+                logger.warning("Bỏ qua bước đưa câu nói tắt về câu chuẩn: %s", type(plain_err).__name__)
         original_chat = str(payload.get("message") or "") if action == "chat" else ""
         if action == "chat" and isinstance(payload, dict) and payload.get("message"):
             try:
@@ -1097,12 +1142,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         engine_ctx["last_order_said"] = {**last_said, "text": normalize_vn(said_now)}  # nhớ nguyên câu khách gửi để nhận ra tin gửi trùng
                     await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
                     result["reply"] = read_back(str(result.get("reply") or ""), said_now, kept, is_new, cart_now)
+                    if "đã ghi nhận" in result["reply"] and (left := confirm_less(said_now, cart_now)):
+                        result["reply"] = f"Dạ anh/chị lấy {left} đúng không ạ? Tạm tính {fmt_vnd(int((cart_now or {}).get('subtotal_after_discount_vnd') or (cart_now or {}).get('subtotal_vnd') or 0))} (chưa gồm phí giao)."
                 result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
                 mode_now = str(result.get("integration_mode") or "")
                 seen = [str(c) for c, _ in (engine_ctx.get("need") or {}).get("shown") or []][:2]
-                if seen and not result.get("images") and mode_now in ("curated_answer:product_fact", "curated_answer:care_allergy"):
+                if not result.get("images") and (
+                    seen and mode_now in ("curated_answer:product_fact", "curated_answer:care_allergy", "curated_answer:plain", "curated_answer:promo_product")
+                    or mode_now == "curated_answer:product_fact" and re.search(r"\b(?:loại nào|loai nao|mẫu nào|mau nao|xem)\b", str(payload.get("message") or "").lower())
+                ):
                     # Luồng 3 hỏi thêm về mẫu vừa gợi ý: gửi lại ảnh đúng các mẫu đó
-                    result["images"] = build_curated_images(CuratedAnswer("need_seen", "", seen, image_mode="products"), request.app.state.sheets_store.load_catalog())
+                    cat_now = request.app.state.sheets_store.load_catalog()
+                    pic_codes = codes_mentioned_in_reply(str(result.get("reply") or ""), cat_now)[:2] or seen
+                    if pic_codes:
+                        result["images"] = build_curated_images(CuratedAnswer("need_seen", "", pic_codes, image_mode="products"), cat_now)
                 if mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
                     engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
                 ):
@@ -1137,6 +1190,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 )
                 break
         return history
+
+    async def _take_last_offer(request: Request, session_id: str, message: str) -> str | None:
+        """"ok lấy" ngay sau khi bot giới thiệu đúng một món: khách lấy 1 món đó."""
+        if not re.fullmatch(r"(?:(?:ok|oke|okie|ừ|uh|được|dc|vậy|thế|thôi) ?,? ?)*(?:lấy|chốt|mua)(?: (?:cái|loại|mẫu|món|hộp|hũ)? ?(?:đó|này|đấy))?(?: (?:luôn|đi|nha|nhé|em|ạ|shop))*[.! ]*", message.strip(), re.IGNORECASE):
+            return None
+        said = next((str(x.get("content") or "") for x in reversed(await request.app.state.storage.get_session_history(session_id)) if x.get("role") != "user"), "")
+        if not re.search(r"\blấy mấy \w+(?: \w+)? ?\?", said, re.IGNORECASE):
+            return None  # bot chưa hỏi số lượng của một món: "ok lấy" có thể là nhận món và số lượng đã tính tiền
+        engine = request.app.state.mvp_engine
+        catalog = request.app.state.sheets_store.load_catalog()
+        ctx = await engine._load_ctx(session_id, catalog)
+        codes = [str(c) for c in ctx.get("last_product_codes") or []]
+        item = catalog.get_by_code(codes[0]) if len(codes) == 1 else None
+        return f"lấy 1 {unit_word(item)} {item['product_name']}" if item and item.get("in_stock") else None
 
     async def _acquire_chat_lock(request: Request, session_id: str) -> tuple[bool, asyncio.Lock | None]:
         state = request.app.state
@@ -1266,7 +1333,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     reading = None
                 elif is_hypothetical(message) and draft and re.search(r"\b(?:them|bo|bot|doi|lay)\b.*\b(?:bao nhieu|het|sao|tien|may)\b", n):
                     act, reason = "hoi_thu", "answered"  # chưa rõ món: hỏi lại, tuyệt đối không sửa giỏ theo câu "nếu"
-                    result = engine._plain_talk(session_id, "Dạ anh/chị cho em xin tên món và số lượng, em tính thử giúp mình ạ.", draft)
+                    msg_try = (
+                        "Dạ bên em chỉ lên đơn theo số lượng nguyên dương (1, 2, 3), không tách nửa hộp ạ. Giỏ em vẫn giữ như cũ, anh/chị lấy mấy phần để em sửa lại?"
+                        if re.search(r"\b(?:nua|0[.,]5|1/2) (?:hu|hop|loc|khay|goi|tui|chen)\b", n)
+                        else "Dạ anh/chị cho em xin tên món và số lượng, em tính thử giúp mình ạ."
+                    )
+                    result = engine._plain_talk(session_id, msg_try, draft)
                     return result, None
                 elif (fix := correction_qty(message)) and focus_in_cart(ctx, draft):
                     reading = TurnReading("sua_don", (focus_in_cart(ctx, draft),), None, False, None, (), None, (CartOp("set", focus_in_cart(ctx, draft), fix),), (), message)
@@ -1429,6 +1501,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
             and not request.app.state.sheets_store.simulate_read_error
         ):
+            if not post_order_local_route and gives_contact_for_cart(original_message, await request.app.state.storage.get_active_draft(session_id)):
+                # Đã có giỏ, khách gửi tên/SĐT/địa chỉ: ghi vào đơn, không để lớp trả lời câu hỏi bắt nhầm một chữ ("Yến Nhi", "nhà có chó")
+                placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, original_message)
+                if placed is not None:
+                    placed["brain_tier"] = classify_response_brain_tier(placed["business_state"], placed["integration_mode"])
+                    return _enrich_bot_result(placed, original_message)
             try:
                 direct = await request.app.state.mvp_engine.try_handle_direct_turn(session_id, original_message, has_llm=any(
                     ref is not None and ref.is_available and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or getattr(ref, "_injected_client", None) is not None)
