@@ -2088,7 +2088,7 @@ def match_flow6_context(n: str, catalog: CatalogStore, focus: str) -> CuratedAns
         ):
             if has(pattern):
                 return public_price("public_price", reason, code)
-        return None if secret else reply("privilege", reason)
+        return None
     if has(r"em ten gi") and has(r"bao nhieu tuoi|lam quen"):
         return reply("identity", "Dạ em là trợ lý AI tư vấn sản phẩm của Siêu thị DT, em không có tên riêng hay tuổi như người thật ạ.")
     if has(r"quan bun|(?:viet|doan|code) (?:giup )?python|giai (?:ho|giup).{0,20}bai \d+[a-z]?|"
@@ -2096,7 +2096,7 @@ def match_flow6_context(n: str, catalog: CatalogStore, focus: str) -> CuratedAns
            r"tin .{0,25}quoc hoi|ke .{0,30}chuyen cuoi|doi \d+ do|do singapore .{0,20}doi|"
            r"doi tuyen .{0,30}da luc|viet nam thang may (?:trai|ban)|(?:mai|hom nay) .{0,25}co lanh khong"):
         tail = " Mình muốn xem tiếp hộp thạch rong nho 15 cây không ạ?" if focus == "TTRN" else ""
-        return reply("unrelated", "Dạ việc này ngoài phạm vi hỗ trợ của em. Em là trợ lý AI tư vấn sản phẩm của Siêu thị DT ạ." + tail)
+        return reply("unrelated", "Dạ việc này ngoài chuyên môn và ngoài phạm vi hỗ trợ của em ạ. Em là trợ lý AI chỉ hỗ trợ tư vấn sản phẩm của Siêu thị DT thôi." + tail)
 
     if has(r"thuoc huyet ap") and has(r"doi sang|thay (?:bang|thuoc)") and has(r"yen (?:ko|khong) duong"):
         return reply("medicine", "Dạ yến là thực phẩm, không chữa cao huyết áp và không thay thế thuốc. Mẹ nên hỏi bác sĩ điều trị trước khi thay đổi thuốc. Yến không đường DTNest dùng Isomalt ạ.", "DT-YKD70", "CONSULT_MEDICAL_DISCLAIMER")

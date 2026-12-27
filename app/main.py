@@ -965,8 +965,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if who and who != engine_ctx.get("talk_who"):
                     engine_ctx["talk_who"] = who
                     await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
-                if result.get("business_state") != "CONSULT_MISSING_FIELD" or "bộ phận kho/kỹ thuật" not in str(result.get("reply")):
-                    result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+                result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
             except Exception as style_err:
                 logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:

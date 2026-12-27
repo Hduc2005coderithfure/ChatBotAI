@@ -1639,7 +1639,7 @@ async def test_flow5_callback_and_verification_retain_the_reason(prod_trap_app):
             before = len(store.list_support_requests())
             result = await _ask_web(client, question)
             assert result["business_state"] == "CONSULT_MISSING_FIELD", (question, result)
-            assert "kho/kỹ thuật rồi báo lại anh/chị ngay ạ" in result["reply"]
+            assert "kho/kỹ thuật rồi báo lại mình ngay ạ" in result["reply"] or "kho/kỹ thuật rồi báo lại anh/chị ngay ạ" in result["reply"]
             assert len(store.list_support_requests()) == before
             contact = await _ask_web(client, "Nhờ kho báo giúp qua số 0900000631 nhé.", fresh=False)
             rows = store.list_support_requests()[before:]
