@@ -67,6 +67,7 @@ MEDICAL_PATTERNS = [
     "dieu tri",
     "thay thuoc",
     "thay the thuoc",
+    "giam lieu thuoc",
     "khoi han",
     "khoi mat ngu",
     "khoi tieu duong",
