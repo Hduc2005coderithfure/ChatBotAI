@@ -1195,7 +1195,7 @@ def _far_ship_note(shipping_address: str | None, end: str) -> str:
     """Địa chỉ ngoài tỉnh: nói trước thời gian và phí ship khi đọc lại đơn, cùng câu với lúc xác nhận đơn."""
     loc = extract_shipping_location_info(shipping_address or "")
     if loc and loc["zone"] == "provincial":
-        return f"Đơn giao ngoài nội thành Nha Trang: nhân viên xác nhận cước vận chuyển chính xác trước khi gửi ạ.{end}"
+        return f"Giao ngoài nội thành Nha Trang: báo cước vận chuyển trước khi gửi ạ.{end}"
     return ""
 
 
@@ -1555,6 +1555,10 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
     text = re.sub(r"\(([^()]{1,80})\)", lambda m: "(" + m.group(1).replace(",", "\u201a").replace(";", "\u201a") + ")", text)
     segs = [x for raw in re.split(rf"[,;\n|]+|\s+/\s+|\s*[—–]\s*|(?<!\bTP)(?<!\bTp)(?<!\btp)(?<!\bQ)(?<!\bP)(?<!\bTX)(?<!\bTT)[.!]\s+(?=[{_VN_UPPER}]|\d{{1,4}}[a-z]?(?:/\d+)?\s+[{_VN_UPPER}])", text) if (x := raw.strip(" .!-"))]  # "…5 gói. Test Nguyễn Hùng, 09…"
     segs = [x.replace("\u201a", ",") for x in segs]
+    home = None  # "tới chung cư tầng 5 phòng 502, hẻm 12/3 …": tầng, phòng đứng trước số nhà vẫn thuộc địa chỉ
+    if len(segs) > 1 and (home := re.search(r"(?i)(?:^|\s)(?:tới|đến|về|tại|ở|giao|ship)\s+((?:chung cư|tòa nhà|tòa|căn hộ)\s+(?:[^\d,]{0,30}\s)?(?:tầng|lầu|phòng|căn)\s+\w+(?:\s+(?:tầng|lầu|phòng|căn)\s+\w+)*)$", segs[0])):
+        segs[0] = segs[0][:home.start()].strip()
+        segs = [x for x in segs if x]
     in_addr = False
     for idx, seg in enumerate(segs):
         norm = _normalize_order_terms(seg)
@@ -1685,6 +1689,8 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         out["rest"].append(clean)
     if out["addr"]:
         out["addr"] = scrub_address(out["addr"]) or ""
+        if home and out["addr"]:
+            out["addr"] = f"{home.group(1)}, {out['addr']}"
         out["addr"] = re.sub(r"[^\w)\]]+$", "", out["addr"])  # bỏ emoji, dấu chấm cuối ("82 Cộng Hòa, TP.HCM 📍")
         # "68 Hoa Lan, TP.HCM cho TEST…, liên hệ 09…": nhãn của tên và SĐT đứng sau không thuộc địa chỉ
         out["addr"] = re.sub(r"(?:[\s,;]+(?:cho|liên hệ|lien he|lh|người nhận|nguoi nhan))+$", "", out["addr"], flags=re.IGNORECASE)
@@ -8219,7 +8225,7 @@ class MvpBusinessEngine:
             n_dig = len(re.sub(r"\D", "", str(invalid_phone)))
             how = " vì còn thiếu số" if 0 < n_dig < 10 and str(invalid_phone).strip().startswith("0") else " vì bị thừa số" if n_dig > 10 and str(invalid_phone).strip().startswith("0") else ""
             warnings.append(
-                f"Số điện thoại '{invalid_phone}' chưa hợp lệ{how} (cần đúng 10 chữ số bắt đầu bằng số 0, hoặc dạng 84xxxxxxxxx, ví dụ 0901234567)."
+                f"Số điện thoại '{invalid_phone}' chưa hợp lệ{how} (cần đúng 10 chữ số, bắt đầu bằng số 0)."
             )
 
         missing_fields: list[str] = []
@@ -8291,7 +8297,7 @@ class MvpBusinessEngine:
         promo_public = public_promo_summary(promo_eval["promotion_summary"])
         summary_txt = f"Dạ em đã ghi nhận{honoree}: {items_brief}" if items_brief else f"Dạ em đã lưu thông tin{honoree}"
         promo_line = (
-            f"\n- Ưu đãi áp dụng: {promo_public}"
+            f" {promo_public}."
             if promo_public
             else ""
         )
@@ -8341,7 +8347,7 @@ class MvpBusinessEngine:
         custom_quick_replies: list[dict[str, Any]] | None = None
         if awaiting_prof_flag and customer_name and customer_phone and shipping_address:
             price_label = (
-                f"tạm tính gốc: {format_vnd(subtotal_vnd)}, sau ưu đãi còn: {format_vnd(subtotal_after_discount)}"
+                f"tạm tính: {format_vnd(subtotal_vnd)}, còn {format_vnd(subtotal_after_discount)}"
                 if discount_vnd > 0
                 else f"tạm tính: {format_vnd(subtotal_vnd)}"
             )
@@ -8364,7 +8370,7 @@ class MvpBusinessEngine:
             ]
         elif is_ready:
             price_label = (
-                f"tạm tính gốc: {format_vnd(subtotal_vnd)}, sau ưu đãi còn: {format_vnd(subtotal_after_discount)}"
+                f"tạm tính: {format_vnd(subtotal_vnd)}, còn {format_vnd(subtotal_after_discount)}"
                 if discount_vnd > 0
                 else f"tạm tính: {format_vnd(subtotal_vnd)}"
             )
@@ -8377,8 +8383,8 @@ class MvpBusinessEngine:
             else:
                 reply_parts.append(
                     f"{ship_loc_prefix}{summary_txt} ({price_label}).{promo_line}{upsell_line}{freeship_note}\n"
-                    f"Giao tới: {customer_phone}, {shipping_address}" + (" (chưa gồm phí giao).\n" if shipping_fee_vnd is None else ".\n") + _far_ship_note(shipping_address, "\n")
-                    + "Anh/chị vui lòng kiểm tra lại đơn nháp hiển thị trên giao diện và bấm nút 'Xác nhận đặt hàng' để hoàn tất ạ."
+                    f"Giao tới: {customer_phone}, {shipping_address}" + (".\n" if shipping_fee_vnd is not None or _far_ship_note(shipping_address, "") else " (chưa gồm phí giao).\n") + _far_ship_note(shipping_address, "\n")
+                    + "Anh/chị xem lại đơn rồi bấm nút 'Xác nhận đặt hàng' giúp em ạ."
                 )
             b_state = "DRAFT_READY"
         elif not merged_items and warnings:
@@ -8479,8 +8485,7 @@ class MvpBusinessEngine:
             return {
                 "status": "ok",
                 "reply": (
-                    f"Dạ đơn hàng của anh/chị đã được xác nhận thành công trước đó với mã đơn {draft['order_id']} rồi ạ "
-                    "(hệ thống tự động chống tạo trùng đơn)."
+                    f"Dạ đơn {draft['order_id']} đã chốt rồi ạ, em không tạo thêm đơn trùng."
                 ),
                 "business_state": "ORDER_CONFIRMED",
                 "reference_id": draft["order_id"],
@@ -8842,8 +8847,7 @@ class MvpBusinessEngine:
                     f"- Người nhận: {confirmed_draft['customer_name']}, {confirmed_draft['customer_phone']}, {confirmed_draft['shipping_address']}\n"
                     f"- Tổng tiền: {format_vnd(confirmed_draft['total_vnd'])}, {ship_note_lower}\n"
                     f"{promo_conf_line}"
-                    f"{eta_line}"
-                    "Cần ghi chú giờ giao hay đặt thêm món, cứ nhắn em ngay tại đây nhé.",
+                    f"{eta_line}".rstrip(),
                     who_term,
                 ),
                 "business_state": "ORDER_CONFIRMED",

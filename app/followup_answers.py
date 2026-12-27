@@ -1473,7 +1473,7 @@ _ADDR_NOISE_SEG_RE = re.compile(
 
 def scrub_address(raw: str | None) -> str | None:
     """Lời dặn tài xế, câu kể của khách nằm cạnh địa chỉ thì bỏ ra ("…, TP.HCM, Anh định tự nhận", "nhan nhe, gui toi 66 …")."""
-    s = str(raw or "").strip(" ,.-:")
+    s = str(raw or "").replace("đường\u2005", "").strip(" ,.-:")
     s = re.sub(r"\s+(?:thì|thi)\s+(?:gọi|goi|nhắn|nhan|alo|báo|bao)\b.*$", "", s, flags=re.IGNORECASE)
     if re.match(r"^\d+\s*(?:cây|gói|hũ|chén|hộp)\b", s, re.IGNORECASE):
         return None  # quy cách trong tên món ("15 cây/Hộp"), không phải số nhà

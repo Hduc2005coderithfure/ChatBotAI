@@ -847,7 +847,7 @@ _UNIT_WORDS = r"(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|hu|hop|loc|goi|tui
 
 _ORDER_REWRITES: tuple[tuple[str, str], ...] = (
     (r"\b(?:bnh|bnhiu|bnhieu)\b", "bao nhiêu"), (r"\b(?:kg|ko|k|hok) ?(?:dg|đg)\b", "không đường"), (r"\b(?:dg|đg) (?:phen|phèn)\b", "đường phèn"), (r"(?<=\d )hq\b", "hộp quà"),
-    (r"(?<=\d )(?=phan [^\W\d]+ [^\W\d]+\s*,)", "đường "),  # "49 Phan Đình Phùng,": số nhà, không phải 49 phần
+    (r"(?<=\d )(?=phan [^\W\d]+ [^\W\d]+\s*,)", "đường\u2005"),  # dấu cách \u2005 đánh dấu chữ "đường" do bot thêm để đọc cho đúng, bỏ ra khi lưu địa chỉ; "49 Phan Đình Phùng,": số nhà, không phải 49 phần
     (r"^(?:nhóm|bên|nhà|lớp|công ty)? ?(?:em|mình|anh|chị|tôi) cần (?=\d{1,2} (?:hộp|hũ|lốc|khay|gói|túi|chén) )", "đặt "),
     (r"^(chốt)(?: đơn)?, không thêm [^,.;\d]{2,25}$", r"\1"),
     (r"\b(?:ngại|sợ|ngán|ngai|so|hạn chế đồ|han che do) (?:ngọt|ngot)\b", "kiêng ngọt"),

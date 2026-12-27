@@ -1074,7 +1074,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if cart_now:
                     fresh_note = order_notes(said_now) if not str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_")) else None
                     kept = str(engine_ctx.get("pending_delivery_note") or "")
-                    is_new = bool(fresh_note) and fresh_note not in kept
+                    core = lambda x: re.sub(r"\b(?:ho|giup|gium|dum)(?: (?:minh|em|chi|anh|toi))?\b", " ", normalize_vn(x)).split()  # noqa: E731
+                    is_new = bool(fresh_note) and " ".join(core(str(fresh_note))) not in " ".join(core(kept))
                     if is_new:
                         kept = f"{kept}; {fresh_note}" if kept else str(fresh_note)
                         engine_ctx["pending_delivery_note"] = kept
@@ -1158,6 +1159,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             n = talk_norm(message)
             words = set(n.split())
             reason = "local_guard"
+            if draft and draft.get("items") and not draft.get("customer_phone") and re.search(r"[\w.+-]+@[\w-]+\.\w+", message) and not re.search(r"0\d{8,}", message):
+                act, reason = "thong_tin", "answered"  # gửi email thay số điện thoại: xin lại SĐT, giữ giỏ
+                return engine._plain_talk(session_id, "Dạ giao hàng cần số điện thoại, email chưa thay được ạ. Anh/chị cho em xin SĐT 10 số bắt đầu bằng 0 nhé.", draft), None
             if draft and "[TEST_" not in message and (edit := read_cart_edit(message, draft, catalog)):
                 act, reason = "sua_don", "answered"
                 ops = tuple(CartOp(*op) for op in edit.ops)
@@ -1439,6 +1443,15 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     asked = engine_now._plain_talk(session_id, again, draft_now)
                     asked["brain_tier"] = classify_response_brain_tier(asked["business_state"], asked["integration_mode"])
                     return _enrich_bot_result(asked, original_message)
+            if not post_order_local_route and len(phones := re.findall(r"(?<!\d)0\d{9}(?!\d)", original_message)) == 1:
+                # "sđt đúng là 09… nha, tiện đổi 2 chén lẻ thành 1 hộp": sửa món trước, rồi ghi số điện thoại và đọc lại cả đơn
+                engine_now, draft_now = request.app.state.mvp_engine, await request.app.state.storage.get_active_draft(session_id)
+                left = [x for x in re.split(r"[,;.\n]", original_message) if phones[0] not in x]
+                edit = read_cart_edit(", ".join(left), draft_now, request.app.state.sheets_store.load_catalog()) if left and (draft_now or {}).get("items") else None
+                if edit and edit.ops:
+                    ops = tuple(CartOp(*op) for op in edit.ops)
+                    if await engine_now.answer_reading(session_id, "sửa đơn", TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn"), checked=True):
+                        original_message = f"SĐT {phones[0]}"
             if not post_order_local_route and "?" not in original_message and carries_full_order(original_message, need_all=False):
                 # Tin có đủ món và thông tin nhận hàng: ghi đơn ngay, không để lớp trả lời câu hỏi bắt nhầm một chữ trong tin ("Đà Nẵng" -> "chỗ nắng")
                 placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, original_message)

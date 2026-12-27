@@ -26,7 +26,7 @@ _UNIT = r"hu|hop(?: qua)?|loc|khay|goi|tui|bich|chen|phan|cai"
 _TOKEN = (("500gr", r"(?:500|nua) ?(?:gr|gram|gam|g|ky|kg)|nua ky"), ("1000gr", r"1000 ?(?:gr|gram|gam|g)|1 ?(?:kg|ky|ki)"), ("240gr", r"240 ?(?:gr|gram|gam|g)|12 goi"), ("5 goi", r"5 goi"), ("premium", r"premium"), ("canxi", r"canxi"), ("taurine", r"taurine(?: (?:va )?lysine)?|lysine"), ("ngu vi", r"ngu vi"))
 _FILLER = set(
     "da vang ok oke uh u um shop oi em e anh a chi c minh m mk tui toi ban nha nhe nhen nghen nghe ne hen di giup gium dum ho cho luon thoi lai ra cai mon loai vi dong hang hieu "
-    "do nay ay kia la thi ma voi va roi nua dung chi duoc xin y dinh muon can lay yen chung 70ml giup gui co the con".split()
+    "le tien the san nhan di do nay ay kia la thi ma voi va roi nua dung chi duoc xin y dinh muon can lay yen chung 70ml giup gui co the con".split()
 )
 _NUM = {"mot": 1, "hai": 2, "ba": 3, "bon": 4, "nam": 5, "sau": 6}
 
@@ -60,11 +60,18 @@ def _read(text: str) -> _Said:
     t = f" {text} "
     tokens: list[str] = []
     qty = None
+    t = re.sub(r"\b(?:di shop )?cho (?:no )?(?:re|dep|gon|tien|chac|lich su|sang)(?: hon)?\b", " ", t)  # lý do đổi, không phải tên món
+    for key, pat in (("hop 2 che", r"hop (?:qua )?(?:2|hai) (?:chen )?(?:che yen|che|chen)(?: cao cap)?"), ("4 chen", r"hop (?:qua )?(?:che yen |che )?(?:cao cap )?(?:4|bon) chen(?: che yen| che)?(?: cao cap)?")):
+        t, hit = re.subn(rf"\b{pat}\b", " hop che ", t)
+        if hit:
+            tokens.append(key)
+    t = re.sub(r"\s+", " ", t)
     t = re.sub(r"\b(loc|khay|hop qua|hop|loai) (?:(\w+ \w+|\w+) )?(?:6|sau|4) hu\b", lambda m: f"{m[1]} {m[2] or ''} ", t)
     if m := re.search(rf"\b(\d{{1,2}}|{'|'.join(_NUM)}) ({_UNIT})\b(?! zip \d)", t):
         if not (m[2] == "goi" and m[1] in ("5", "12") and re.search(r"\bhop\b", t[: m.start()])):
             qty = int(m[1]) if m[1].isdigit() else _NUM[m[1]]
             t = t[: m.start()] + f" {'' if m[2] in ('phan', 'cai') else m[2]} " + t[m.end():]
+            t = re.sub(r"\s+", " ", t)
     for key, pat in _TOKEN:
         t, hit = re.subn(rf"\b(?:{pat})\b", " ", t)
         if hit:
@@ -115,7 +122,7 @@ def _target(old: dict[str, Any], said: _Said, catalog: CatalogStore) -> dict[str
     if any(t.startswith("vi ") for t in tokens) and line != "nuoc_yen":
         return None
     old_brand = _name(old).split(" ")[0]
-    kinds = [said.kind] if said.kind else [product_kind(old)] if not any(t in ("premium", "240gr", "500gr", "1000gr", "5 goi") for t in said.tokens) else [None]
+    kinds = [said.kind] if said.kind else [product_kind(old)] if not any(t in ("hop 2 che", "4 chen", "premium", "240gr", "500gr", "1000gr", "5 goi") for t in said.tokens) else [None]
     for brand in [said.brand] if said.brand else [old_brand, None]:
         hits = [p for p in catalog.products if p is not old and p["product_code"] != old["product_code"] and _fits(p, line, kinds[0], brand, tokens)]
         if len(hits) == 1:

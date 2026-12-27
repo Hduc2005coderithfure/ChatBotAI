@@ -1220,7 +1220,7 @@ def test_messenger_agree_words():
 
 FIFTY_GUESTS = [
     # Lỗi thật trong 50 phiên khách đóng vai: (các tin, giỏ cuối hoặc None, có trong câu cuối, không có trong câu cuối)
-    (["hộp quà đông trùng DTNest", "chốt một hộp quà đó", "Kiều Oanh, 0900000010, 49 Phan Đình Phùng, Đà Lạt, Lâm Đồng"], {"DT-YDT70HQ": 1}, "49 đường Phan Đình Phùng", "x49"),
+    (["hộp quà đông trùng DTNest", "chốt một hộp quà đó", "Kiều Oanh, 0900000010, 49 Phan Đình Phùng, Đà Lạt, Lâm Đồng"], {"DT-YDT70HQ": 1}, "0900000010, 49 Phan Đình Phùng, Đà Lạt, Lâm Đồng", "x49"),
     (["Có lốc yến đường phèn KhaNest không?", "Vậy chốt lốc đó một cái."], {"KN-YDP70L6": 1}, "địa chỉ nhận hàng", None),
     (["thạch rong nho có túi lưới k", "g 500 bn z", "ok chốt 1 túi thui"], {"TTRN500": 1}, "60.000đ", None),
     (["Lấy 1 hộp quà yến đường phèn em biếu cô giáo."], {"KN-YDP70HQ": 1}, "240.000đ", "chọn hãng nào"),
