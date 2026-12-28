@@ -48,7 +48,7 @@ from app.followup_answers import (
     split_multi_questions,
 )
 from app.need_picker import answer_need, breaks_need, covers_message, whole_need_message
-from app.curated_answers import CuratedAnswer, build_curated_images, fmt_vnd, match_curated_answer, strip_in_stock_mentions
+from app.curated_answers import CuratedAnswer, build_curated_images, fmt_vnd, match_curated_answer, match_guard_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
@@ -983,11 +983,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ctx = await engine._load_ctx(session_id)
         if guarded is None and draft and (fields := fields_to_reenter(message)):
             return await engine.ask_contact_again(session_id, draft, fields)
+        guard = None
         refused = bool(guarded) and str(guarded.get("integration_mode") or "").endswith("l6_unrelated")
         kind = "out" if refused else "pass" if guarded else judge_scope(message, waiting_for_info=bool(draft))
         if kind == "out" and not refused and not is_prompt_injection_attempt(message):
             # Nhóm đã viết sẵn câu trả lời cho việc này (website, hàng shop không bán...): nhường, chỉ đếm số lần
-            written = match_curated_answer(message, engine.sheets_store.load_catalog())
+            catalog = engine.sheets_store.load_catalog()
+            guard = match_guard_answer(message, catalog)
+            written = guard or match_curated_answer(message, catalog)
             refused = written is not None and written.rule == "unrelated"
             kind = "pass" if written is not None and not refused else kind
         if kind == "unclear" and (draft or {}).get("items"):
@@ -1001,10 +1004,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         product = engine.sheets_store.load_catalog().get_by_code(focus) if focus else None
         reply = scope_reply(kind, ctx, (product or {}).get("product_name") or "")
         await engine._save_ctx(session_id, ctx)
+        rule, state = f"scope_{kind}", "BROWSE_PAUSED"
         if refused and int(ctx["off_scope_count"]) < SPAM_FROM:
-            return None  # giữ câu từ chối sẵn có của luồng 6
+            if guard is None:
+                return None  # giữ câu từ chối sẵn có của luồng 6
+            reply, rule, state = guard.reply, guard.rule, guard.business_state  # trả lời luôn, không để rơi sang AI
         result = engine._plain_talk(session_id, reply, draft)
-        result.update(integration_mode=f"curated_answer:scope_{kind}", business_state="BROWSE_PAUSED")
+        result.update(integration_mode=f"curated_answer:{rule}", business_state=state)
         result["brain_tier"] = classify_response_brain_tier(result["business_state"], result["integration_mode"])
         return result
 

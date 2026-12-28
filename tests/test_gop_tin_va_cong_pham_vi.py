@@ -202,7 +202,8 @@ async def test_off_topic_never_calls_ai_and_spam_gets_short_reminder(tmp_path: P
             async def say(text):
                 return (await client.post("/api/v1/chat/messages", json={"message": text})).json()
 
-            assert (await say("1 + 1"))["reply"] == OUT_REPLY
+            first = await say("1 + 1")  # câu từ chối phép tính của Lộc, trả lời ngay tại máy
+            assert first["integration_mode"] == "curated_answer:unrelated" and "ngoài chuyên môn" in first["reply"]
             assert (await say("asdkjh"))["reply"] == UNCLEAR_REPLY
             assert (await say("thủ đô nước Pháp là gì"))["reply"] == SPAM_REPLY
             last = await say("100!")
