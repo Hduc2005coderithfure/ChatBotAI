@@ -16,7 +16,7 @@ ADDRESS = "Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa"
 EASY_EAT = "Dạ các dòng yến bên em đều dễ ăn như nhau ạ. Anh/chị thích ngọt thanh thì chọn đường phèn, kiêng ngọt thì chọn không đường nhé."
 TRANSFER = "Công ty Cổ phần DT Food, STK 56766666678, Vietcombank CN Khánh Hòa"
 KEEP = "Dạ vâng ạ, em giữ đơn nháp cho mình, cần gì anh/chị cứ nhắn em nhé."
-BYE = "Dạ vâng ạ, khi nào cần anh/chị cứ nhắn em nhé."
+BYE = "Dạ cảm ơn anh/chị ạ! Anh/chị cứ xem thoải mái, khi nào cần hỗ trợ thêm cứ nhắn em nhé."
 
 _WEAK_RE = re.compile(
     r"không có bán rồi|ngoài chuyên môn|chưa hiểu rõ ý|em gợi ý các mẫu phù hợp|kiểm tra lại với (?:bộ phận|nhà máy)|quy cách (?:niêm yết|mình chọn)"
@@ -43,6 +43,8 @@ def not_now(message: str, n: str, has_items: bool) -> str | None:
     """Khách chỉ hỏi, chưa mua, hoặc đã hỏi đủ: chào gọn, không mời thêm."""
     bye = KEEP if has_items else BYE
     if "?" in message or re.search(r"\d{6,}", message):
+        return None
+    if re.search(r"\b(?:chao|hi|hello|alo)\b", n) and re.search(r"\b(?:tim hieu|xem|tu van)\b", n):
         return None
     if _NOT_NOW_RE.search(n) and not re.search(r"\b(?:bao nhieu|gia(?! dinh)|may|the nao|khong a)\b", n):
         return bye

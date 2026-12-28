@@ -2047,7 +2047,7 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         return ans("ship_day", f"Dạ shop mở cả tuần 07:30–21:00 ạ. Hẹn giao đúng {label} thì em xin phép kiểm tra lại với bên giao, nhân viên gọi chốt giờ với mình trước khi giao nhé. {step}")
     # Ưu đãi hộp quà
     boxes = sum(int(i["qty"]) for i in items if "hop qua yen" in normalize_vn(str(i["product_name"])))
-    if has("hop") and (has(r"may hop|bao nhieu hop") and has(r"giam|qua|tang|uu dai|chiet khau") or has(r"mat qua|con qua|het qua|duoc qua")):
+    if has("hop") and not has(r"qua bieu|che") and (has(r"may hop|bao nhieu hop") and has(r"giam|qua|tang|uu dai|chiet khau") or has(r"mat qua|con qua|het qua|duoc qua")):
         if has(r"mat qua|con qua|het qua"):
             return ans("box_promo", f"Dạ đúng ạ, giảm 5% và tặng 1 hũ yến đường phèn áp dụng từ 3 hộp quà yến.{f' Đơn mình đang {boxes} hộp nên có đủ ưu đãi.' if boxes >= 3 else ''} {step}")
         return ans("box_promo", "Dạ hộp quà yến mua từ 3 hộp được giảm 5% và tặng 1 hũ yến đường phèn DTNest ạ. Anh/chị định lấy loại nào, mấy hộp ạ?")
@@ -2453,12 +2453,27 @@ def small_talk_answer(message: str, draft: dict[str, Any] | None, *, in_talk: bo
 
     if not words:
         return None
+    if re.search(r"\b(?:hi|hello|helo|hey|chao|alo)\b", n) and (
+        re.search(r"\b(?:co ai|truc|tu van|ho tro)\b", n)
+        or (re.search(r"\b(?:tim hieu|xem truoc)\b", n) and re.search(r"\bchua (?:dat|mua)\b", n))
+    ) and not re.search(r"\b(?:gia|bao nhieu|thanh phan|cong ty|d&t|dt group)\b", n):
+        return ans(
+            "greet",
+            "Dạ em chào anh/chị ạ! Em luôn sẵn sàng hỗ trợ tư vấn yến sào chưng sẵn, chè tổ yến và rong nho Khánh Hòa tại Siêu thị DT. Anh/chị đang tìm dòng nào ạ?",
+        )
     if len(words) <= 6 and set(words) & _GREET_SEED and set(words) <= _GREET_WORDS and (in_talk or not re.fullmatch(r"(?:xin )?chao(?: (?:shop|em|ban|ad))?|hi|hello|alo|alo shop|hi shop|hello shop|alo shop oi", n)):
         return ans("greet", f"Dạ em chào anh/chị ạ 😊 {open_q}")
     if _THANKS_RE.search(n) and len(words) <= 8 and draft:
-        return ans("thanks", f"Dạ không có gì ạ 😊 {open_q}")
-    if _THANKS_RE.search(n) and not draft and "?" not in message and re.search(r"\b(?:dat sau|mua sau|nhan (?:\w+ )?sau|hoi y kien|suy nghi them)\b", n) and not re.search(r"\b\d+\s*(?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n):
-        return ans("thanks", "Dạ không có gì ạ 😊 Khi nào cần tư vấn thêm hay đặt món nào mình cứ nhắn em nhé.")
+        return ans("thanks", f"Dạ cảm ơn anh/chị ạ 😊 {open_q}")
+    if (
+        (_THANKS_RE.search(n) or re.search(r"\b(?:thank u|thanks|tks|tk u)\b", n))
+        and not draft
+        and "?" not in message
+        and not re.fullmatch(r"(?:cam on|thanks?|thank you)(?: (?:shop|em|ad|ban))?(?: (?:nhe|nha|a|nhieu))?", n)
+        and not re.search(r"\b(?:bao nhieu|may tien|gia sao|the nao|loai nao|co (?:ban|khong|giam|tang|duoc)|duoc khong)\b", n)
+        and not re.search(r"\b\d+\s*(?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n)
+    ):
+        return ans("thanks", "Dạ không có gì, cảm ơn anh/chị ạ! Anh/chị cứ xem thoải mái, khi nào cần hỗ trợ thêm cứ nhắn em nhé.")
     if re.fullmatch(r"(?:(?:toi|anh|chi|em|co|chu|bac|ba|ong|minh|cho|muon|can) )*(?:dat|mua|lay|chon|them)(?: them)? (?:san pham|mon|hang|do)(?: (?:khac|nua|di|nhe|nha|moi))*", n) and not re.search(r"\b(?:dat|mua) hang$", n):
         return ans("add_what", "Dạ anh/chị muốn thêm món nào, mấy phần ạ? Bên em có yến hũ 70ml, hộp quà yến, chè yến và rong nho.")
     if re.fullmatch(r"(?:the|vay|ra|u|oh|o) (?:a|anh|ha|la the|la vay)(?: (?:em|shop|con|chau))?|(?:roi|xong) (?:sao|gi)(?: nua)?", n):

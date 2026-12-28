@@ -3755,6 +3755,26 @@ class MvpBusinessEngine:
         if late:
             in_talk = bool(last_bot)
             zone = here or extract_shipping_location_info(zone_text)
+            # Lời cảm ơn kết thúc câu chuyện (không có câu hỏi / không có lệnh đặt đơn) -> cảm ơn lịch sự trước khi các luật theo từ khóa cướp lượt
+            if (
+                not items
+                and "?" not in message
+                and len(n.split()) >= 5
+                and re.search(r"\b(?:cam on|cam own|thank u|thanks?|tks|tk u|camon)\b", n)
+                and not re.search(
+                    r"\b(?:bao nhieu|may tien|gia sao|the nao|loai nao|co (?:ban|khong|giam|tang|duoc)|duoc khong"
+                    r"|cho (?:minh|anh|chi|em|toi) (?:hoi|xem|dat|lay)|muon (?:hoi|dat|lay|mua)|dat \d|lay \d|mua \d)\b",
+                    n,
+                )
+                and not re.search(r"\b\d+\s*(?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n)
+            ):
+                return await say(
+                    CuratedAnswer(
+                        rule="talk_thanks",
+                        reply="Dạ không có gì, cảm ơn anh/chị ạ! Anh/chị cứ xem thoải mái, khi nào cần hỗ trợ thêm cứ nhắn em nhé.",
+                        image_mode="none",
+                    )
+                )
             # Có Gemini vẫn để các luật tại máy trả lời trước: Gemini chỉ thấy vài món nên hay nói sai "chỉ có", "không có".
             if (wide := overview_answer(message, catalog, refs, in_talk=in_talk and not ctx.get("browse_page"))):
                 return await say(wide)
@@ -6605,6 +6625,22 @@ class MvpBusinessEngine:
         if not is_awaiting_profile_ans and not has_contextual_budget and not is_order_followup_turn and not is_order_tracking_question(message) and not is_customer_complaint(message) and (
             domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message)
         ):
+            if (
+                re.search(r"\b(?:cam on|cam own|thank u|thanks?|tks|tk u|camon)\b", norm_msg)
+                and "?" not in message
+                and not re.search(r"\b(?:da bong|bong da|thoi tiet|gia vang|xo so|python|html|css|viet code|thu do|dich|giai|tho)\b", norm_msg)
+            ):
+                return {
+                    "status": "ok",
+                    "reply": "Dạ không có gì, cảm ơn anh/chị ạ! Anh/chị cứ xem thoải mái, khi nào cần hỗ trợ thêm cứ nhắn em nhé.",
+                    "business_state": "CONSULTING",
+                    "reference_id": None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft,
+                    "images": [],
+                    "integration_mode": "curated_answer:talk_thanks",
+                }
             return {
                 "status": "ok",
                 "reply": build_off_topic_safe_reply(message, domain_kind=domain_kind),

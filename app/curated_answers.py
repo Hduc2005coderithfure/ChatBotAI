@@ -564,6 +564,68 @@ def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> Curated
     return None
 
 
+def _r_brand_and_overview(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Thông tin Tập đoàn D&T Group/thương hiệu con, hướng chọn nhà dùng vs biếu và menu hộp quà biếu."""
+    # 1. Thương hiệu con (DTNest, KhaNest, Okinawa, Khasea, Baby Joy)
+    if re.search(r"\bthuong hieu con\b|\bnhung thuong hieu\b|\bcac thuong hieu\b", n) and ("yen" in n or "rong nho" in n or "ben em" in n or "ben minh" in n):
+        return CuratedAnswer(
+            "dt_sub_brands",
+            "Dạ Tập đoàn D&T Group (Khánh Hòa) có các thương hiệu: DTNest và KhaNest cho dòng yến sào chưng sẵn/chè tổ yến, Okinawa và Khasea cho rong nho tách nước, cùng Baby Joy cho nước trái cây yến sào rong nho ạ.",
+            image_mode="none",
+        )
+    # 2. Giới thiệu D&T Group / công ty sản xuất ở Khánh Hòa
+    if (
+        re.search(r"\b(?:d&t|dt group|dt food)\b", raw.lower())
+        and re.search(r"\b(?:gioi thieu|thong tin|cong ty|la gi)\b", n)
+        and not re.search(r"\b(?:giam doc|ceo|lanh dao|dai dien|chu tich|sang lap|ky luc|giai thuong|cong suat|xuat khau|ho so)\b", n)
+    ) or (
+        re.search(r"\b(?:hang nao|cong ty nao|thuoc cong ty|san xuat)\b", n)
+        and re.search(r"\b(?:sieu thi dt|yen|khanh hoa|ben minh|ben em)\b", n)
+        and not re.search(r"\b(?:quy trinh|may buoc|nha may|dia chi|o dau|so sanh|khac|giam doc|ceo|lanh dao|dai dien|chu tich|ky luc|cong suat|xuat khau)\b", n)
+    ):
+        return CuratedAnswer(
+            "dt_company_intro",
+            "Dạ Siêu thị DT thuộc Tập đoàn D&T Group (khởi nguồn từ 07/08/2012 tại Khánh Hòa), trực tiếp sản xuất và vận hành bởi Công ty Cổ phần DT Food và Công ty Cổ phần Rong biển DT Khánh Hòa ạ.",
+            image_mode="none",
+        )
+    # 3. Giới thiệu các dòng sản phẩm chính đang bán lẻ
+    if re.search(r"\b(?:cac dong san pham|dong san pham chinh)\b", n) and re.search(r"\b(?:gioi thieu|ban le|co gi|nhung gi)\b", n):
+        return shop_overview_answer(catalog, tail="Anh/chị muốn xem chi tiết nhóm nào ạ?")
+    # 4. Gợi ý hướng chọn (nhà dùng vs quà biếu)
+    if re.search(r"\b(?:huong chon|chua biet (?:nen )?chon|nen chon loai nao truoc)\b", n) and not re.search(r"\b(?:be|tre em|tieu duong|bau|ung thu)\b", n):
+        return CuratedAnswer(
+            "choice_guide",
+            "Dạ anh/chị chọn theo mục đích rất dễ ạ: nếu dùng trong nhà hằng ngày thì chọn yến hũ lẻ 70ml (từ 37.000đ) hoặc gói rong nho (70.000đ); còn mua làm quà biếu thì chọn hộp quà 6 hũ (240.000đ–380.000đ) hoặc hộp chè tổ yến (250.000đ–600.000đ) ạ.",
+            image_mode="none",
+        )
+    # 5. Quà biếu dòng chè tổ yến (CYH2, CYH4, HCYTT)
+    if (
+        re.search(r"\b(?:qua bieu|nhung hop nao|cac hop)\b", n)
+        and re.search(r"\bche (?:to )?yen\b", n)
+        and not re.search(r"\b(?:kich thuoc|dai|rong|cao|cm|mm|nang|gram|gam|calo|thanh phan|bao quan)\b", n)
+    ):
+        che_boxes = [p for c in ("CYH2", "CYH4", "HCYTT") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if che_boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}" for p in che_boxes)
+            return CuratedAnswer(
+                "che_yen_giftboxes",
+                f"Dạ quà biếu chè tổ yến có:\n{lines}\nAnh/chị chọn mẫu nào ạ?",
+                product_codes=[p["product_code"] for p in che_boxes],
+            )
+    # 6. Menu hộp quà biếu / hộp quà yến cho người lớn
+    if re.search(r"\b(?:menu hop qua|hop qua bieu|hop qua yen cho nguoi lon)\b", n) and not re.search(r"\b(?:che|rong nho|thach|tre em|gia|bao nhieu)\b", n):
+        gift_codes = ["KN-YDP70HQ", "DT-YDP70HQ", "DT-YKD70HQ", "DT-YTV70HQ", "DT-YDT70HQ"]
+        boxes = [p for c in gift_codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/{p['unit']}" for p in boxes)
+            return CuratedAnswer(
+                "adult_giftbox_menu",
+                f"Dạ menu hộp quà biếu yến chưng 6 hũ bên em có:\n{lines}\nTất cả đều là hộp cứng kèm quai/túi xách sang trọng, anh/chị chọn mẫu nào ạ?",
+                product_codes=[p["product_code"] for p in boxes],
+            )
+    return None
+
+
 def _r_attributes_and_specs(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     """Xử lý % tổ yến cao nhất, thông số kỹ thuật chưa công bố, hàng chưa bán và thuộc tính sản phẩm hay hỏi."""
     # 1. % tổ yến cao nhất (đọc động từ Products.csv, không lẫn với giá đắt nhất)
@@ -1689,7 +1751,7 @@ def _r_extreme_price(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer |
             f"Nếu đi biếu thì có hộp chè yến Premium {_price(catalog, 'HCYTT')} ạ. Anh/chị mua nhà dùng hay làm quà ạ?",
             product_codes=["DT-YT800", "HCYTT"],
         )
-    if _has(n, "re nhat", "thap nhat") and _has(n, "san pham nao", "mon nao", "shop", "ben minh", "ben em"):
+    if _has(n, "re nhat", "thap nhat", "mem nhat") and _has(n, "san pham nao", "mon nao", "shop", "ben minh", "ben em"):
         if not _in_stock(catalog, ["KN-YDP70"]):
             return None
         return CuratedAnswer(
@@ -2070,6 +2132,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_pregnant_products,
     _r_baby_age,
     _r_compare_and_multipart,
+    _r_brand_and_overview,
     _r_attributes_and_specs,
     _r_bulk_vat,
     _r_bulk_ask,
@@ -3612,7 +3675,7 @@ def _match_shipping(
         if not zone and (not word or has("chung|toan quoc")):
             return ans("ship", f"Dạ nội thành Nha Trang khoảng 2–4 giờ, đi tỉnh {_DAYS} ạ.")
         return None
-    if here and has("khong|duoc|chua|chu") and (word or purchase_or_receive):
+    if here and has("khong|duoc|chua|chu") and (word or purchase_or_receive) and not has("chua dat|chua mua"):
         if zone == "city" and (word or not has("yen|rong nho|thach|che|baby joy|hop qua")):
             return ans("ship", f"Dạ được ạ, bên em giao toàn quốc, về {place} {_DAYS}." + (tail or " Anh/chị muốn đặt món nào ạ?"))
         if zone == "hotel":

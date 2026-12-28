@@ -3085,7 +3085,7 @@ def match_product_line_showcase(
     if detect_fractional_or_split_request(query):
         return None
     if re.search(
-        r"\b(?:chat tao dong|thuc vat|dong vat|gelatin|thuan chay|an chay|chenh nhau|lech nhau|so voi|khac nhau)\b",
+        r"\b(?:chat tao dong|thuc vat|dong vat|gelatin|thuan chay|an chay|chenh nhau|lech nhau|so voi|khac nhau|thuong hieu con)\b",
         normalize_vn(query),
     ):
         return None

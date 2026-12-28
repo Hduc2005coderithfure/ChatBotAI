@@ -435,7 +435,10 @@ def classify_message_domain(
         "dong y", "ok", "oke", "ok em", "vang", "vang a", "duoc", "duoc a", "co", "co a",
         "khong", "thoi", "bo qua", "huy",
     }
-    if norm in short_in_domain:
+    if norm in short_in_domain or re.search(
+        r"\b(?:cam on|cam own|thank u|thanks?|tks|tk u|camon)\b|\b(?:hi|hello|helo|hey|chao|alo)\b.*\b(?:shop|ad|em|ban|oi|truc|co ai|tu van|ho tro)\b",
+        norm,
+    ):
         return "in_domain"
     if ctx and (
         ctx.get("awaiting_shipping_location")

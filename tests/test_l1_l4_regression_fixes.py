@@ -220,3 +220,50 @@ async def test_group3_attributes_promos_ship_specs(tmp_path: Path):
             assert "canxi" in r10["reply"].lower() and "taurine" in r10["reply"].lower()
 
 
+@pytest.mark.asyncio
+async def test_group4_greetings_thanks_and_brand_menu(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            # 1. Unaccented greeting & closing thanks never hit out-of-scope (K02.L01, K02.L10, K39.L10)
+            r1 = await _chat(cl, "hi shop oi, co ai truc hong")
+            assert "ngoài chuyên môn" not in r1["reply"].lower()
+            assert "chào" in r1["reply"].lower()
+
+            r2 = await _chat(cl, "ok thank u shop nha")
+            assert "ngoài chuyên môn" not in r2["reply"].lower()
+            assert "cảm ơn" in r2["reply"].lower()
+
+            r3 = await _chat(cl, "Cảm ơn em, mọi thứ rõ ràng hết rồi")
+            assert "ngoài chuyên môn" not in r3["reply"].lower()
+            assert "cảm ơn" in r3["reply"].lower()
+
+            # 2. Browse-only intro with city (K50.L01)
+            r4 = await _chat(cl, "Chào shop, mình ở Đà Nẵng muốn tìm hiểu kỹ sản phẩm trước, chưa đặt hàng ngay đâu nha")
+            assert "chào" in r4["reply"].lower() and "hỗ trợ" in r4["reply"].lower()
+
+            # 3. Cheapest synonym "giá mềm nhất" (K01.L04) & choice guide (K01.L09)
+            r5 = await _chat(cl, "Món nào đang có giá mềm nhất bên shop vậy em?")
+            assert "37.000đ" in r5["reply"]
+
+            r6 = await _chat(cl, "Mình chưa biết nên chọn loại nào trước, shop gợi ý hướng chọn giúp mình đi")
+            assert "biếu" in r6["reply"].lower() or "quà" in r6["reply"].lower()
+
+            # 4. D&T Group company & sub-brands (K03.L02, K03.L05, K04.L01)
+            r7 = await _chat(cl, "Siêu thị DT là thuộc công ty nào ở Khánh Hòa vậy em?")
+            assert "d&t" in r7["reply"].lower() or "dt food" in r7["reply"].lower()
+
+            r8 = await _chat(cl, "Bên em có những thương hiệu con nào cho dòng yến và rong nho?")
+            assert "dtnest" in r8["reply"].lower() and "okinawa" in r8["reply"].lower()
+
+            # 5. Giftbox menu & che to yen giftboxes (K02.L06, K03.L07)
+            r9 = await _chat(cl, "cho mình xem menu hộp quà biếu bên shop đi")
+            assert "240.000đ" in r9["reply"] and "380.000đ" in r9["reply"]
+
+            r10 = await _chat(cl, "Còn quà biếu dòng chè tổ yến thì có những hộp nào?")
+            assert "250.000đ" in r10["reply"] and "480.000đ" in r10["reply"]
+
+
+
