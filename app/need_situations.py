@@ -115,7 +115,7 @@ def _follow_up(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAns
     if (m := _TIMES_RE.match(n)) and 1 < _num(m[1]) <= 50:
         q = _num(m[1])
         return _say("need_times", "Dạ giá niêm yết, chưa trừ ưu đãi:\n" + "\n".join(_qty_row(p, q) for p in shown[:3]) + "\nAnh/chị lấy mẫu nào để em tính ưu đãi ạ?", shown[:3])
-    if _PICKY_RE.search(n) and any(np.product_line(p) in ("tre_em", "sua_yen") for p in shown):
+    if _PICKY_RE.search(n) and not re.search(r"\b(?:thuoc|chua)\b", n) and any(np.product_line(p) in ("tre_em", "sua_yen") for p in shown):
         jars = [p for p in shown if np.product_line(p) in ("tre_em", "sua_yen") and np.product_kind(p) == "hu"][:3]
         if jars:
             return _say("need_picky", "Dạ bé kén ăn thì anh/chị lấy 1 hũ cho bé thử vị trước ạ:\n" + "\n".join(np._row(p, 1) for p in jars) + "\nAnh/chị lấy loại nào ạ?", jars)

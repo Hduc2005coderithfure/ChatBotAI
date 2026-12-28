@@ -5707,7 +5707,10 @@ class MvpBusinessEngine:
         # Tình huống thực tế vs câu hỏi giả định về chính sách.
         incident = None
         if not hypothetical:
-            if has(r"(?:yen|hu|san pham).*?(?:mui chua|bi chua|het han|qua han|mui la)\b|(?:mui chua|het han)\b.*?(?:yen|hu)"):
+            if (
+                has(r"(?:yen|hu|san pham).*?(?:mui chua|bi chua|het han|qua han|mui la)\b|(?:mui chua|het han)\b.*?(?:yen|hu)")
+                and not re.search(r"\bhết\s+hẳn\b", message.lower())
+            ):
                 # Câu ngắn kiểu "yến bị chua" đã có nhánh ưu tiên P0; giữ nguyên.
                 if n not in {"yen bi chua", "yen chua"}:
                     incident = "Anh/chị tạm ngưng sử dụng hũ đó, giữ sản phẩm, gửi ảnh NSX/HSD nếu có và SĐT hoặc mã đơn để CSKH kiểm tra."
@@ -9356,10 +9359,10 @@ class MvpBusinessEngine:
         max_budget = prod_search["max_budget"]
         min_budget = prod_search["min_budget"]
         pol_scored = catalog.search_policies_scored(message, limit=2)
-        if not pol_scored and re.search(r"\b(?:bao mat|quyen rieng tu)\b", norm_msg):
+        if re.search(r"\b(?:bao mat|quyen rieng tu)\b", norm_msg):
             priv = next((p for p in catalog.policies if str(p.get("policy_id") or "").upper() == "POL_PRIVACY_01"), None)
             if priv is not None:
-                pol_scored = [(60, 60, priv)]
+                pol_scored = [(60, 60, priv)] + [x for x in pol_scored if str(x[2].get("policy_id") or "").upper() != "POL_PRIVACY_01"]
         matched_policies = [p for _, _, p in pol_scored]
         top_pol_direct = pol_scored[0][1] if pol_scored else 0
         req_attrs = detect_requested_attributes(message)
@@ -9465,7 +9468,7 @@ class MvpBusinessEngine:
             active_codes and not mentions_product_anchor
             and all((p := catalog.get_by_code(c)) and p.get("category") == "Rong nho & Thạch Okinawa" for c in active_codes)
         )
-        for_kids = for_kids or (known_needs.get("recipient") == "be" and not non_child_focus)
+        for_kids = for_kids or (known_needs.get("recipient") == "be" and not non_child_focus and not is_pure_policy_or_factory_question)
         if for_kids:
             for_elderly = False
         for_recovery = bool(re.search(r"\b(?:tham benh|tham nguoi om|nguoi om|moi om day|phau thuat)\b", norm_msg))

@@ -164,3 +164,59 @@ async def test_group2_multipart_and_comparisons(tmp_path: Path):
             r10 = await _chat(cl, "6 hũ lẻ yến đường phèn DTNest với 1 lốc 6 hũ đường phèn DTNest giá lần lượt bao nhiêu?")
             assert "270.000đ" in r10["reply"] and "264.000đ" in r10["reply"]
 
+
+@pytest.mark.asyncio
+async def test_group3_attributes_promos_ship_specs(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            # 1. Highest nest % (K12.L01)
+            r1 = await _chat(cl, "Trong danh mục yến hũ DT hiện có, loại nào tỷ lệ tổ yến cao nhất?")
+            assert "35%" in r1["reply"] and "đông trùng" in r1["reply"].lower()
+
+            # 2. VIP 5% product discount on CYH4 480k -> 456.000d + image (K28.L08 / K16.L04)
+            r2 = await _chat(cl, "Hộp chè yến 4 vị 480k giảm 5% còn bao nhiêu vậy shop?")
+            assert "456.000đ" in r2["reply"]
+            assert r2.get("images")
+
+            # 3. Combo Be Khoe (K22.L08 / K43.L07)
+            r3 = await _chat(cl, "Bên mình có Combo Bé Khỏe không shop, gồm những gì và giá bao nhiêu?")
+            assert "20.000đ" in r3["reply"] and "3" in r3["reply"]
+
+            # 4. Hypothetical voucher math without leaking unprompted codes (K44.L08)
+            r4 = await _chat(cl, "Đơn 400k dùng mã DTFOOD10 thì được giảm bao nhiêu tiền?")
+            assert "40.000đ" in r4["reply"] or "360.000đ" in r4["reply"]
+
+            # 5. Customs / international shipping (K11.L10)
+            r5 = await _chat(cl, "Bên mình có hỗ trợ thủ tục hải quan gửi tổ yến sang Mỹ không?")
+            assert "kiểm tra" in r5["reply"].lower() or "cskh" in r5["reply"].lower() or "hải quan" in r5["reply"].lower()
+
+            # 6. Unpublished specs -> warehouse/technical check (K49.L01, L02, L06)
+            r6a = await _chat(cl, "Độ Brix chính xác của hũ yến đường phèn DTNest là bao nhiêu?")
+            assert "kho" in r6a["reply"].lower() or "kỹ thuật" in r6a["reply"].lower()
+            r6b = await _chat(cl, "Hàm lượng axit sialic trong 1 hũ yến đông trùng là bao nhiêu mg?")
+            assert "kho" in r6b["reply"].lower() or "kỹ thuật" in r6b["reply"].lower()
+            r6c = await _chat(cl, "Trong một hũ yến hạt sen có chính xác bao nhiêu hạt sen?")
+            assert "kho" in r6c["reply"].lower() or "kỹ thuật" in r6c["reply"].lower()
+
+            # 7. Unstocked specialty & largest fresh nest (K46.L05, K46.L08)
+            r7a = await _chat(cl, "Bên mình có yến chưng nhân sâm Hàn Quốc không?")
+            assert "chưa có" in r7a["reply"].lower() or "chưa kinh doanh" in r7a["reply"].lower()
+            r7b = await _chat(cl, "Chè tổ yến chưng tươi có hũ thố to nhất bao nhiêu gam?")
+            assert "800g" in r7b["reply"].lower()
+
+            # 8. Not medicine for picky eating (K25.L02)
+            r8 = await _chat(cl, "Yến trẻ em có phải là thuốc chữa hết hẳn chứng biếng ăn không shop?")
+            assert "không phải thuốc" in r8["reply"].lower() or "thực phẩm" in r8["reply"].lower()
+
+            # 9. Milk nest 1yo usage (K22.L05)
+            r9 = await _chat(cl, "Sữa yến trẻ em bé 1 tuổi uống mấy hũ một ngày?")
+            assert "1 hũ" in r9["reply"].lower() or "1/2" in r9["reply"].lower()
+
+            # 10. Kids Canxi+D3 vs Taurine+Lysine (K21.L04)
+            r10 = await _chat(cl, "Yến trẻ em DTNest bổ sung Canxi D3 và yến trẻ em KhaNest Taurine Lysine khác gì nhau?")
+            assert "canxi" in r10["reply"].lower() and "taurine" in r10["reply"].lower()
+
+

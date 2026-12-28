@@ -217,7 +217,7 @@ def plain_answer(
             return "Dạ gói chưa mở để nơi thoáng mát 6 tháng hoặc ngăn mát 12 tháng ạ. Còn ngăn đá thì em xin phép kiểm tra lại rồi báo mình nhé.", missing
         if has("ngan mat|bao quan|de (?:duoc|dc|dx) bao lau|cat|de ngoai|bo ngoai") or has("chua mo|chua boc") and has("bao lau|may thang|date|han"):
             return "Dạ để ngăn mát được 12 tháng, nơi thoáng mát được 6 tháng ạ. Mở rồi thì khóa kín miệng túi.", ok
-    if has("calo|kcal|may gam|bao nhieu (?:gam|g|gram|mg)"):
+    if has("calo|kcal|may gam|bao nhieu (?:gam|g|gram|mg)") and not has("to nhat|lon nhat|dung tich lon nhat"):
         return MISS, missing
     if about and not about.get("in_stock") and has("co hang|con hang|het hang|co san|con ban") and not has("ngay|bao gio|khi nao|giao|ship|kho"):
         # Món đang xem đã hết hàng: nói rõ thay vì câu thiếu dữ liệu (món đang bán để luồng cũ trả lời)

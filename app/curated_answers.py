@@ -564,6 +564,79 @@ def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> Curated
     return None
 
 
+def _r_attributes_and_specs(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Xử lý % tổ yến cao nhất, thông số kỹ thuật chưa công bố, hàng chưa bán và thuộc tính sản phẩm hay hỏi."""
+    # 1. % tổ yến cao nhất (đọc động từ Products.csv, không lẫn với giá đắt nhất)
+    if ("%" in raw or re.search(r"\b(?:ty le|ti le|phan tram|ham luong)\b", n)) and re.search(r"\b(?:cao nhat|nhieu nhat|dam nhat)\b", n) and "yen" in n:
+        best_pct, best_prods = 0, []
+        for p in catalog.products:
+            if not p.get("in_stock"):
+                continue
+            m = re.search(r"(\d{1,2})\s*%", str(p.get("ingredients") or ""))
+            if not m:
+                continue
+            val = int(m.group(1))
+            if val > best_pct:
+                best_pct, best_prods = val, [p]
+            elif val == best_pct:
+                best_prods.append(p)
+        if best_prods:
+            jar = next((p for p in best_prods if "70ml" in str(p["product_name"])), best_prods[0])
+            return CuratedAnswer(
+                "highest_nest_pct",
+                f"Dạ dòng có tỷ lệ tổ yến cao nhất là {jar['product_name']} với {best_pct}% tổ yến ({fmt_vnd(jar['price_vnd'])}/{jar['unit']}) ạ.",
+                product_codes=[jar["product_code"]],
+            )
+
+    # 2. Thông số kỹ thuật chưa công bố trong seed/ -> trả lời trung thực kiểm tra lại với bộ phận kho/kỹ thuật
+    if re.search(r"\b(?:brix|sialic|noi hap|ap suat|chiu nhiet|hop kim|(?:may|bao nhieu) hat sen|(?:may|bao nhieu) qua tao)\b", n) or (
+        re.search(r"\bprotein\b", n) and re.search(r"\b(?:bao nhieu|chinh xac|gam|gram|mg)\b", n)
+    ):
+        return CuratedAnswer(
+            "unpublished_spec",
+            "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ.",
+            business_state="CONSULT_MISSING_FIELD",
+            image_mode="none",
+        )
+
+    # 3. Mặt hàng chưa kinh doanh (nước yến đóng lon, chân yến khô, vụn yến) & yến tươi dung tích lớn nhất
+    if re.search(r"\b(?:dong lon|lon 190ml|chan yen kho|vun yen)\b", n):
+        return CuratedAnswer(
+            "unstocked_specialty",
+            "Dạ hiện Siêu thị DT chưa kinh doanh mặt hàng này ạ. Bên em chuyên các dòng tổ yến chưng sẵn hũ 70ml, thố yến tươi 800g, chè tổ yến và rong nho Khánh Hòa; anh/chị muốn xem mẫu nào em gửi ngay nhé.",
+            image_mode="none",
+        )
+    if ("yen tuoi" in n or "chung tuoi" in n or "tho" in n) and re.search(r"\b(?:dung tich lon nhat|lon nhat|to nhat)\b", n):
+        tho = catalog.get_by_code("DT-YT800")
+        if tho and tho.get("in_stock"):
+            return CuratedAnswer(
+                "largest_fresh_nest",
+                f"Dạ mẫu yến tươi dung tích lớn nhất của shop là {tho['product_name']}, giá {fmt_vnd(tho['price_vnd'])} ạ.",
+                product_codes=[tho["product_code"]],
+            )
+
+    # 4. Sữa yến trẻ em độ tuổi & liều dùng; KhaNest Canxi+D3 vs Taurine+Lysine
+    if "sua yen" in n and re.search(r"\b(?:may tuoi|tuoi|moi ngay|lieu luong|uong may)\b", n) and not re.search(r"\bgia\b", n):
+        p = catalog.get_by_code("DT-STK70")
+        if p:
+            return CuratedAnswer(
+                "milk_nest_usage",
+                "Dạ Sữa yến dinh dưỡng DTNest dùng cho bé từ 1 tuổi trở lên, mỗi ngày uống 1 hũ 70ml vào bữa phụ và lắc nhẹ trước khi dùng ạ.",
+                product_codes=[p["product_code"]],
+                image_mode="none",
+            )
+    if re.search(r"\b(?:canxi|taurine|lysine)\b", n) and ("tre em" in n or "khanest" in n or "cho be" in n) and re.search(r"\b(?:khac|so sanh|loai nao|gom|thanh phan)\b", n):
+        ca, ta, dt = catalog.get_by_code("KN-YKC70"), catalog.get_by_code("KN-YKT70"), catalog.get_by_code("DT-YK70")
+        if ca and ta:
+            dt_note = f" Ngoài ra còn DTNest trẻ em ({fmt_vnd(dt['price_vnd'])}/hũ)." if dt and "dtnest" in n else ""
+            return CuratedAnswer(
+                "kids_canxi_vs_taurine",
+                f"Dạ KhaNest trẻ em có 2 dòng đồng giá {fmt_vnd(ca['price_vnd'])}/hũ: dòng Canxi bổ sung Canxi và Vitamin D3, còn dòng Taurine + Lysine bổ sung Taurine và Lysine ạ.{dt_note}",
+                product_codes=[ca["product_code"], ta["product_code"]],
+            )
+    return None
+
+
 def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     n_vat = re.sub(r"\b(?:thuc|dong) vat\b", " ", n)
     bulk = _has(n_vat, "hoa don", "vat", "in logo", "logo rieng", "chiet khau", "dai ly", "mua si", "gia si")
@@ -1997,6 +2070,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_pregnant_products,
     _r_baby_age,
     _r_compare_and_multipart,
+    _r_attributes_and_specs,
     _r_bulk_vat,
     _r_bulk_ask,
     _r_fractional,
@@ -3344,7 +3418,7 @@ def match_policy_answer(
         r"bao quan|de (?:\w+ ){0,3}?(?:bao lau|b lau|may|duoc|ngoai|tu lanh|ngan mat|lanh|mai)|(?:mot|1|hai|2|ba|3|vai) (?:ngay|hom)"
         r"|mai (?:\w+ )?(?:dung|uong|an)|(?:uong|dung|an) tiep|de lanh|may do|lanh (?:muc|may)"
     )
-    if care.get("p_open") and topic == "storage" and keep and not soaked and not has("giao|ship|moi ngay|mot ngay (?:uong|dung|an)|gia|may nguoi|may lan|khau phan"):
+    if care.get("p_open") and topic == "storage" and keep and not soaked and not has("giao|ship|moi ngay|mot ngay (?:uong|dung|an)|uong may|dung may|lieu luong|sua yen|gia|may nguoi|may lan|khau phan"):
         days = has("hai ngay|2 ngay|hai hom|2 hom")
         too_long = outside and has("ngoai|nhiet do|khong (?:co |can |de |bo )?(?:trong )?tu lanh") or has("(?:ba|3|bon|4|nam|5|vai) (?:ngay|hom)|(?:mot|1) tuan")
         tomorrow = has("mai|hom sau|qua dem|de dem")

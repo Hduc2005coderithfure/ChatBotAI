@@ -118,10 +118,23 @@ def _scoped_promos_for(message: str, ctx: dict[str, Any], catalog: Any, live: li
         except Exception:
             ranked = []
     norm = normalize_vn(message)
+    amount_hint = parse_money_vnd(norm)
     unit_m = re.search(r"\b\d+\s*(hu|hop|goi|loc|tho|chen)\b", norm)
     unit = unit_m.group(1) if unit_m else None
     best: list[tuple[int, dict[str, Any]]] = []
     for p in scoped:
+        if p["promo_type"] == "PRODUCT_DISCOUNT" and amount_hint and catalog is not None:
+            exact = next(
+                (
+                    prod
+                    for code in p["target_codes"]
+                    for prod in [catalog.get_by_code(code)]
+                    if prod and int(prod.get("price_vnd") or 0) == amount_hint
+                ),
+                None,
+            )
+            if exact is not None:
+                return [p], [exact]
         rank = next((i for i, prod in enumerate(ranked[:2]) if str(prod.get("product_code") or "").upper() in p["target_codes"]), None)
         if rank is None:
             # Cụm 2 từ khách nói trùng với mô tả ưu đãi (VD "che to yen", "yen tuoi")
@@ -185,11 +198,11 @@ def match_promo_answer(
 
     live_all = filter_live_promotions(promotions)
     typed = _typed_voucher(message, live_all)
-    if typed is not None and _APPLY_CODE_RE.search(raw) and not re.search(r"\b(?:dung chung|cung luc|ket hop)\b", raw):
+    if typed is not None and _APPLY_CODE_RE.search(raw) and not re.search(r"\b(?:dung chung|cung luc|ket hop|bao nhieu|giam duoc|con bao|dieu kien|toi thieu)\b", raw):
         return None  # khách muốn áp mã: luồng đơn hàng ghi nhận mã như cũ
     amount = parse_money_vnd(raw)
     best_code = bool(_BEST_CODE_RE.search(norm)) and not re.search(r"\b(?:cơ|thế|vậy|nhưng|có|ừ|mà) mà\b", message.lower())  # "Thạch cơ mà" không phải xin mã
-    is_promo = bool(_PROMO_RE.search(norm) or _STACK_RE.search(norm) or best_code or typed)
+    is_promo = bool(_PROMO_RE.search(norm) or _STACK_RE.search(norm) or best_code or typed or "combo be khoe" in raw)
     if not is_promo and (_UNKNOWN_CODE_RE.search(raw) or re.search(r"(?<!sugar )\bfree (?:\d|mot|gift)", raw)):
         is_promo = True
     if not is_promo and _LOYAL_RE.search(raw) and re.search(r"\b(?:co gi|uu dai|giam|tang|duoc gi)\b", raw):
@@ -219,9 +232,16 @@ def match_promo_answer(
     # 1. Khách tự gõ mã -> giải thích đúng mã đó (khách đã biết mã)
     if typed is not None:
         ctx["pending_voucher_code"] = typed["voucher_code"].upper()
-        cond = f" cho đơn từ {_vnd(typed['min_subtotal_vnd'])}" if typed.get("min_subtotal_vnd") else ""
+        min_sub = int(typed.get("min_subtotal_vnd") or 0)
+        cond = f" cho đơn từ {_vnd(min_sub)}" if min_sub else ""
+        if amount and amount >= min_sub:
+            cut = _discount_amount(typed, amount)
+            return reply(
+                f"Dạ với đơn {_vnd(amount)}, mã anh/chị gửi {_discount_text(typed)}{cond}, được giảm {_vnd(cut)} còn {_vnd(amount - cut)} ạ.",
+                "promo_typed_voucher",
+            )
         return reply(
-            f"Dạ mã mình gửi dùng được ạ: {_discount_text(typed)}{cond}. Em sẽ áp mã khi lên đơn cho mình ạ.",
+            f"Dạ mã anh/chị gửi dùng được ạ: {_discount_text(typed)}{cond}. Em sẽ áp mã khi lên đơn cho mình ạ.",
             "promo_typed_voucher",
         )
 
@@ -239,8 +259,16 @@ def match_promo_answer(
     if _UNTIL_RE.search(raw):
         return reply(MISSING_DATA_REPLY, "promo_until", "CONSULT_MISSING_FIELD")
 
-    # 3. Khách nói mức tiền đơn hàng
-    if amount and amount >= 100_000 and order_promos and not re.search(r"\bbot\b", raw):
+    # 2B. Khách hỏi đích danh chương trình theo tên (ví dụ "Combo Bé Khỏe")
+    if "combo be khoe" in raw:
+        cb = next((p for p in live if "be khoe" in normalize_vn(str(p.get("title") or "") + " " + str(p.get("public_summary") or ""))), None)
+        if cb:
+            return reply(f"Dạ {_short_summary(cb)} ạ. Anh/chị muốn chọn món nào trong nhóm này ạ?", "promo_named_combo")
+
+    # 3. Khách nói mức tiền đơn hàng (ưu tiên giảm giá sản phẩm riêng nếu khách đang hỏi 1 món thuộc PRODUCT_DISCOUNT như hộp chè 4 chén 480k)
+    scoped_pre, _ = _scoped_promos_for(message, ctx, catalog, live) if _PRODUCT_NOUN_RE.search(raw) else ([], [])
+    has_product_discount = any(p["promo_type"] == "PRODUCT_DISCOUNT" for p in scoped_pre)
+    if amount and amount >= 100_000 and order_promos and not re.search(r"\bbot\b", raw) and not has_product_discount:
         # Khách đã nhập mã ở câu trước: tính luôn mã đó, cách cộng giống lúc lên đơn (không nhắc lại tên mã)
         kept = str(ctx.get("pending_voucher_code") or "").upper()
         voucher = next((p for p in live_all if kept and str(p.get("voucher_code") or "").upper() == kept), None)
@@ -304,8 +332,8 @@ def match_promo_answer(
             text += " Ví dụ " + ", ".join(f"đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos[:2]) + " ạ."
         return reply(text, "promo_code_hidden")
 
-    # 5. Tổng sau giảm: cần sản phẩm và số lượng
-    if _TOTAL_AFTER_RE.search(norm):
+    # 5. Tổng sau giảm: cần sản phẩm và số lượng (nhưng nếu đã khớp ưu đãi riêng theo sản phẩm như giảm 5% thì tính luôn)
+    if _TOTAL_AFTER_RE.search(norm) and not has_product_discount:
         return reply("Dạ anh/chị chọn sản phẩm và số lượng, em lên đơn và báo tổng tiền sau giảm chính xác ạ.", "promo_total_after")
 
     # 6. Ưu đãi theo sản phẩm khách hỏi (hoặc đang xem)
@@ -344,7 +372,8 @@ def match_promo_answer(
             lines.append(line)
         ask = "Anh/chị lấy mấy ạ?" if any(p["promo_type"] == "PRODUCT_DISCOUNT" for p in scoped) else "Anh/chị chọn loại nào để em lên đơn ạ?"
         codes = [str(prods[0].get("product_code"))] if prods else []
-        return reply("Dạ " + "; ".join(lines) + " ạ. " + ask, "promo_product", codes=codes)
+        img_mode = "products" if (codes and any(p["promo_type"] == "PRODUCT_DISCOUNT" for p in scoped)) else "none"
+        return CuratedAnswer(rule="promo_product", reply="Dạ " + "; ".join(lines) + " ạ. " + ask, product_codes=codes, image_mode=img_mode)
 
     if _LOYAL_RE.search(raw) or re.search(r"\bkhach quen\b|\bnhieu lan\b", raw):
         parts0 = [f"đơn từ {_vnd(p['min_subtotal_vnd'])} {_discount_text(p)}" for p in order_promos[:2]]
