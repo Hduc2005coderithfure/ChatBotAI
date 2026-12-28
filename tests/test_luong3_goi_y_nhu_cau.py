@@ -97,3 +97,28 @@ def test_order_edits_and_addresses_said_loosely(tmp_path, turns, cart, addr):
 @pytest.mark.parametrize("message", ["giao về địa chỉ cũ nha", "đổi từ chỗ cũ sang 12 Lê Lợi, Huế"])
 def test_real_address_talk_is_not_trimmed(message):
     assert tidy_order(message) == message
+
+
+def test_snack_single_pick_does_not_repeat_full_list(tmp_path):
+    """Khách đòi chọn đúng 1 món ăn vặt thì gợi ý duy nhất 1 món, không lặp lại danh sách 4 món và không tự thêm giỏ."""
+    replies, cart, _, _ = asyncio.run(_chat(tmp_path, [
+        "cho món ăn vặt có hong",
+        "chọn 1 loại ăn vặt lý tưởng nhất",
+        "chọn 1 món ăn vặt thôi nhấn mạnh là chỉ chọn duy nhất 1 để giới thiệu cho tôi",
+        "chọn 1 loại rẻ nhất thôi",
+    ]))
+    assert "một số món ăn vặt" in replies[0].lower() and "Chè Yến" in replies[0]
+    for single_reply in (replies[1], replies[2]):
+        assert "Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)" in single_reply
+        assert "70.000đ" in single_reply
+        assert "một số món ăn vặt" not in single_reply.lower()
+        assert "Chè Yến" not in single_reply
+    assert "túi lưới 500gr" in replies[3] and "60.000đ" in replies[3]
+    assert "Chè Yến" not in replies[3]
+    assert not cart
+
+    # Đối chứng âm: đặt 1 hộp thạch thanh rong nho vẫn lên giỏ bình thường ở Luồng 4
+    _, order_cart, _, _ = asyncio.run(_chat(tmp_path, [
+        "Cho anh đặt 1 hộp thạch thanh rong nho 3 vị Okinawa",
+    ]))
+    assert order_cart == {"TTRN": 1}

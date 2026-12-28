@@ -416,7 +416,7 @@ def _read_need(message: str) -> dict[str, Any]:
         "size": (re.findall(r"\b(?:5|12) goi\b|\b(?:100|240|500|1000) ?gr?\b|\b4 chen\b", n) or [None])[0],
         "packs": bool(re.search(r"\b(?:chia (?:san|goi|nho|nhieu|lat nhat)|goi nho|nhieu goi|tung goi)\b", n)),
         "want": (_NUM.get(want.group(1)) or int(want.group(1))) if want else None,
-        "single": bool(re.search(r"\b(?:dung |chi )?(?:mot|1) (?:hop|goi|hu|mon|bo|tui)\b", n)),
+        "single": bool(re.search(r"\b(?:dung |chi |duy nhat )?(?:mot|1) (?:hop|goi|hu|mon|bo|tui|loai|san pham|sp|cai|chen)\b|\b(?:duy nhat|chi) (?:mot|1)\b", n)),
         "gift": gift, "yen": bool(re.search(r"\byen\b", n)),
         "sick": bool(re.search(rf"\b(?:{_SICK})\b", n_all)), "allergy": bool(re.search(rf"\b(?:{_ALLERGY})\b", n_all)),
         "both": bool(re.search(r"\bchung (?:mot |1 )?hop\b", n)),
