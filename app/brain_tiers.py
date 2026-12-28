@@ -764,7 +764,7 @@ async def try_tier1_instant_brain(
                 else f"{format_vnd(prod['price_vnd'])}/{unit_txt}"
             )
             detail_attrs = [a for a in req_attrs if a not in ("price", "in_stock")]
-            if "isomalt" in norm_msg and prod.get("ingredients") and "ingredients" not in detail_attrs:
+            if ("%" in message or re.search(r"\b(?:isomalt|ham luong|ty le|ti le|phan tram)\b", norm_msg)) and prod.get("ingredients") and "ingredients" not in detail_attrs:
                 detail_attrs.insert(0, "ingredients")
             asks_pack_spec = bool(re.search(r"\b(?:thung|quy cach thung|bao nhieu hu mot thung|dong thung)\b", norm_msg))
 

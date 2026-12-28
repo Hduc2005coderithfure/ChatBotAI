@@ -23,7 +23,7 @@ _PROMO_RE = re.compile(
     r"|sale|chiet khau|code giam|ma code"
     r"|tang (?:gi|j|cai nao|kem|them|khong)|duoc tang|qua tang (?:kem|gi|j|khong|ko|k|nao|them)|co qua tang|duoc qua tang|nhan qua tang|tang cai|co tang"
     r"|ma nao|loi nhat|sau giam|sau khi giam|giam con|giam \d+|(?:khong|ko|k) giam|km|discount|promotion|promo|(?<!sugar )free gift"
-    r"|(?:dc|duoc) bot|bot (?:\w+ )?(?:khong|ko|k|hk|hok|duoc|dc))\b"
+    r"|(?:dc|duoc) bot|bot (?!(?:sua|rau cau|thach|ngo|mi|gao)\b)(?:\w+ )?(?:khong|ko|k|hk|hok|duoc|dc))\b"
 )
 _STACK_RE = re.compile(r"\b(?:dung chung|cung luc|2 ma|hai ma|cong don|ket hop|gop ma|dung them ma)\b")
 _TOTAL_AFTER_RE = re.compile(r"\b(?:sau giam|sau khi giam|tong (?:bao nhieu|la bao nhieu|cong))\b")

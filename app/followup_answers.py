@@ -2216,7 +2216,7 @@ def talk_answer(
         return ans("total", f"Dạ tiền hàng là {fmt_vnd(int(draft.get('total_vnd') or 0))}, chưa gồm phí giao ạ.")
     if about and not about.get("in_stock") and refs:
         about = next((p for c in refs if (p := catalog.get_by_code(c)) and p.get("in_stock")), None)
-    if about and qty and not items and quote and has(r"giam|duoc tang|uu dai|khuyen mai|chiet khau") and asked and not has(r"(?:giam|bot) (?:con|xuong)|mac qua|dat qua"):
+    if about and qty and not items and quote and has(r"giam|duoc tang|uu dai|khuyen mai|chiet khau") and asked and not has(r"(?:giam|bot) (?:con|xuong)|mac qua|dat qua|mua may|mua bao nhieu|bao nhieu (?:goi|hop|mon)|may (?:goi|hop|mon) thi"):
         return ans("quote", quote(about, qty), [about["product_code"]])
     ask_total = has(r"(?:tong|het|tat ca) (?:\w+ ){0,3}?bao nhieu|bao nhieu (?:tien )?(?:tat ca|ca don|cong lai)|bao nhieu tien|tinh (?:tien|bao nhieu)|thanh tien|bao nhieu (?:vay|the|nhi)?$")
     if ask_total and not has(r"ship|phi|giao|giam|mot (?:hu|hop|loc)|1 (?:hu|hop|loc)|may lan|may nguoi|khau phan"):
@@ -2236,7 +2236,7 @@ def talk_answer(
                 return ans("line_total", f"Dạ {got['product_name']} giá {_per(got)} ạ" + (f", {q} {_KIND_LABEL[product_kind(got)]} là {fmt_vnd(q * int(got['price_vnd']))}." if q > 1 else "."), [got["product_code"]])
         if items and (not named or about and about["product_code"] in cart) and not has(r"loai|mau|gia"):
             return ans("total", f"Dạ đơn nháp hiện có: {draft_brief(draft).replace(', tạm tính ', '. Tạm tính: ')}. {draft_next_step(draft)}")
-        if qty and about and quote:
+        if qty and about and quote and not has(r"lan luot|tung (?:loai|mon|tui|hop)"):
             return ans("quote", quote(about, qty), [about["product_code"]])
 
     # ----- Giao hàng, phí, thanh toán khi đang lên đơn -----
@@ -2333,7 +2333,9 @@ def talk_answer(
             if (a.get("ingredients") == b.get("ingredients") or _family(a) == _family(b)) and product_kind(a) != product_kind(b):
                 note = {"hop": "hộp quà cứng đẹp, có túi xách, hợp đi biếu", "loc": "lốc gọn, tiết kiệm để nhà dùng", "khay": "khay bọc màng co, để nhà dùng", "hu": "hũ lẻ, tiện mua thử"}
                 ka, kb = product_kind(a), product_kind(b)
-                return ans("compare", f"Dạ yến bên trong giống nhau, khác cách đóng gói ạ:\n- {a['product_name']} {_per(a)}: {note.get(ka, _KIND_LABEL[ka])}\n- {b['product_name']} {_per(b)}: {note.get(kb, _KIND_LABEL[kb])}", [a["product_code"], b["product_code"]])
+                diff_v = abs(int(a["price_vnd"]) - int(b["price_vnd"]))
+                diff_tail = f"\nGiá chênh lệch {fmt_vnd(diff_v)} ạ." if diff_v and has(r"re hon|chenh|lech|tiet kiem|bao nhieu") else ""
+                return ans("compare", f"Dạ yến bên trong giống nhau, khác cách đóng gói ạ:\n- {a['product_name']} {_per(a)}: {note.get(ka, _KIND_LABEL[ka])}\n- {b['product_name']} {_per(b)}: {note.get(kb, _KIND_LABEL[kb])}{diff_tail}", [a["product_code"], b["product_code"]])
             same_jar = product_kind(a) == product_kind(b) == "hu" and a["price_vnd"] != b["price_vnd"]
             same_price = int(a["price_vnd"]) == int(b["price_vnd"])
             head = f"Dạ cùng giá {_per(a)}, chỉ khác thành phần ạ:\n" if same_price else f"Dạ khác thành phần, giá chênh {fmt_vnd(abs(int(a['price_vnd']) - int(b['price_vnd'])))} ạ:\n" if same_jar else "Dạ khác nhau ở thành phần và giá ạ:\n"
@@ -2363,7 +2365,7 @@ def talk_answer(
             return ans("price", f"Dạ giá các quy cách dòng này ạ:\n{_price_lines(codes, catalog)}\nAnh/chị lấy loại nào ạ?", codes)
 
     # ----- Giá của đúng món khách gọi tên -----
-    if len(named) == 1 and (attrs.get("brand") or attrs.get("price")) and (attrs.get("lines") or attrs.get("brand") and attrs.get("kind") == "hop") and not items and has(r"gia|bao nhieu") and not has(r"bao nhieu (?:g|gam|loai|calo|ngay|lau|phan|con|nguoi|size)|gam|calo|giam|uu dai|khuyen mai|ship|giao|khac|may loai|nhung loai|cac loai|si|sau khi|tong"):
+    if len(named) == 1 and (attrs.get("brand") or attrs.get("price")) and (attrs.get("lines") or attrs.get("brand") and attrs.get("kind") == "hop") and not items and has(r"gia|bao nhieu") and not has(r"bao nhieu (?:g|gam|loai|calo|ngay|lau|phan|con|nguoi|size)|gam|calo|giam|uu dai|khuyen mai|ship|giao|khac|may loai|nhung loai|cac loai|si|sau khi|tong|tiet kiem|so voi|chenh|lech|re hon|tang|bot sua|lieu luong|quai|tui xach|lan luot|tung (?:loai|mon|tui|hop)"):
         p = named[0]
         if qty and qty > 1 and quote:
             return ans("price", quote(p, qty), [p["product_code"]])
@@ -2564,7 +2566,7 @@ _INGREDIENTS = ("bach qua", "tao do", "hat sen", "ky tu", "nhan nhuc", "vitamin 
 _WANT_RE = re.compile(r"\b(?:muon|can|co|tim|chon|goi y|xem|gia|tu van|thich|uu tien|quan tam|cam|dung)\b")
 _NOT_PICK_RE = re.compile(
     r"\b(?:ship|giao|doi tra|tra hang|thanh toan|chuyen khoan|bao quan|han su dung|de duoc|giam gia|khuyen mai|uu dai|ma giam|voucher|khac nhau|so sanh|hay la|bau|mang thai|benh|di ung|thuoc|tieu duong|"
-    r"thanh phan|bao nhieu phan tram|ty le|ham luong|chot|dat|len don|them|bo (?:\w+ )?(?:\d|mon|hop|hu|loc|khay|do|ra)|huy|doi sang lay|may hu|may goi|may cay|may chen|uong may|mo ra|la (?:\w+ )?gi|doi thanh|cach dung|dung (?:sao|the nao)|dung khong|phai khong|may ngay|kinh doanh|bao gom|mat ngu|chay|kcal|calo|con hang|het hang|vi nao|vi gi|ca hai|ma dt)\b"
+    r"thanh phan|bao nhieu phan tram|ty le|ham luong|chot|dat|len don|them|bo (?:\w+ )?(?:\d|mon|hop|hu|loc|khay|do|ra)|huy|doi sang lay|may hu|may goi|may cay|may chen|uong may|mo ra|la (?:\w+ )?gi|doi thanh|cach dung|dung (?:sao|the nao)|dung khong|phai khong|may ngay|kinh doanh|bao gom|mat ngu|chay|kcal|calo|con hang|het hang|vi nao|vi gi|ca hai|ma dt|lieu luong|may tuoi|bot sua|tiet kiem|re hon bao nhieu|chenh nhau|lech nhau|tat ca 6|6 mau|4 mau|ca 4)\b"
 )
 
 
@@ -2674,11 +2676,23 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
         and asks(r"^(?:(?:vay|the|con) )?(?:loai|hop|loc|khay|hu|s1000g)|(?:mot|1) (?:ky|ki)")
         and not asks(r"uong lanh|uop lanh|uong nong|ham nong|an lanh|uong (?:duoc|sao|the nao)|dung (?:duoc|sao|the nao)|an (?:duoc|sao|the nao)|duoc khong|duoc chua|co sao")
     )
+    if asks(r"gia le.*(?:khay|loc|hop)|(?:khay|loc|hop).*gia le"):
+        list_formats = True
     is_price = is_price or (
         asks(r"bao nhieu") and asks(_UNITS)
         and not (quantity_question or is_percent or is_storage or is_usage or is_ingredients or is_unknown_amount)
     )
     if not (is_price or list_formats or quantity_question or is_percent or is_storage or is_usage or is_ingredients or is_unknown_amount or stock_question or context_price):
+        return None
+
+    # Câu hỏi so sánh, chênh giá, câu hỏi 2 ý, thông số chưa công bố hoặc hàng chưa bán: nhường lớp chuyên biệt
+    if (is_price or list_formats or context_price) and asks(
+        r"so voi|khac (?:nhau|gi|cho nao)|tiet kiem|re hon bao nhieu|chenh nhau|lech nhau|bang nhau khong"
+        r"|tui xach|quai|bot sua|lieu luong|uong may|tang kem|duoc tang|may tuoi"
+        r"|brix|chiu nhiet|hop kim|sialic|protein|noi hap|ap suat|chan yen kho|vun yen|dong lon"
+    ):
+        return None
+    if (is_price or list_formats or context_price) and re.search(r"\b500\s*g\b", n) and re.search(r"\b1000\s*g\b|\b1\s*kg\b", n):
         return None
 
     # Một số câu hỏi báo giá theo số lượng phải tiếp tục đi qua luồng tính đơn.
@@ -2726,6 +2740,34 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
             p = products[0]
             reply = f"Dạ {p['product_name']} giá {_per(p)} ạ."
         return CuratedAnswer("product_price", reply, product_codes=[p["product_code"] for p in products])
+
+    # So sánh % tổ yến giữa 2 dòng vừa nhắc ("hai loại đó loại nào tỷ lệ tổ yến nhiều hơn?")
+    if is_percent and asks(r"hai loai|2 loai|loai nao.*(?:nhieu hon|cao hon)") and len(refs) >= 2:
+        seen_lines: set[str] = set()
+        cmp_rows: list[tuple[dict[str, Any], int]] = []
+        for c in refs:
+            p0 = catalog.get_by_code(c)
+            if not p0:
+                continue
+            b = family_base(p0["product_code"], catalog)
+            base_p = catalog.get_by_code(b) or p0
+            if base_p["product_code"] in seen_lines:
+                continue
+            m_pct = re.search(r"(\d{1,2})\s*%", str(base_p.get("ingredients") or ""))
+            if m_pct:
+                seen_lines.add(base_p["product_code"])
+                cmp_rows.append((base_p, int(m_pct.group(1))))
+        if len(cmp_rows) >= 2:
+            cmp_rows.sort(key=lambda x: x[1], reverse=True)
+            top_p, top_pct = cmp_rows[0]
+            other_p, other_pct = cmp_rows[1]
+            if top_pct > other_pct:
+                return CuratedAnswer(
+                    "product_fact",
+                    f"Dạ {top_p['product_name']} có tỷ lệ tổ yến cao hơn ({top_pct}% so với {other_pct}% của {other_p['product_name']}) ạ.",
+                    product_codes=[top_p["product_code"], other_p["product_code"]],
+                    image_mode="none",
+                )
 
     # Các quy cách cùng dòng có thể có cùng thành phần. Đọc hũ/chén lẻ của đúng dòng nếu chưa chọn quy cách.
     bases = {family_base(p["product_code"], catalog) for p in products}

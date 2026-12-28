@@ -4515,6 +4515,8 @@ class MvpBusinessEngine:
 
     async def quote_hypothetical(self, session_id: str, reading: TurnReading) -> dict[str, Any] | None:
         """Khách hỏi thử "nếu bỏ hộp thì còn bao nhiêu": tính tiền theo giỏ thử, giỏ thật giữ nguyên."""
+        if re.search(r"\b(?:lan luot|tung (?:loai|mon|tui|hop))\b", normalize_vn(getattr(reading, "rewritten", "") or "")):
+            return None
         catalog = self.sheets_store.load_catalog()
         ctx, draft = await self._load_ctx(session_id, catalog), await self.storage.get_active_draft(session_id)
         cart = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items", [])}

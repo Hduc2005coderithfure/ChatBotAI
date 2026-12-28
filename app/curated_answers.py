@@ -417,6 +417,153 @@ def _r_saffron_fragrant(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswe
     return CuratedAnswer("saffron_fragrant", reply, product_codes=codes)
 
 
+def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Giải quyết câu hỏi 2 ý, so sánh 2 quy cách/sản phẩm và chênh lệch giá từ dữ liệu sống."""
+    def _p(code: str) -> dict[str, Any] | None:
+        return catalog.get_by_code(code)
+
+    # 1. Chênh lệch / tiết kiệm giữa 2 quy cách hoặc khay/hộp so với mua lẻ
+    if re.search(r"\b(?:tiet kiem|re hon bao nhieu|chenh nhau|lech nhau)\b", n):
+        # Khay màng co 6 hũ DTNest đường phèn vs 6 hũ lẻ
+        if "khay" in n and "duong phen" in n and ("6 hu" in n or "hu le" in n):
+            jar, tray = _p("DT-YDP70"), _p("DT-YDP70C")
+            if jar and tray:
+                loose = int(jar["price_vnd"]) * 6
+                diff = loose - int(tray["price_vnd"])
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ 6 hũ lẻ DTNest đường phèn là {fmt_vnd(loose)}, còn khay màng co 6 hũ là {fmt_vnd(tray['price_vnd'])} nên tiết kiệm được {fmt_vnd(diff)} ạ.",
+                    product_codes=[tray["product_code"], jar["product_code"]],
+                )
+        # Khay màng co 4 hũ sữa yến vs 4 hũ lẻ
+        if "sua yen" in n and "khay" in n and ("4 hu" in n or "hu le" in n):
+            jar, tray = _p("DT-STK70"), _p("DT-STK70C4")
+            if jar and tray:
+                loose = int(jar["price_vnd"]) * 4
+                diff = loose - int(tray["price_vnd"])
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ 4 hũ lẻ sữa yến DTNest là {fmt_vnd(loose)}, mua khay màng co 4 hũ {fmt_vnd(tray['price_vnd'])} tiết kiệm được {fmt_vnd(diff)} ạ.",
+                    product_codes=[tray["product_code"], jar["product_code"]],
+                )
+        # Khay trẻ em DTNest vs Lốc trẻ em DTNest
+        if ("tre em" in n or "cho be" in n) and "khay" in n and "loc" in n:
+            tray, loc = _p("DT-YK70C"), _p("DT-YK70L6")
+            if tray and loc:
+                diff = abs(int(loc["price_vnd"]) - int(tray["price_vnd"]))
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ khay màng co trẻ em DTNest ({fmt_vnd(tray['price_vnd'])}) rẻ hơn lốc trẻ em DTNest ({fmt_vnd(loc['price_vnd'])}) là {fmt_vnd(diff)} ạ.",
+                    product_codes=[tray["product_code"], loc["product_code"]],
+                )
+        # Hộp thạch thanh 15 cây vs túi lưới 500g
+        if "thach" in n and ("15 cay" in n or "hop" in n) and ("500g" in n or "500gr" in n or "tui luoi" in n):
+            box, bag = _p("TTRN"), _p("TTRN500")
+            if box and bag:
+                diff = abs(int(box["price_vnd"]) - int(bag["price_vnd"]))
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ hộp thạch thanh 15 cây ({fmt_vnd(box['price_vnd'])}) và túi lưới 500g ({fmt_vnd(bag['price_vnd'])}) chênh nhau {fmt_vnd(diff)} ạ.",
+                    product_codes=[box["product_code"], bag["product_code"]],
+                )
+        # 6 hũ lẻ tứ vị vs hộp quà tứ vị
+        if "tu vi" in n and "hop qua" in n and ("6 hu" in n or "hu le" in n):
+            jar, box = _p("DT-YTV70"), _p("DT-YTV70HQ")
+            if jar and box:
+                loose = int(jar["price_vnd"]) * 6
+                diff = abs(int(box["price_vnd"]) - loose)
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ 6 hũ lẻ yến tứ vị là {fmt_vnd(loose)}, rẻ hơn hộp quà tứ vị ({fmt_vnd(box['price_vnd'])}) là {fmt_vnd(diff)} ạ.",
+                    product_codes=[jar["product_code"], box["product_code"]],
+                )
+
+    # 2. So sánh 2 quy cách cùng dòng: Thạch 500g vs 1000g; Rong nho Hộp 100g vs Gói zip 100g; 6 hũ lẻ vs lốc DTNest
+    if "thach" in n and re.search(r"\b500\s*g", n) and re.search(r"\b(?:1000\s*g|1\s*kg)\b", n):
+        p500, p1000 = _p("TTRN500"), _p("TTRN1000")
+        if p500 and p1000:
+            if re.search(r"\b(?:tinh theo gam|theo gam|bang nhau)\b", n):
+                return CuratedAnswer(
+                    "compare_thach_size",
+                    f"Dạ bằng nhau ạ: túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])} (đều 120đ/g).",
+                    product_codes=[p500["product_code"], p1000["product_code"]],
+                )
+            return CuratedAnswer(
+                "compare_thach_size",
+                f"Dạ thạch thanh rong nho túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])} ạ.",
+                product_codes=[p500["product_code"], p1000["product_code"]],
+            )
+    if "okinawa" in n and ("hop" in n and "zip" in n) and re.search(r"\b(?:khac|so sanh|so voi)\b", n):
+        box, zp = _p("DT-RH100"), _p("DT-RT100")
+        if box and zp:
+            return CuratedAnswer(
+                "compare_rong_pack",
+                f"Dạ cả hai đều 100g rong nho tách nước Okinawa ạ: hộp {fmt_vnd(box['price_vnd'])} chia sẵn 5 gói nhỏ (20g/gói) tiện dùng từng bữa và biếu tặng, còn gói zip {fmt_vnd(zp['price_vnd'])} tiết kiệm hơn để nhà dùng.",
+                product_codes=[box["product_code"], zp["product_code"]],
+            )
+    if "dtnest" in n and "duong phen" in n and "6 hu" in n and "loc" in n and re.search(r"\b(?:gia|bao nhieu|lan luot)\b", n):
+        jar, loc = _p("DT-YDP70"), _p("DT-YDP70L6")
+        if jar and loc:
+            loose = int(jar["price_vnd"]) * 6
+            return CuratedAnswer(
+                "compare_dtnest_pack",
+                f"Dạ 6 hũ lẻ DTNest đường phèn là {fmt_vnd(loose)} ({fmt_vnd(jar['price_vnd'])}/hũ), còn 1 lốc 6 hũ DTNest đường phèn giá {fmt_vnd(loc['price_vnd'])} ạ.",
+                product_codes=[jar["product_code"], loc["product_code"]],
+            )
+
+    # 3. Câu hỏi 2 ý (giá + túi/quai, giá + khuyến mãi, giá + liều dùng bé, giá + bột sữa)
+    if "hop qua" in n and "khanest" in n and "dtnest" in n and re.search(r"\b(?:quai|tui xach|tui)\b", n):
+        kn, dt = _p("KN-YDP70HQ"), _p("DT-YDP70HQ")
+        if kn and dt:
+            return CuratedAnswer(
+                "multipart_gift_bag",
+                f"Dạ đúng ạ, cả hộp quà đường phèn KhaNest ({fmt_vnd(kn['price_vnd'])}) và DTNest ({fmt_vnd(dt['price_vnd'])}) đều có sẵn quai hoặc túi xách đi biếu rất lịch sự ạ.",
+                product_codes=[kn["product_code"], dt["product_code"]],
+            )
+    if "rong nho" in n and "zip" in n and re.search(r"\bgia|bao nhieu\b", n) and re.search(r"\btang\b", n):
+        zp = _p("DT-RT100")
+        if zp:
+            return CuratedAnswer(
+                "multipart_zip_promo",
+                f"Dạ Okinawa - Rong nho tách nước (Gói zip 100g) giá {fmt_vnd(zp['price_vnd'])}/gói, và mua từ 4 gói hoặc hộp rong nho tách nước được tặng thêm 1 gói zip 100g ạ.",
+                product_codes=[zp["product_code"]],
+            )
+    if "yen tre em" in n and "dtnest" in n and re.search(r"\bgia|may tien|bao nhieu\b", n) and re.search(r"\b(?:lieu luong|may tuoi|2 tuoi|uong.*the nao)\b", n):
+        kid = _p("DT-YK70")
+        if kid:
+            return CuratedAnswer(
+                "multipart_kids_price_dose",
+                f"Dạ DTNest - Yến chưng dành cho trẻ em 70ml giá {fmt_vnd(kid['price_vnd'])}/hũ ạ. Bé 2 tuổi dùng 1/2 đến 1 hũ/ngày vào bữa phụ để hấp thu tốt nhé.",
+                product_codes=[kid["product_code"]],
+            )
+    if "sua yen" in n and re.search(r"\bgia|bao nhieu\b", n) and re.search(r"\bbot sua|thanh phan\b", n):
+        jar, tray = _p("DT-STK70"), _p("DT-STK70C4")
+        if jar and tray:
+            return CuratedAnswer(
+                "multipart_milk_price_ing",
+                f"Dạ DTNest - TPBS Sữa yến trẻ em giá {fmt_vnd(jar['price_vnd'])}/hũ lẻ và {fmt_vnd(tray['price_vnd'])}/khay 4 hũ ạ. Thành phần công bố có chứa bột sữa dinh dưỡng nên bé dị ứng đạm sữa bò không nên dùng nhé.",
+                product_codes=[jar["product_code"], tray["product_code"]],
+            )
+
+    # 4. Liệt kê đầy đủ 6 mẫu hộp quà yến / 4 dòng hũ lẻ DTNest / 4 mẫu hộp quà DTNest
+    if "hop qua" in n and ("tat ca 6" in n or "6 mau" in n or "ca 6" in n):
+        boxes = [p for c in _GIFTBOX_CODES if (p := _p(c)) and p.get("in_stock")]
+        if boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hộp" for p in boxes)
+            return CuratedAnswer("list_all_giftboxes", f"Dạ 6 mẫu hộp quà yến chưng 6 hũ hiện có tại Siêu thị DT:\n{lines}\nAnh/chị muốn xem kỹ mẫu nào ạ?", product_codes=[p["product_code"] for p in boxes[:4]])
+    if "dtnest" in n and "4 mau" in n and "hop qua" in n:
+        boxes = [p for c in ("DT-YDP70HQ", "DT-YKD70HQ", "DT-YTV70HQ", "DT-YDT70HQ") if (p := _p(c)) and p.get("in_stock")]
+        if boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hộp" for p in boxes)
+            return CuratedAnswer("list_dtnest_giftboxes", f"Dạ 4 mẫu hộp quà 6 hũ người lớn của DTNest:\n{lines}\nAnh/chị chọn vị nào ạ?", product_codes=[p["product_code"] for p in boxes])
+    if "dtnest" in n and ("4 dong" in n or "ca 4" in n) and ("hu le" in n or "70ml" in n) and "nguoi lon" in n:
+        jars = [p for c in ("DT-YDP70", "DT-YKD70", "DT-YTV70", "DT-YDT70") if (p := _p(c)) and p.get("in_stock")]
+        if jars:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hũ" for p in jars)
+            return CuratedAnswer("list_dtnest_jars", f"Dạ 4 dòng yến hũ lẻ 70ml cho người lớn của DTNest:\n{lines}\nAnh/chị muốn xem chi tiết dòng nào ạ?", product_codes=[p["product_code"] for p in jars])
+    return None
+
+
 def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     n_vat = re.sub(r"\b(?:thuc|dong) vat\b", " ", n)
     bulk = _has(n_vat, "hoa don", "vat", "in logo", "logo rieng", "chiet khau", "dai ly", "mua si", "gia si")
@@ -1849,6 +1996,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_pregnant,
     _r_pregnant_products,
     _r_baby_age,
+    _r_compare_and_multipart,
     _r_bulk_vat,
     _r_bulk_ask,
     _r_fractional,

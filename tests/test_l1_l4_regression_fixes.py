@@ -125,3 +125,42 @@ async def test_group1_no_false_complaints_or_bulk_vat_or_privacy_storage(tmp_pat
             r5 = await _chat(cl, "Thông tin họ tên, số điện thoại và địa chỉ đặt hàng của mình được bảo mật thế nào?")
             assert "bảo mật" in r5["reply"].lower()
             assert "ngăn mát" not in r5["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_group2_multipart_and_comparisons(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            r1 = await _chat(cl, "Mã DT-YDT70HQ giá bao nhiêu và hàm lượng yến mấy %?")
+            assert "380.000đ" in r1["reply"] and "35%" in r1["reply"]
+
+            r2 = await _chat(cl, "Mua 1 khay màng co DTNest đường phèn 254k tiết kiệm được bao nhiêu so với 6 hũ lẻ 45k?")
+            assert "16.000đ" in r2["reply"]
+
+            r3 = await _chat(cl, "Hộp quà đường phèn KhaNest 240k và DTNest 290k đều có sẵn quai hay túi xách đi biếu chứ?")
+            assert "quai" in r3["reply"].lower() or "túi" in r3["reply"].lower()
+
+            r4 = await _chat(cl, "Sản phẩm TPBS Sữa yến dành cho trẻ em của DTNest giá lẻ và giá khay bao nhiêu?")
+            assert "60.000đ" in r4["reply"] and "230.000đ" in r4["reply"]
+
+            r5 = await _chat(cl, "Túi lưới thạch thanh 500g và túi lưới 1000g tính theo gam thì giá bằng nhau không?")
+            assert "60.000đ" in r5["reply"] and "120.000đ" in r5["reply"]
+
+            r6 = await _chat(cl, "Hộp Okinawa 100g 85k khác Gói zip Okinawa 100g 70k như thế nào?")
+            assert "5 gói" in r6["reply"].lower() and "85.000đ" in r6["reply"] and "70.000đ" in r6["reply"]
+
+            r7 = await _chat(cl, "Gói zip rong nho Okinawa 100g giá bao nhiêu và mua mấy gói thì được tặng thêm 1 gói?")
+            assert "70.000đ" in r7["reply"] and "4" in r7["reply"]
+
+            r8 = await _chat(cl, "Hũ yến trẻ em DTNest giá mấy tiền và bé 2 tuổi uống liều lượng thế nào?")
+            assert "46.000đ" in r8["reply"] and "1/2" in r8["reply"]
+
+            r9 = await _chat(cl, "Sữa yến trẻ em DTNest giá hũ lẻ với khay 4 hũ bao nhiêu và có chứa bột sữa không?")
+            assert "60.000đ" in r9["reply"] and "230.000đ" in r9["reply"] and "bột sữa" in r9["reply"].lower()
+
+            r10 = await _chat(cl, "6 hũ lẻ yến đường phèn DTNest với 1 lốc 6 hũ đường phèn DTNest giá lần lượt bao nhiêu?")
+            assert "270.000đ" in r10["reply"] and "264.000đ" in r10["reply"]
+
