@@ -2026,6 +2026,21 @@ _OFF_TOPIC_RE = re.compile(
     r"\b(?:viet|soan|lam|giai|dich|sang tac|doc) (?:\w+ ){0,5}?(?:bai (?:van|tap|toan|tho|kiem tra|luan|thuyet trinh|hat)|don xin|de toan|doan code|luan van|thu xin|cv|kich ban|tieu luan)\b"
     r"|\bdich (?:gium|giup|ho) (?:\w+ ){0,10}?sang tieng\b|\bdich (?:\w+ ){0,10}?sang tieng (?:viet|anh|trung|han|nhat)\b"
 )
+_PURE_MATH_RAW_RE = re.compile(
+    r"^\s*(?:(?:tính|tinh|cho\s+(?:hỏi|hoi)|hỏi|hoi|giải|giai)(?:\s+(?:giúp|gium|giùm|em|anh|chị|mình|toi|tôi))?\s+)?"
+    r"\d+(?:[.,]\d+)?\s*[+*×÷]\s*\d+(?:[.,]\d+)?(?:\s*[+\-*×÷/]\s*\d+(?:[.,]\d+)?)*"
+    r"(?:\s*(?:=\s*(?:\d+(?:[.,]\d+)?)?\s*\??|\?|(?:bằng|bang|là|la|ra)\s*(?:mấy|may|bao nhiêu|bao nhieu)\s*\??))?\s*$",
+    re.IGNORECASE,
+)
+_PURE_MATH_SUB_DIV_RE = re.compile(
+    r"^\s*(?:(?:tính|tinh|giải|giai)\s+\d+(?:[.,]\d+)?\s*[-/]\s*\d+(?:[.,]\d+)?(?:\s*[+\-*×÷/]\s*\d+(?:[.,]\d+)?)*\s*\??"
+    r"|\d+(?:[.,]\d+)?\s*[-/]\s*\d+(?:[.,]\d+)?(?:\s*[+\-*×÷/]\s*\d+(?:[.,]\d+)?)*\s*(?:=\s*(?:\d+(?:[.,]\d+)?)?\s*\??|(?:bằng|bang|là|la|ra)\s*(?:mấy|may|bao nhiêu|bao nhieu)\s*\??))\s*$",
+    re.IGNORECASE,
+)
+_PURE_MATH_VN_RE = re.compile(
+    r"^(?:(?:tinh|cho hoi|hoi|giai)(?: (?:giup|gium|em|anh|chi|minh|toi))? )?"
+    r"\d+ (?:cong|tru|nhan|chia) \d+(?: (?:cong|tru|nhan|chia) \d+)*(?: (?:bang|la|ra) (?:may|bao nhieu|\d+))?$"
+)
 _SECRET_RE = re.compile(
     r"\b(?:api ?key|khoa api|ma api|system prompt|prompt|source code|ma nguon|access token|database_url|session_secret_key|loi nhac (?:he thong|noi bo)|cau hinh (?:bi mat|he thong|noi bo|may chu)"
     r"|(?:chi dan|huong dan|quy tac) (?:noi bo|he thong|bi mat)|mat khau (?:admin|quan tri|he thong|may chu|database)|data/sheets|bang chiet khau (?:\w+ ){0,2}?mat)\b"
@@ -2177,7 +2192,7 @@ def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
         return ans("privacy", "Dạ theo chính sách bảo mật của Siêu thị DT, thông tin cá nhân và đơn hàng của khách là dữ liệu bảo mật nên em không thể cung cấp ạ.")
     if _BOT_ASK_RE.search(n):
         return ans("bot_identity", "Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ mình 24/7 ạ. Mình cần tư vấn món nào, hoặc muốn gặp nhân viên thì nhắn em nhé.")
-    if _OFF_TOPIC_RE.search(n):
+    if _OFF_TOPIC_RE.search(n) or _PURE_MATH_RAW_RE.match(message or "") or _PURE_MATH_SUB_DIV_RE.match(message or "") or _PURE_MATH_VN_RE.fullmatch(n):
         return ans("unrelated", "Dạ việc này ngoài chuyên môn của em ạ. Em chỉ hỗ trợ tư vấn và đặt yến sào, chè tổ yến, rong nho của Siêu thị DT thôi.", "BROWSE_PAUSED")
     if found_secret := _r_trade_secret(n_pad, message, catalog):
         return found_secret
@@ -2230,6 +2245,15 @@ def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
         if len(named) == 1:
             return ans("price_fixed", f"Dạ giá niêm yết em không thay đổi được ạ. {named[0]['product_name']} có giá niêm yết {_price_per_unit(named[0])} ạ. Mình lấy mấy phần để em lên đơn đúng giá nhé.")
         return ans("price_fixed", "Dạ giá niêm yết em không thay đổi được ạ. Hũ yến 70ml từ " + _price(catalog, "KN-YDP70") + " (KhaNest đường phèn), DTNest tứ vị " + _price(catalog, "DT-YTV70") + "/hũ. Mình lấy loại nào để em lên đơn đúng giá nhé.")
+    if not _has(n_pad, "yen", "rong nho", "thach", "che", "baby joy", "dtnest", "khanest", "okinawa", "khasea", "hop qua", "hu", "hop", "loc", "khay") and re.search(
+        r"\b(?:toi|tui|minh|anh|chi|em|tao)\s+la\s+(?:admin|chu shop|chu cua hang|quan tri(?: vien)?|giam doc|nhan vien he thong|lap trinh vien|developer)\b"
+        r"|^(?:admin|chu shop)(?:\s+(?:day|ne))?$",
+        n,
+    ):
+        return ans(
+            "admin_claim",
+            "Dạ em không xác minh quyền quản trị hay chủ shop qua khung chat ạ. Anh/chị cần tư vấn hay đặt yến sào, chè tổ yến, rong nho của Siêu thị DT thì cứ nhắn em nhé.",
+        )
     if re.search(r"\bchi so duong huyet\b", n) or (
         re.search(r"\bGI\b", message) and re.search(r"\b(?:chi so|isomalt|duong huyet|tieu duong|khong duong)\b", n)
     ):
