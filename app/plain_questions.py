@@ -205,8 +205,10 @@ def plain_answer(
     if rong:
         if has("calo|kcal|nang luong"):
             return "Dạ 100g rong nho tách nước khoảng 40–45 kcal ạ.", ok
+        if has("ngam") and has("qua dem|sang mai|de toi|de chieu|de lau|tu lanh|ngan mat"):
+            return "Dạ không nên ngâm rong nho để qua đêm ạ. Anh/chị chỉ ngâm nước sạch 3–5 phút và dùng trong vòng 30 phút, chấm tới đâu ăn tới đó để giữ độ giòn nhé.", ok
         if has("ngam (?:xong|roi|san)|da ngam") and has("de|den|bao lau|chieu|toi"):
-            return "Dạ rong ngâm xong mình dùng trong vòng 30 phút, chấm tới đâu ăn tới đó để không bị xẹp ạ.", ok
+            return "Dạ rong ngâm xong anh/chị dùng trong vòng 30 phút, chấm tới đâu ăn tới đó để không bị xẹp ạ.", ok
         if has("gion"):
             return "Dạ ngâm nước sạch 3–5 phút cho nở, rồi ngâm nước đá lạnh 2 phút cho giòn, vớt ra để ráo ạ.", ok
         if has("ngam|ngma"):
@@ -244,7 +246,17 @@ def plain_answer(
     if has("mo (?:nap|ra|hu|roi)|da mo|khui") and has("de|giu|bao quan|thi sao|bao lau|khong het"):
         return f"Dạ mở rồi thì mình giữ lạnh 4–8°C và dùng hết trong {'24 giờ' if code.startswith('KN-') else '24–48 giờ'} ạ." if yen and "che yen" not in nname else f"Dạ {str(about.get('storage_guide') or MISS).strip().rstrip('.')} ạ.", ok
     if has("bao quan|giu sao|de phong|ngoai ban|nhiet do phong|cat o dau|de (?:o )?dau"):
-        return f"Dạ {str((jar or about).get('storage_guide') or '').strip().rstrip('.').replace('Bảo quản', 'bảo quản', 1)} ạ.", ok
+        src_p = jar or about
+        store_txt = str(src_p.get("storage_guide") or "").strip().rstrip(".")
+        use_txt = str(src_p.get("usage_guide") or "").strip().rstrip(".")
+        if has("cach uong|cach dung|uong ngon|dung ngon") and use_txt:
+            tail_s = f"; {store_txt[0].lower() + store_txt[1:]}" if store_txt else "; bảo quản nơi khô thoáng, tránh ánh nắng trực tiếp" if "baby joy" in nname else ""
+            return f"Dạ {use_txt[0].lower() + use_txt[1:]}{tail_s} ạ.", ok
+        if store_txt:
+            return f"Dạ {store_txt.replace('Bảo quản', 'bảo quản', 1)} ạ.", ok
+        if use_txt:
+            return f"Dạ {use_txt[0].lower() + use_txt[1:]} ạ. Phần bảo quản chi tiết em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ.", ok
+        return MISS, missing
     if has("nhat long|so che|nau lai|phai nau"):
         return f"Dạ không cần ạ, {name} dùng được ngay.", ok
     if has("qua tang|tang gi|goi tang|tang kem|duoc tang|duoc \\d+ goi") and rong:

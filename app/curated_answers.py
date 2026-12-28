@@ -418,7 +418,8 @@ def _r_saffron_fragrant(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswe
 
 
 def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
-    bulk = _has(n, "hoa don", "vat", "in logo", "logo rieng", "chiet khau", "dai ly", "mua si", "gia si")
+    n_vat = re.sub(r"\b(?:thuc|dong) vat\b", " ", n)
+    bulk = _has(n_vat, "hoa don", "vat", "in logo", "logo rieng", "chiet khau", "dai ly", "mua si", "gia si")
     big_qty = re.search(r"\b(\d{2,})\s*(hop|hu|thung|loc|phan)\b", n)
     if not (bulk or (big_qty and int(big_qty.group(1)) >= 50)):
         return None
@@ -2585,7 +2586,14 @@ def match_health_answer(
     allergy = care.get("allergy")
     if allergy and not ordering:
         here = "allergy" in new
-        if allergy == "yen" and (here or use_q or (says_yen and not price_q)):
+        if allergy == "yen" and (
+            here
+            or (
+                not (new & {"meds", "chronic", "surgery", "natri"})
+                and not re.search(r"\b(?:thuoc|tuong tac|tai lieu|bang tra cuu)\b", n)
+                and (use_q or (says_yen and not price_q))
+            )
+        ):
             extra = ", yến đông trùng có 35% tổ yến" if "dong trung" in n else ""
             return ans("allergy", f"Dạ dị ứng tổ yến thì anh/chị đừng dùng yến ạ{extra}. Mình có thể xem rong nho hoặc thạch rong nho nhé.")
         if allergy == "me" and (here or re.search(r"\b(?:sot|me|thanh phan)\b", n) or (rong and use_q)):
@@ -2613,12 +2621,15 @@ def match_health_answer(
         head = "Dạ dòng DTNest không đường dùng Isomalt, không dùng đường kính sucrose. Số gam đường tổng chưa có trong công bố — " if sugar_free else "Dạ số gam đường trong mỗi hũ chưa có trong công bố — "
         return ans("sugar_gram", f"{head}Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", state="CONSULT_MISSING_FIELD")
 
-    if re.search(r"\b(?:bao nhieu|bn)\s*(?:mg|g|gam)?\s*natri\b|\bnatri\b.*\b(?:bao nhieu|bn|mg)\b", n):
+    if re.search(r"\b(?:bao nhieu|bn|ham luong|co ghi|ghi)\b.*\bnatri\b|\bnatri\b.*\b(?:bao nhieu|bn|mg|khong)\b", n):
         return ans("natri_missing", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ. Với chế độ hạn chế natri và cao huyết áp, anh/chị nên hỏi bác sĩ về giới hạn phù hợp nhé.", state="CONSULT_MISSING_FIELD")
     if care.get("natri") and "isomalt" in n:
         return ans("natri_isomalt", "Dạ Isomalt là chất tạo ngọt ăn kiêng thay đường kính của dòng DTNest không đường, không thay thế việc kiểm soát natri hay cho phép dùng tùy ý ạ. Anh/chị nên theo hướng dẫn bác sĩ nhé.")
     if care.get("chemo") and not ordering:
-        if "chemo" in new or (asks_safety_or_use and (not names_other_product or says_yen)):
+        switched_medical = bool(new & {"natri", "meds", "chronic", "surgery", "allergy"}) or bool(
+            re.search(r"\b(?:natri|huyet ap|thuoc tay|phau thuat|di ung)\b", n)
+        )
+        if "chemo" in new or (asks_safety_or_use and not switched_medical and (not names_other_product or says_yen)):
             who = "Mẹ" if re.search(r"\bme\b", n) else "Bố" if re.search(r"\b(?:bo|ba)\b", n) else "Người thân"
             return CuratedAnswer("care_chemo", f"Dạ em rất chia sẻ cùng gia đình ạ. {who} đang hóa trị thì anh/chị nên hỏi bác sĩ điều trị trước khi dùng; nếu bác sĩ đồng ý bồi bổ thêm, có thể tham khảo DTNest đường phèn 70ml ({p('DT-YDP70')}/hũ) ạ.", product_codes=_in_stock(catalog, ["DT-YDP70"]), business_state=med, image_mode="products")
 
@@ -3232,7 +3243,7 @@ def match_policy_answer(
         return ans("contact", "Dạ email bên em là info@dtvietnam.com, hotline 0833.41.6868 ạ.")
     if has("khu cong nghiep|kcn") and has("nha may|xuong|shop|dia chi"):
         return ans("contact", "Dạ nhà máy và showroom đều ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 ạ.")
-    if topic == "vat" and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
+    if topic == "vat" and not has("bao mat|quyen rieng tu") and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
         return ans("contact", "Dạ anh/chị gửi em tên công ty, mã số thuế, địa chỉ và email nhận hóa đơn nhé. Em chuyển Phòng Kinh doanh xuất VAT cho mình ạ.")
     if food == "viet_quat" and has("khi nao|bao gio|chung nao|ngay nao|bao lau") and has("nhap|ve|co (?:lai|hang)|lai"):
         blue = catalog.get_by_code("BJVVQ")

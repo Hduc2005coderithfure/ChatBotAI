@@ -381,8 +381,28 @@ _ORDER_FOLLOWUP_RE = re.compile(
 )
 
 
+_NON_ORDER_QUERY_RE = re.compile(
+    r"\b(?:tiet kiem|chenh nhau|lech nhau|re hon bao nhieu|so voi|xem hinh|gui hinh|xem anh|gui anh"
+    r"|bang du lieu|thanh phan|bao mat|quyen rieng tu|giao binh thuong|may gio giao|bao gio giao|khi nao giao|co duoc giam|giam duoc bao nhieu)\b"
+)
+_POLITE_ORDER_Q_RE = re.compile(
+    r"^(?:da |shop oi |em oi |ad oi |vay |the |ok )?"
+    r"(?:cho (?:anh|chi|em|minh|toi|tui)(?: (?:lay|dat|mua))?|lay|dat|chot)"
+    r"(?: (?:cho|giup) (?:anh|chi|em|minh))?(?: them)?\s+\d{1,3}\s*(?:hop qua|hop|hu|loc|khay|tho|chen|tui|goi)\b"
+)
+
+
 def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: bool = False) -> bool:
-    if any(p in norm_msg for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
+    if _NON_ORDER_QUERY_RE.search(norm_msg) and not re.search(r"\b(?:chot don|len don|tao don|mua ngay|chot giup)\b", norm_msg):
+        return False
+    if re.search(r"\bdat hang\b", norm_msg) and re.search(r"\b(?:thi|vao|neu|co duoc|binh thuong|may ngay|bao lau|khi nao)\b", norm_msg) and not re.search(r"\b\d+\s*(?:hop qua|hop|hu|loc|khay|tho|chen|tui|goi)\b", norm_msg):
+        return False
+    if any(re.search(rf"\b{re.escape(p)}\b", norm_msg) for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
+        return True
+    if _POLITE_ORDER_Q_RE.search(norm_msg.strip()) and not re.search(
+        r"\b(?:bao nhieu|gia sao|may tien|may nghin|may ngan|co sao|co bi|co can|xach tay|ky gui|may bay|mua \d+ tang \d+|co duoc giam|co duoc tinh|muc nao|combo|tong \d+|co phai|dung khong)\b",
+        norm_msg,
+    ):
         return True
     if ("?" in (message or "")) or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg)):
         return False
@@ -714,9 +734,14 @@ def detect_complaint_kind(message: str) -> str | None:
         return None
     if re.search(r"\b(?:sai|nham|lon) (?:so|sdt|so dien thoai|dia chi|ten|thong tin)\b|\b(?:so|sdt|dia chi)(?: dien thoai)? dung (?:la|ne|o)\b|\bthieu (?:\d+ |mot |hai )?(?:so|chu so)\b", n):
         return None  # "nhắn sai số điện thoại, số đúng là…": khách sửa thông tin nhận hàng, không phải giao nhầm
-    if re.search(r"\b(?:khong|ko) (?:\w+ ){0,2}?(?:keu|nghe|tieng|thay) (?:\w+ ){0,2}?bup\b|\bnap (?:\w+ ){0,2}?(?:bi )?(?:ho|phong)\b", n):
+    seal_phong = bool(re.search(r"\bnap (?:\w+ ){0,2}?(?:bi )?ho\b", n)) or (
+        bool(re.search(r"\bnap (?:\w+ ){0,2}?(?:bi )?phong\b", n))
+        and not re.search(r"\b(?:o|de|nhiet do|trong) phong\b", n)
+        and ((message or "").isascii() or "phồng" in low)
+    )
+    if re.search(r"\b(?:khong|ko) (?:\w+ ){0,2}?(?:keu|nghe|tieng|thay) (?:\w+ ){0,2}?bup\b", n) or seal_phong:
         return "seal"
-    if re.search(r"\b(?:giao|nhan|gui|hang|don|sao|bi) (?:\w+ ){0,3}?thieu\b(?! (?:mau|chat|gi|thong tin|bao nhieu))|\bthieu (?:\d+|hang|hoai|mat)\b", n) and not re.search(r"\bcon thieu\b", n):
+    if re.search(r"\b(?:giao|nhan|gui|hang|don|sao|bi) (?:\w+ ){0,3}?(?<!toi )thieu\b(?! (?:mau|chat|gi|thong tin|bao nhieu))|\b(?<!toi )thieu (?:\d+|hang|hoai|mat)\b", n) and not re.search(r"\bcon thieu\b", n):
         return "missing"
     if re.search(r"\bgiao (?:\w+ ){0,3}?(?:sai|nham|lon)\b|\bnhan (?:\w+ ){0,2}?(?:sai|nham)\b|\bsai (?:vi|loai|mon|hang|mau|san pham)\b|\bdat (?:\w+ ){1,6}?(?:lai giao|ma giao|ma lai giao|giao lai thanh)\b", n):
         # "Sai sản phẩm rồi, tôi muốn loại khác" khi đang chọn món: khách chỉnh lời gợi ý, không phải hàng giao nhầm.
@@ -905,7 +930,14 @@ def is_over_48h_damage_complaint(message: str) -> bool:
     m_days = re.search(r"\b(?:nhan|giao|toi|ve)(?: hang| duoc)? (\d+) ngay (?:roi|nay|qua)\b|\b(\d+) ngay (?:roi|nay) (?:moi|thi|ma)\b", norm)
     if m_days and int(m_days.group(1) or m_days.group(2)) > 2 and re.search(r"\b(?:vo|be|nut|hong|mop|rach|ho nap|phong nap)\b", norm):
         return True
-    return bool(re.search(r"\b(?:tuan truoc|thang truoc|qua 48\s*(?:h|gio)|qua 2 ngay|tu may ngay truoc)\b", norm))
+    if re.search(r"\b(?:phau thuat|benh|kham|hoa tri|xa tri|sinh em be|sau sinh)\b", norm) and not re.search(r"\b(?:vo|be|nut|hong|loi|moc|hu hong|mop|rach|ho nap|phong nap)\b", norm):
+        return False
+    if re.search(r"\b(?:qua 48\s*(?:h|gio)|qua 2 ngay)\b", norm):
+        return True
+    return bool(
+        re.search(r"\b(?:tuan truoc|thang truoc|tu may ngay truoc)\b", norm)
+        and re.search(r"\b(?:vo|be|nut|hong|loi|moc|hu hong|mop|rach|ho nap|phong nap|giao|nhan|ship|don|khi|doi tra|hoan tien)\b", norm)
+    )
 
 
 def is_photo_request_message(message: str) -> bool:
@@ -3877,6 +3909,10 @@ class MvpBusinessEngine:
             wants = changes["explicit"] = False  # đang nhẩm giá, chưa đặt
         if TALK_NOT_ORDER_RE.search(n) and (not editing or "thi sao" in n):
             wants = False
+        if not items and (is_photo_request_message(message) or _NON_ORDER_QUERY_RE.search(n)) and not _FIRM_BUY_RE.search(n):
+            wants = changes["explicit"] = False
+        if not items and "?" in message and not _POLITE_ORDER_Q_RE.search(n.strip()) and not _FIRM_BUY_RE.search(n):
+            wants = changes["explicit"] = False
         if not items and re.search(r"\b(?:bao nhieu|tinh tien|gia sao|gia the nao)\b", n) and not re.search(r"\b(?:lay|dat|chot)\b.*\b(?:nhe|nha|di)\b", n):
             wants = False
         if changes["explicit"] and asked and not items and re.search(r"\b(?:co|duoc) (?:\w+ ){0,3}?(?:khong|chua)$", n) and not re.search(r"\b(?:cho|lay|mua|dat) (?:\w+ ){0,3}?\d|\d (?:hu|hop|loc|khay|goi|chen|tui)\b", n):
@@ -7148,7 +7184,12 @@ class MvpBusinessEngine:
 
         # 3U. Baby Joy: "vậy lấy vị dâu 2 hộp" sau khi vừa hỏi Baby Joy
         bj_m = re.search(r"\bvi\s+(dau|dua luoi|xoai|vai|viet quat)\b", norm_msg)
-        if bj_m and not _extract_phone_candidate(message)[0] and any("baby joy" in normalize_vn(str((catalog.get_by_code(c) or {}).get("product_name") or "")) for c in last_codes):
+        bj_is_order = _has_order_verb_signal(message, norm_msg, has_active_draft=bool(active_draft)) or (
+            not _NON_ORDER_QUERY_RE.search(norm_msg)
+            and "?" not in message
+            and not re.search(r"\b(?:thanh phan|du lieu|ghi|the nao|bao nhieu|gia|cach dung|cach uong|bao quan|hsd|han dung|vi gi|vi nao|co gi|hinh|anh)\b", norm_msg)
+        )
+        if bj_m and bj_is_order and not _extract_phone_candidate(message)[0] and any("baby joy" in normalize_vn(str((catalog.get_by_code(c) or {}).get("product_name") or "")) for c in last_codes):
             bj_qty_m = re.search(r"\b(\d{1,3})\s*(?:hop|chai|phan)?\b", _normalize_order_terms(message))
             bj_cands = [
                 p for p in catalog.products
@@ -9313,6 +9354,10 @@ class MvpBusinessEngine:
         max_budget = prod_search["max_budget"]
         min_budget = prod_search["min_budget"]
         pol_scored = catalog.search_policies_scored(message, limit=2)
+        if not pol_scored and re.search(r"\b(?:bao mat|quyen rieng tu)\b", norm_msg):
+            priv = next((p for p in catalog.policies if str(p.get("policy_id") or "").upper() == "POL_PRIVACY_01"), None)
+            if priv is not None:
+                pol_scored = [(60, 60, priv)]
         matched_policies = [p for _, _, p in pol_scored]
         top_pol_direct = pol_scored[0][1] if pol_scored else 0
         req_attrs = detect_requested_attributes(message)
@@ -9360,7 +9405,7 @@ class MvpBusinessEngine:
                 and not explicit_codes
                 and max_budget is None
                 and min_budget is None
-                and not prod_search.get("resolved_from_memory")
+                and (not prod_search.get("resolved_from_memory") or (not mentions_product_anchor and top_pol_direct >= 34))
                 and not (
                     mentions_product_anchor
                     and "price" in req_attrs
@@ -9375,7 +9420,7 @@ class MvpBusinessEngine:
                 matched_policies
                 and max_budget is None
                 and min_budget is None
-                and not prod_search.get("resolved_from_memory")
+                and (not prod_search.get("resolved_from_memory") or (not mentions_product_anchor and top_pol_direct >= 34))
                 and not (matched_products and req_attrs)
                 and not (matched_products and has_product_exploration_intent)
                 and not explicit_codes

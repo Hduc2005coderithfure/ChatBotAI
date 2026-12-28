@@ -3084,6 +3084,11 @@ def match_product_line_showcase(
         return None
     if detect_fractional_or_split_request(query):
         return None
+    if re.search(
+        r"\b(?:chat tao dong|thuc vat|dong vat|gelatin|thuan chay|an chay|chenh nhau|lech nhau|so voi|khac nhau)\b",
+        normalize_vn(query),
+    ):
+        return None
     if catalog.find_explicit_codes(query):
         return None
     min_b, max_b = parse_budget_range(query)

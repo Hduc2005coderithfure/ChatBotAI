@@ -862,7 +862,7 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         count = re.search(r"(\d) (?:hũ|chén)", str(p["product_name"]))
         bag = ", kèm quai hoặc túi xách để biếu" if re.search(r"\b(?:quai|tui)\b", n) else ""
         return say("need_box", f"Dạ hộp màu {colors[0]} là {p['product_name']}, gồm {count.group(0) if count else 'đủ bộ'}, giá {fmt_vnd(int(p['price_vnd']))}{bag} ạ. Mình chọn mẫu này nhé?", [p])
-    if len(pointed) >= 2 and re.search(r"%|\bphan tram\b|\bty le\b", f"{message.lower()} {n}") and re.search(r"\byen\b", n):
+    if not re.search(r"\bdi ung\b", n) and len(pointed) >= 2 and re.search(r"%|\bphan tram\b|\bty le\b", f"{message.lower()} {n}") and re.search(r"\byen\b", n):
         rows = [(p, m.group(1)) for p in pointed[:3] if (m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")))]
         if len(rows) == len(pointed[:3]):
             head = f"Dạ đều là {rows[0][1]}% tổ yến theo thành phần công bố ạ:" if len({x for _, x in rows}) == 1 else "Dạ theo thành phần công bố ạ:"
@@ -870,7 +870,7 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             calm = re.search(r"\bkieng (?:duong|ngot)\b", n) or old.get("who") == "kieng_ngot" or old.get("sick")
             tail = "Mình kiêng đường thì chọn mẫu dùng Isomalt nhé." if calm and any(product_line(p) == "khong_duong" for p, _ in rows) else "Mình thích mẫu nào ạ?"
             return say("need_pct", f"{head}\n{body}\n{tail}", [p for p, _ in rows])
-    if (re.search(r"\b(?:ty le|phan tram)\b", n) or "%" in message) and re.search(r"\byen\b", n) and shown or len(shown) >= 2 and re.search(r"\b(?:co|luong|nhieu|to) yen (?:nhu|ngang|bang) nhau\b", n):
+    if not re.search(r"\bdi ung\b", n) and ((re.search(r"\b(?:ty le|phan tram)\b", n) or "%" in message) and re.search(r"\byen\b", n) and shown or len(shown) >= 2 and re.search(r"\b(?:co|luong|nhieu|to) yen (?:nhu|ngang|bang) nhau\b", n)):
         rows = [(p, m.group(1)) for p, _ in shown if (m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")))]
         if rows:
             body = "\n".join(f"- {p['product_name']}: {pct}% tổ yến" for p, pct in rows)

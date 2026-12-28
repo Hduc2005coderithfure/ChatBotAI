@@ -2191,7 +2191,7 @@ def talk_answer(
     bare_n = re.match(r"(?:(?:vay|the|neu|thoi) )*(?:mua|lay|dat) (\d{1,2})(?= (?:thi|nhe|nha|di)\b)", n)
     if qty is None and bare_n and about and not items and has(r"uu dai|giam|khuyen mai|tang|het bao nhieu|bao nhieu tien"):
         qty = int(bare_n.group(1))  # "lấy 3 thì có ưu đãi gì": số lượng của món đang nói
-    if said and confirm_price and not has(r"giam|bot|duoc tang|them"):
+    if said and confirm_price and not has(r"giam|bot|duoc tang|tang kem|qua tang|them"):
         if items:
             total, sub = int(draft.get("total_vnd") or 0), int(draft.get("subtotal_vnd") or 0)
             if said in (total, sub):
@@ -2296,7 +2296,7 @@ def talk_answer(
         return ans("genuine", "Dạ yến thật 100% của nhà máy D&T Khánh Hòa ạ. Mình kiểm tra bằng mã vạch đầu 893 trên hũ, mở nắp có tiếng 'bụp', và được xem hàng trước khi trả tiền.")
     if (has(r"hoa don|xuat bill") or re.search(r"\bVAT\b", message)) and asked:
         return ans("invoice", "Dạ bên em có hồ sơ chứng nhận ISO, HACCP, OCOP cho sản phẩm ạ. Hóa đơn cho đơn này em xin phép kiểm tra lại rồi báo mình nhé.", state="CONSULTING")
-    if has(r"(?:lay|mua|gia|ban|bo) si|(?<!bac )si khong|ban lai|dai ly|tap hoa") and not items:
+    if has(r"(?:lay|mua|gia|ban|bo) si|(?<!bac )si khong|ban lai|dai ly|(?:nhap|lay|mua|ban|mo|bo si|cho) (?:\w+ ){0,2}?tap hoa") and not has(r"(?:ngoai|o) tap hoa") and not items:
         box = " Yến hũ DTNest 60 hũ/thùng, KhaNest 90 hũ/thùng." if has("thung") else ""
         return ans("wholesale", f"Dạ bên em có bán sỉ ạ.{box} Giá sỉ do Phòng Kinh doanh báo theo số lượng, anh/chị cho em số điện thoại và món cần lấy để bên em gọi lại nhé.")
     if has(r"date|lo (?:hang|dang)|ngay san xuat|nsx|hsd") and has(r"xem|lo|cu the|bao gio|ngay nao|moi khong"):
@@ -2791,7 +2791,7 @@ def product_fact_answer(message: str, catalog: CatalogStore, refs: list[str]) ->
     text = re.sub(r"(?i)\bkn\b", "khanest", re.sub(r"(?i)\bbj\b", "baby joy", re.sub(r"(?i)\bvit(?=amin|\b)(?:amin)?", "vitamin", message)))
     n = re.sub(r"\btre e\b", "tre em", re.sub(r"\b(?:bn|bnh) do\b", "bao nhieu do", talk_norm(text)))
     n = re.sub(r"\b(?:hong|hem|khum|hok|hg|ko|k)\b", "khong", n)
-    if not n or len(n.split()) > 35 or re.search(r"\b(?:ship|giao hang|tieu duong|mang thai|bau|di ung|benh|thuoc)\b", n):
+    if not n or len(n.split()) > 35 or re.search(r"\b(?:ship|giao hang|tieu duong|mang thai|bau|di ung|benh|thuoc|bao mat)\b", n):
         return None
     if re.search(r"\b(?:doi|sua|cap nhat) dia chi\b", n):
         return None
@@ -2867,6 +2867,8 @@ def product_fact_answer(message: str, catalog: CatalogStore, refs: list[str]) ->
         if re.search(r"\bnang\b|\bcua kinh\b", n_store):
             if re.search(r"\bnang\b|\bkho\b|\bmat\b", g):
                 lead = "Dạ mình không nên để chỗ nắng ạ."
+        elif re.search(r"\bngam\b", n) and re.search(r"\b(?:qua dem|sang mai|tu lanh|ngan mat|de lau)\b", n):
+            return say("Dạ không nên ngâm rong nho để qua đêm ạ. Anh/chị chỉ ngâm nước sạch 3–5 phút và dùng trong vòng 30 phút để giữ độ giòn nhé.")
         elif re.search(r"\bngan mat\b|\btu lanh\b", n) and "ngan mat" in g:
             lead = "Dạ được ạ."
         body = f"{name}: {low1(guide)}" if lead == "Dạ" else f"Hướng dẫn cho {name}: {low1(guide)}"

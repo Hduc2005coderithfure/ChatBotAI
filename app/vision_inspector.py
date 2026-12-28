@@ -90,6 +90,9 @@ def detect_expiry_complaint_text(message: str) -> bool:
     """
     if not message or not message.strip():
         return False
+    low_raw = message.lower()
+    if not message.isascii() and "hết hẳn" in low_raw and not re.search(r"hết hạn|quá hạn|cận date|sát date|hết date|quá date|\bhsd\b", low_raw):
+        return False
     norm = normalize_vn(message)
     slang = normalize_messenger_slang(message)
     combined = f"{norm} {slang}".strip()
