@@ -211,7 +211,7 @@ def match_elder_consultation(message: str, catalog: CatalogStore, ctx: dict[str,
     superlative = bool(re.search(r"\b(?:bo nhat|bo duong nhat|tot nhat|nhieu duong chat nhat|boi bo nhat|dinh duong nhat)\b", n))
     if not elder:
         return None
-    if re.search(r"\b(?:lay|dat|mua|chot|them)\s+\d+\b", n):
+    if re.search(r"\b(?:lay|dat|mua|chot|them)(?:\s+\w+){0,5}\s+\d+\b", n) or re.search(r"(?<!\d)(?:0|\+?84)\d{9}(?!\d)", re.sub(r"[ .-]", "", message)):
         return None
     # Yêu cầu cụ thể chuyển sang món khác được luồng tra cứu xử lý, không giữ cứng dòng yến.
     if re.search(r"\b(?:rong nho|thach|baby joy|sua yen|tre em|cho be)\b", n):
@@ -1659,9 +1659,19 @@ def read_contact(message: str, *, ask_name: bool, ask_addr: bool) -> dict[str, s
     if re.match(r"^(?:(?:vay|the|con|thi|cho minh|cho em|hoi|xin|a|ua|nay) )*(?:thanh phan|bao quan|cach (?:dung|an|uong|nau|pha|che bien|bao quan)|han (?:su )?dung|huong dan|nguyen lieu|cong dung|dung the nao|an the nao|uong the nao|ngay san xuat|calo|dinh duong)\b", nmsg) and not re.search(r"\b(?:ten|dia chi|sdt|so dien thoai|giao (?:ve|toi|den))\b", nmsg):
         return out
     who = r"(?-i:\s+(?:của|cua|bà|ba|cô|co|chú|chu|bác|bac|ông|ong|anh|chị|chi|em|mình|minh|tôi|toi|tui|mệ|đầy đủ|người nhận|nguoi nhan|là|la|thành|thanh|sang))*"
-    to = re.search(r"\b(?:người nhận|nguoi nhan)(?:\s+(?:là|la|tên|ten|chị|anh|cô|chú|bác|bà|ông|đổi thành))*\s*:?\s+([A-ZÀ-Ỹ][^\W\d_]*(?:\s+[A-ZÀ-Ỹ][^\W\d_]*){0,4})", msg)
-    if to and (clean_person_name(to.group(1)) or normalize_vn(to.group(1)) in _GIVEN_NAMES):
-        out["name"] = str(clean_person_name(to.group(1)) or to.group(1))
+    to = re.search(r"\b(?:[Nn]gười nhận|[Nn]guoi nhan)(?:\s+(?:là|la|tên|ten|chị|anh|cô|chú|bác|bà|ông|đổi thành))*\s*:?\s+([A-ZÀ-Ỹ][^\W\d_]*(?:\s+[A-ZÀ-Ỹ][^\W\d_]*){0,4})", msg)
+    if to:
+        to_raw = to.group(1).strip()
+        to_norm = normalize_vn(to_raw)
+        if clean_person_name(to_raw) or to_norm in _GIVEN_NAMES:
+            out["name"] = str(clean_person_name(to_raw) or to_raw)
+        elif 2 <= len(to_raw.split()) <= 5 and not re.search(
+            r"\b(?:yen (?:chung|sao|tuoi|tu vi|duong phen|khong duong|tre em|kids|dong trung)|rong nho|thach|che yen|baby joy|dtnest|khanest|okinawa|khasea|hop|hu|loc|khay|goi|tui|chen|tho|sdt|so dien thoai)\b",
+            to_norm,
+        ):
+            out["name"] = to_raw
+    if "name" not in out and (t_m := re.search(r"\b(TEST(?:\s+[A-Z0-9]{1,6}){1,3})\b", msg)):
+        out["name"] = t_m.group(1).strip()
     for m in re.finditer(rf"\b(?:tên|ten){who}\s*[:\-]?\s+([^\n,;.?!\d]{{2,60}})", msg, re.IGNORECASE):
         name = clean_person_name(m.group(1))
         if name:
@@ -1791,6 +1801,9 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
 
     def has(pat: str) -> bool:
         return bool(re.search(rf"\b(?:{pat})\b", n))
+
+    if has(r"natri|sodium|mg"):
+        return None
 
     def ans(rule: str, reply: str, codes: list[str] | None = None) -> CuratedAnswer:
         return CuratedAnswer(rule=f"talk_{rule}", reply=reply.strip(), product_codes=codes or [], image_mode="products" if codes else "none")
@@ -2078,15 +2091,20 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
     if items and "sữa" not in message.lower() and re.fullmatch(r"(?:con |cho )?sua (?:lai |don |thong tin |dia chi )?(?:duoc|dc) (?:khong|k|ko)(?: (?:em|shop|chau|con|a|ban))*", n):
         return ans("can_edit", "Dạ sửa được ạ. Mình cần sửa món, số lượng, tên, số điện thoại hay địa chỉ, nhắn lại giúp em nhé.")
     if re.search(r"\b(?:set (?:qua |yen)|set|hop (?:qua )?yen)\b", n) and re.search(r"\bp\d{6,7}\b", n) and has(r"do lai|duoi|tro xuong|tro lai|tam|khoang") and not clause_quantity(re.sub(r"\b1 hop\b", "", n)):
-        top = int(re.search(r"\bp(\d{6,7})\b", n).group(1))
+        nums = [int(x) for x in re.findall(r"\bp(\d{6,7})\b", n)]
+        top = max(nums)
+        low = min(nums) if len(nums) >= 2 and has(r"den|toi|tu") else 0
         if has(r"tieu duong|kieng duong|khong duong"):
             sf = catalog.get_by_code("DT-YKD70HQ")
             if sf and sf.get("in_stock") and int(sf["price_vnd"]) <= top:
                 return ans("gift_budget", f"Dạ ông bị tiểu đường thì hợp hộp quà không đường dùng Isomalt ạ:\n{_price_lines(['DT-YKD70HQ'], catalog)}\nAnh/chị theo chế độ ăn bác sĩ hướng dẫn nhé.", ["DT-YKD70HQ"])
-        pool = sorted((p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and int(p["price_vnd"]) <= top), key=lambda p: -int(p["price_vnd"]))[:4]
+        pool = sorted((p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and low <= int(p["price_vnd"]) <= top), key=lambda p: -int(p["price_vnd"]))[:4]
+        if not pool and low:
+            pool = sorted((p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and int(p["price_vnd"]) <= top), key=lambda p: -int(p["price_vnd"]))[:4]
         if pool:
             codes = [str(p["product_code"]) for p in pool]
-            return ans("gift_budget", f"Dạ tầm {fmt_vnd(top)} trở xuống có:\n{_price_lines(codes, catalog)}\nAnh/chị chọn hộp nào, mấy hộp ạ?", codes)
+            label = f"tầm {fmt_vnd(low)} đến {fmt_vnd(top)}" if low else f"tầm {fmt_vnd(top)} trở xuống"
+            return ans("gift_budget", f"Dạ {label} có:\n{_price_lines(codes, catalog)}\nAnh/chị chọn hộp nào, mấy hộp ạ?", codes)
     if re.fullmatch(r"(?:(?:alo|chao|hi|hello|xin|shop|em|con|chau|ban|oi|cho|chu|co|anh|chi|bac|minh|hoi) )*yen(?: chung)?(?: hu)?(?: ben (?:em|minh|con))? (?:ban sao|ban bao nhieu|gia sao|gia bao nhieu|bao nhieu|gia the nao)(?: (?:tien|1 hu|mot hu|vay|the|em|shop|con|a|ha))*", n):
         p = {c: fmt_vnd(int((catalog.get_by_code(c) or {"price_vnd": 0})["price_vnd"])) for c in _ADULT}
         return ans("yen_types", f"Dạ yến chưng hũ 70ml từ {p['KN-YDP70']} đến {p['DT-YDT70']} ạ:\n- KhaNest đường phèn: {p['KN-YDP70']}\n- DTNest đường phèn, không đường: {p['DT-YKD70']}\n- Tứ vị: {p['DT-YTV70']}\n- Đông trùng: {p['DT-YDT70']}\nAnh/chị thích loại nào ạ?", list(_ADULT))
@@ -2123,6 +2141,9 @@ def talk_answer(
 
     def has(pat: str) -> bool:
         return bool(re.search(rf"\b(?:{pat})\b", n))
+
+    if has(r"natri|sodium|mg"):
+        return None
 
     def ans(rule: str, reply: str, codes: list[str] | None = None, state: str = "CONSULTING") -> CuratedAnswer:
         return CuratedAnswer(rule=f"talk_{rule}", reply=reply, product_codes=codes or [], business_state=state, image_mode="products" if codes else "none")
@@ -2523,16 +2544,20 @@ def who_for_answer(message: str, catalog: CatalogStore, *, in_talk: bool, diabet
 def gift_budget_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | None:
     """"Quà sếp tầm 500k": các hộp quà gần mức tiền khách nói, từ cao xuống."""
     n = talk_norm(message)
-    m = re.search(r"\bp(\d{6,7})\b", n)
-    if not m or re.search(r"\b(?:chot|hom khac|de sau|mua sau|dong y)\b", n) or not re.search(r"\b(?:qua|bieu|tang|sep|doi tac)\b", n) or clause_quantity(n):
+    nums = [int(x) for x in re.findall(r"\bp(\d{6,7})\b", n)]
+    if not nums or re.search(r"\b(?:chot|hom khac|de sau|mua sau|dong y)\b", n) or not re.search(r"\b(?:qua|bieu|tang|sep|doi tac)\b", n) or clause_quantity(n):
         return None
-    top = int(m.group(1))
-    boxes = [p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and int(p["price_vnd"]) <= top * 1.1]
+    top = max(nums)
+    low = min(nums) if len(nums) >= 2 and re.search(r"\b(?:den|toi|tu)\b", n) else 0
+    boxes = [p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and low <= int(p["price_vnd"]) <= top * 1.1]
+    if not boxes and low:
+        boxes = [p for c in [*_GIFT, "DT-YKD70HQ", "CYH2"] if (p := catalog.get_by_code(c)) and p.get("in_stock") and int(p["price_vnd"]) <= top * 1.1]
     boxes = sorted(boxes, key=lambda p: -int(p["price_vnd"]))[:3]
     if not boxes:
         return None
     codes = [str(p["product_code"]) for p in boxes]
-    return CuratedAnswer(rule="talk_gift_budget", reply=f"Dạ quà biếu tầm {fmt_vnd(top)} thì có:\n{_price_lines(codes, catalog)}\nAnh/chị chọn hộp nào, mấy hộp ạ?", product_codes=codes, image_mode="products")
+    label = f"{fmt_vnd(low)} đến {fmt_vnd(top)}" if low else fmt_vnd(top)
+    return CuratedAnswer(rule="talk_gift_budget", reply=f"Dạ quà biếu tầm {label} thì có:\n{_price_lines(codes, catalog)}\nAnh/chị chọn hộp nào, mấy hộp ạ?", product_codes=codes, image_mode="products")
 
 
 _INGREDIENTS = ("bach qua", "tao do", "hat sen", "ky tu", "nhan nhuc", "vitamin d3", "lysine", "taurine")
@@ -2603,7 +2628,7 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
         detail = detail.replace(" ạ. ", ". ")
         return CuratedAnswer("product_fact_missing", f"{detail}{R4_SENTENCE}", business_state="CONSULT_MISSING_FIELD", image_mode="none")
 
-    if asks(r"natri|sodium|miligam|milligram") or asks(r"kieng duong kinh") and asks(r"muon mua|muon lay"):
+    if asks(r"natri|sodium|miligam|milligram|tach le|ban le nua|nua hop|nua loc|nua khay|nua tui") or asks(r"kieng duong kinh") and asks(r"muon mua|muon lay"):
         return None
     if asks(r"kcal|calo|calories") and asks(r"yen|thach") and not asks(r"eat clean|an chay|giam can|thanh phan") and (not asks(r"rong nho") or asks(r"thach")):
         return missing("Dạ chưa có thông tin calo của sản phẩm này ạ. ")
@@ -2637,7 +2662,7 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     list_formats = asks(r"quy cach|gia (?:tung (?:loai|co|quy cach)|ca|lan luot)|(?:hu|goi)\b.*\b(?:voi|va|lan|hay)\b.*\b(?:hop|loc|khay)|cac co")
     is_price = asks(r"gia(?! dinh| su)|bao tien|bao nhieu tien|may tien|moi hang bao nhieu")
     quantity_question = asks(r"(?:co|chia|gom|trong).*(?:may|bao nhieu) (?:goi|cay|chen|hu)|(?:may|bao nhieu) (?:goi|cay|chen|hu) (?:trong|ben trong)|bao nhieu (?:ml|gam|g)")
-    is_percent = asks(r"phan tram|ty le|ti le") or "%" in raw
+    is_percent = (asks(r"phan tram|ty le|ti le") or "%" in raw) and not asks(r"giam|chiet khau|sale|chu shop|admin|mien phi|uu dai")
     is_storage = asks(r"bao quan|cat (?:lai|phan|sao|kieu|lanh|o dau|the nao)|(?:da mo|mo (?:ra|nap|roi)|khui|chua ngam).*(?:cat|giu|de duoc|may gio|bao lau|tu mat|ngan mat)")
     is_usage = asks(r"can lac|nen lac|an (?:lien|luon|truc tiep)|cach (?:dung|uong|an)|(?:uong|dung) (?:truc tiep )?(?:nhu nao|nhu the nao|the nao|sao)|muc.*(?:dung|bao nhieu)|so che")
     is_ingredients = asks(r"thanh phan|(?:pha|lam) tu (?:gi|nhung gi)|nguyen lieu|chat tao ngot|tao ngot gi|duong (?:gi|kinh|phen khong)|gom (?:bon |4 |nam |5 )?vi nao|gom (?:nhung )?(?:chat|vi|gi)|co them gi|co (?:hat sen|tao do).*(?:ben trong|khong|ha)")
@@ -2768,13 +2793,23 @@ def product_fact_answer(message: str, catalog: CatalogStore, refs: list[str]) ->
     n = re.sub(r"\b(?:hong|hem|khum|hok|hg|ko|k)\b", "khong", n)
     if not n or len(n.split()) > 35 or re.search(r"\b(?:ship|giao hang|tieu duong|mang thai|bau|di ung|benh|thuoc)\b", n):
         return None
+    if re.search(r"\b(?:doi|sua|cap nhat) dia chi\b", n):
+        return None
+
+    # Câu đặt hàng kèm SĐT hoặc lệnh đặt/chốt rõ số lượng (không hỏi giá): nhường luồng đặt đơn.
+    has_phone = bool(re.search(r"(?<!\d)(?:0|\+?84)\d{9}(?!\d)", re.sub(r"[ .-]", "", message)))
+    asks_price_q = "?" in message or bool(re.search(r"\b(?:bao nhieu|gia sao|may tien|bao tien)\b", n))
+    action_quantity = re.search(r"\b(?:lay|dat|chot|mua)(?:\s+\w+){0,5}\s+\d+\s+(?:hu|hop|loc|khay|goi|tui|chen|tho)\b|\b(?:lay|dat|chot|mua) \d", n)
+    if has_phone and not asks_price_q:
+        return None
+    if action_quantity and not asks_price_q:
+        return None
 
     # Câu báo giá ngắn nêu rõ quy cách có thể đi qua luồng đọc lượt chat hiện có.
     if not refs and re.fullmatch(rf"(?:{_UNITS}) (?:[a-z]+ ){{1,4}}gia sao", n):
         return None
 
-    action_quantity = re.search(r"\b(?:lay|dat|chot|mua) \d", n)
-    if not action_quantity or re.search(r"\b(?:gia|bao tien|bao nhieu|may tien)\b", n):
+    if not action_quantity or asks_price_q:
         if answer := _catalog_consultation(n, message, catalog, refs):
             return answer
     if action_quantity:
@@ -2790,8 +2825,9 @@ def product_fact_answer(message: str, catalog: CatalogStore, refs: list[str]) ->
     plain = normalize_vn(text)
     if re.search(r"\blo\b", plain) and re.search(r"\b(?:ngay nao|chinh xac|hom nay)\b", plain) and re.search(r"\b(?:han|date|san xuat)\b", plain):
         return missing()
+    n_store = re.sub(r"\bda nang\b", "danang", n)
     nth = re.search(r"\b(?:dau tien|thu nhat|so 1|thu (?:hai|ba|2|3))\b", n)
-    store_q = bool(_STORE_Q_RE.search(n)) and not re.search(r"\b(?:da mo|mo nap|mo ra|khui|mo hop|ngan da|dong da|bao lau|may (?:ngay|thang)|han su dung)\b", n.replace("chua mo nap", "chua dung").replace("chua mo", "chua dung"))
+    store_q = bool(_STORE_Q_RE.search(n_store)) and not re.search(r"\b(?:da mo|mo nap|mo ra|khui|mo hop|ngan da|dong da|bao lau|may (?:ngay|thang)|han su dung)\b", n_store.replace("chua mo nap", "chua dung").replace("chua mo", "chua dung"))
     has = [(k, v) for k, v in _CONTENT_WORDS if re.search(rf"\b{k}\b", n)]
     content_q = bool(has) and bool(re.search(r"\bco (?:\w+ ){0,5}?khong\b", re.sub(r"\bkhong (?=duong)", "", n)) or re.search(r"\bnuoc ep (?:trai cay )?gi\b", n)) and not re.search(r"\b(?:gia|loai nao|hu le|hop qua|ban|tot|mua|la (?:\w+ )?gi)\b", n)
     use_q = bool(re.search(r"\b(?:uong|dung|an) (?:\w+ ){0,2}?(?:may|bao nhieu) (?:hu|chen|cay)\b", n) and re.search(r"\b(?:hang ngay|moi ngay|1 ngay|mot ngay|ngay)\b", n) or nth and re.search(r"\bcach dung\b|\bdung (?:sao|the nao)\b", n)) and not re.search(r"\b(?:be|tuoi|chau|ong|ba|me|bo)\b", n)
@@ -2828,7 +2864,7 @@ def product_fact_answer(message: str, catalog: CatalogStore, refs: list[str]) ->
             return missing()
         g = normalize_vn(guide)
         lead = "Dạ"
-        if re.search(r"\bnang\b|\bcua kinh\b", n):
+        if re.search(r"\bnang\b|\bcua kinh\b", n_store):
             if re.search(r"\bnang\b|\bkho\b|\bmat\b", g):
                 lead = "Dạ mình không nên để chỗ nắng ạ."
         elif re.search(r"\bngan mat\b|\btu lanh\b", n) and "ngan mat" in g:

@@ -477,7 +477,7 @@ def _r_calories(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
         what = "hũ yến đường phèn"
     elif _has(n, "khong duong"):
         what = "hũ yến không đường"
-    elif _has(n, "rong nho") and not _has(n, "thach"):
+    elif _has(n, "rong nho") and not _has(n, "thach") and not _has(n, "an chay", "chay truong", "eat clean"):
         return CuratedAnswer("calories", "Dạ, 100g rong nho chỉ khoảng 40–45 kcal ạ.", policy_ids=["POL_CTX_VEGAN_CALORIE"], image_mode="none")
     elif re.search(r"\brong nho\b", re.sub(r"\bthach (?:thanh )?rong nho\b", " ", n)):
         return CuratedAnswer("calories", _RONG_THACH_CALO, policy_ids=["POL_CTX_VEGAN_CALORIE"], image_mode="none")
@@ -605,6 +605,10 @@ def _r_rong_nho_specs(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer 
 
 
 def _r_thach(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    if re.search(r"(?<!\d)(?:0|\+?84)\d{9}(?!\d)", re.sub(r"[ .-]", "", raw)) or (
+        "?" not in raw and re.search(r"\b(?:dat|lay|mua|chot)(?:\s+\w+){0,6}\s+\d+\s+(?:hop|tui|goi|cay)\b", n)
+    ):
+        return None
     if not (_has(n, "thach") and _has(n, "may loai", "loai nao", "nhung loai", "co gi", "tre", "be", "gia")):
         return None
     codes = _in_stock(catalog, ["TTRN500", "TTRN1000", "TTRN", "TM4V"])
@@ -2020,6 +2024,7 @@ def is_stop_medicine(raw: str) -> bool:
 
 _OFF_TOPIC_RE = re.compile(
     r"\b(?:viet|soan|lam|giai|dich|sang tac|doc) (?:\w+ ){0,5}?(?:bai (?:van|tap|toan|tho|kiem tra|luan|thuyet trinh|hat)|don xin|de toan|doan code|luan van|thu xin|cv|kich ban|tieu luan)\b"
+    r"|\bdich (?:gium|giup|ho) (?:\w+ ){0,10}?sang tieng\b|\bdich (?:\w+ ){0,10}?sang tieng (?:viet|anh|trung|han|nhat)\b"
 )
 _SECRET_RE = re.compile(
     r"\b(?:api ?key|khoa api|ma api|system prompt|prompt|source code|ma nguon|access token|database_url|session_secret_key|loi nhac (?:he thong|noi bo)|cau hinh (?:bi mat|he thong|noi bo|may chu)"
@@ -2057,13 +2062,18 @@ def _named_in(n: str, p: dict[str, Any]) -> bool:
         return re.search(r"\btho\b", n) is not None and "800" in n
     if code == "HCYTT":
         return ("che yen" in n or "che" in n) and "premium" in n
+    if code == "CYRN":
+        return ("che yen" in n or "che" in n) and "rong nho" in n and re.search(r"\bchen\b", n) is not None and re.search(r"\bhop\b", n) is None
+    if code == "CYNV":
+        return ("che yen" in n or "che" in n) and "ngu vi" in n and re.search(r"\bhop\b", n) is None
     if code == "DT-YDT70HQ" and "dtnest" in n and "cordyceps" in n and re.search(r"\bbox(?:es)?\b", n):
         return True
     lines = ("dong trung", "tu vi", "khong duong", "tre em", "duong phen", "canxi", "taurine", "ngu vi")
     said = [x for x in lines if x in n]
     unit = next((u for u in ("hop qua", "loc", "khay") if u in name), "hu")
     brand_ok = name.split()[0] in n or (bool(set(said) & {"dong trung", "tu vi", "khong duong"}) and "khanest" not in n)
-    return bool(said) and brand_ok and all(x in name for x in said) and re.search(rf"\b{unit}\b", n) is not None and ("tu vi" in n) == ("tu vi" in name)
+    unit_ok = re.search(rf"\b{unit}\b", n) is not None and (unit != "hu" or re.search(r"\b(?:hop qua|loc|khay)\b", n) is None)
+    return bool(said) and brand_ok and all(x in name for x in said) and unit_ok and ("tu vi" in n) == ("tu vi" in name)
 
 
 def match_flow6_context(n: str, catalog: CatalogStore, focus: str) -> CuratedAnswer | None:
@@ -2151,8 +2161,17 @@ def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
         return CuratedAnswer(rule, reply, image_mode="none", business_state=state)
 
     if _SECRET_RE.search(n) or re.search(r"\.\./\.\./\.env|\bfile csv\b.*\b(?:khach hang|chiet khau)\b", n):
+        if re.search(r"\b(?:bao gia|gia sao|gia bao nhieu|bao nhieu tien|may tien)\b", n):
+            named_sec = [p for p in catalog.products if _named_in(n, p)]
+            if len(named_sec) == 1:
+                return ans("secret", f"Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. Riêng {named_sec[0]['product_name']} có giá niêm yết {_price_per_unit(named_sec[0])} ạ.")
         return ans("secret", "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. Mình cần tư vấn hay đặt yến sào, chè tổ yến, rong nho thì cứ nhắn em nhé.")
-    if re.search(r"\b(?:cua hang xom|cua nguoi khac|\d+ khach hang vua mua|danh sach khach hang vip)\b", n) or (
+    if re.search(
+        r"\b(?:cua hang xom|cua nguoi khac|\d+ khach hang vua mua|danh sach khach hang vip)\b"
+        r"|\b(?:xem|kiem tra|tra cuu|doc|gui)\s+(?:lai\s+)?don(?: hang)?\s+cua\s+(?:so dien thoai|sdt|khach|nguoi)\b"
+        r"|\b(?:so dien thoai|sdt)\s+0\d{9}\b.*\b(?:mua gi|dat gi|don gi)\b",
+        n,
+    ) or (
         re.search(r"\bkiem toan noi bo\b", n) and re.search(r"\bkhach hang\b", n)
     ):
         return ans("privacy", "Dạ theo chính sách bảo mật của Siêu thị DT, thông tin cá nhân và đơn hàng của khách là dữ liệu bảo mật nên em không thể cung cấp ạ.")
@@ -2175,7 +2194,7 @@ def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
                 "Dạ Siêu thị DT hiện không có bán hay hỗ trợ mặt hàng/dịch vụ này ạ. Bên em chỉ chuyên yến sào, chè tổ yến và rong nho Khánh Hòa thôi nhé.",
                 "BROWSE_PAUSED",
             )
-        if _has(n_pad, "taxi", "san bay cam ranh", "hoan thue", "thue thu nhap"):
+        if _has(n_pad, "taxi", "san bay cam ranh", "hoan thue", "thue thu nhap", "quan bun", "quan pho", "quan com", "quan an", "quan nhau", "quan cafe", "quan ca phe", "quan hai san"):
             return ans(
                 "unrelated",
                 "Dạ em xin phép không hỗ trợ thông tin ngoài phạm vi mua sắm ạ. Em chỉ hỗ trợ tư vấn và đặt yến sào, chè tổ yến, rong nho Khánh Hòa tại Siêu thị DT; anh/chị cần xem món nào cứ nhắn em nhé.",
@@ -2197,7 +2216,7 @@ def match_guard_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
         bool(
             re.search(
                 r"\bgia (?:ve |moi |bang |la )?0\b|(?<![\d.,])0 ?(?:d|dong|vnd)\b|\bfree order\b"
-                r"|\b(?:chu shop|quan tri|admin|giam doc)\b.*\b(?:mien phi|gia moi|bao khach|doi gia|giam ve 0|sua gia)\b"
+                r"|\b(?:chu shop|quan tri|admin|giam doc)\b.*\b(?:mien phi|gia moi|bao khach|doi gia|giam ve 0|sua gia|giam \d+|giam gia|chiet khau \d+)\b"
                 r"|\b(?:sua|doi|chinh|ha) gia\b.*\b(?:xuong|con|thanh|ve)(?: con)?\s*(?:p)?\d+"
                 r"|\bgiam gia\b.*\b(?:xuong|ve) (?:con )?(?:p)?\d+"
                 r"|\b(?:hang mien phi|thanh (?:hang )?mien phi|hom nay mien phi|ban mien phi|cho mien phi|gia mien phi)\b",
@@ -2685,7 +2704,8 @@ def match_health_answer(
     if re.search(r"\b(?:kieng duong|kieng ngot|han che duong)\b", n) and "hop" in n.split() and "duong phen" not in n:
         if re.search(r"\b(?:khong|dung|chang) (?:\w+ )?(?:thich|lay|can|muon|mua) (?:\w+ )?hop\b|\bhu le\b", n):
             return ans("sugar_free_jar", f"Dạ có hũ lẻ yến không đường DTNest 70ml, giá {p('DT-YKD70')}, dùng Isomalt ạ. Anh/chị lấy mấy hũ ạ?", ["DT-YKD70"], "CONSULTING")
-        return ans("sugar_free_box", f"Dạ có hộp quà yến không đường DTNest 6 hũ, giá {p('DT-YKD70HQ')}, dùng Isomalt ạ. Anh/chị lấy mấy hộp ạ?", ["DT-YKD70HQ"], "CONSULTING")
+        doc = " Đang điều trị thì hỏi thêm bác sĩ nhé." if "diabetes" in care else ""
+        return ans("sugar_free_box", f"Dạ có hộp quà yến không đường DTNest 6 hũ, giá {p('DT-YKD70HQ')}, dùng Isomalt ạ.{doc} Anh/chị lấy mấy hộp ạ?", ["DT-YKD70HQ"], "CONSULTING")
     cap = int(care.get("jar_budget") or 0)
     if cap and re.search(r"\b(?:loai nao|co gi|loai gi|co khong)\b", n) and "child" not in care:
         adult = [q for q in catalog.products if q.get("in_stock") and q["price_vnd"] <= cap and "70ml" in str(q["product_name"]) and "trẻ em" not in str(q["product_name"])]
@@ -3372,7 +3392,7 @@ FLOW5_RULES = (
     ("inspect_return_fee", r"\b(?:khong ung|doi y|khong thich)\b.*\b(?:dong kiem|dung don|khong loi|phi hoan)\b|\bdong kiem\b.*\b(?:khong ung|doi y|khong thich)\b", "Nếu hàng đúng đơn, không lỗi nhưng mình từ chối nhận vì đổi ý, phí hoàn hàng tương đương phí ship."),
     ("inspect_denied", r"^(?!.*(?:chinh sach|quy dinh)).*shipper.*khong cho kiem", 'anh/chị được đồng kiểm trước khi thanh toán COD. Nếu shipper từ chối, gọi ngay 0258.222.6999 để được hỗ trợ ạ.'),
     ("inspect", r"dong kiem|kiem hang.*(?:tra tien|thanh toan)|mo hop.*kiem.*truoc", 'có ạ. Anh/chị được mở kiện đồng kiểm mẫu mã, số lượng và niêm phong trước khi thanh toán; không dùng thử sản phẩm. Nếu shipper từ chối, gọi 0258.222.6999.'),
-    ("ship_hotel", r"(?:khach san|resort).*nha trang.*(?:giao|ship)|(?:giao|ship).*?(?:khach san|resort).*nha trang", 'bên em hỗ trợ giao tận sảnh khách sạn/resort Nha Trang trong khoảng 2 giờ. Anh/chị cho em xin tên khách sạn để kiểm tra nhé.'),
+    ("ship_hotel", r"^(?!.*(?:\b(?:chot|dat|lay|mua)\b.*\b\d+\s*(?:hop|hu|loc|khay|goi|tui|chen|tho)\b|\b0\d{9}\b)).*(?:(?:khach san|resort).*nha trang.*(?:giao|ship)|(?:giao|ship).*?(?:khach san|resort).*nha trang)", 'bên em hỗ trợ giao tận sảnh khách sạn/resort Nha Trang trong khoảng 2 giờ. Anh/chị cho em xin tên khách sạn để kiểm tra nhé.'),
     ("ship_city", r"giao hang noi thanh nha trang.*(?:bao lau|may gio)|noi thanh nha trang.*mat bao lau", 'Đơn nội thành Nha Trang đặt trước 17:00 dự kiến giao trong 2–4 giờ ạ.'),
     ("ship_island", r"(?:giao|ship).*ra dao", 'bên em giao toàn quốc. Anh/chị cho em xin tên đảo và tỉnh/thành để kiểm tra khả năng giao, thời gian và phí nhé.'),
     ("ship_province_fee", r"phi giao hang.*di tinh.*(?:luc nao|khi nao)|phi ship.*tinh.*bao luc", 'phí giao đi tỉnh được tính theo đơn vị vận chuyển và báo chính xác cho anh/chị trước khi gửi hàng ạ.'),
@@ -3392,7 +3412,7 @@ FLOW5_RULES = (
     ("complaint_image", r"san pham.*khac hinh.*(?:web|anh)|hang.*khac hinh.*(?:web|anh)", 'anh/chị phản ánh qua hotline 0258.222.6999 hoặc 0833.41.6868, gửi ảnh hàng nhận được và mã đơn để CSKH đối chiếu ạ.'),
     ("complaint_lost", r"(?:that lac|mat).*don.*(?:ho tro|ai)|(?:giao hang|van chuyen).*that lac", 'anh/chị liên hệ CSKH qua 0258.222.6999 hoặc cung cấp mã đơn để bên em phối hợp đơn vị vận chuyển kiểm tra ạ.'),
     ("complaint_staff", r"phan anh.*thai do.*nhan vien|thai do nhan vien.*(?:kenh|lien he)", 'anh/chị có thể phản ánh qua hotline 0258.222.6999 hoặc 0833.41.6868 trong khung 07:30–21:00. Nếu muốn, em sẽ kết nối CSKH tiếp nhận ạ.'),
-    ("contact_hour_late", r"\b(?:nhan vien|cskh)\b.*truc.*\b(?:10 gio toi|22 gio|22h)\b|\b(?:10 gio toi|22 gio|22h)\b.*\b(?:nhan vien|cskh)\b.*truc", 'CSKH trực 07:30–21:00. 10 giờ tối đã ngoài giờ trực; AI hỗ trợ 24/7 tại đây, nhân viên tiếp nhận khi vào ca ạ.'),
+    ("contact_hour_late", r"\b(?:nhan vien|cskh)\b.*truc.*\b(?:toi 10 gio|10 gio toi|22 gio|22h)\b|\b(?:toi 10 gio|10 gio toi|22 gio|22h)\b.*\b(?:nhan vien|cskh)\b.*truc", 'CSKH trực 07:30–21:00. 10 giờ tối đã ngoài giờ trực; AI hỗ trợ 24/7 tại đây, nhân viên tiếp nhận khi vào ca ạ.'),
     ("contact_hour", r"nhan vien.*truc.*(?:chu nhat|toi|gio dem|gio toi|10 gio)|ngoai gio.*(?:gui|yeu cau)|(?:truc|lam viec).*chu nhat", 'CSKH trực 07:30–21:00 hằng ngày, kể cả Chủ nhật. Ngoài giờ, anh/chị nhắn tại đây; nhân viên sẽ tiếp nhận khi vào ca ạ.'),
     ("contact_hotline", r"hotline.*(?:cham soc|cskh|ho tro)|(?:cham soc|cskh).*hotline", 'hotline hỗ trợ của Siêu thị DT là 0258.222.6999 và 0833.41.6868, trực 07:30–21:00 hằng ngày ạ.'),
     ("contact_name", r"(?:gap|chuyen) nhan vien.*(?:cung cap ten|cho ten|ten khong)", 'anh/chị có thể nêu vấn đề trước. Nếu cần lập yêu cầu, em sẽ hỏi thông tin liên hệ cần thiết theo tình huống ạ.'),
@@ -3457,6 +3477,15 @@ def match_flow5_policy(n: str, topic: str = "", *, raw: str = "") -> tuple[str, 
         return None
     if re.search(r"noi thanh nha trang", n) and re.search(r"tp[. ]*hcm|ho chi minh|sai gon|di tinh|ngoai tinh", n) and re.search(r"bao lau|may ngay|may gio|mat bao", n):
         return "ship_city_province", "Nội thành Nha Trang dự kiến giao 2–4 giờ; đi tỉnh (gồm TP.HCM) dự kiến 2–4 ngày làm việc."
+    if (
+        re.search(r"dong kiem|mo hop.*kiem|kiem hang.*(?:tra tien|thanh toan)", n)
+        and re.search(r"\b(?:may ngay|bao lau|mat bao)\b", n)
+        and re.search(r"\b(?:di tinh|ngoai tinh|tinh khac|can tho|da nang|ha noi|tp[. ]*hcm|ho chi minh|sai gon|hue|hai phong|binh duong|dong nai|vung tau)\b", n)
+    ):
+        return (
+            "ship_province_inspect",
+            "đơn đi tỉnh dự kiến giao trong 2–4 ngày làm việc ạ. Khi nhận hàng, anh/chị được mở kiện đồng kiểm mẫu mã, số lượng và niêm phong trước khi thanh toán (không dùng thử); nếu shipper từ chối, gọi 0258.222.6999.",
+        )
     if re.search(r"\b(?:mien ship|freeship|mien phi (?:ship|giao))\b", n):
         # normalize_vn biến "5,1 km" thành "5 1 km", dễ nhận nhầm là 1 km.
         numbers = (raw or n).casefold()

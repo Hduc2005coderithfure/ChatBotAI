@@ -391,6 +391,12 @@ def _extract_new_address_for_post_order(message: str) -> str | None:
     )
     if m:
         cand = re.sub(r"\s*\((?:đơn|don)\s+[A-Za-z0-9-]+\)", "", m.group(1)).strip(" .,;-")
+        cand = re.sub(
+            r"^(?:cho\s+)?(?:đơn|don)(?:\s+(?:hàng|hang|vừa đặt|vua dat|vừa chốt|vua chot|mới đặt|moi dat|cũ|cu|này|nay|trước|truoc))*\s*(?:sang|thành|về|qua|là|tới|:)?\s*",
+            "",
+            cand,
+            flags=re.IGNORECASE,
+        ).strip(" .,;-")
         cand = re.sub(r"^(?:địa chỉ|dia chi)(?:\s+(?:mới|moi|nhận hàng|giao hàng))?\s*(?:là|la|:)\s*", "", cand, flags=re.IGNORECASE).strip(" .,;-")
         cand = re.sub(r"\s+(?:giúp|nhé|nha|ạ|với)(?:\s+(?:mình|anh|chị|em|ạ|nhé|nha))*$", "", cand, flags=re.IGNORECASE).strip(" .,;-")
         if len(cand) >= 5 and not re.fullmatch(
@@ -619,7 +625,10 @@ def _parse_post_order_items_modification(
         return (new_items, None)
 
     # 2. Tăng / Giảm / Đổi số lượng ('tăng lên 4 hộp', 'giảm còn 1 hộp', 'sửa số lượng thành 3', 'bớt đi 1 hộp')
-    qty_set_m = re.search(r"\b(?:tang len|giam xuong|giam con|doi thanh|doi sang|doi lai|sua thanh|sua so luong(?: thanh| la)?|lay)\s+(\d+)\b", norm)
+    qty_set_m = re.search(
+        r"\b(?:tang len|giam xuong|giam con|doi thanh|doi sang|doi lai|sua thanh|sua so luong(?:\s+(?:don(?:\s+(?:vua|moi)\s+(?:dat|chot))?|hang|nay|cu))?(?:\s+(?:len|xuong|thanh|la|con))?|lay)\s+(\d+)\b",
+        norm,
+    )
     qty_delta_sub_m = re.search(r"\b(?:bot(?: di)?|giam(?: di)?)\s+(\d+)\b", norm)
     qty_delta_add_m = re.search(r"\b(?:tang(?: them)?)\s+(\d+)\b", norm)
     if qty_set_m or qty_delta_sub_m or qty_delta_add_m:
