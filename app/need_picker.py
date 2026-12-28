@@ -814,7 +814,7 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         return say("need_meal", "Dạ không nên ạ, yến trẻ em là để dùng thêm ở bữa phụ sáng hoặc xế chiều, bé vẫn cần bữa ăn chính. Bé 1–3 tuổi dùng 1/2 đến 1 hũ mỗi ngày ạ.", [p for p, _ in shown][:2])
     if old.get("who") != "be" and shown and re.search(r"\bthay (?:luon |cho |han )?(?:bua|com)\b", n):
         return say("need_meal", "Dạ yến chưng là thực phẩm bồi bổ, không khuyến nghị dùng thay bữa chính và không cam kết giảm cân ạ. Mình nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng về chế độ ăn nhé.", [p for p, _ in shown][:2])
-    if (calc_m := re.search(r"\b(\d{1,2}|hai|ba|bon|nam|sau) (hu|hop|goi|chen|tui|loc|khay)(?: [\w]+){0,3}? (\d{2,3})k\b", n)) and shown and re.search(r"\b(?:het|bao nhieu|nhieu tien|tong|tinh|la)\b", n) and not re.search(r"\b(?:vua|du|vuot|trong)\b", n):
+    if (calc_m := re.search(r"\b(\d{1,2}|hai|ba|bon|nam|sau) (hu|hop|goi|chen|tui|loc|khay)(?: [\w]+){0,3}? (\d{2,3})k\b", n)) and shown and re.search(r"\b(?:het|bao nhieu|nhieu tien|tong|tinh|la)\b", n) and not re.search(r"\b(?:vua|du|vuot|trong|so voi|re hon bao nhieu|tiet kiem)\b", n):
         u_price, c_lines = int(calc_m[3]) * 1000, _lines_in(n)
         same_p = [p for p, _ in shown if product_kind(p) == calc_m[2] and int(p["price_vnd"]) == u_price and (not c_lines or product_line(p) in c_lines)]
         same_p = same_p or [p for p in catalog.products if p.get("in_stock") and product_kind(p) == calc_m[2] and int(p["price_vnd"]) == u_price and (not c_lines or product_line(p) in c_lines)]
@@ -1064,7 +1064,7 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         if seen and (more := _ask_about_shown(message, n, ask, catalog)) is not None and more.rule == "need_diff":
             ctx["need"] = ask
             return more
-    if _NOT_MINE_RE.search(n):
+    if _NOT_MINE_RE.search(n) or re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu)\b", n):
         return None
     new = read_need(message)
     new["same_price"] = bool(re.search(r"\bgia (?:ngang|bang) nhau\b|\bcung (?:muc )?gia\b|\bngang gia\b", n))

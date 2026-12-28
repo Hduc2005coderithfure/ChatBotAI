@@ -33,7 +33,7 @@ _BEST_CODE_RE = re.compile(r"\b(?:dung ma|ma nao|ma gi|code nao|code gi|loi nhat
 _ORDER_RE = re.compile(r"\b(?:dat|lay|chot|len don|ship cho|gui cho)\s+(?:\d+|mot|hai|ba|bon|nam)\b")
 # Để luồng khác xử lý: phàn nàn giá (kịch bản CSKH), hỏi quà kèm cụ thể ngoài dữ liệu, áp mã vào đơn
 _SKIP_RE = re.compile(
-    r"\b(?:python|thoi tiet|viet giup|con 0d|0 dong|gia cao|dat vay|dat qua|hoi dat|cao qua|mac qua|sao dat|che dat|cao hon|ngoai cho|ben trong"
+    r"\b(?:python|thoi tiet|viet giup|con 0d|0 dong|gia cao|dat vay|dat qua|hoi dat|cao qua|mac qua|sao dat|che dat|cao hon|ngoai cho|ben trong|vua tien|nam trong muc|con du|du may k"
     r"|tang kem (?!gi\b|j\b|khong\b|ko\b|k\b|them\b|hu\b|1 hu\b|1 goi\b)\w+)"
 )
 _APPLY_CODE_RE = re.compile(r"\b(?:dung ma|ap ma|nhap ma|xai ma|ap dung ma|dung code|ap code)\s+[a-z0-9]{4,}")

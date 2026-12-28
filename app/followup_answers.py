@@ -1805,6 +1805,34 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
     if has(r"natri|sodium|mg"):
         return None
 
+    # Chênh lệch giá giữa 2 sản phẩm vừa xem ("Hai hũ đó lệch nhau mấy nghìn?")
+    if len(refs) >= 2 and has(r"lech nhau|chenh nhau|hon kem nhau") and has(r"may nghin|may ngan|may k|bao nhieu"):
+        want_kind = "hu" if has("hu") else ("hop" if has("hop") else ("loc" if has("loc") else None))
+        uniq: list[dict[str, Any]] = []
+        for c in refs:
+            p = catalog.get_by_code(c)
+            if p and (not want_kind or product_kind(p) == want_kind) and all(int(u["price_vnd"]) != int(p["price_vnd"]) for u in uniq):
+                uniq.append(p)
+            if len(uniq) == 2:
+                break
+        if len(uniq) < 2 and want_kind:
+            uniq = []
+            for c in refs:
+                p = catalog.get_by_code(c)
+                if p and all(int(u["price_vnd"]) != int(p["price_vnd"]) for u in uniq):
+                    uniq.append(p)
+                if len(uniq) == 2:
+                    break
+        if len(uniq) == 2:
+            p1, p2 = uniq[0], uniq[1]
+            diff = abs(int(p1["price_vnd"]) - int(p2["price_vnd"]))
+            return CuratedAnswer(
+                rule="talk_price_diff",
+                reply=f"Dạ {p1['product_name']} ({fmt_vnd(p1['price_vnd'])}) và {p2['product_name']} ({fmt_vnd(p2['price_vnd'])}) lệch nhau {fmt_vnd(diff)} ạ.",
+                product_codes=[p1["product_code"], p2["product_code"]],
+                image_mode="products",
+            )
+
     def ans(rule: str, reply: str, codes: list[str] | None = None) -> CuratedAnswer:
         return CuratedAnswer(rule=f"talk_{rule}", reply=reply.strip(), product_codes=codes or [], image_mode="products" if codes else "none")
 
@@ -2145,6 +2173,34 @@ def talk_answer(
     if has(r"natri|sodium|mg"):
         return None
 
+    # Chênh lệch giá giữa 2 sản phẩm vừa xem ("Hai hũ đó lệch nhau mấy nghìn?")
+    if len(refs) >= 2 and has(r"lech nhau|chenh nhau|hon kem nhau") and has(r"may nghin|may ngan|may k|bao nhieu"):
+        want_kind = "hu" if has("hu") else ("hop" if has("hop") else ("loc" if has("loc") else None))
+        uniq: list[dict[str, Any]] = []
+        for c in refs:
+            p = catalog.get_by_code(c)
+            if p and (not want_kind or product_kind(p) == want_kind) and all(int(u["price_vnd"]) != int(p["price_vnd"]) for u in uniq):
+                uniq.append(p)
+            if len(uniq) == 2:
+                break
+        if len(uniq) < 2 and want_kind:
+            uniq = []
+            for c in refs:
+                p = catalog.get_by_code(c)
+                if p and all(int(u["price_vnd"]) != int(p["price_vnd"]) for u in uniq):
+                    uniq.append(p)
+                if len(uniq) == 2:
+                    break
+        if len(uniq) == 2:
+            p1, p2 = uniq[0], uniq[1]
+            diff = abs(int(p1["price_vnd"]) - int(p2["price_vnd"]))
+            return CuratedAnswer(
+                rule="talk_price_diff",
+                reply=f"Dạ {p1['product_name']} ({fmt_vnd(p1['price_vnd'])}) và {p2['product_name']} ({fmt_vnd(p2['price_vnd'])}) lệch nhau {fmt_vnd(diff)} ạ.",
+                product_codes=[p1["product_code"], p2["product_code"]],
+                image_mode="products",
+            )
+
     def ans(rule: str, reply: str, codes: list[str] | None = None, state: str = "CONSULTING") -> CuratedAnswer:
         return CuratedAnswer(rule=f"talk_{rule}", reply=reply, product_codes=codes or [], business_state=state, image_mode="products" if codes else "none")
 
@@ -2410,7 +2466,7 @@ def talk_answer(
             return ans("sauce", "Dạ rong nho chấm sốt mè rang hoặc xì dầu mù tạt là hợp nhất ạ. Trong gói có kèm sẵn sốt hay không em xin phép kiểm tra lại rồi báo mình.", [code])
         if has(r"ngam") and "rong nho" in normalize_vn(name) and has(r"duoc bao nhieu|ra bao nhieu|may nguoi|bao nhieu nguoi|no (?:ra )?bao nhieu|may g|bao nhieu g"):
             return ans("soak", "Dạ 100g ngâm ra khoảng 250–300g rong tươi ạ. Ăn được mấy người thì tùy khẩu phần, bên em chưa có số liệu riêng.", [code])
-        if has(r"(?:du|co du|du luon) (?:\w+ ){0,4}?khong|co san|con san|co lien") and not has(r"de|duong|tien|nao|khoang|ngoai yen"):
+        if has(r"(?:du|co du|du luon) (?:\w+ ){0,4}?khong|co san|con san|co lien") and not has(r"de|duong|tien|nao|khoang|ngoai yen|con du|du may"):
             q = qty or 0
             money = f" {q} {_KIND_LABEL[product_kind(about)]} là {fmt_vnd(q * int(about['price_vnd']))}, chưa trừ ưu đãi." if q > 1 else ""
             big = " Số lượng nhiều thì nhân viên gọi xác nhận trước khi giao." if q >= 10 else ""
@@ -2708,7 +2764,7 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
         r"|tui xach|quai|bot sua|lieu luong|uong may|tang kem|duoc tang|may tuoi|combo be khoe|nhan sam"
         r"|giam bao nhieu|giam duoc|giam con|voucher|ma giam|khuyen mai|uu dai|dtfood|khachmoi"
         r"|brix|chiu nhiet|hop kim|sialic|protein|noi hap|ap suat|chan yen kho|vun yen|dong lon"
-        r"|bao nhieu hat|bao nhieu qua|may hat sen|may qua tao"
+        r"|bao nhieu hat|bao nhieu qua|may hat sen|may qua tao|nam trong muc|vua tien|con du|du may k|thua bao nhieu"
     ):
         return None
     if (is_price or list_formats or context_price) and re.search(r"\b500\s*g\b", n) and re.search(r"\b1000\s*g\b|\b1\s*kg\b", n):
@@ -3048,6 +3104,8 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
         edge = f"dưới {fmt_vnd(high)}" if high is not None and low is None else f"từ {fmt_vnd(low)}" if high is None else f"từ {fmt_vnd(low)} đến {fmt_vnd(high)}"
         return CuratedAnswer(rule="pick_none", reply=f"Dạ {edge} thì bên em chưa có mẫu đúng ý mình ạ. Gần nhất là {near['product_name']} giá {_per(near)}. Mình xem mẫu này nhé?", product_codes=[str(near["product_code"])], image_mode="products")
     if not hits or len(hits) > 4:
+        return None
+    if re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu)\b", n):
         return None
     codes = [str(p["product_code"]) for p in hits]
     if len(hits) == 1:

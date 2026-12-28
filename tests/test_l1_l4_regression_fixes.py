@@ -266,4 +266,46 @@ async def test_group4_greetings_thanks_and_brand_menu(tmp_path: Path):
             assert "250.000đ" in r10["reply"] and "480.000đ" in r10["reply"]
 
 
+@pytest.mark.asyncio
+async def test_group5_l3_l4_remaining_fixes(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            # 1. K04.L09: 2-active-ref price difference
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hũ yến 70ml nào từ 50k đến 60k?")
+            r1 = await _chat(cl, "Hai hũ đó lệch nhau mấy nghìn?")
+            assert "10.000đ" in r1["reply"]
+
+            # 2. K09.L09 & K09.L10: budget containment
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            r2 = await _chat(cl, "Hộp quà trẻ em 296k có nằm trong mức 280k không?")
+            assert "không nằm trong" in r2["reply"].lower() and "296.000đ" in r2["reply"]
+            r3 = await _chat(cl, "Nếu cô tăng trần lên 300k thì hộp 296k đó vừa tiền chưa?")
+            assert "vừa" in r3["reply"].lower() and "296.000đ" in r3["reply"]
+
+            # 3. K11.L08: giftbox carry bag/handle includes product image
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hộp quà yến không đường 6 hũ giá bao nhiêu?")
+            r4 = await _chat(cl, "Mẫu hộp quà không đường bà cầm tay có túi hay quai theo hộp chứ?")
+            assert "quai" in r4["reply"].lower() or "túi" in r4["reply"].lower()
+            assert r4.get("images")
+
+            # 4. K14.L09 & K14.L10: 6 loose jars vs giftbox & remainder math
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            r5 = await _chat(cl, "6 hũ lẻ tứ vị 50k so với hộp quà tứ vị 320k rẻ hơn bao nhiêu?")
+            assert "320.000đ" in r5["reply"] and "20.000đ" in r5["reply"]
+            r6 = await _chat(cl, "Mình có 350k lấy hộp tứ vị 320k còn dư mấy k?")
+            assert "30.000đ" in r6["reply"]
+
+            # 5. K33.L03: L4 out-of-stock flavor swap keeps cart and clearly reports hết hàng
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Cho mình đặt 1 hộp Baby Joy vị dâu, Nguyễn Văn A, 0902000033, 102 Nguyễn Thị Minh Khai, Nha Trang")
+            r7 = await _chat(cl, "Đổi vị dâu sang vị việt quất được không?")
+            assert "hết hàng" in r7["reply"].lower()
+            items = (r7.get("draft_order") or {}).get("items") or []
+            assert items and items[0]["product_code"] == "BJVD"
+
+
+
 

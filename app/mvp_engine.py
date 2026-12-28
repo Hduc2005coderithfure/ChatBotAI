@@ -4967,7 +4967,9 @@ class MvpBusinessEngine:
         got = plain_answer(message, n, catalog, about=catalog.get_by_code(code) if code else None, recent=normalize_vn(" ".join(said)), promotions=self.sheets_store.load_promotions())
         if not got:
             return False
-        result.update(reply=got[0], images=[], integration_mode="curated_answer:plain", business_state=got[1])
+        about_p = catalog.get_by_code(code) if code else None
+        plain_imgs = build_product_gallery_items(about_p, max_images=1) if (about_p and "quai hoặc túi xách" in got[0]) else []
+        result.update(reply=got[0], images=plain_imgs, integration_mode="curated_answer:plain", business_state=got[1])
         if code and seen != [code]:
             ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]  # câu trả lạc có thể đã đổi món đang nói
             await self._save_ctx(session_id, ctx)
@@ -7437,6 +7439,43 @@ class MvpBusinessEngine:
                 "images": [],
                 "integration_mode": "local_mvp_engine",
             }
+
+        # Đổi món/vị trong giỏ đang có sang món tạm hết hàng -> báo rõ hết hàng, giữ nguyên giỏ
+        if active_draft is not None and (active_draft.get("items") or []):
+            m_swap_oos = re.search(r"\b(?:doi|chuyen|thay)\b.*?\b(?:sang|thanh|bang)\s+(.+)", norm_msg)
+            if m_swap_oos:
+                target_tail = m_swap_oos.group(1)
+                oos_hit = None
+                for p in catalog.products:
+                    if p.get("in_stock"):
+                        continue
+                    raw_pname = str(p.get("product_name") or "")
+                    pname_n = normalize_vn(raw_pname)
+                    toks = [pname_n]
+                    m_v = re.search(r"\(([^)]+)\)", raw_pname)
+                    if m_v:
+                        toks.append(normalize_vn(m_v.group(1)).strip())
+                    if any(len(tok) >= 4 and tok in target_tail for tok in toks):
+                        oos_hit = p
+                        break
+                if oos_hit is not None:
+                    same_cat = [
+                        p["product_name"]
+                        for p in catalog.products
+                        if p.get("in_stock") and p.get("category") == oos_hit.get("category")
+                    ][:4]
+                    alt_txt = f" Hiện dòng này còn sẵn: {', '.join(same_cat)} ạ." if same_cat else ""
+                    return {
+                        "status": "ok",
+                        "reply": f"Dạ rất tiếc {oos_hit['product_name']} hiện đang tạm hết hàng ạ. Em vẫn giữ nguyên giỏ hàng hiện tại của anh/chị nhé.{alt_txt}",
+                        "business_state": "DRAFT_COLLECTING",
+                        "reference_id": None,
+                        "session_id": session_id,
+                        "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                        "draft_order": active_draft,
+                        "images": [],
+                        "integration_mode": "local_mvp_engine",
+                    }
 
         if has_order_signal:
             replace_existing = any(

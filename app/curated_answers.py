@@ -564,6 +564,76 @@ def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> Curated
     return None
 
 
+def _r_budget_math(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Kiểm tra mức ngân sách (có nằm trong mức / vừa tiền chưa), tiền dư và so sánh N hũ lẻ vs hộp quà."""
+    def _parse_all_vnd(text: str) -> list[int]:
+        out: list[int] = []
+        for m in re.finditer(r"\b(\d{2,4})\s*k\b|\b(\d{1,3}(?:[.,]\d{3})+)\s*(?:d|dong|vnd)?\b", text):
+            if m.group(1):
+                out.append(int(m.group(1)) * 1000)
+            elif m.group(2):
+                out.append(int(re.sub(r"[.,]", "", m.group(2))))
+        return out
+
+    # 1. N hũ lẻ giá X so với hộp/lốc/khay giá Y rẻ hơn bao nhiêu (VD: 6 hũ lẻ tứ vị 50k so với hộp quà tứ vị 320k)
+    m_cmp = re.search(
+        r"\b(\d{1,2})\s*(?:hu|goi|chen)\s*(?:le|roi)?(?:\s+\w+){0,4}?\s*(\d{2,3})k\b.*?\bso voi\b.*?\b(\d{2,4})k\b",
+        n,
+    )
+    if m_cmp and re.search(r"\b(?:re hon|tiet kiem|chenh|lech|bao nhieu)\b", n):
+        qty = int(m_cmp.group(1))
+        unit_p = int(m_cmp.group(2)) * 1000
+        pack_p = int(m_cmp.group(3)) * 1000
+        loose = qty * unit_p
+        diff = abs(pack_p - loose)
+        rel = "rẻ hơn" if loose < pack_p else ("đắt hơn" if loose > pack_p else "bằng nhau")
+        return CuratedAnswer(
+            "compare_loose_vs_pack_math",
+            f"Dạ {qty} hũ lẻ là {fmt_vnd(loose)} ({fmt_vnd(unit_p)}/hũ), so với hộp {fmt_vnd(pack_p)} thì {rel} {fmt_vnd(diff)} ạ.",
+            image_mode="none",
+        )
+
+    # 2. Kiểm tra ngân sách: "Hộp quà trẻ em 296k có nằm trong mức 280k không?" / "tăng trần lên 300k thì hộp 296k vừa tiền chưa?"
+    if re.search(r"\b(?:nam trong muc|vua tien|vua ngan sach)\b", n):
+        vals = _parse_all_vnd(n)
+        if len(vals) >= 2:
+            if re.search(r"\b(?:tang tran|ngan sach|muc|tran)\b.*?\d{2,4}k.*?\b(?:hop|hu|loc|khay|mau)\b", n):
+                cap, price = vals[0], vals[1]
+            else:
+                price, cap = vals[0], vals[1]
+            if price <= cap:
+                rem = cap - price
+                rem_txt = f", còn dư {fmt_vnd(rem)}" if rem > 0 else ", vừa khít ngân sách"
+                return CuratedAnswer(
+                    "budget_fit_yes",
+                    f"Dạ vừa tiền rồi ạ, mẫu giá {fmt_vnd(price)} nằm trong mức {fmt_vnd(cap)}{rem_txt} ạ.",
+                    image_mode="none",
+                )
+            return CuratedAnswer(
+                "budget_fit_no",
+                f"Dạ không nằm trong mức {fmt_vnd(cap)} ạ, vì mẫu này giá {fmt_vnd(price)} (vượt {fmt_vnd(price - cap)}).",
+                image_mode="none",
+            )
+
+    # 3. Tính tiền dư: "Mình có 350k lấy hộp tứ vị 320k còn dư mấy k?"
+    if re.search(r"\b(?:con du|du may|thua bao nhieu|con thua)\b", n):
+        vals = _parse_all_vnd(n)
+        if len(vals) >= 2:
+            budget_v, item_v = vals[0], vals[1]
+            if budget_v >= item_v:
+                return CuratedAnswer(
+                    "budget_remainder",
+                    f"Dạ có {fmt_vnd(budget_v)}, lấy mẫu giá {fmt_vnd(item_v)} thì còn dư {fmt_vnd(budget_v - item_v)} (chưa gồm phí giao) ạ.",
+                    image_mode="none",
+                )
+            return CuratedAnswer(
+                "budget_remainder_short",
+                f"Dạ mẫu giá {fmt_vnd(item_v)}, có {fmt_vnd(budget_v)} thì còn thiếu {fmt_vnd(item_v - budget_v)} ạ.",
+                image_mode="none",
+            )
+    return None
+
+
 def _r_brand_and_overview(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     """Thông tin Tập đoàn D&T Group/thương hiệu con, hướng chọn nhà dùng vs biếu và menu hộp quà biếu."""
     # 1. Thương hiệu con (DTNest, KhaNest, Okinawa, Khasea, Baby Joy)
@@ -2132,6 +2202,7 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_pregnant_products,
     _r_baby_age,
     _r_compare_and_multipart,
+    _r_budget_math,
     _r_brand_and_overview,
     _r_attributes_and_specs,
     _r_bulk_vat,
