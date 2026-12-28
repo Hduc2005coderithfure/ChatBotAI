@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     FB_PAGE_ACCESS_TOKEN: str = ""
     FB_APP_SECRET: str = ""
     FB_GRAPH_API_VERSION: str = "v21.0"
+    # Khách nhắn nhiều tin liền: chờ khách ngừng nhắn bấy nhiêu giây (tối đa FB_MERGE_MAX_SECONDS) rồi trả lời một lần
+    FB_MERGE_WAIT_SECONDS: float = 2.5
+    FB_MERGE_MAX_SECONDS: float = 8.0
     # URL HTTPS công khai (ngrok / Cloudflare Tunnel / tên miền thật) để gửi ảnh sản phẩm sang Messenger
     PUBLIC_BASE_URL: str = ""
 

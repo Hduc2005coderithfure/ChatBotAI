@@ -56,6 +56,7 @@ def prod_trap_app(tmp_path: Path):
         FB_APP_SECRET="test_fb_trap_secret",
         FB_VERIFY_TOKEN="test_fb_verify_token",
         FB_PAGE_ACCESS_TOKEN="EAATEST_FAKE_TOKEN_FOR_TRAP_SUITE",
+        FB_MERGE_WAIT_SECONDS=0,  # không chờ gộp tin trong kiểm thử
         PUBLIC_BASE_URL="https://demo.sieuthidt.test",
         RATE_LIMIT_MAX_REQUESTS=300,
     )
