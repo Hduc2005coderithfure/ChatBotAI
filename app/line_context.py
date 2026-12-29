@@ -872,12 +872,16 @@ def _match(
         return None  # "Thạch rong nho túi lưới": khách đang xem, để luồng chính giới thiệu
     if unit:
         prefix, ulabel = unit
-        matches = [p for p in prods if _unit_norm(p).startswith(prefix)]
         num = re.search(r" (\d+) (chen|hu|goi) ", n)
-        if num and matches:
-            exact = [p for p in matches if f"{num.group(1)} {num.group(2)}" in _unit_norm(p)]
-            if exact:
-                matches = exact
+        if prefix == "hu" and num and num.group(2) == "hu" and num.group(1) in ("4", "6") and not _has(n, "hu le"):
+            matches = [p for p in prods if f"{num.group(1)} hu" in _unit_norm(p)]
+            ulabel = f"quy cách {num.group(1)} hũ"
+        else:
+            matches = [p for p in prods if _unit_norm(p).startswith(prefix)]
+            if num and matches:
+                exact = [p for p in matches if f"{num.group(1)} {num.group(2)}" in _unit_norm(p)]
+                if exact:
+                    matches = exact
         if ref:
             active = [c for c in (ctx.get("active_product_codes") or []) if c in {p["product_code"] for p in matches}]
             if active:

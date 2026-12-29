@@ -5566,8 +5566,12 @@ class MvpBusinessEngine:
                 response += " Mình cho em xin " + " và ".join(need) + " nhé."
             return await make_ticket(response, "USER_REQUEST", case, phone)
 
-        # Giữ ngữ cảnh sự cố nắp hở khi khách hỏi tiếp có dùng được không.
-        if topic == "safety_cap" and has(r"(?:dung|an|uong).*duoc khong|co sao khong"):
+        # Giữ ngữ cảnh sự cố nắp hở khi khách hỏi tiếp có dùng được không (không cướp câu đặt hàng).
+        if (
+            topic == "safety_cap"
+            and has(r"\b(?:dung|an|uong)\b.*\bduoc khong\b|\bco sao khong\b")
+            and not has(r"\b(?:lay|dat|mua|chot)\s+(?:\d|mot|hai|ba|bon|nam)")
+        ):
             return await answer(
                 "Mình không nên dùng hũ đó. Giữ sản phẩm và ảnh nắp/HSD, báo lỗi trong 48 giờ; shop hỗ trợ đổi 1-1 nếu đủ điều kiện",
                 "safety_cap", ticket_id if row else None,
@@ -6465,7 +6469,10 @@ class MvpBusinessEngine:
                 if "?" in message or re.search(r"\b(?:quyen|duoc khong)\b", n):
                     return answer("Dạ được ạ, giao chậm thì anh/chị chọn hủy đơn hoặc chờ tiếp đều được. Mình cho em mã đơn để em báo nhân viên nhé.")
                 return await follow("Dạ em xin lỗi vì để mình chờ lâu ạ. Giao trễ thì anh/chị hủy được, cho em mã đơn hoặc số điện thoại để em báo nhân viên hủy nhé.")
-            if re.search(r"\b(?:hoan tien|hoan lai|tra tien)\b", n):
+            if (
+                re.search(r"\b(?:hoan tien|hoan lai|(?:doi|yeu cau|muon|xin) tra tien|tra tien lai|tra lai tien|^tra tien\b)\b", n)
+                and not re.search(r"\b(?:truoc|trc|khi|luc|sau khi) (?:\w+ ){0,3}?tra tien\b|\b(?:uu dai|khuyen mai|ship ve|dong kiem)\b", n)
+            ):
                 return await follow("Dạ được ạ, bên em hoàn tiền trong 07 ngày làm việc từ lúc nhận yêu cầu. Anh/chị cho em mã đơn và số tài khoản nhận tiền nhé.")
             if re.search(r"\bdoi\b", n) and not re.search(r"\bkhong (?:muon )?doi\b", n):
                 what = " đúng vị" if topic == "wrong" else ""

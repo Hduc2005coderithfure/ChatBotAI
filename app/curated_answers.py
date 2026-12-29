@@ -399,6 +399,15 @@ def _r_raw_nest(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
     reply = "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô hay yến tinh chế khô ạ."
     if alt:
         reply += f" Nếu cần yến nguyên chất số lượng lớn, có thố yến tươi 800g giá {_price(catalog, alt[0])} ạ."
+    if _has(n, "baby joy") or _has(n, "viet quat"):
+        vq = catalog.get_by_code("BJVVQ")
+        if vq and not vq.get("in_stock") and _has(n, "viet quat"):
+            reply += f" Riêng {vq['product_name']} đang tạm hết hàng (hiện có sẵn vị Dâu, Dưa lưới, Xoài, Vải giá {fmt_vnd(vq['price_vnd'])}/hộp) ạ."
+        else:
+            bj = catalog.get_by_code("BJVD")
+            if bj:
+                reply += f" Còn nước trái cây yến sào rong nho Baby Joy hiện có sẵn 4 vị (Dâu, Dưa lưới, Xoài, Vải) giá {fmt_vnd(bj['price_vnd'])}/hộp ạ."
+                alt = [*alt, "BJVD"]
     return CuratedAnswer("raw_nest", reply, product_codes=alt)
 
 
@@ -890,7 +899,12 @@ def _r_che_yen(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
         lines.append(f"- Chén lẻ: {_price(catalog, chen[0])}")
     labels = {"CYH2": "Hộp 2 chén", "CYH4": "Hộp 4 chén", "HCYTT": "Hộp Premium 4 chén"}
     lines += [f"- {labels[c]}: {_price(catalog, c)}" for c in ("CYH2", "CYH4", "HCYTT") if c in codes]
-    reply = "Dạ, chè tổ yến DTNest có 2 vị: rong nho và ngũ vị.\n" + "\n".join(lines) + "\nAnh/chị mua để dùng hay đi biếu ạ?"
+    use_note = (
+        "\nChè đã chưng sẵn nên mở nắp dùng trực tiếp ngay, ngon hơn khi ướp lạnh hoặc hâm ấm nhẹ ạ."
+        if re.search(r"\b(?:an lanh|ham nong|ham am|uop lanh|cach dung|an sao|dung sao)\b", n)
+        else ""
+    )
+    reply = "Dạ, chè tổ yến DTNest có 2 vị: rong nho và ngũ vị.\n" + "\n".join(lines) + use_note + "\nAnh/chị mua để dùng hay đi biếu ạ?"
     ordered_codes = [c for c in ("CYRN", "CYH2", "CYH4", "HCYTT") if c in codes] or codes[:4]
     return CuratedAnswer("che_yen", reply, product_codes=ordered_codes)
 
@@ -2832,6 +2846,33 @@ def update_care_facts(care: dict[str, Any], message: str) -> set[str]:
     if not new and re.search(r"\b(?:cho|tang|bieu) (?:sep|doi tac|ban be|ban toi|nguoi yeu|dong nghiep|khach|hang xom|co giao|thay)\b", n):
         for key in ("preg", "post", "infant", "child", "diabetes", "allergy", "meds", "chronic", "surgery", "weak"):
             care.pop(key, None)  # đổi sang mua cho người khác: không áp tình trạng của người trước
+    switched_adult = bool(
+        {"preg", "post", "diabetes", "chronic", "chemo", "surgery"} & set(new)
+        or re.search(
+            r"\b(?:vợ|bà xã|chồng|ông nội|bà nội|ông ngoại|bà ngoại|ông bà|bố mẹ|ba mẹ|cha mẹ|chị gái|anh trai|bác anh|bác mình|bác tôi"
+            r"|người lớn|người già|người cao tuổi|người ăn chay|ăn chay trường|eat clean|giảm cân|cho sếp|biếu sếp|tặng sếp)\b",
+            low,
+        )
+        or re.search(
+            r"\b(?:ong noi|ba noi|ong ngoai|ba ngoai|ong ba|bo me|ba me|cha me|chi gai|anh trai"
+            r"|nguoi lon|nguoi gia|nguoi cao tuoi|nguoi an chay|an chay truong|eat clean|giam can|cho sep|bieu sep|tang sep)\b",
+            n,
+        )
+    )
+    has_child_word = bool(child and not re.search(r"\bcho (?:con|be) bu\b", n))
+    if switched_adult and not has_child_word:
+        care.pop("child", None)
+        care.pop("infant", None)
+    if ("child" in new or "infant" in new) and "preg" not in new and "post" not in new:
+        for key in ("preg", "post", "diabetes", "chronic", "chemo", "surgery", "natri", "meds"):
+            care.pop(key, None)
+    switched_non_allergy_persona = bool(
+        {"preg", "post", "child", "infant"} & set(new)
+        or re.search(r"\b(?:nguoi an chay|an chay truong|eat clean|giam can|cho sep|bieu sep|tang sep)\b", n)
+    )
+    if "allergy" not in new and switched_non_allergy_persona:
+        care.pop("allergy", None)
+        care.pop("allergy_told", None)
     jar_cap = re.search(r"\b(?:duoi|toi da|khong qua|tam|khoang) (\d{2,3}) ?(?:k|khong|nghin|ngan|000)? ?(?:1|mot|moi)? ?hu\b", n)
     if jar_cap:
         care["jar_budget"] = int(jar_cap.group(1)) * 1000
@@ -2921,7 +2962,7 @@ def match_health_answer(
             image_mode="products",
         )
     switch_browse = (not new) and names_other_product and browse_catalog_q and not asks_safety_or_use
-    if switch_browse and not (care.get("allergy") == "yen" and says_yen and not price_q):
+    if switch_browse and not (care.get("allergy") == "yen" and use_q and says_yen):
         return None
 
     if is_stop_medicine(message):
@@ -2947,7 +2988,11 @@ def match_health_answer(
             or (
                 not (new & {"meds", "chronic", "surgery", "natri"})
                 and not re.search(r"\b(?:thuoc|tuong tac|tai lieu|bang tra cuu)\b", n)
-                and (use_q or (says_yen and not price_q))
+                and not (rong and not says_yen)
+                and (
+                    (use_q and not thach)
+                    or (says_yen and not price_q and not browse_catalog_q and bool(re.search(r"\b(?:dung|uong|an|thu|nua hu|it|mot chut)\b", n)))
+                )
             )
         ):
             extra = ", yến đông trùng có 35% tổ yến" if "dong trung" in n else ""
@@ -3055,8 +3100,12 @@ def match_health_answer(
                 return ans("pregnant", "Dạ 3 tháng đầu hoặc đang nghén thì anh/chị hỏi bác sĩ sản khoa trước ạ, mình chưa nên tự dùng. Từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày.")
             if month and re.search(r"\b(?:kieng|khong|it|so) (?:duong|ngot)\b", n):
                 return ans("pregnant", f"Dạ có ạ, yến chưng không đường dùng Isomalt thay đường: hũ 70ml {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
-            if re.search(r"\b(?:loai nao|loai gi|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
-                return ans("pregnant", f"Dạ {'bầu ' + str(month) + ' tháng' if month else 'bầu từ tháng thứ 4'} mình dùng yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, mẹ bầu có cơ địa nhạy cảm thì nên tham khảo thêm ý kiến bác sĩ sản khoa nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
+            if re.search(r"\b(?:loai nao|loai gi|dong nao|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
+                both_who = (
+                    f"cả bầu {month} tháng và mẹ mới sinh cho con bú" if (month and "post" in new)
+                    else ("bầu " + str(month) + " tháng" if month else "bầu từ tháng thứ 4")
+                )
+                return ans("pregnant", f"Dạ {both_who} đều dùng được yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, cơ địa nhạy cảm thì nên tham khảo thêm ý kiến bác sĩ sản khoa nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
             head = ("Dạ bầu " + str(month) + " tháng dùng yến được ạ, ngày 1 hũ 70ml hoặc cách ngày." if "preg" in new else "Dạ mình dùng ngày 1 hũ 70ml hoặc cách ngày ạ." if dose_q else "Dạ được ạ, mình dùng ngày 1 hũ 70ml hoặc cách ngày.") if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
             return ans("pregnant", head if month and "preg" not in new else f"{head} Mẹ bầu có cơ địa nhạy cảm thì nên tham khảo thêm ý kiến bác sĩ sản khoa nhé.")
 
@@ -3071,18 +3120,31 @@ def match_health_answer(
         if re.search(r"\b(?:sua yen|yen sua)\b", n):
             return ans("child_dose", f"Dạ sữa yến DTNest dùng 1 hũ mỗi ngày cho bé từ 1 tuổi trở lên ạ. Bên em có hũ lẻ {p('DT-STK70')}/hũ và khay 4 hũ {p('DT-STK70C4')}/khay, mình lấy loại nào ạ?", ["DT-STK70", "DT-STK70C4"], "CONSULTING")
         dose = "1–3 tuổi dùng 1/2 đến 1 hũ 70ml" if years <= 3 else "trên 3 tuổi dùng 1–2 hũ"
+        if re.search(r"\b(?:bieng an|an ngon|taurine|lysine)\b", n):
+            return ans(
+                "child_dose",
+                f"Dạ bé {years} tuổi hơi biếng ăn hợp nhất với KhaNest - Yến chưng trẻ em Taurine + Lysine ({p('KN-YKT70')}/hũ) hoặc DTNest trẻ em ({p('DT-YK70')}/hũ) ạ. Bé {dose} mỗi ngày vào bữa phụ, anh/chị lấy mẫu nào ạ?",
+                ["KN-YKT70", "DT-YK70", "KN-YKC70"],
+                "CONSULTING",
+            )
         return ans("child_dose", f"Dạ {'được ạ, ' if allowed_q else ''}bé {dose} mỗi ngày ạ. Yến trẻ em DTNest giá {p('DT-YK70')}/hũ, anh/chị lấy mấy hũ ạ?", ["KN-YKT70", "KN-YKC70", "DT-YK70"], "CONSULTING")
 
     long_use = bool(re.search(r"\b(?:lau dai|thuong xuyen|keo dai)\b", n))
     if ("chronic" in new or (("chronic" in care or "diabetes" in care) and (long_use or (use_q and "diabetes" not in care)))) and not ordering and not gift:
         if long_use or dose_q:
             return ans("chronic", "Dạ có bệnh nền mà dùng lâu dài thì anh/chị hỏi bác sĩ trước nhé ạ. Liều ghi trên sản phẩm là 1–2 hũ mỗi ngày.")
-        return ans("chronic", f"Dạ yến là thực phẩm bồi bổ, không phải thuốc ạ. Người có {'bệnh huyết áp' if care.get('chronic') == 'huyết áp' else 'bệnh nền'} thì mình hỏi bác sĩ trước khi dùng nhé.")
+        iso_note = (
+            f" Dòng DTNest yến chưng không đường (hũ 70ml {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}) dùng chất tạo ngọt ăn kiêng Isomalt thay đường kính ạ."
+            if ("diabetes" in new or "khong duong" in n or re.search(r"\b(?:chat (?:tao )?ngot|isomalt)\b", n))
+            else ""
+        )
+        return ans("chronic", f"Dạ yến là thực phẩm bồi bổ, không phải thuốc ạ.{iso_note} Người có {'bệnh huyết áp' if care.get('chronic') == 'huyết áp' else 'bệnh nền'} thì mình hỏi bác sĩ trước khi dùng nhé.")
 
     if (
         "diabetes" in care and "diabetes" not in new and not ordering
         and re.search(r"\b(?:doi|chon|lay|xem|loai|muon|mua)\b", n) and re.search(r"\b(?:hop|loc|khay|hu|loai|yen)\b", n)
         and not re.search(r"\b(?:khong duong|isomalt|duong phen|tu vi|dong trung|tre em|rong nho|thach|che|khanest|baby joy|sua yen)\b", n)
+        and not re.search(r"\b(?:thach|rong nho|che|baby joy|sua yen|tre em)\b", active_name)
     ):
         return ans("diabetes", f"Dạ người bị tiểu đường thì mình chọn yến không đường DTNest (Isomalt) ạ: hũ {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}. Đang điều trị thì hỏi thêm bác sĩ nhé.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
 

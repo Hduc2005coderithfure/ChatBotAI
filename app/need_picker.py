@@ -735,7 +735,9 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         who = "bác sĩ nhi" if old.get("who") == "be" else "bác sĩ điều trị"
         return say("need_no_claim", f"Dạ không ạ, yến là thực phẩm bồi bổ, không phải thuốc nên bên em không cam kết kết quả đó. Mình hỏi thêm {who} trước khi dùng nhé.", [p for p, _ in shown][:3])
     if re.search(r"\b(?:nhap canh|hai quan|thong quan|kiem dich)\b", n):
-        return say("need_customs", _CUSTOMS + " Mình kiểm tra trước giúp em nhé.", [p for p, _ in shown if product_line(p) != "rong"][:2])
+        rong_note = "Dạ rong nho tách nước Okinawa đạt chuẩn FDA dễ mang theo hơn; riêng " if "rong nho" in n else ""
+        base_c = _CUSTOMS[3:] if (rong_note and _CUSTOMS.startswith("Dạ ")) else _CUSTOMS
+        return say("need_customs", f"{rong_note}{base_c} Mình kiểm tra trước giúp em nhé.", [p for p, _ in shown if product_line(p) != "rong"][:2])
     if (one := re.search(r"\bco ban (?:\w+ )?(?:mot|1|le) (hop|hu|loc|khay|goi|tui|chen)\b", n)) and "?" in message:
         same = [p for p, _ in shown if product_kind(p) == one[1]]
         if (packs := re.search(r"\b(\d+) goi\b", n)) and len(same) != 1:
