@@ -392,6 +392,84 @@ async def test_messenger_kids_pack_formats_and_show_images(tmp_path: Path):
             assert items2 and items2[0]["product_code"] == "DT-YK70HQ" and items2[0]["qty"] == 2
 
 
+@pytest.mark.asyncio
+async def test_continuous_multi_persona_and_product_contexts(tmp_path: Path):
+    app = create_app(
+        Settings(
+            _env_file=None,
+            ORCHESTRATOR_MODE="local",
+            SESSION_SECRET_KEY="x" * 40,
+            DATABASE_URL="",
+            LOCAL_SQLITE_PATH=str(tmp_path / "mc.db"),
+            LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "mc_sheets"),
+            LOCAL_UPLOADS_DIR=str(tmp_path / "mc_uploads"),
+            GEMINI_API_KEY="",
+            QWEN_ENABLED=True,
+            QWEN_API_BASE_URL="http://127.0.0.1:9",
+            QWEN_TIMEOUT_SECONDS=0.1,
+            N8N_WEBHOOK_URL="",
+            STAFF_NOTIFY_WEBHOOK_URL="",
+            RATE_LIMIT_MAX_REQUESTS=500,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            # 1. Kids -> First-trimester pregnancy -> 5-month pregnancy + postpartum -> Elder diabetes + hypertension
+            r_kid = await _chat(cl, "Bé nhà anh 3 tuổi hơi biếng ăn thì dùng loại nào hợp và ngày uống mấy hũ?")
+            assert "38.000đ" in r_kid["reply"] and "1/2" in r_kid["reply"]
+
+            r_preg2 = await _chat(cl, "Còn vợ anh mới bầu 2 tháng uống yến chưng đường phèn được chưa em?")
+            assert "3 tháng đầu" in r_preg2["reply"].lower() and "1 đến 3 tuổi" not in r_preg2["reply"].lower()
+
+            r_preg5 = await _chat(cl, "Vậy chị gái anh bầu tháng thứ 5 với mới sinh xong cho con bú thì dùng dòng nào được?")
+            assert "45.000đ" in r_preg5["reply"] and "50.000đ" in r_preg5["reply"]
+
+            r_elder = await _chat(cl, "Ông nội bị tiểu đường kèm huyết áp cao thì dùng yến không đường được ko, chất tạo ngọt là gì?")
+            assert "isomalt" in r_elder["reply"].lower() and "huyết áp" in r_elder["reply"].lower()
+            assert "1 đến 3 tuổi" not in r_elder["reply"].lower()
+
+            # 2. Nest allergy -> subsequent vegan rong nho / che yen / raw nest + Baby Joy out-of-stock must NOT be blocked
+            await _chat(cl, "Sữa yến trẻ em giá bao nhiêu?")
+            r_allergy = await _chat(cl, "Nhưng bác anh có tiền sử dị ứng tổ yến thì uống loại không đường này được không?")
+            assert "dị ứng tổ yến" in r_allergy["reply"].lower() and "sữa bò" not in r_allergy["reply"].lower()
+
+            r_vegan = await _chat(cl, "Người ăn chay trường với giảm cân Eat Clean ăn rong nho được không, 100g bao nhiêu calo?")
+            assert "40" in r_vegan["reply"] and "dị ứng tổ yến" not in r_vegan["reply"].lower()
+
+            r_thach = await _chat(cl, "Thạch rong nho bên mình có những loại nào, có loại hộp quà đi biếu ko?")
+            assert "60.000đ" in r_thach["reply"] and "chưa có loại hộp quà" in r_thach["reply"].lower()
+            assert "tiểu đường" not in r_thach["reply"].lower()
+
+            r_che = await _chat(cl, "Chè tổ yến có những vị nào và hộp quà mấy chén, mua về ăn lạnh hay hâm nóng sao em?")
+            assert "110.000đ" in r_che["reply"] and "600.000đ" in r_che["reply"] and "hâm ấm" in r_che["reply"].lower()
+
+            r_raw_bj = await _chat(cl, "Shop có bán tổ yến thô về tự chưng với nước trái cây Baby Joy vị việt quất ko?")
+            assert "chưa kinh doanh" in r_raw_bj["reply"].lower() and "hết hàng" in r_raw_bj["reply"].lower()
+
+            # 3. Comma-separated price + overnight soaking, 3-part promo + ship + COD, and US customs
+            r_zip = await _chat(cl, "Rong nho tách nước gói zip 100g giá sao, ngâm từ tối để tủ lạnh qua đêm sáng mai ăn tiếp đc k?")
+            assert "70.000đ" in r_zip["reply"] and "không nên ngâm" in r_zip["reply"].lower()
+
+            await _chat(cl, "Hôm qua anh nhận hàng bị thiếu 1 hũ yến")
+            r_3p = await _chat(cl, "Mua 3 hộp quà yến chưng có ưu đãi gì ko, ship về Đà Nẵng mấy ngày tới và có đc mở hàng kiểm tra trc khi trả tiền k?")
+            assert "5%" in r_3p["reply"] and "2 đến 4 ngày" in r_3p["reply"] and "đồng kiểm" in r_3p["reply"].lower()
+            assert "hoàn tiền trong 07 ngày" not in r_3p["reply"].lower()
+
+            # 4. Safety cap policy -> polite '?' multi-item order -> browsing kids 6-jar format while keeping active draft cart
+            await _chat(cl, "Nếu nhận hàng mà hũ yến bị nứt nắp hay không nghe tiếng bụp chân không thì xử lý sao em?")
+            r_ord = await _chat(cl, "Cho anh lấy 2 hộp quà yến đông trùng hạ thảo với 3 gói rong nho zip 100g được không?")
+            cart_codes = {i["product_code"]: i["qty"] for i in ((r_ord.get("draft_order") or {}).get("items") or [])}
+            assert cart_codes == {"DT-YDT70HQ": 2, "DT-RT100": 3}
+
+            r_k6 = await _chat(cl, "À cho anh xem thêm loại 6 hũ của yến trẻ em có hình ảnh minh họa ko?")
+            assert "228.000đ" in r_k6["reply"] and "296.000đ" in r_k6["reply"] and r_k6.get("images")
+            cart_after = {i["product_code"]: i["qty"] for i in ((r_k6.get("draft_order") or {}).get("items") or [])}
+            assert cart_after == {"DT-YDT70HQ": 2, "DT-RT100": 3}
+
+
+
 
 
 

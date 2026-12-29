@@ -557,10 +557,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     _DRAFT_BROWSE_RE = re.compile(
         r"\b(?:cho (?:ong ba|bo me|cha me|ba me|nguoi gia|nguoi lon tuoi|be|con)|co (?:nhung )?(?:loai|mau|san pham|mon) (?:nao|gi)"
-        r"|(?:loai|mau|san pham|mon) khac|goi y|tu van|ngot (?:duoc|binh thuong)|kieng ngot)\b"
+        r"|(?:loai|mau|san pham|mon) khac|goi y|tu van|ngot (?:duoc|binh thuong)|kieng ngot"
+        r"|(?:loai|cai|dang|kieu) (?:4|6) hu|hu 6 hop|hop 6 hu|co (?:ban )?loai (?:hop|loc|khay|tui|hu|goi)|co (?:hinh|anh)"
+        r"|dau (?:anh|chi|em|minh|a) (?:coi|xem)|coi nhu the nao|xem nhu the nao|cho (?:anh|chi|em|minh|a) xem (?:hinh|anh))\b"
+        r"|^(?:dau|hinh dau|anh dau)(?: (?:shop|em|ad|roi|vay|a|nhi))?$"
     )
     _DRAFT_OP_RE = re.compile(
-        r"\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu|loc|khay|goi|tui|cai|phan)\b|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
+        r"(?<!loai )(?<!cai )(?<!dang )(?<!kieu )\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu(?! 6 hop)|loc|khay|goi|tui|cai|phan)\b"
+        r"|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
     )
 
     # Đang có giỏ mà khách hỏi ưu đãi của chính giỏ đó ("có được tặng gì", "đủ mốc giảm 30k không", "có tính combo bé khỏe không")
@@ -767,12 +771,18 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             await engine._save_ctx(session_id, ctx)
         # Đang chờ chuyển nhân viên mà khách hỏi mua cho người tiểu đường: vẫn phải gợi ý dòng không đường
         diabetes_buy = not post_order_route and match_diabetes_product_answer(user_msg, catalog) is not None
+        nd_cur = normalize_vn(user_msg)
+        fresh_shop_browse = (
+            not post_order_route
+            and not re.search(r"(?<!\d)(?:0|\+?84)\d{9}(?!\d)|(?:SUP|DT)-\d{8}", user_msg, re.I)
+            and not re.search(r"\b(?:phieu|ho tro|nhan vien|nguoi that|quan ly|khieu nai|doi tra|hoan tien|tra hang|bi thieu|bi vo|bi be|bi nut|bi mop|het han|mui chua|mui la)\b", nd_cur)
+            and bool(re.search(r"\b(?:uu dai|khuyen mai|hop qua|yen chung|rong nho|thach|che to yen|baby joy|sua yen|ship ve|phi ship|dong kiem)\b", nd_cur))
+        )
         if (
             ctx.get("awaiting_expiry_photo")
-            or ctx.get("pending_support_id")
-            or (ctx.get("pending_handoff_reason") and not diabetes_buy)
+            or ((ctx.get("pending_support_id") or int(ctx.get("complaint_repeat_count") or 0) >= 1) and not fresh_shop_browse)
+            or (ctx.get("pending_handoff_reason") and not (diabetes_buy or fresh_shop_browse))
             or ctx.get("pending_post_order_confirm")
-            or int(ctx.get("complaint_repeat_count") or 0) >= 1
         ):
             return None
         if (
