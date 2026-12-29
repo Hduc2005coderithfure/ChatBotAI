@@ -814,7 +814,7 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         return say("need_meal", "Dạ không nên ạ, yến trẻ em là để dùng thêm ở bữa phụ sáng hoặc xế chiều, bé vẫn cần bữa ăn chính. Bé 1–3 tuổi dùng 1/2 đến 1 hũ mỗi ngày ạ.", [p for p, _ in shown][:2])
     if old.get("who") != "be" and shown and re.search(r"\bthay (?:luon |cho |han )?(?:bua|com)\b", n):
         return say("need_meal", "Dạ yến chưng là thực phẩm bồi bổ, không khuyến nghị dùng thay bữa chính và không cam kết giảm cân ạ. Mình nên hỏi bác sĩ hoặc chuyên gia dinh dưỡng về chế độ ăn nhé.", [p for p, _ in shown][:2])
-    if (calc_m := re.search(r"\b(\d{1,2}|hai|ba|bon|nam|sau) (hu|hop|goi|chen|tui|loc|khay)(?: [\w]+){0,3}? (\d{2,3})k\b", n)) and shown and re.search(r"\b(?:het|bao nhieu|nhieu tien|tong|tinh|la)\b", n) and not re.search(r"\b(?:vua|du|vuot|trong)\b", n):
+    if (calc_m := re.search(r"\b(\d{1,2}|hai|ba|bon|nam|sau) (hu|hop|goi|chen|tui|loc|khay)(?: [\w]+){0,3}? (\d{2,3})k\b", n)) and shown and re.search(r"\b(?:het|bao nhieu|nhieu tien|tong|tinh|la)\b", n) and not re.search(r"\b(?:vua|du|vuot|trong|so voi|re hon bao nhieu|tiet kiem)\b", n):
         u_price, c_lines = int(calc_m[3]) * 1000, _lines_in(n)
         same_p = [p for p, _ in shown if product_kind(p) == calc_m[2] and int(p["price_vnd"]) == u_price and (not c_lines or product_line(p) in c_lines)]
         same_p = same_p or [p for p in catalog.products if p.get("in_stock") and product_kind(p) == calc_m[2] and int(p["price_vnd"]) == u_price and (not c_lines or product_line(p) in c_lines)]
@@ -862,7 +862,7 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
         count = re.search(r"(\d) (?:hũ|chén)", str(p["product_name"]))
         bag = ", kèm quai hoặc túi xách để biếu" if re.search(r"\b(?:quai|tui)\b", n) else ""
         return say("need_box", f"Dạ hộp màu {colors[0]} là {p['product_name']}, gồm {count.group(0) if count else 'đủ bộ'}, giá {fmt_vnd(int(p['price_vnd']))}{bag} ạ. Mình chọn mẫu này nhé?", [p])
-    if len(pointed) >= 2 and re.search(r"%|\bphan tram\b|\bty le\b", f"{message.lower()} {n}") and re.search(r"\byen\b", n):
+    if not re.search(r"\bdi ung\b", n) and len(pointed) >= 2 and re.search(r"%|\bphan tram\b|\bty le\b", f"{message.lower()} {n}") and re.search(r"\byen\b", n):
         rows = [(p, m.group(1)) for p in pointed[:3] if (m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")))]
         if len(rows) == len(pointed[:3]):
             head = f"Dạ đều là {rows[0][1]}% tổ yến theo thành phần công bố ạ:" if len({x for _, x in rows}) == 1 else "Dạ theo thành phần công bố ạ:"
@@ -870,7 +870,7 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             calm = re.search(r"\bkieng (?:duong|ngot)\b", n) or old.get("who") == "kieng_ngot" or old.get("sick")
             tail = "Mình kiêng đường thì chọn mẫu dùng Isomalt nhé." if calm and any(product_line(p) == "khong_duong" for p, _ in rows) else "Mình thích mẫu nào ạ?"
             return say("need_pct", f"{head}\n{body}\n{tail}", [p for p, _ in rows])
-    if (re.search(r"\b(?:ty le|phan tram)\b", n) or "%" in message) and re.search(r"\byen\b", n) and shown or len(shown) >= 2 and re.search(r"\b(?:co|luong|nhieu|to) yen (?:nhu|ngang|bang) nhau\b", n):
+    if not re.search(r"\bdi ung\b", n) and ((re.search(r"\b(?:ty le|phan tram)\b", n) or "%" in message) and re.search(r"\byen\b", n) and shown or len(shown) >= 2 and re.search(r"\b(?:co|luong|nhieu|to) yen (?:nhu|ngang|bang) nhau\b", n)):
         rows = [(p, m.group(1)) for p, _ in shown if (m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")))]
         if rows:
             body = "\n".join(f"- {p['product_name']}: {pct}% tổ yến" for p, pct in rows)
@@ -1064,7 +1064,7 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         if seen and (more := _ask_about_shown(message, n, ask, catalog)) is not None and more.rule == "need_diff":
             ctx["need"] = ask
             return more
-    if _NOT_MINE_RE.search(n):
+    if _NOT_MINE_RE.search(n) or re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu)\b", n):
         return None
     new = read_need(message)
     new["same_price"] = bool(re.search(r"\bgia (?:ngang|bang) nhau\b|\bcung (?:muc )?gia\b|\bngang gia\b", n))

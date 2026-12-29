@@ -381,8 +381,28 @@ _ORDER_FOLLOWUP_RE = re.compile(
 )
 
 
+_NON_ORDER_QUERY_RE = re.compile(
+    r"\b(?:tiet kiem|chenh nhau|lech nhau|re hon bao nhieu|so voi|xem hinh|gui hinh|xem anh|gui anh"
+    r"|bang du lieu|thanh phan|bao mat|quyen rieng tu|giao binh thuong|may gio giao|bao gio giao|khi nao giao|co duoc giam|giam duoc bao nhieu)\b"
+)
+_POLITE_ORDER_Q_RE = re.compile(
+    r"^(?:da |shop oi |em oi |ad oi |vay |the |ok )?"
+    r"(?:cho (?:anh|chi|em|minh|toi|tui)(?: (?:lay|dat|mua))?|lay|dat|chot)"
+    r"(?: (?:cho|giup) (?:anh|chi|em|minh))?(?: them)?\s+\d{1,3}\s*(?:hop qua|hop|hu|loc|khay|tho|chen|tui|goi)\b"
+)
+
+
 def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: bool = False) -> bool:
-    if any(p in norm_msg for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
+    if _NON_ORDER_QUERY_RE.search(norm_msg) and not re.search(r"\b(?:chot don|len don|tao don|mua ngay|chot giup)\b", norm_msg):
+        return False
+    if re.search(r"\bdat hang\b", norm_msg) and re.search(r"\b(?:thi|vao|neu|co duoc|binh thuong|may ngay|bao lau|khi nao)\b", norm_msg) and not re.search(r"\b\d+\s*(?:hop qua|hop|hu|loc|khay|tho|chen|tui|goi)\b", norm_msg):
+        return False
+    if any(re.search(rf"\b{re.escape(p)}\b", norm_msg) for p in ORDER_TRIGGER_PATTERNS) or bool(_STRONG_ORDER_CMD_RE.search(norm_msg)):
+        return True
+    if _POLITE_ORDER_Q_RE.search(norm_msg.strip()) and not re.search(
+        r"\b(?:bao nhieu|gia sao|may tien|may nghin|may ngan|co sao|co bi|co can|xach tay|ky gui|may bay|mua \d+ tang \d+|co duoc giam|co duoc tinh|muc nao|combo|tong \d+|co phai|dung khong)\b",
+        norm_msg,
+    ):
         return True
     if ("?" in (message or "")) or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg)):
         return False
@@ -714,9 +734,14 @@ def detect_complaint_kind(message: str) -> str | None:
         return None
     if re.search(r"\b(?:sai|nham|lon) (?:so|sdt|so dien thoai|dia chi|ten|thong tin)\b|\b(?:so|sdt|dia chi)(?: dien thoai)? dung (?:la|ne|o)\b|\bthieu (?:\d+ |mot |hai )?(?:so|chu so)\b", n):
         return None  # "nhắn sai số điện thoại, số đúng là…": khách sửa thông tin nhận hàng, không phải giao nhầm
-    if re.search(r"\b(?:khong|ko) (?:\w+ ){0,2}?(?:keu|nghe|tieng|thay) (?:\w+ ){0,2}?bup\b|\bnap (?:\w+ ){0,2}?(?:bi )?(?:ho|phong)\b", n):
+    seal_phong = bool(re.search(r"\bnap (?:\w+ ){0,2}?(?:bi )?ho\b", n)) or (
+        bool(re.search(r"\bnap (?:\w+ ){0,2}?(?:bi )?phong\b", n))
+        and not re.search(r"\b(?:o|de|nhiet do|trong) phong\b", n)
+        and ((message or "").isascii() or "phồng" in low)
+    )
+    if re.search(r"\b(?:khong|ko) (?:\w+ ){0,2}?(?:keu|nghe|tieng|thay) (?:\w+ ){0,2}?bup\b", n) or seal_phong:
         return "seal"
-    if re.search(r"\b(?:giao|nhan|gui|hang|don|sao|bi) (?:\w+ ){0,3}?thieu\b(?! (?:mau|chat|gi|thong tin|bao nhieu))|\bthieu (?:\d+|hang|hoai|mat)\b", n) and not re.search(r"\bcon thieu\b", n):
+    if re.search(r"\b(?:giao|nhan|gui|hang|don|sao|bi) (?:\w+ ){0,3}?(?<!toi )thieu\b(?! (?:mau|chat|gi|thong tin|bao nhieu))|\b(?<!toi )thieu (?:\d+|hang|hoai|mat)\b", n) and not re.search(r"\bcon thieu\b", n):
         return "missing"
     if re.search(r"\bgiao (?:\w+ ){0,3}?(?:sai|nham|lon)\b|\bnhan (?:\w+ ){0,2}?(?:sai|nham)\b|\bsai (?:vi|loai|mon|hang|mau|san pham)\b|\bdat (?:\w+ ){1,6}?(?:lai giao|ma giao|ma lai giao|giao lai thanh)\b", n):
         # "Sai sản phẩm rồi, tôi muốn loại khác" khi đang chọn món: khách chỉnh lời gợi ý, không phải hàng giao nhầm.
@@ -905,7 +930,14 @@ def is_over_48h_damage_complaint(message: str) -> bool:
     m_days = re.search(r"\b(?:nhan|giao|toi|ve)(?: hang| duoc)? (\d+) ngay (?:roi|nay|qua)\b|\b(\d+) ngay (?:roi|nay) (?:moi|thi|ma)\b", norm)
     if m_days and int(m_days.group(1) or m_days.group(2)) > 2 and re.search(r"\b(?:vo|be|nut|hong|mop|rach|ho nap|phong nap)\b", norm):
         return True
-    return bool(re.search(r"\b(?:tuan truoc|thang truoc|qua 48\s*(?:h|gio)|qua 2 ngay|tu may ngay truoc)\b", norm))
+    if re.search(r"\b(?:phau thuat|benh|kham|hoa tri|xa tri|sinh em be|sau sinh)\b", norm) and not re.search(r"\b(?:vo|be|nut|hong|loi|moc|hu hong|mop|rach|ho nap|phong nap)\b", norm):
+        return False
+    if re.search(r"\b(?:qua 48\s*(?:h|gio)|qua 2 ngay)\b", norm):
+        return True
+    return bool(
+        re.search(r"\b(?:tuan truoc|thang truoc|tu may ngay truoc)\b", norm)
+        and re.search(r"\b(?:vo|be|nut|hong|loi|moc|hu hong|mop|rach|ho nap|phong nap|giao|nhan|ship|don|khi|doi tra|hoan tien)\b", norm)
+    )
 
 
 def is_photo_request_message(message: str) -> bool:
@@ -3723,6 +3755,26 @@ class MvpBusinessEngine:
         if late:
             in_talk = bool(last_bot)
             zone = here or extract_shipping_location_info(zone_text)
+            # Lời cảm ơn kết thúc câu chuyện (không có câu hỏi / không có lệnh đặt đơn) -> cảm ơn lịch sự trước khi các luật theo từ khóa cướp lượt
+            if (
+                not items
+                and "?" not in message
+                and len(n.split()) >= 5
+                and re.search(r"\b(?:cam on|cam own|thank u|thanks?|tks|tk u|camon)\b", n)
+                and not re.search(
+                    r"\b(?:bao nhieu|may tien|gia sao|the nao|loai nao|co (?:ban|khong|giam|tang|duoc)|duoc khong"
+                    r"|cho (?:minh|anh|chi|em|toi) (?:hoi|xem|dat|lay)|muon (?:hoi|dat|lay|mua)|dat \d|lay \d|mua \d)\b",
+                    n,
+                )
+                and not re.search(r"\b\d+\s*(?:hu|hop|loc|khay|goi|tui|chen|tho)\b", n)
+            ):
+                return await say(
+                    CuratedAnswer(
+                        rule="talk_thanks",
+                        reply="Dạ không có gì, cảm ơn anh/chị ạ! Anh/chị cứ xem thoải mái, khi nào cần hỗ trợ thêm cứ nhắn em nhé.",
+                        image_mode="none",
+                    )
+                )
             # Có Gemini vẫn để các luật tại máy trả lời trước: Gemini chỉ thấy vài món nên hay nói sai "chỉ có", "không có".
             if (wide := overview_answer(message, catalog, refs, in_talk=in_talk and not ctx.get("browse_page"))):
                 return await say(wide)
@@ -3877,6 +3929,10 @@ class MvpBusinessEngine:
             wants = changes["explicit"] = False  # đang nhẩm giá, chưa đặt
         if TALK_NOT_ORDER_RE.search(n) and (not editing or "thi sao" in n):
             wants = False
+        if not items and (is_photo_request_message(message) or _NON_ORDER_QUERY_RE.search(n)) and not _FIRM_BUY_RE.search(n):
+            wants = changes["explicit"] = False
+        if not items and "?" in message and not _POLITE_ORDER_Q_RE.search(n.strip()) and not _FIRM_BUY_RE.search(n):
+            wants = changes["explicit"] = False
         if not items and re.search(r"\b(?:bao nhieu|tinh tien|gia sao|gia the nao)\b", n) and not re.search(r"\b(?:lay|dat|chot)\b.*\b(?:nhe|nha|di)\b", n):
             wants = False
         if changes["explicit"] and asked and not items and re.search(r"\b(?:co|duoc) (?:\w+ ){0,3}?(?:khong|chua)$", n) and not re.search(r"\b(?:cho|lay|mua|dat) (?:\w+ ){0,3}?\d|\d (?:hu|hop|loc|khay|goi|chen|tui)\b", n):
@@ -4479,6 +4535,8 @@ class MvpBusinessEngine:
 
     async def quote_hypothetical(self, session_id: str, reading: TurnReading) -> dict[str, Any] | None:
         """Khách hỏi thử "nếu bỏ hộp thì còn bao nhiêu": tính tiền theo giỏ thử, giỏ thật giữ nguyên."""
+        if re.search(r"\b(?:lan luot|tung (?:loai|mon|tui|hop))\b", normalize_vn(getattr(reading, "rewritten", "") or "")):
+            return None
         catalog = self.sheets_store.load_catalog()
         ctx, draft = await self._load_ctx(session_id, catalog), await self.storage.get_active_draft(session_id)
         cart = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items", [])}
@@ -4909,7 +4967,9 @@ class MvpBusinessEngine:
         got = plain_answer(message, n, catalog, about=catalog.get_by_code(code) if code else None, recent=normalize_vn(" ".join(said)), promotions=self.sheets_store.load_promotions())
         if not got:
             return False
-        result.update(reply=got[0], images=[], integration_mode="curated_answer:plain", business_state=got[1])
+        about_p = catalog.get_by_code(code) if code else None
+        plain_imgs = build_product_gallery_items(about_p, max_images=1) if (about_p and "quai hoặc túi xách" in got[0]) else []
+        result.update(reply=got[0], images=plain_imgs, integration_mode="curated_answer:plain", business_state=got[1])
         if code and seen != [code]:
             ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]  # câu trả lạc có thể đã đổi món đang nói
             await self._save_ctx(session_id, ctx)
@@ -5669,7 +5729,10 @@ class MvpBusinessEngine:
         # Tình huống thực tế vs câu hỏi giả định về chính sách.
         incident = None
         if not hypothetical:
-            if has(r"(?:yen|hu|san pham).*?(?:mui chua|bi chua|het han|qua han|mui la)\b|(?:mui chua|het han)\b.*?(?:yen|hu)"):
+            if (
+                has(r"(?:yen|hu|san pham).*?(?:mui chua|bi chua|het han|qua han|mui la)\b|(?:mui chua|het han)\b.*?(?:yen|hu)")
+                and not re.search(r"\bhết\s+hẳn\b", message.lower())
+            ):
                 # Câu ngắn kiểu "yến bị chua" đã có nhánh ưu tiên P0; giữ nguyên.
                 if n not in {"yen bi chua", "yen chua"}:
                     incident = "Anh/chị tạm ngưng sử dụng hũ đó, giữ sản phẩm, gửi ảnh NSX/HSD nếu có và SĐT hoặc mã đơn để CSKH kiểm tra."
@@ -6564,6 +6627,22 @@ class MvpBusinessEngine:
         if not is_awaiting_profile_ans and not has_contextual_budget and not is_order_followup_turn and not is_order_tracking_question(message) and not is_customer_complaint(message) and (
             domain_kind in ("small_talk", "off_topic") or is_unrelated_general_query(message)
         ):
+            if (
+                re.search(r"\b(?:cam on|cam own|thank u|thanks?|tks|tk u|camon)\b", norm_msg)
+                and "?" not in message
+                and not re.search(r"\b(?:da bong|bong da|thoi tiet|gia vang|xo so|python|html|css|viet code|thu do|dich|giai|tho)\b", norm_msg)
+            ):
+                return {
+                    "status": "ok",
+                    "reply": "Dạ không có gì, cảm ơn anh/chị ạ! Anh/chị cứ xem thoải mái, khi nào cần hỗ trợ thêm cứ nhắn em nhé.",
+                    "business_state": "CONSULTING",
+                    "reference_id": None,
+                    "session_id": session_id,
+                    "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                    "draft_order": active_draft,
+                    "images": [],
+                    "integration_mode": "curated_answer:talk_thanks",
+                }
             return {
                 "status": "ok",
                 "reply": build_off_topic_safe_reply(message, domain_kind=domain_kind),
@@ -7148,7 +7227,12 @@ class MvpBusinessEngine:
 
         # 3U. Baby Joy: "vậy lấy vị dâu 2 hộp" sau khi vừa hỏi Baby Joy
         bj_m = re.search(r"\bvi\s+(dau|dua luoi|xoai|vai|viet quat)\b", norm_msg)
-        if bj_m and not _extract_phone_candidate(message)[0] and any("baby joy" in normalize_vn(str((catalog.get_by_code(c) or {}).get("product_name") or "")) for c in last_codes):
+        bj_is_order = _has_order_verb_signal(message, norm_msg, has_active_draft=bool(active_draft)) or (
+            not _NON_ORDER_QUERY_RE.search(norm_msg)
+            and "?" not in message
+            and not re.search(r"\b(?:thanh phan|du lieu|ghi|the nao|bao nhieu|gia|cach dung|cach uong|bao quan|hsd|han dung|vi gi|vi nao|co gi|hinh|anh)\b", norm_msg)
+        )
+        if bj_m and bj_is_order and not _extract_phone_candidate(message)[0] and any("baby joy" in normalize_vn(str((catalog.get_by_code(c) or {}).get("product_name") or "")) for c in last_codes):
             bj_qty_m = re.search(r"\b(\d{1,3})\s*(?:hop|chai|phan)?\b", _normalize_order_terms(message))
             bj_cands = [
                 p for p in catalog.products
@@ -7355,6 +7439,43 @@ class MvpBusinessEngine:
                 "images": [],
                 "integration_mode": "local_mvp_engine",
             }
+
+        # Đổi món/vị trong giỏ đang có sang món tạm hết hàng -> báo rõ hết hàng, giữ nguyên giỏ
+        if active_draft is not None and (active_draft.get("items") or []):
+            m_swap_oos = re.search(r"\b(?:doi|chuyen|thay)\b.*?\b(?:sang|thanh|bang)\s+(.+)", norm_msg)
+            if m_swap_oos:
+                target_tail = m_swap_oos.group(1)
+                oos_hit = None
+                for p in catalog.products:
+                    if p.get("in_stock"):
+                        continue
+                    raw_pname = str(p.get("product_name") or "")
+                    pname_n = normalize_vn(raw_pname)
+                    toks = [pname_n]
+                    m_v = re.search(r"\(([^)]+)\)", raw_pname)
+                    if m_v:
+                        toks.append(normalize_vn(m_v.group(1)).strip())
+                    if any(len(tok) >= 4 and tok in target_tail for tok in toks):
+                        oos_hit = p
+                        break
+                if oos_hit is not None:
+                    same_cat = [
+                        p["product_name"]
+                        for p in catalog.products
+                        if p.get("in_stock") and p.get("category") == oos_hit.get("category")
+                    ][:4]
+                    alt_txt = f" Hiện dòng này còn sẵn: {', '.join(same_cat)} ạ." if same_cat else ""
+                    return {
+                        "status": "ok",
+                        "reply": f"Dạ rất tiếc {oos_hit['product_name']} hiện đang tạm hết hàng ạ. Em vẫn giữ nguyên giỏ hàng hiện tại của anh/chị nhé.{alt_txt}",
+                        "business_state": "DRAFT_COLLECTING",
+                        "reference_id": None,
+                        "session_id": session_id,
+                        "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                        "draft_order": active_draft,
+                        "images": [],
+                        "integration_mode": "local_mvp_engine",
+                    }
 
         if has_order_signal:
             replace_existing = any(
@@ -9313,6 +9434,10 @@ class MvpBusinessEngine:
         max_budget = prod_search["max_budget"]
         min_budget = prod_search["min_budget"]
         pol_scored = catalog.search_policies_scored(message, limit=2)
+        if re.search(r"\b(?:bao mat|quyen rieng tu)\b", norm_msg):
+            priv = next((p for p in catalog.policies if str(p.get("policy_id") or "").upper() == "POL_PRIVACY_01"), None)
+            if priv is not None:
+                pol_scored = [(60, 60, priv)] + [x for x in pol_scored if str(x[2].get("policy_id") or "").upper() != "POL_PRIVACY_01"]
         matched_policies = [p for _, _, p in pol_scored]
         top_pol_direct = pol_scored[0][1] if pol_scored else 0
         req_attrs = detect_requested_attributes(message)
@@ -9360,7 +9485,7 @@ class MvpBusinessEngine:
                 and not explicit_codes
                 and max_budget is None
                 and min_budget is None
-                and not prod_search.get("resolved_from_memory")
+                and (not prod_search.get("resolved_from_memory") or (not mentions_product_anchor and top_pol_direct >= 34))
                 and not (
                     mentions_product_anchor
                     and "price" in req_attrs
@@ -9375,7 +9500,7 @@ class MvpBusinessEngine:
                 matched_policies
                 and max_budget is None
                 and min_budget is None
-                and not prod_search.get("resolved_from_memory")
+                and (not prod_search.get("resolved_from_memory") or (not mentions_product_anchor and top_pol_direct >= 34))
                 and not (matched_products and req_attrs)
                 and not (matched_products and has_product_exploration_intent)
                 and not explicit_codes
@@ -9418,7 +9543,7 @@ class MvpBusinessEngine:
             active_codes and not mentions_product_anchor
             and all((p := catalog.get_by_code(c)) and p.get("category") == "Rong nho & Thạch Okinawa" for c in active_codes)
         )
-        for_kids = for_kids or (known_needs.get("recipient") == "be" and not non_child_focus)
+        for_kids = for_kids or (known_needs.get("recipient") == "be" and not non_child_focus and not is_pure_policy_or_factory_question)
         if for_kids:
             for_elderly = False
         for_recovery = bool(re.search(r"\b(?:tham benh|tham nguoi om|nguoi om|moi om day|phau thuat)\b", norm_msg))

@@ -35,6 +35,7 @@ def strip_leading_greeting(message: str) -> str:
     """'Chào shop, sữa yến cho bé có loại nào?' -> 'sữa yến cho bé có loại nào?'.
 
     Chỉ bỏ khi lời chào có dấu câu ngăn cách và phần còn lại có ít nhất 3 từ.
+    Không bỏ lời cảm ơn kết thúc câu chuyện hoặc lời chào chỉ tìm hiểu chưa đặt.
     """
     if not message:
         return message
@@ -43,6 +44,20 @@ def strip_leading_greeting(message: str) -> str:
         return message
     rest = message[m.end():].strip()
     if len(rest.split()) < 3:
+        return message
+    prefix_norm = normalize_vn(m.group(0))
+    rest_norm = normalize_vn(rest)
+    if re.search(r"\b(?:cam on|thank)\b", prefix_norm):
+        has_q_or_order = "?" in rest or bool(
+            re.search(
+                r"\b(?:bao nhieu|may tien|gia sao|the nao|loai nao|co (?:ban|khong|giam|tang|duoc)|duoc khong"
+                r"|cho (?:minh|anh|chi|em|toi) (?:hoi|xem|dat|lay)|muon (?:hoi|dat|lay|mua)|dat \d|lay \d|mua \d|gui hinh|xem hinh|cho xem)\b",
+                rest_norm,
+            )
+        )
+        if not has_q_or_order:
+            return message
+    if re.search(r"\bchua (?:dat|mua)\b|\bco ai truc\b|\btruc hong\b", rest_norm):
         return message
     return rest
 
@@ -868,6 +883,8 @@ def _match(
             if active:
                 matches = [p for p in matches if p["product_code"] == active[0]]
         if not matches:
+            if line == "thach" and "thach" not in n and re.search(r"\b(?:menu|hop qua|qua bieu)\b", n):
+                return None
             return _missing_unit(label, ulabel, prods)
         if len(matches) == 1:
             p = matches[0]

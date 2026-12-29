@@ -80,9 +80,12 @@ def _follow_up(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAns
             return _say("need_flavor", f"Dạ có {hit['product_name']}, giá {np._per_unit(hit)} ạ. Anh/chị lấy mấy hộp ạ?", [hit])
     if _SUGAR_ASK_RE.match(n) and "khong_duong" in lines and lines <= {"khong_duong"}:
         return _say("need_sugar", f"Dạ không có đường kính ạ, loại này dùng chất tạo ngọt ăn kiêng Isomalt. Anh/chị lấy mấy {np._LABEL[np.product_kind(shown[0])]} ạ?", shown)
-    if re.search(r"\b(?:gelatin|gelatine|mo dong vat|da heo)\b", n) and lines & {"thach", "thach_mem"}:
-        jelly = [p for p in shown if np.product_line(p) in ("thach", "thach_mem")][:2]
-        return _say("need_ingredient", "Dạ thành phần công bố không ghi gelatin ạ:\n" + "\n".join(f"- {p['product_name']}: {np.reason_of(p)}" for p in jelly) + "\nAnh/chị lấy loại nào ạ?", jelly)
+    if re.search(r"\b(?:gelatin|gelatine|mo dong vat|da heo|chat tao dong)\b", n) and (lines & {"thach", "thach_mem"} or "thach" in n):
+        jelly = [p for p in shown if np.product_line(p) in ("thach", "thach_mem")][:2] or [
+            p for p in catalog.products if p.get("in_stock") and np.product_line(p) in ("thach", "thach_mem")
+        ][:2]
+        if jelly:
+            return _say("need_ingredient", "Dạ thành phần công bố không ghi gelatin ạ:\n" + "\n".join(f"- {p['product_name']}: {np.reason_of(p)}" for p in jelly) + "\nAnh/chị lấy loại nào ạ?", jelly)
     if _LINE_PRICE_RE.search(n) and len(n.split()) <= 9 and (hit := [p for p in shown if np.product_line(p) in np._lines_in(n)]) and len(hit) == 1 and len(shown) > 1 and not np._hits(np._KIND_RES, n):
         return _say("need_price", f"Dạ {hit[0]['product_name']} giá {np._per_unit(hit[0])} ạ. Anh/chị lấy mấy {np._LABEL[np.product_kind(hit[0])]} ạ?", hit)
     if _WHICH_RE.search(n) and len(shown) >= 2 and not np._lines_in(n) and np._amounts(n, n) == (None, None) and len({p["price_vnd"] for p in shown[:2]}) == 2:
@@ -112,7 +115,7 @@ def _follow_up(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAns
     if (m := _TIMES_RE.match(n)) and 1 < _num(m[1]) <= 50:
         q = _num(m[1])
         return _say("need_times", "Dạ giá niêm yết, chưa trừ ưu đãi:\n" + "\n".join(_qty_row(p, q) for p in shown[:3]) + "\nAnh/chị lấy mẫu nào để em tính ưu đãi ạ?", shown[:3])
-    if _PICKY_RE.search(n) and any(np.product_line(p) in ("tre_em", "sua_yen") for p in shown):
+    if _PICKY_RE.search(n) and not re.search(r"\b(?:thuoc|chua)\b", n) and any(np.product_line(p) in ("tre_em", "sua_yen") for p in shown):
         jars = [p for p in shown if np.product_line(p) in ("tre_em", "sua_yen") and np.product_kind(p) == "hu"][:3]
         if jars:
             return _say("need_picky", "Dạ bé kén ăn thì anh/chị lấy 1 hũ cho bé thử vị trước ạ:\n" + "\n".join(np._row(p, 1) for p in jars) + "\nAnh/chị lấy loại nào ạ?", jars)

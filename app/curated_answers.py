@@ -417,8 +417,361 @@ def _r_saffron_fragrant(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswe
     return CuratedAnswer("saffron_fragrant", reply, product_codes=codes)
 
 
+def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Giải quyết câu hỏi 2 ý, so sánh 2 quy cách/sản phẩm và chênh lệch giá từ dữ liệu sống."""
+    def _p(code: str) -> dict[str, Any] | None:
+        return catalog.get_by_code(code)
+
+    # 1. Chênh lệch / tiết kiệm giữa 2 quy cách hoặc khay/hộp so với mua lẻ
+    if re.search(r"\b(?:tiet kiem|re hon bao nhieu|chenh nhau|lech nhau)\b", n):
+        # Khay màng co 6 hũ DTNest đường phèn vs 6 hũ lẻ
+        if "khay" in n and "duong phen" in n and ("6 hu" in n or "hu le" in n):
+            jar, tray = _p("DT-YDP70"), _p("DT-YDP70C")
+            if jar and tray:
+                loose = int(jar["price_vnd"]) * 6
+                diff = loose - int(tray["price_vnd"])
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ 6 hũ lẻ DTNest đường phèn là {fmt_vnd(loose)}, còn khay màng co 6 hũ là {fmt_vnd(tray['price_vnd'])} nên tiết kiệm được {fmt_vnd(diff)} ạ.",
+                    product_codes=[tray["product_code"], jar["product_code"]],
+                )
+        # Khay màng co 4 hũ sữa yến vs 4 hũ lẻ
+        if "sua yen" in n and "khay" in n and ("4 hu" in n or "hu le" in n):
+            jar, tray = _p("DT-STK70"), _p("DT-STK70C4")
+            if jar and tray:
+                loose = int(jar["price_vnd"]) * 4
+                diff = loose - int(tray["price_vnd"])
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ 4 hũ lẻ sữa yến DTNest là {fmt_vnd(loose)}, mua khay màng co 4 hũ {fmt_vnd(tray['price_vnd'])} tiết kiệm được {fmt_vnd(diff)} ạ.",
+                    product_codes=[tray["product_code"], jar["product_code"]],
+                )
+        # Khay trẻ em DTNest vs Lốc trẻ em DTNest
+        if ("tre em" in n or "cho be" in n) and "khay" in n and "loc" in n:
+            tray, loc = _p("DT-YK70C"), _p("DT-YK70L6")
+            if tray and loc:
+                diff = abs(int(loc["price_vnd"]) - int(tray["price_vnd"]))
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ khay màng co trẻ em DTNest ({fmt_vnd(tray['price_vnd'])}) rẻ hơn lốc trẻ em DTNest ({fmt_vnd(loc['price_vnd'])}) là {fmt_vnd(diff)} ạ.",
+                    product_codes=[tray["product_code"], loc["product_code"]],
+                )
+        # Hộp thạch thanh 15 cây vs túi lưới 500g
+        if "thach" in n and ("15 cay" in n or "hop" in n) and ("500g" in n or "500gr" in n or "tui luoi" in n):
+            box, bag = _p("TTRN"), _p("TTRN500")
+            if box and bag:
+                diff = abs(int(box["price_vnd"]) - int(bag["price_vnd"]))
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ hộp thạch thanh 15 cây ({fmt_vnd(box['price_vnd'])}) và túi lưới 500g ({fmt_vnd(bag['price_vnd'])}) chênh nhau {fmt_vnd(diff)} ạ.",
+                    product_codes=[box["product_code"], bag["product_code"]],
+                )
+        # 6 hũ lẻ tứ vị vs hộp quà tứ vị
+        if "tu vi" in n and "hop qua" in n and ("6 hu" in n or "hu le" in n):
+            jar, box = _p("DT-YTV70"), _p("DT-YTV70HQ")
+            if jar and box:
+                loose = int(jar["price_vnd"]) * 6
+                diff = abs(int(box["price_vnd"]) - loose)
+                return CuratedAnswer(
+                    "compare_savings",
+                    f"Dạ 6 hũ lẻ yến tứ vị là {fmt_vnd(loose)}, rẻ hơn hộp quà tứ vị ({fmt_vnd(box['price_vnd'])}) là {fmt_vnd(diff)} ạ.",
+                    product_codes=[jar["product_code"], box["product_code"]],
+                )
+
+    # 2. So sánh 2 quy cách cùng dòng: Thạch 500g vs 1000g; Rong nho Hộp 100g vs Gói zip 100g; 6 hũ lẻ vs lốc DTNest
+    if "thach" in n and re.search(r"\b500\s*g", n) and re.search(r"\b(?:1000\s*g|1\s*kg)\b", n):
+        p500, p1000 = _p("TTRN500"), _p("TTRN1000")
+        if p500 and p1000:
+            if re.search(r"\b(?:tinh theo gam|theo gam|bang nhau)\b", n):
+                return CuratedAnswer(
+                    "compare_thach_size",
+                    f"Dạ bằng nhau ạ: túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])} (đều 120đ/g).",
+                    product_codes=[p500["product_code"], p1000["product_code"]],
+                )
+            return CuratedAnswer(
+                "compare_thach_size",
+                f"Dạ thạch thanh rong nho túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])} ạ.",
+                product_codes=[p500["product_code"], p1000["product_code"]],
+            )
+    if "okinawa" in n and ("hop" in n and "zip" in n) and re.search(r"\b(?:khac|so sanh|so voi)\b", n):
+        box, zp = _p("DT-RH100"), _p("DT-RT100")
+        if box and zp:
+            return CuratedAnswer(
+                "compare_rong_pack",
+                f"Dạ cả hai đều 100g rong nho tách nước Okinawa ạ: hộp {fmt_vnd(box['price_vnd'])} chia sẵn 5 gói nhỏ (20g/gói) tiện dùng từng bữa và biếu tặng, còn gói zip {fmt_vnd(zp['price_vnd'])} tiết kiệm hơn để nhà dùng.",
+                product_codes=[box["product_code"], zp["product_code"]],
+            )
+    if "dtnest" in n and "duong phen" in n and "6 hu" in n and "loc" in n and re.search(r"\b(?:gia|bao nhieu|lan luot)\b", n):
+        jar, loc = _p("DT-YDP70"), _p("DT-YDP70L6")
+        if jar and loc:
+            loose = int(jar["price_vnd"]) * 6
+            return CuratedAnswer(
+                "compare_dtnest_pack",
+                f"Dạ 6 hũ lẻ DTNest đường phèn là {fmt_vnd(loose)} ({fmt_vnd(jar['price_vnd'])}/hũ), còn 1 lốc 6 hũ DTNest đường phèn giá {fmt_vnd(loc['price_vnd'])} ạ.",
+                product_codes=[jar["product_code"], loc["product_code"]],
+            )
+
+    # 3. Câu hỏi 2 ý (giá + túi/quai, giá + khuyến mãi, giá + liều dùng bé, giá + bột sữa)
+    if "hop qua" in n and "khanest" in n and "dtnest" in n and re.search(r"\b(?:quai|tui xach|tui)\b", n):
+        kn, dt = _p("KN-YDP70HQ"), _p("DT-YDP70HQ")
+        if kn and dt:
+            return CuratedAnswer(
+                "multipart_gift_bag",
+                f"Dạ đúng ạ, cả hộp quà đường phèn KhaNest ({fmt_vnd(kn['price_vnd'])}) và DTNest ({fmt_vnd(dt['price_vnd'])}) đều có sẵn quai hoặc túi xách đi biếu rất lịch sự ạ.",
+                product_codes=[kn["product_code"], dt["product_code"]],
+            )
+    if "rong nho" in n and "zip" in n and re.search(r"\bgia|bao nhieu\b", n) and re.search(r"\btang\b", n):
+        zp = _p("DT-RT100")
+        if zp:
+            return CuratedAnswer(
+                "multipart_zip_promo",
+                f"Dạ Okinawa - Rong nho tách nước (Gói zip 100g) giá {fmt_vnd(zp['price_vnd'])}/gói, và mua từ 4 gói hoặc hộp rong nho tách nước được tặng thêm 1 gói zip 100g ạ.",
+                product_codes=[zp["product_code"]],
+            )
+    if "yen tre em" in n and "dtnest" in n and re.search(r"\bgia|may tien|bao nhieu\b", n) and re.search(r"\b(?:lieu luong|may tuoi|2 tuoi|uong.*the nao)\b", n):
+        kid = _p("DT-YK70")
+        if kid:
+            return CuratedAnswer(
+                "multipart_kids_price_dose",
+                f"Dạ DTNest - Yến chưng dành cho trẻ em 70ml giá {fmt_vnd(kid['price_vnd'])}/hũ ạ. Bé 2 tuổi dùng 1/2 đến 1 hũ/ngày vào bữa phụ để hấp thu tốt nhé.",
+                product_codes=[kid["product_code"]],
+            )
+    if "sua yen" in n and re.search(r"\bgia|bao nhieu\b", n) and re.search(r"\bbot sua|thanh phan\b", n):
+        jar, tray = _p("DT-STK70"), _p("DT-STK70C4")
+        if jar and tray:
+            return CuratedAnswer(
+                "multipart_milk_price_ing",
+                f"Dạ DTNest - TPBS Sữa yến trẻ em giá {fmt_vnd(jar['price_vnd'])}/hũ lẻ và {fmt_vnd(tray['price_vnd'])}/khay 4 hũ ạ. Thành phần công bố có chứa bột sữa dinh dưỡng nên bé dị ứng đạm sữa bò không nên dùng nhé.",
+                product_codes=[jar["product_code"], tray["product_code"]],
+            )
+
+    # 4. Liệt kê đầy đủ 6 mẫu hộp quà yến / 4 dòng hũ lẻ DTNest / 4 mẫu hộp quà DTNest
+    if "hop qua" in n and ("tat ca 6" in n or "6 mau" in n or "ca 6" in n):
+        boxes = [p for c in _GIFTBOX_CODES if (p := _p(c)) and p.get("in_stock")]
+        if boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hộp" for p in boxes)
+            return CuratedAnswer("list_all_giftboxes", f"Dạ 6 mẫu hộp quà yến chưng 6 hũ hiện có tại Siêu thị DT:\n{lines}\nAnh/chị muốn xem kỹ mẫu nào ạ?", product_codes=[p["product_code"] for p in boxes[:4]])
+    if "dtnest" in n and "4 mau" in n and "hop qua" in n:
+        boxes = [p for c in ("DT-YDP70HQ", "DT-YKD70HQ", "DT-YTV70HQ", "DT-YDT70HQ") if (p := _p(c)) and p.get("in_stock")]
+        if boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hộp" for p in boxes)
+            return CuratedAnswer("list_dtnest_giftboxes", f"Dạ 4 mẫu hộp quà 6 hũ người lớn của DTNest:\n{lines}\nAnh/chị chọn vị nào ạ?", product_codes=[p["product_code"] for p in boxes])
+    if "dtnest" in n and ("4 dong" in n or "ca 4" in n) and ("hu le" in n or "70ml" in n) and "nguoi lon" in n:
+        jars = [p for c in ("DT-YDP70", "DT-YKD70", "DT-YTV70", "DT-YDT70") if (p := _p(c)) and p.get("in_stock")]
+        if jars:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hũ" for p in jars)
+            return CuratedAnswer("list_dtnest_jars", f"Dạ 4 dòng yến hũ lẻ 70ml cho người lớn của DTNest:\n{lines}\nAnh/chị muốn xem chi tiết dòng nào ạ?", product_codes=[p["product_code"] for p in jars])
+    return None
+
+
+def _r_budget_math(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Kiểm tra mức ngân sách (có nằm trong mức / vừa tiền chưa), tiền dư và so sánh N hũ lẻ vs hộp quà."""
+    def _parse_all_vnd(text: str) -> list[int]:
+        out: list[int] = []
+        for m in re.finditer(r"\b(\d{2,4})\s*k\b|\b(\d{1,3}(?:[.,]\d{3})+)\s*(?:d|dong|vnd)?\b", text):
+            if m.group(1):
+                out.append(int(m.group(1)) * 1000)
+            elif m.group(2):
+                out.append(int(re.sub(r"[.,]", "", m.group(2))))
+        return out
+
+    # 1. N hũ lẻ giá X so với hộp/lốc/khay giá Y rẻ hơn bao nhiêu (VD: 6 hũ lẻ tứ vị 50k so với hộp quà tứ vị 320k)
+    m_cmp = re.search(
+        r"\b(\d{1,2})\s*(?:hu|goi|chen)\s*(?:le|roi)?(?:\s+\w+){0,4}?\s*(\d{2,3})k\b.*?\bso voi\b.*?\b(\d{2,4})k\b",
+        n,
+    )
+    if m_cmp and re.search(r"\b(?:re hon|tiet kiem|chenh|lech|bao nhieu)\b", n):
+        qty = int(m_cmp.group(1))
+        unit_p = int(m_cmp.group(2)) * 1000
+        pack_p = int(m_cmp.group(3)) * 1000
+        loose = qty * unit_p
+        diff = abs(pack_p - loose)
+        rel = "rẻ hơn" if loose < pack_p else ("đắt hơn" if loose > pack_p else "bằng nhau")
+        return CuratedAnswer(
+            "compare_loose_vs_pack_math",
+            f"Dạ {qty} hũ lẻ là {fmt_vnd(loose)} ({fmt_vnd(unit_p)}/hũ), so với hộp {fmt_vnd(pack_p)} thì {rel} {fmt_vnd(diff)} ạ.",
+            image_mode="none",
+        )
+
+    # 2. Kiểm tra ngân sách: "Hộp quà trẻ em 296k có nằm trong mức 280k không?" / "tăng trần lên 300k thì hộp 296k vừa tiền chưa?"
+    if re.search(r"\b(?:nam trong muc|vua tien|vua ngan sach)\b", n):
+        vals = _parse_all_vnd(n)
+        if len(vals) >= 2:
+            if re.search(r"\b(?:tang tran|ngan sach|muc|tran)\b.*?\d{2,4}k.*?\b(?:hop|hu|loc|khay|mau)\b", n):
+                cap, price = vals[0], vals[1]
+            else:
+                price, cap = vals[0], vals[1]
+            if price <= cap:
+                rem = cap - price
+                rem_txt = f", còn dư {fmt_vnd(rem)}" if rem > 0 else ", vừa khít ngân sách"
+                return CuratedAnswer(
+                    "budget_fit_yes",
+                    f"Dạ vừa tiền rồi ạ, mẫu giá {fmt_vnd(price)} nằm trong mức {fmt_vnd(cap)}{rem_txt} ạ.",
+                    image_mode="none",
+                )
+            return CuratedAnswer(
+                "budget_fit_no",
+                f"Dạ không nằm trong mức {fmt_vnd(cap)} ạ, vì mẫu này giá {fmt_vnd(price)} (vượt {fmt_vnd(price - cap)}).",
+                image_mode="none",
+            )
+
+    # 3. Tính tiền dư: "Mình có 350k lấy hộp tứ vị 320k còn dư mấy k?"
+    if re.search(r"\b(?:con du|du may|thua bao nhieu|con thua)\b", n):
+        vals = _parse_all_vnd(n)
+        if len(vals) >= 2:
+            budget_v, item_v = vals[0], vals[1]
+            if budget_v >= item_v:
+                return CuratedAnswer(
+                    "budget_remainder",
+                    f"Dạ có {fmt_vnd(budget_v)}, lấy mẫu giá {fmt_vnd(item_v)} thì còn dư {fmt_vnd(budget_v - item_v)} (chưa gồm phí giao) ạ.",
+                    image_mode="none",
+                )
+            return CuratedAnswer(
+                "budget_remainder_short",
+                f"Dạ mẫu giá {fmt_vnd(item_v)}, có {fmt_vnd(budget_v)} thì còn thiếu {fmt_vnd(item_v - budget_v)} ạ.",
+                image_mode="none",
+            )
+    return None
+
+
+def _r_brand_and_overview(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Thông tin Tập đoàn D&T Group/thương hiệu con, hướng chọn nhà dùng vs biếu và menu hộp quà biếu."""
+    # 1. Thương hiệu con (DTNest, KhaNest, Okinawa, Khasea, Baby Joy)
+    if re.search(r"\bthuong hieu con\b|\bnhung thuong hieu\b|\bcac thuong hieu\b", n) and ("yen" in n or "rong nho" in n or "ben em" in n or "ben minh" in n):
+        return CuratedAnswer(
+            "dt_sub_brands",
+            "Dạ Tập đoàn D&T Group (Khánh Hòa) có các thương hiệu: DTNest và KhaNest cho dòng yến sào chưng sẵn/chè tổ yến, Okinawa và Khasea cho rong nho tách nước, cùng Baby Joy cho nước trái cây yến sào rong nho ạ.",
+            image_mode="none",
+        )
+    # 2. Giới thiệu D&T Group / công ty sản xuất ở Khánh Hòa
+    if (
+        re.search(r"\b(?:d&t|dt group|dt food)\b", raw.lower())
+        and re.search(r"\b(?:gioi thieu|thong tin|cong ty|la gi)\b", n)
+        and not re.search(r"\b(?:giam doc|ceo|lanh dao|dai dien|chu tich|sang lap|ky luc|giai thuong|cong suat|xuat khau|ho so)\b", n)
+    ) or (
+        re.search(r"\b(?:hang nao|cong ty nao|thuoc cong ty|san xuat)\b", n)
+        and re.search(r"\b(?:sieu thi dt|yen|khanh hoa|ben minh|ben em)\b", n)
+        and not re.search(r"\b(?:quy trinh|may buoc|nha may|dia chi|o dau|so sanh|khac|giam doc|ceo|lanh dao|dai dien|chu tich|ky luc|cong suat|xuat khau)\b", n)
+    ):
+        return CuratedAnswer(
+            "dt_company_intro",
+            "Dạ Siêu thị DT thuộc Tập đoàn D&T Group (khởi nguồn từ 07/08/2012 tại Khánh Hòa), trực tiếp sản xuất và vận hành bởi Công ty Cổ phần DT Food và Công ty Cổ phần Rong biển DT Khánh Hòa ạ.",
+            image_mode="none",
+        )
+    # 3. Giới thiệu các dòng sản phẩm chính đang bán lẻ
+    if re.search(r"\b(?:cac dong san pham|dong san pham chinh)\b", n) and re.search(r"\b(?:gioi thieu|ban le|co gi|nhung gi)\b", n):
+        return shop_overview_answer(catalog, tail="Anh/chị muốn xem chi tiết nhóm nào ạ?")
+    # 4. Gợi ý hướng chọn (nhà dùng vs quà biếu)
+    if re.search(r"\b(?:huong chon|chua biet (?:nen )?chon|nen chon loai nao truoc)\b", n) and not re.search(r"\b(?:be|tre em|tieu duong|bau|ung thu)\b", n):
+        return CuratedAnswer(
+            "choice_guide",
+            "Dạ anh/chị chọn theo mục đích rất dễ ạ: nếu dùng trong nhà hằng ngày thì chọn yến hũ lẻ 70ml (từ 37.000đ) hoặc gói rong nho (70.000đ); còn mua làm quà biếu thì chọn hộp quà 6 hũ (240.000đ–380.000đ) hoặc hộp chè tổ yến (250.000đ–600.000đ) ạ.",
+            image_mode="none",
+        )
+    # 5. Quà biếu dòng chè tổ yến (CYH2, CYH4, HCYTT)
+    if (
+        re.search(r"\b(?:qua bieu|nhung hop nao|cac hop)\b", n)
+        and re.search(r"\bche (?:to )?yen\b", n)
+        and not re.search(r"\b(?:kich thuoc|dai|rong|cao|cm|mm|nang|gram|gam|calo|thanh phan|bao quan)\b", n)
+    ):
+        che_boxes = [p for c in ("CYH2", "CYH4", "HCYTT") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if che_boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}" for p in che_boxes)
+            return CuratedAnswer(
+                "che_yen_giftboxes",
+                f"Dạ quà biếu chè tổ yến có:\n{lines}\nAnh/chị chọn mẫu nào ạ?",
+                product_codes=[p["product_code"] for p in che_boxes],
+            )
+    # 6. Menu hộp quà biếu / hộp quà yến cho người lớn
+    if re.search(r"\b(?:menu hop qua|hop qua bieu|hop qua yen cho nguoi lon)\b", n) and not re.search(r"\b(?:che|rong nho|thach|tre em|gia|bao nhieu)\b", n):
+        gift_codes = ["KN-YDP70HQ", "DT-YDP70HQ", "DT-YKD70HQ", "DT-YTV70HQ", "DT-YDT70HQ"]
+        boxes = [p for c in gift_codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if boxes:
+            lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/{p['unit']}" for p in boxes)
+            return CuratedAnswer(
+                "adult_giftbox_menu",
+                f"Dạ menu hộp quà biếu yến chưng 6 hũ bên em có:\n{lines}\nTất cả đều là hộp cứng kèm quai/túi xách sang trọng, anh/chị chọn mẫu nào ạ?",
+                product_codes=[p["product_code"] for p in boxes],
+            )
+    return None
+
+
+def _r_attributes_and_specs(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
+    """Xử lý % tổ yến cao nhất, thông số kỹ thuật chưa công bố, hàng chưa bán và thuộc tính sản phẩm hay hỏi."""
+    # 1. % tổ yến cao nhất (đọc động từ Products.csv, không lẫn với giá đắt nhất)
+    if ("%" in raw or re.search(r"\b(?:ty le|ti le|phan tram|ham luong)\b", n)) and re.search(r"\b(?:cao nhat|nhieu nhat|dam nhat)\b", n) and "yen" in n:
+        best_pct, best_prods = 0, []
+        for p in catalog.products:
+            if not p.get("in_stock"):
+                continue
+            m = re.search(r"(\d{1,2})\s*%", str(p.get("ingredients") or ""))
+            if not m:
+                continue
+            val = int(m.group(1))
+            if val > best_pct:
+                best_pct, best_prods = val, [p]
+            elif val == best_pct:
+                best_prods.append(p)
+        if best_prods:
+            jar = next((p for p in best_prods if "70ml" in str(p["product_name"])), best_prods[0])
+            return CuratedAnswer(
+                "highest_nest_pct",
+                f"Dạ dòng có tỷ lệ tổ yến cao nhất là {jar['product_name']} với {best_pct}% tổ yến ({fmt_vnd(jar['price_vnd'])}/{jar['unit']}) ạ.",
+                product_codes=[jar["product_code"]],
+            )
+
+    # 2. Thông số kỹ thuật chưa công bố trong seed/ -> trả lời trung thực kiểm tra lại với bộ phận kho/kỹ thuật
+    if re.search(r"\b(?:brix|sialic|noi hap|ap suat|chiu nhiet|hop kim|(?:may|bao nhieu) hat sen|(?:may|bao nhieu) qua tao)\b", n) or (
+        re.search(r"\bprotein\b", n) and re.search(r"\b(?:bao nhieu|chinh xac|gam|gram|mg)\b", n)
+    ):
+        return CuratedAnswer(
+            "unpublished_spec",
+            "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ.",
+            business_state="CONSULT_MISSING_FIELD",
+            image_mode="none",
+        )
+
+    # 3. Mặt hàng chưa kinh doanh (nước yến đóng lon, chân yến khô, vụn yến) & yến tươi dung tích lớn nhất
+    if re.search(r"\b(?:dong lon|lon 190ml|chan yen kho|vun yen)\b", n):
+        return CuratedAnswer(
+            "unstocked_specialty",
+            "Dạ hiện Siêu thị DT chưa kinh doanh mặt hàng này ạ. Bên em chuyên các dòng tổ yến chưng sẵn hũ 70ml, thố yến tươi 800g, chè tổ yến và rong nho Khánh Hòa; anh/chị muốn xem mẫu nào em gửi ngay nhé.",
+            image_mode="none",
+        )
+    if ("yen tuoi" in n or "chung tuoi" in n or "tho" in n) and re.search(r"\b(?:dung tich lon nhat|lon nhat|to nhat)\b", n):
+        tho = catalog.get_by_code("DT-YT800")
+        if tho and tho.get("in_stock"):
+            return CuratedAnswer(
+                "largest_fresh_nest",
+                f"Dạ mẫu yến tươi dung tích lớn nhất của shop là {tho['product_name']}, giá {fmt_vnd(tho['price_vnd'])} ạ.",
+                product_codes=[tho["product_code"]],
+            )
+
+    # 4. Sữa yến trẻ em độ tuổi & liều dùng; KhaNest Canxi+D3 vs Taurine+Lysine
+    if "sua yen" in n and re.search(r"\b(?:may tuoi|tuoi|moi ngay|lieu luong|uong may)\b", n) and not re.search(r"\bgia\b", n):
+        p = catalog.get_by_code("DT-STK70")
+        if p:
+            return CuratedAnswer(
+                "milk_nest_usage",
+                "Dạ Sữa yến dinh dưỡng DTNest dùng cho bé từ 1 tuổi trở lên, mỗi ngày uống 1 hũ 70ml vào bữa phụ và lắc nhẹ trước khi dùng ạ.",
+                product_codes=[p["product_code"]],
+                image_mode="none",
+            )
+    if re.search(r"\b(?:canxi|taurine|lysine)\b", n) and ("tre em" in n or "khanest" in n or "cho be" in n) and re.search(r"\b(?:khac|so sanh|loai nao|gom|thanh phan)\b", n):
+        ca, ta, dt = catalog.get_by_code("KN-YKC70"), catalog.get_by_code("KN-YKT70"), catalog.get_by_code("DT-YK70")
+        if ca and ta:
+            dt_note = f" Ngoài ra còn DTNest trẻ em ({fmt_vnd(dt['price_vnd'])}/hũ)." if dt and "dtnest" in n else ""
+            return CuratedAnswer(
+                "kids_canxi_vs_taurine",
+                f"Dạ KhaNest trẻ em có 2 dòng đồng giá {fmt_vnd(ca['price_vnd'])}/hũ: dòng Canxi bổ sung Canxi và Vitamin D3, còn dòng Taurine + Lysine bổ sung Taurine và Lysine ạ.{dt_note}",
+                product_codes=[ca["product_code"], ta["product_code"]],
+            )
+    return None
+
+
 def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
-    bulk = _has(n, "hoa don", "vat", "in logo", "logo rieng", "chiet khau", "dai ly", "mua si", "gia si")
+    n_vat = re.sub(r"\b(?:thuc|dong) vat\b", " ", n)
+    bulk = _has(n_vat, "hoa don", "vat", "in logo", "logo rieng", "chiet khau", "dai ly", "mua si", "gia si")
     big_qty = re.search(r"\b(\d{2,})\s*(hop|hu|thung|loc|phan)\b", n)
     if not (bulk or (big_qty and int(big_qty.group(1)) >= 50)):
         return None
@@ -1468,7 +1821,7 @@ def _r_extreme_price(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer |
             f"Nếu đi biếu thì có hộp chè yến Premium {_price(catalog, 'HCYTT')} ạ. Anh/chị mua nhà dùng hay làm quà ạ?",
             product_codes=["DT-YT800", "HCYTT"],
         )
-    if _has(n, "re nhat", "thap nhat") and _has(n, "san pham nao", "mon nao", "shop", "ben minh", "ben em"):
+    if _has(n, "re nhat", "thap nhat", "mem nhat") and _has(n, "san pham nao", "mon nao", "shop", "ben minh", "ben em"):
         if not _in_stock(catalog, ["KN-YDP70"]):
             return None
         return CuratedAnswer(
@@ -1848,6 +2201,10 @@ _RULES: list[Callable[..., CuratedAnswer | None]] = [
     _r_pregnant,
     _r_pregnant_products,
     _r_baby_age,
+    _r_compare_and_multipart,
+    _r_budget_math,
+    _r_brand_and_overview,
+    _r_attributes_and_specs,
     _r_bulk_vat,
     _r_bulk_ask,
     _r_fractional,
@@ -2585,7 +2942,14 @@ def match_health_answer(
     allergy = care.get("allergy")
     if allergy and not ordering:
         here = "allergy" in new
-        if allergy == "yen" and (here or use_q or (says_yen and not price_q)):
+        if allergy == "yen" and (
+            here
+            or (
+                not (new & {"meds", "chronic", "surgery", "natri"})
+                and not re.search(r"\b(?:thuoc|tuong tac|tai lieu|bang tra cuu)\b", n)
+                and (use_q or (says_yen and not price_q))
+            )
+        ):
             extra = ", yến đông trùng có 35% tổ yến" if "dong trung" in n else ""
             return ans("allergy", f"Dạ dị ứng tổ yến thì anh/chị đừng dùng yến ạ{extra}. Mình có thể xem rong nho hoặc thạch rong nho nhé.")
         if allergy == "me" and (here or re.search(r"\b(?:sot|me|thanh phan)\b", n) or (rong and use_q)):
@@ -2613,12 +2977,15 @@ def match_health_answer(
         head = "Dạ dòng DTNest không đường dùng Isomalt, không dùng đường kính sucrose. Số gam đường tổng chưa có trong công bố — " if sugar_free else "Dạ số gam đường trong mỗi hũ chưa có trong công bố — "
         return ans("sugar_gram", f"{head}Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", state="CONSULT_MISSING_FIELD")
 
-    if re.search(r"\b(?:bao nhieu|bn)\s*(?:mg|g|gam)?\s*natri\b|\bnatri\b.*\b(?:bao nhieu|bn|mg)\b", n):
+    if re.search(r"\b(?:bao nhieu|bn|ham luong|co ghi|ghi)\b.*\bnatri\b|\bnatri\b.*\b(?:bao nhieu|bn|mg|khong)\b", n):
         return ans("natri_missing", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ. Với chế độ hạn chế natri và cao huyết áp, anh/chị nên hỏi bác sĩ về giới hạn phù hợp nhé.", state="CONSULT_MISSING_FIELD")
     if care.get("natri") and "isomalt" in n:
         return ans("natri_isomalt", "Dạ Isomalt là chất tạo ngọt ăn kiêng thay đường kính của dòng DTNest không đường, không thay thế việc kiểm soát natri hay cho phép dùng tùy ý ạ. Anh/chị nên theo hướng dẫn bác sĩ nhé.")
     if care.get("chemo") and not ordering:
-        if "chemo" in new or (asks_safety_or_use and (not names_other_product or says_yen)):
+        switched_medical = bool(new & {"natri", "meds", "chronic", "surgery", "allergy"}) or bool(
+            re.search(r"\b(?:natri|huyet ap|thuoc tay|phau thuat|di ung)\b", n)
+        )
+        if "chemo" in new or (asks_safety_or_use and not switched_medical and (not names_other_product or says_yen)):
             who = "Mẹ" if re.search(r"\bme\b", n) else "Bố" if re.search(r"\b(?:bo|ba)\b", n) else "Người thân"
             return CuratedAnswer("care_chemo", f"Dạ em rất chia sẻ cùng gia đình ạ. {who} đang hóa trị thì anh/chị nên hỏi bác sĩ điều trị trước khi dùng; nếu bác sĩ đồng ý bồi bổ thêm, có thể tham khảo DTNest đường phèn 70ml ({p('DT-YDP70')}/hũ) ạ.", product_codes=_in_stock(catalog, ["DT-YDP70"]), business_state=med, image_mode="products")
 
@@ -3185,7 +3552,7 @@ def match_policy_answer(
         r"bao quan|de (?:\w+ ){0,3}?(?:bao lau|b lau|may|duoc|ngoai|tu lanh|ngan mat|lanh|mai)|(?:mot|1|hai|2|ba|3|vai) (?:ngay|hom)"
         r"|mai (?:\w+ )?(?:dung|uong|an)|(?:uong|dung|an) tiep|de lanh|may do|lanh (?:muc|may)"
     )
-    if care.get("p_open") and topic == "storage" and keep and not soaked and not has("giao|ship|moi ngay|mot ngay (?:uong|dung|an)|gia|may nguoi|may lan|khau phan"):
+    if care.get("p_open") and topic == "storage" and keep and not soaked and not has("giao|ship|moi ngay|mot ngay (?:uong|dung|an)|uong may|dung may|lieu luong|sua yen|gia|may nguoi|may lan|khau phan"):
         days = has("hai ngay|2 ngay|hai hom|2 hom")
         too_long = outside and has("ngoai|nhiet do|khong (?:co |can |de |bo )?(?:trong )?tu lanh") or has("(?:ba|3|bon|4|nam|5|vai) (?:ngay|hom)|(?:mot|1) tuan")
         tomorrow = has("mai|hom sau|qua dem|de dem")
@@ -3232,7 +3599,7 @@ def match_policy_answer(
         return ans("contact", "Dạ email bên em là info@dtvietnam.com, hotline 0833.41.6868 ạ.")
     if has("khu cong nghiep|kcn") and has("nha may|xuong|shop|dia chi"):
         return ans("contact", "Dạ nhà máy và showroom đều ở Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa, mở cửa 07:30–21:00 ạ.")
-    if topic == "vat" and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
+    if topic == "vat" and not has("bao mat|quyen rieng tu") and has("thong tin|giay to|can (?:gui|gi|cung cap|nhung)|gui (?:gi|nhung)") and has("gi|nao|nhung|sao"):
         return ans("contact", "Dạ anh/chị gửi em tên công ty, mã số thuế, địa chỉ và email nhận hóa đơn nhé. Em chuyển Phòng Kinh doanh xuất VAT cho mình ạ.")
     if food == "viet_quat" and has("khi nao|bao gio|chung nao|ngay nao|bao lau") and has("nhap|ve|co (?:lai|hang)|lai"):
         blue = catalog.get_by_code("BJVVQ")
@@ -3379,7 +3746,7 @@ def _match_shipping(
         if not zone and (not word or has("chung|toan quoc")):
             return ans("ship", f"Dạ nội thành Nha Trang khoảng 2–4 giờ, đi tỉnh {_DAYS} ạ.")
         return None
-    if here and has("khong|duoc|chua|chu") and (word or purchase_or_receive):
+    if here and has("khong|duoc|chua|chu") and (word or purchase_or_receive) and not has("chua dat|chua mua"):
         if zone == "city" and (word or not has("yen|rong nho|thach|che|baby joy|hop qua")):
             return ans("ship", f"Dạ được ạ, bên em giao toàn quốc, về {place} {_DAYS}." + (tail or " Anh/chị muốn đặt món nào ạ?"))
         if zone == "hotel":
