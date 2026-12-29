@@ -124,6 +124,74 @@
     els.charCounter.classList.toggle("hidden", len < 800);
   }
 
+  const imageLoadQueue = [];
+  const loadedImageUrls = new Set();
+  let activeImageLoads = 0;
+
+  function pumpImageQueue() {
+    if (activeImageLoads >= 1 || imageLoadQueue.length === 0) return;
+    const job = imageLoadQueue.shift();
+    if (!job || !job.imgEl) {
+      pumpImageQueue();
+      return;
+    }
+    if (loadedImageUrls.has(job.url)) {
+      job.imgEl.onload = job.onLoad || null;
+      job.imgEl.src = job.url;
+      pumpImageQueue();
+      return;
+    }
+    activeImageLoads += 1;
+    let settled = false;
+    function finish(ok) {
+      if (settled) return;
+      settled = true;
+      activeImageLoads = Math.max(0, activeImageLoads - 1);
+      if (ok) {
+        loadedImageUrls.add(job.url);
+        if (job.onLoad) job.onLoad();
+        setTimeout(pumpImageQueue, 30);
+      } else if (job.tries < 2) {
+        job.tries += 1;
+        setTimeout(function () {
+          imageLoadQueue.push(job);
+          pumpImageQueue();
+        }, 350 * job.tries);
+        setTimeout(pumpImageQueue, 60);
+      } else {
+        if (job.onFail) job.onFail();
+        setTimeout(pumpImageQueue, 30);
+      }
+    }
+    job.imgEl.onload = function () { finish(true); };
+    job.imgEl.onerror = function () { finish(false); };
+    const sep = job.url.indexOf("?") >= 0 ? "&" : "?";
+    job.imgEl.src = job.tries > 0 ? job.url + sep + "_r=" + job.tries : job.url;
+  }
+
+  function enqueueImageLoad(imgEl, url, opts) {
+    if (!imgEl || !url) return;
+    const cfg = opts || {};
+    if (loadedImageUrls.has(url)) {
+      imgEl.onload = cfg.onLoad || null;
+      imgEl.src = url;
+      return;
+    }
+    const job = {
+      imgEl: imgEl,
+      url: url,
+      tries: 0,
+      onLoad: cfg.onLoad || null,
+      onFail: cfg.onFail || null,
+    };
+    if (cfg.priority) {
+      imageLoadQueue.unshift(job);
+    } else {
+      imageLoadQueue.push(job);
+    }
+    pumpImageQueue();
+  }
+
   async function loadShelf() {
     if (!els.shelf) return;
     try {
@@ -133,9 +201,10 @@
         btn.type = "button";
         btn.className = "shelf-item tone-" + item.tone;
         const img = document.createElement("img");
-        img.src = item.image_url;
         img.alt = "";
-        img.onerror = function () { img.remove(); };
+        enqueueImageLoad(img, item.image_url, {
+          onFail: function () { img.remove(); },
+        });
         const text = document.createElement("span");
         text.className = "shelf-text";
         const name = document.createElement("span");
@@ -404,10 +473,8 @@
         card.title = "Bấm để xem ảnh lớn";
 
         const imgEl = document.createElement("img");
-        imgEl.src = imgItem.url;
         imgEl.alt = imgItem.title || "Hình ảnh Siêu thị DT";
-        imgEl.loading = "lazy";
-        imgEl.onload = scrollToBottom;
+        enqueueImageLoad(imgEl, imgItem.url, { onLoad: scrollToBottom, priority: true });
         card.appendChild(imgEl);
 
         const info = document.createElement("span");
@@ -570,7 +637,7 @@
     const itemsHtml = (Array.isArray(draft.items) ? draft.items : [])
       .map(function (item) {
         const thumb = item.image_url
-          ? '<img class="draft-item-thumb" src="' + escapeHtml(item.image_url) + '" alt="' + escapeHtml(item.product_name) + '" />'
+          ? '<img class="draft-item-thumb" data-src="' + escapeHtml(item.image_url) + '" alt="' + escapeHtml(item.product_name) + '" />'
           : "";
         return (
           '<div class="draft-item-row">' +
@@ -638,6 +705,9 @@
       "</div>";
 
     els.draftBody.innerHTML = itemsHtml + giftsHtml + promoHtml + summaryHtml + upsellHtml + custGridHtml;
+    els.draftBody.querySelectorAll("img.draft-item-thumb[data-src]").forEach(function (el) {
+      enqueueImageLoad(el, el.getAttribute("data-src"), { priority: true });
+    });
 
     if (
       !draft.awaiting_profile_confirmation &&
