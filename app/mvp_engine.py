@@ -2311,6 +2311,8 @@ def _extract_item_requests(
     """
     message = re.sub(r"\bhộp (?:hai|2) chè yến\b(?: cao cấp)?", "hộp chè yến 2 chén", _without_contact_tail(message), flags=re.IGNORECASE)
     norm_msg = _normalize_order_terms(message)
+    if re.search(r"\b(?:loai|cai|dang|kieu)\s+(?:4|6)\s+hu\b|\bhu\s+6\s+hop\b", norm_msg) and not re.search(r"\b(?:loc|khay|hop qua)\b", norm_msg):
+        return ([], None)
 
     # Tách các món được liệt kê trong cùng một tin nhắn. Chỉ kích hoạt khi
     # mỗi vế có số lượng và đơn vị sản phẩm, tránh tách cụm mô tả thông thường.
@@ -4043,7 +4045,13 @@ class MvpBusinessEngine:
         if (phone or bad_phone) and not (phone and (fix_phone or name in ("Lộc", "Yến"))) and not again_name and not (clear and not items) and not clear and (not asked or message.count(",") >= 3 and "?" not in message) and not (wants and (add or remove)) and not re.search(r"[.!]\s*\w", message) and not (name and addr and phone and re.search(r"\btên\b", message, re.IGNORECASE)):
             return None  # chỉ gửi thông tin nhận hàng có SĐT: luồng cũ tách tên, địa chỉ theo vị trí SĐT
         vague = [u for u in changes["unclear"] if u[0] == "add"]
-        if len(changes["unclear"]) == 1 and vague and not add and not remove and not (name or addr or phone or bad_phone) and not asked and not re.search(r"\b(?:uong|an|nhan|dung|mo|be|vo)\b", n) and (listed or unit_only) and 2 <= len(vague[0][1]) <= 5 and set(vague[0][1]) <= set(refs) and not phrase_attrs(n, set()).get("lines") and not (
+        is_pack_format_query = bool(
+            re.search(r"\b(?:loai|cai|dang|kieu|hop|loc|khay|xem|qua) (?:4|6) hu\b|\bhu 6 hop\b", n)
+            and not re.search(r"\b(?:loc|khay|hop qua)\b", n)
+        )
+        if is_pack_format_query and not items and not (phone or addr or name):
+            return None
+        if not is_pack_format_query and len(changes["unclear"]) == 1 and vague and not add and not remove and not (name or addr or phone or bad_phone) and not asked and not re.search(r"\b(?:uong|an|nhan|dung|mo|be|vo)\b", n) and (listed or unit_only) and 2 <= len(vague[0][1]) <= 5 and set(vague[0][1]) <= set(refs) and not phrase_attrs(n, set()).get("lines") and not (
             prev_line and len({tuple(phrase_attrs(talk_norm(str((catalog.get_by_code(c) or {}).get("product_name"))), set()).get("lines") or ()) for c in vague[0][1]}) > 1
             and any(phrase_attrs(talk_norm(str((catalog.get_by_code(c) or {}).get("product_name"))), set()).get("lines") == prev_line for c in vague[0][1])
         ):
@@ -4981,7 +4989,20 @@ class MvpBusinessEngine:
         if not got:
             return False
         about_p = catalog.get_by_code(code) if code else None
-        plain_imgs = build_product_gallery_items(about_p, max_images=1) if (about_p and "quai hoặc túi xách" in got[0]) else []
+        plain_imgs = []
+        if "loại khay" in got[0] or "khay màng co yến chưng gồm 6 hũ" in got[0].lower():
+            tray_codes = ["DT-STK70C4", "DT-YK70C"] if "dòng cho bé" in got[0].lower() else ["DT-YDP70C", "DT-YK70C", "DT-STK70C4"]
+            for tc in tray_codes:
+                tp = catalog.get_by_code(tc)
+                if tp:
+                    plain_imgs.extend(build_product_gallery_items(tp, max_images=1))
+            ctx["last_product_codes"] = tray_codes
+            ctx["active_product_codes"] = tray_codes
+            ctx["talk_focus"] = tray_codes[0]
+            await self._save_ctx(session_id, ctx)
+            code = None
+        elif about_p and "quai hoặc túi xách" in got[0]:
+            plain_imgs = build_product_gallery_items(about_p, max_images=1)
         result.update(reply=got[0], images=plain_imgs, integration_mode="curated_answer:plain", business_state=got[1])
         if code and seen != [code]:
             ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]  # câu trả lạc có thể đã đổi món đang nói
@@ -7996,7 +8017,7 @@ class MvpBusinessEngine:
         # "2 hũ khanest đường phèn", "lấy 1 lốc loại canxi", "3 hộp tứ vị", "cho em 2 hũ"
         pick_re = r"(?:(?:lay|dat|mua|chot|them|minh|cho(?: (?:minh|em|e|toi|anh|chi))?) )*([1-9]\d{0,2}) ?(hop qua|hop|hu|loc|khay|cai|phan)?((?: [a-z0-9]+)*)"
         m = re.fullmatch(pick_re, core)
-        if m and not asking:
+        if m and not asking and not (re.search(r"\b(?:loai|cai|dang|kieu)\s+(?:4|6)\s+hu\b", n) and not re.search(r"\b(?:loc|khay|hop qua)\b", n)):
             qty, unit_word, tail = int(m.group(1)), m.group(2), m.group(3).split()
             brand, variant = said.get("brand"), said.get("variant")
             if set(tail) <= _PICK_TAIL_WORDS and (tail == [] or brand or variant or {"tre", "em"} <= set(tail) or "be" in tail):

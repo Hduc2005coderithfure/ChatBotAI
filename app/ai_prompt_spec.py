@@ -449,7 +449,7 @@ def classify_message_domain(
         return "in_domain"
     # Kiểm tra các từ nối mạch quy cách / thứ tự / đại từ / tỉnh thành
     if re.search(
-        r"\b(?:hop|tui|loc|khay|hu|chen|goi|loai|dau tien|thu nhat|thu hai|thu ba|so 1|so 2|so 3|cuoi|do|nay|kia|hinh|anh|mau|vi|ten|so dien thoai|sdt|nha trang|ha noi|ho chi minh|sai gon|da nang|hung yen|can tho|phu yen|khanh hoa|quan|phuong|huyen|duong|so nha)\b",
+        r"\b(?:hop|tui|loc|khay|hu|chen|goi|loai|dau tien|thu nhat|thu hai|thu ba|so 1|so 2|so 3|cuoi|do|nay|kia|hinh|anh|mau|vi|coi|xem|dau|ten|so dien thoai|sdt|nha trang|ha noi|ho chi minh|sai gon|da nang|hung yen|can tho|phu yen|khanh hoa|quan|phuong|huyen|duong|so nha)\b",
         norm,
     ):
         return "in_domain"

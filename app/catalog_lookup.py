@@ -807,9 +807,9 @@ class CatalogStore:
         active_format: str | None = None,
     ) -> dict[str, Any]:
         # Keep flavor and quantity terms distinct before normalizing the search text.
-        query = re.sub(r"(?iu)\b(?:vài|đầu)\b", " ", unicodedata.normalize("NFC", query))
+        query = re.sub(r"(?iu)\b(?:vài|đầu|đâu)\b", " ", unicodedata.normalize("NFC", query))
         query = re.sub(r"(?i)\b(?:(?:mot|1)\s+vai\b|vai(?=\s+(?:sp|san\s*pham\w*|loai|mon|mau|hop|hu|goi|loc)\b))", " ", query)
-        query = re.sub(r"(?i)\b(?:lan\s+dau|dau\s+tien|(?:loai|mon|cai|hop|hu)\s+dau)\b", " ", query)
+        query = re.sub(r"(?i)\b(?:lan\s+dau|dau\s+tien|(?:loai|mon|cai|hop|hu|hinh|anh|o)\s+dau|dau\s+(?:anh|chi|em|minh|a|roi|coi|xem))\b", " ", query)
         raw_norm_q = normalize_vn(query)
         raw_slang_q = normalize_messenger_slang(query)
         padded_raw = f" {raw_norm_q} {raw_slang_q} "

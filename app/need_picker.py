@@ -37,7 +37,7 @@ _LINE_RES: list[tuple[str, str]] = [
     ("rong_nho", r"rong nho|rong bien"),
 ]
 _KIND_RES: list[tuple[str, str]] = [
-    ("hu", r"hu le|hu nho|hu roi|(?:1|2|mot|hai|vai|may) hu(?! nua)|(?<!\d )(?<!sau )(?<!bon )hu(?! thuy tinh)|ban le|mua le|mau de thu|mau dung thu|dung thu|mau thu|mua thu"),
+    ("hu", r"hu le|hu nho|hu roi|(?:1|2|mot|hai|vai|may) hu(?! nua)|(?<!\d )(?<!sau )(?<!bon )hu(?! thuy tinh)|ban le(?! thoi)|mua le|mau de thu|mau dung thu|dung thu|mau thu|mua thu"),
     ("loc", r"loc(?! (?:lai|giup|vai|cho|ra|theo|may|hai|2|3|ba))"),
     ("khay", r"khay"),
     ("hop", r"(?<!phu )(?<!thich )(?<!ket )(?<!truong )hop(?! (?:voi (?:nguoi|be|ong|ba|me|minh|tui|em)|y|ly|cho|nhat|hon|de|moc|gu|khau vi)\b)|(?:voi|hay|hoac|va) hop|mua bieu"),
