@@ -93,6 +93,7 @@ from app.post_order_crm_engine import (
     is_order_tracking_question,
     try_handle_post_order_turn,
 )
+from app.scope_gate import _YEN_PLAIN_RE, _YEN_RE
 from app.sheets_store import (
     LocalCsvSheetsStore,
     SheetsServiceUnavailableError,
@@ -423,6 +424,18 @@ def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: boo
     ):
         return True
     return False
+
+
+# Khách có nhắc tới hàng (món, dòng, vị, giá) / đang chọn, đổi, bớt món vừa được giới thiệu
+_AI_CART_GOODS_RE = re.compile(
+    r"\b(?:rong (?:nho|bien)|thach|dtnest|dt nest|khanest|kha nest|okinawa|khasea|baby ?joy|premium|sua (?:yen|hat|chua)|che (?:yen|ngu vi|rong)"
+    r"|(?:hop|gio|set) qua|qua (?:bieu|tang)|duong phen|(?:khong|ko|k|it) duong|isomalt|dong trung|tu vi|ngu vi|canxi|taurine|lysine|tre em|combo|(?:re|dat|mac) nhat"
+    r"|rn|\d+ ?(?:g|gr|gram|ml|kg)|\d+ ?k|\d{2,3}[. ]?000|\d+ (?:ngan|nghin|trieu))\b"
+)
+_AI_CART_PICK_RE = re.compile(
+    r"\b(?:\d+ ?(?:hop|hu|loc|khay|tui|goi|chen|cay|thung|set|phan|cai|nhe|nha|thoi|di)|\d+$|lay|dat|mua|chot|them|bot|bo|xoa|huy|doi|giam|tang|giu"
+    r"|cai (?:dau|cuoi|thu|nay|do|kia|tren|duoi|re|dat)|loai (?:dau|cuoi|thu|nay|do|kia|re|dat)|mon (?:dau|nay|do)|so \d+|ok|oke|dong y|dung roi|xac nhan)\b"
+)
 
 
 def _normalize_order_terms(message: str) -> str:
@@ -8563,6 +8576,58 @@ class MvpBusinessEngine:
                 return await offer(prods, "Dạ các món ăn vặt từ rong nho bên em có:", "Anh/chị thích thạch rong nho hay chè yến rong nho ạ?")
             return await offer(prods, "Dạ bên em có một số món ăn vặt:", "Anh/chị thích thạch dai dai hay chè yến ạ?")
         return None
+
+    @staticmethod
+    def ai_cart_is_grounded(
+        message: str, ctx: dict[str, Any], old_draft: dict[str, Any] | None, new_items: list[dict[str, Any]],
+        last_bot: str, catalog: CatalogStore,
+    ) -> bool:
+        """Giỏ do AI đưa về có dựa trên lời khách không? Khách chưa nhắc món nào, cũng không chọn món bot vừa giới thiệu -> False."""
+        old = {str(i.get("product_code")): int(i.get("qty") or 0) for i in (old_draft or {}).get("items") or []}
+        new = {str(i.get("product_code")): int(i.get("qty") or 0) for i in new_items}
+        changed = {c for c in {*old, *new} if old.get(c) != new.get(c)}
+        if not changed:
+            return True
+        n = _normalize_order_terms(message)
+        if (
+            _AI_CART_GOODS_RE.search(n) or _YEN_RE.search(message) or _YEN_PLAIN_RE.search(n) and message.isascii()
+            or re.search(r"(?<!\w)(?:sữa|chè|quà)(?!\w)", message.lower())
+            or catalog.extract_explicit_codes(message) or catalog.match_single_product_by_name(message)
+        ):
+            return True
+        low_bot = normalize_vn(last_bot)
+        shown = {*old, *(str(c) for k in ("last_product_codes", "active_product_codes", "shown_codes", "talk_codes") for c in ctx.get(k) or [])}
+        shown |= {c for c in changed if (p := catalog.get_by_code(c)) and normalize_vn(str(p["product_name"])) in low_bot}
+        # Bot chưa giới thiệu món nào (không có món đang xem, câu trước không báo giá) thì khách không thể đang "chọn"
+        if not changed <= shown and not re.search(r"\d{2,3}\.000", last_bot):
+            return False
+        if _AI_CART_PICK_RE.search(n) or re.search(r"\d", n) and re.search(r"\b(?:may|bao nhieu) (?:hop|hu|loc|khay|tui|goi|chen|phan|cai|set)\b|\bso luong\b", low_bot):
+            return True
+        # Đang xem đúng món đó và lượt này gửi tên/SĐT/địa chỉ nhận hàng
+        return bool(any(_inline_order_contact(message)) or _extract_phone_candidate(message)[0] or any(read_contact(message, ask_name=True, ask_addr=True).values()))
+
+    async def drop_ungrounded_ai_cart(
+        self, session_id: str, message: str, old_draft: dict[str, Any] | None, new_items: list[dict[str, Any]], catalog: CatalogStore,
+    ) -> dict[str, Any] | None:
+        """AI tự nghĩ ra giỏ: trả lại giỏ cũ (hoặc không có giỏ) và hỏi lại một câu. Giỏ hợp lệ thì trả None."""
+        ctx = await self._load_ctx(session_id, catalog)
+        history = await self.storage.get_session_history(session_id)
+        last_bot = next((str(m.get("content") or "") for m in reversed(history) if m.get("role") == "assistant"), "")
+        if self.ai_cart_is_grounded(message, ctx, old_draft, new_items, last_bot, catalog):
+            return None
+        if old_draft:
+            await self.storage.sync_draft_view(session_id, old_draft)
+        else:
+            await self.storage.cancel_active_draft(session_id)
+        name, phone, addr = _inline_order_contact(message)
+        if phone or addr:
+            return await self._update_order_draft_from_chat(
+                session_id=session_id, catalog=catalog, existing_draft=old_draft, extracted_items=[], item_error=None,
+                extracted_name=name, valid_phone=phone, invalid_phone=None, extracted_addr=addr, raw_message=message,
+            )
+        if (old_draft or {}).get("items"):
+            return self._plain_talk(session_id, f"Dạ em vẫn giữ đơn {draft_brief(old_draft)}. Anh/chị muốn thêm hay đổi món nào ạ?", old_draft)
+        return self._plain_talk(session_id, "Dạ em chưa rõ ý, anh/chị cần em tư vấn hay lên đơn món nào ạ?", old_draft)
 
     async def _update_order_draft_from_chat(
         self,
