@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     QWEN_API_KEY: str = ""
     QWEN_MODEL: str = "qwen2.5-7b-instruct"
     QWEN_TIMEOUT_SECONDS: float = 12.0
+    # Budget riêng cho khách thật; kiểm thử quản trị không kéo dài thời gian chờ của khách.
+    QWEN_INTERACTIVE_TIMEOUT_SECONDS: float = Field(default=3.0, gt=0)
+    QWEN_DIAGNOSTIC_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
     QWEN_CIRCUIT_BREAKER_SECONDS: float = 45.0
 
     # Cấu hình Bộ não 3 – Google Gemini API (Tư vấn đa điều kiện phức tạp, lên đơn nháp & Multimodal Vision NSX/HSD)
