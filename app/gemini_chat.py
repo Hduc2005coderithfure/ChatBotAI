@@ -1207,6 +1207,11 @@ async def apply_validated_llm_output(
             else []
         )
         v_action = extract_voucher_action_from_message(user_message, promos_list)
+        if validated_items and (dropped := await mvp_engine.drop_ungrounded_ai_cart(
+            session_id, user_message, active_draft, [{"product_code": p["product_code"], "qty": q} for p, q in validated_items], catalog,
+        )):
+            dropped["integration_mode"] = integration_mode
+            return dropped
 
         if validated_items or prop_name or valid_phone or invalid_phone or prop_addr or v_action[0] or v_action[1]:
             draft_res = await mvp_engine._update_order_draft_from_chat(

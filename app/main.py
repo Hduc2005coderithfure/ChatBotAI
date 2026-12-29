@@ -33,7 +33,7 @@ from app.brain_tiers import (
 )
 from app.contact_fix import fields_to_reenter
 from app.message_buffer import MessageBuffer, merge_events
-from app.scope_gate import SPAM_FROM, judge_scope, scope_reply
+from app.scope_gate import SPAM_FROM, is_casual_greeting, judge_scope, reads_two_as_hi, scope_reply
 from app.config import Settings, get_settings
 from app.followup_answers import (
     clean_question_noise,
@@ -77,7 +77,7 @@ from app.gemini_chat import (
     refine_llm_domain_kind,
 )
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
-from app.followup_answers import call_guest, guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
+from app.followup_answers import call_guest, guess_address_term, is_plain_greeting, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
 from app.cart_edit import confirm_less, plain_cart_talk, read_back, read_cart_edit
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
@@ -983,6 +983,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ctx = await engine._load_ctx(session_id)
         if guarded is None and draft and (fields := fields_to_reenter(message)):
             return await engine.ask_contact_again(session_id, draft, fields)
+        if guarded is None and not (draft or {}).get("items") and is_casual_greeting(message) and not is_plain_greeting(message):
+            # "2 bạn" sau khi đã xem món hoặc bot vừa hỏi mấy hộp/mấy người thì là số lượng, không phải lời chào
+            history = await storage.get_session_history(session_id) if reads_two_as_hi(message) else []
+            last_bot = next((str(m.get("content") or "") for m in reversed(history) if m.get("role") == "assistant"), "")
+            if not (reads_two_as_hi(message) and (ctx.get("last_product_codes") or re.search(r"\b(?:may|bao nhieu)\b", normalize_vn(last_bot)))):
+                greet = next((p for p in engine.sheets_store.load_catalog().policies if p["policy_id"] == "POL_TOP_GREET"), None)
+                result = engine._plain_talk(session_id, str((greet or {}).get("content") or "Dạ em chào anh/chị ạ. Anh/chị cần em hỗ trợ gì ạ?").strip(), draft)
+                result["integration_mode"] = "curated_answer:greet"
+                result["brain_tier"] = classify_response_brain_tier(result["business_state"], result["integration_mode"])
+                return result
         guard = None
         refused = bool(guarded) and str(guarded.get("integration_mode") or "").endswith("l6_unrelated")
         kind = "out" if refused else "pass" if guarded else judge_scope(message, waiting_for_info=bool(draft))
@@ -1945,6 +1955,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     dispatch_payload["ngu_canh_phien_xml"] = format_session_context_tag(loaded_ctx)
                     dispatch_payload["khuyen_mai_xml"] = format_promotions_xml_block(promos_live)
                     dispatch_payload["domain_kind"] = domain_kind
+                cart_before = await request.app.state.storage.get_active_draft(session_id) if action == "chat" else None
                 try:
                     result = await request.app.state.n8n_client.dispatch(
                         action=action,
@@ -1953,6 +1964,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     )
                     if isinstance(result.get("reply"), str):
                         result["reply"] = hide_internal_ai_names(result["reply"])
+                    if action == "chat" and catalog_for_ctx is not None and ((result.get("draft_order") or {}).get("items")):
+                        dropped = await request.app.state.mvp_engine.drop_ungrounded_ai_cart(
+                            session_id, user_msg, cart_before, result["draft_order"]["items"], catalog_for_ctx,
+                        )
+                        if dropped is not None:
+                            dropped["integration_mode"] = result.get("integration_mode") or dropped["integration_mode"]
+                            dropped["brain_tier"] = classify_response_brain_tier(dropped["business_state"], dropped["integration_mode"])
+                            return _enrich_bot_result(dropped, user_msg)
                     if (
                         action == "chat"
                         and not is_mock_n8n_transport

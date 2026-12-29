@@ -20,15 +20,17 @@ _FIELD_RES = (
     ("shipping_address", r"\b(?:dia chi|dc|noi nhan|cho giao)\b"),
 )
 _BOTH_RE = re.compile(r"\b(?:thong tin (?:nhan hang|giao hang|nguoi nhan|lien he))\b")
-_WRONG = r"(?:nhap|ghi|go|gui|dien|viet|dua|bam|cho) (?:bi )?(?:sai|nham|lon|sao|lai|thieu)|(?:bi )?(?:sai|nham) (?:roi|mat|het)|sai$|nham$"
-_AGAIN = r"(?:muon|can|cho|de|xin)(?: \w+){0,3} (?:nhap|sua|doi|ghi|gui|thay)(?: lai)?|(?:nhap|sua|doi|ghi|gui|dien) lai"
+_WRONG = r"(?:nhap|ghi|go|gui|dien|viet|dua|bam|cho) (?:bi )?(?:sai|nham|lon|sao|lai|thieu)|(?:bi )?(?:sai|nham) (?:roi|mat|het)|sai$|nham$|(?:sai|nham|lon)(?: mat| het| cai| ca)? (?:dia chi|dc|so dien thoai|so dt|sdt|dien thoai|dt|ho ten|ten|thong tin)\b"
+_AGAIN = r"(?:muon|can|cho|de|xin)(?: \w+){0,3} (?:nhap|sua|doi|ghi|gui|thay|cap nhat)(?: lai)?|(?:nhap|sua|doi|ghi|gui|dien|cap nhat) lai"
 _REENTER_RE = re.compile(rf"\b(?:{_WRONG}|{_AGAIN})")
+# "shop giao nhầm địa chỉ": lỗi của bên giao -> để luồng khiếu nại xử lý
+_SHOP_FAULT_RE = re.compile(r"(?<!thong tin )(?<!dia chi )\b(?:giao|ship|phat)(?: hang| don)? (?:bi )?(?:nham|sai|lon)\b|\b(?:shop|ben (?:em|ban|shop))(?: \w+)? (?:gui|ghi) (?:nham|sai|lon)\b")
 
 
 def fields_to_reenter(message: str) -> list[str]:
     """Các ô khách muốn nhập lại mà CHƯA kèm giá trị mới. Có giá trị mới thì để luồng ghi đơn xử lý."""
     norm = normalize_vn(message)
-    if not norm or len(norm.split()) > 22 or not _REENTER_RE.search(norm):
+    if not norm or len(norm.split()) > 22 or not _REENTER_RE.search(norm) or _SHOP_FAULT_RE.search(norm):
         return []
     fields = [key for key, pattern in _FIELD_RES if re.search(pattern, norm)]
     if _BOTH_RE.search(norm):

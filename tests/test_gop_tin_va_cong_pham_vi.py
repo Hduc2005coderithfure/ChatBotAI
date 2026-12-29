@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import re
+import uuid
 from pathlib import Path
 
 import httpx
@@ -14,10 +15,11 @@ import pytest_asyncio
 from app.config import Settings
 from app.contact_fix import fields_to_reenter, is_vague_address
 from app.facebook_messenger import build_messenger_outbound_messages
+from app.gemini_chat import DirectGeminiChatClient
 from app.main import create_app
 from app.message_buffer import plan_turns
 from app.messenger_titles import MAX_TITLE, SHORT_TITLES, fit_titles
-from app.scope_gate import OUT_REPLY, SPAM_REPLY, UNCLEAR_REPLY, judge_scope
+from app.scope_gate import OUT_REPLY, SPAM_REPLY, UNCLEAR_REPLY, is_casual_greeting, judge_scope
 
 
 class Messenger:
@@ -195,7 +197,7 @@ async def test_off_topic_never_calls_ai_and_spam_gets_short_reminder(tmp_path: P
         return httpx.Response(500)
 
     async with app.router.lifespan_context(app):
-        app.state.gemini_chat._http_client = httpx.AsyncClient(transport=httpx.MockTransport(ai))
+        app.state.gemini_chat = DirectGeminiChatClient(app.state.settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(ai)))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
             await client.post("/api/v1/sessions", json={"reset": True})
 
@@ -226,6 +228,16 @@ async def test_off_topic_never_calls_ai_and_spam_gets_short_reminder(tmp_path: P
     ("số điện thoại 0900000334", []),
     ("Doi ten nguoi nhan thanh Binh Mau", []),
     ("địa chỉ shop ở đâu", []),
+    ("anh nhầm địa chỉ", ["shipping_address"]),
+    ("nhầm địa chỉ và số điện thoại cho a cập nhật thông tin", ["customer_phone", "shipping_address"]),
+    ("sai số điện thoại rồi em", ["customer_phone"]),
+    ("chị ghi lộn sđt", ["customer_phone"]),
+    ("cho anh cập nhật địa chỉ", ["shipping_address"]),
+    ("sai tên người nhận rồi", ["customer_name"]),
+    ("nhầm địa chỉ, giao về Vĩnh Hải, Nha Trang", []),
+    ("nhầm địa chỉ, 12 Lê Lợi, Nha Trang", []),
+    ("shop giao nhầm địa chỉ", []),
+    ("bên em giao sai địa chỉ của chị rồi", []),
 ])
 def test_fields_to_reenter(message, fields):
     assert fields_to_reenter(message) == fields
@@ -284,3 +296,160 @@ def test_long_product_buttons_are_numbered_with_full_names():
 def test_single_product_button_needs_no_list():
     buttons, listed = fit_titles([{"title": "Đặt 2 DTNest - Hộp quà yến chưng không đường (6 hũ)"}], "Dạ hộp này 290.000đ ạ.")
     assert buttons[0]["title"] == "Đặt 2 hộp này" and listed == ""
+
+
+# ---- Lời chào kiểu khác, giỏ do AI tự nghĩ ra (29/12/2026) ----
+
+@pytest.mark.parametrize("message", ["2 bạn", "2b", "2 b", "2 shop", "hai bạn", "Hi em iu", "chào b", "chào đại lý nhá", "2 em nha", "helo ad ơi"])
+def test_casual_greeting(message):
+    assert is_casual_greeting(message)
+
+
+@pytest.mark.parametrize("message", [
+    "2", "2 hộp", "2 nhé", "hai hộp nha", "2 bạn nhỏ nhà em uống loại nào", "biếu 2 bạn", "ba", "em ơi", "2 chị em dùng chung",
+    "hai loại", "chào em, yến giá sao", "2 anh chị lớn tuổi", "bạn ơi 2 hộp",
+])
+def test_not_a_greeting(message):
+    assert not is_casual_greeting(message)
+
+
+class FakeN8n:
+    """n8n trả về đúng giỏ đã dặn, dù khách nhắn gì (lần chạy 1419: "2 bạn" thành 2 hộp Premium)."""
+
+    _client = None
+
+    def __init__(self):
+        self.items, self.contact, self.reply, self.calls = None, {}, "Dạ em đã ghi nhận ạ.", 0
+
+    async def dispatch(self, *, action, session_id, payload):
+        self.calls += 1
+        draft = None
+        if self.items:
+            old = await self.storage.get_active_draft(session_id)
+            draft = {
+                "draft_id": (old or {}).get("draft_id") or str(uuid.uuid4()), "order_id": (old or {}).get("order_id") or f"DT-20261229-{uuid.uuid4().hex[:6].upper()}", "version": 1,
+                "status": "COLLECTING", "customer_name": None, "customer_phone": None, "shipping_address": None, **self.contact,
+                "items": [
+                    {"product_code": c, "product_name": self.catalog.get_by_code(c)["product_name"], "qty": q,
+                     "unit_price_vnd": self.catalog.get_by_code(c)["price_vnd"], "line_total_vnd": q * self.catalog.get_by_code(c)["price_vnd"]}
+                    for c, q in self.items
+                ],
+                "subtotal_vnd": 0, "total_vnd": 0, "shipping_fee_vnd": None, "shipping_fee_note": None,
+            }
+            await self.storage.sync_draft_view(session_id, draft)  # n8n tự ghi giỏ vào PostgreSQL trước khi trả lời
+        return {
+            "status": "ok", "reply": self.reply, "business_state": "DRAFT_COLLECTING" if draft else "CONSULTING", "reference_id": None,
+            "session_id": session_id, "draft_order": draft, "images": [], "integration_mode": "n8n_postgres_gemini_live",
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+        }
+
+    async def aclose(self):
+        return None
+
+
+@pytest_asyncio.fixture()
+async def ai_web(tmp_path: Path):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="n8n", SESSION_SECRET_KEY="k" * 40, DATABASE_URL="", GEMINI_API_KEY="", QWEN_ENABLED=False,
+        N8N_WEBHOOK_URL="http://n8n.test/webhook/x", LOCAL_SQLITE_PATH=str(tmp_path / "a.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "s"), RATE_LIMIT_MAX_REQUESTS=100,
+    ))
+    async with app.router.lifespan_context(app):
+        n8n = FakeN8n()
+        n8n.storage, n8n.catalog = app.state.storage, app.state.sheets_store.load_catalog()
+        app.state.n8n_client = n8n
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            await client.post("/api/v1/sessions", json={"reset": True})
+
+            async def say(text):
+                return (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+
+            yield app, n8n, say
+
+
+def cart(result):
+    return {i["product_code"]: i["qty"] for i in (result.get("draft_order") or {}).get("items") or []}
+
+
+@pytest.mark.asyncio
+async def test_two_friends_is_a_greeting_not_two_boxes(ai_web):
+    app, n8n, say = ai_web
+    n8n.items = [("HCYTT", 2)]
+    res = await say("2 bạn")
+    assert cart(res) == {} and res["images"] == [] and n8n.calls == 0
+    assert "chào" in res["reply"].lower() and "Premium" not in res["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["bữa nay mệt ghê 2 ơi", "ừm để coi", "3 đứa nhà tui quậy lắm"])
+async def test_ai_cannot_make_a_cart_nobody_asked_for(ai_web, message):
+    app, n8n, say = ai_web
+    n8n.items, n8n.reply = [("HCYTT", 2)], "Dạ em đã ghi nhận 2 hộp Premium ạ."
+    res = await say(message)
+    assert cart(res) == {} and "Premium" not in res["reply"]
+    # lượt sau vẫn không còn giỏ sót lại trong kho lưu
+    assert cart(await say("ừm")) == {}
+
+
+@pytest.mark.asyncio
+async def test_real_orders_through_ai_are_kept(ai_web):
+    app, n8n, _ = ai_web
+    engine = app.state.mvp_engine
+    ok = engine.ai_cart_is_grounded
+    catalog = n8n.catalog
+    one = [{"product_code": "DT-YDP70HQ", "qty": 2}]
+    asked = "Dạ DTNest Hộp quà yến chưng đường phèn 290.000đ/hộp. Anh/chị muốn lấy mấy hộp ạ?"
+    ctx = {"last_product_codes": ["DT-YDP70HQ"]}
+    for message in ("cho 2 hộp yến đường phèn", "mua hai hộp quà dtnest", "lấy cái 290k", "lấy 1 hộp 240gr", "hũ nào rẻ nhất lấy 1"):
+        assert ok(message, {}, None, one, "", catalog), message
+    for message in ("2 nhé", "hai hộp", "2 bạn", "cho anh 2", "lấy cái đầu", "ok chốt đi em"):
+        assert ok(message, ctx, None, one, asked, catalog), message
+    assert ok("tên Lan, 0900000001, giao 12 Trần Phú", ctx, None, one, "Dạ vâng ạ.", catalog)
+    assert ok("cho mình 1 lốc", {}, None, one, "Dạ có loại 38.000đ/hũ và lốc 6 hũ 228.000đ ạ.", catalog)
+    for message in ("ừm để coi", "3 đứa nhà tui quậy lắm", "đẹp quá"):
+        assert not ok(message, ctx, None, one, "Dạ món này gồm tổ yến ạ.", catalog), message
+    for message in ("2 bạn", "2 nhé", "ok em", "cho 2 hộp"):
+        assert not ok(message, {}, None, one, "Dạ em chào anh/chị ạ.", catalog), message
+
+
+@pytest.mark.asyncio
+async def test_ai_cannot_change_an_existing_cart_by_itself(ai_web):
+    app, n8n, say = ai_web
+    first = await say("cho anh 1 hộp quà yến không đường dtnest")
+    assert cart(first) == {"DT-YKD70HQ": 1}
+    n8n.items, n8n.reply = [("DT-YKD70HQ", 3), ("HCYTT", 2)], "Dạ em đã thêm 2 hộp Premium ạ."
+    res = await say("bữa nay mệt ghê")
+    assert cart(res) == {"DT-YKD70HQ": 1} and "Premium" not in res["reply"]
+
+
+@pytest.mark.asyncio
+async def test_direct_gemini_cannot_make_a_cart_nobody_asked_for(tmp_path: Path):
+    app = create_app(Settings(
+        _env_file=None, ORCHESTRATOR_MODE="auto", SESSION_SECRET_KEY="k" * 40, DATABASE_URL="", GEMINI_API_KEY="AIza-test", QWEN_ENABLED=False,
+        N8N_WEBHOOK_URL="", LOCAL_SQLITE_PATH=str(tmp_path / "a.db"), LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "s"), RATE_LIMIT_MAX_REQUESTS=50,
+    ))
+    calls = []
+
+    def ai(request):
+        calls.append(request)
+        answer = {"intent": "draft_update", "reply": "Dạ em đã ghi nhận 2 hộp Premium ạ.", "referenced_codes": ["HCYTT"], "referenced_policy_ids": [],
+                  "draft_proposal": {"customer_name": None, "customer_phone": None, "shipping_address": None, "items": [{"product_code": "HCYTT", "qty": 2}]}}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(answer, ensure_ascii=False)}]}}]})
+
+    async with app.router.lifespan_context(app):
+        app.state.gemini_chat = DirectGeminiChatClient(app.state.settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(ai)))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            await client.post("/api/v1/sessions", json={"reset": True})
+            res = (await client.post("/api/v1/chat/messages", json={"message": "bữa nay mệt ghê 2 ơi"})).json()
+    assert calls and cart(res) == {} and "Premium" not in res["reply"]
+
+
+@pytest.mark.asyncio
+async def test_wrong_address_said_the_short_way_keeps_the_cart(fb):
+    await fb.burst("920", "cho anh 3 hộp quà yến không đường", "tên Đức", "0900000333", "Số 6 Trịnh Phong, Nha Trang")
+    replies = await fb.burst("920", "anh nhầm địa chỉ")
+    draft = await fb.draft("920")
+    assert "địa chỉ nhận hàng" in replies[-1] and "gợi ý" not in replies[-1]
+    assert draft["shipping_address"] is None and draft["customer_phone"] == "0900000333" and draft["items"][0]["qty"] == 3
+    await fb.burst("920", "12 Ngô Gia Tự, Nha Trang")
+    assert (await fb.draft("920"))["shipping_address"] == "12 Ngô Gia Tự, Nha Trang"

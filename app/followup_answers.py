@@ -792,6 +792,12 @@ def _spoken_numbers(text: str) -> str:
     return re.sub(rf"\b({_SPOKEN} chục)\b(?!\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|người|phần|năm|tuổi))", lambda m: value(m) + " ngàn", text)
 
 
+def is_plain_greeting(message: str) -> bool:
+    """Lời chào các lớp sẵn có đã nhận ra ("hi shop", "chào em")."""
+    words = set(normalize_vn(message).split())
+    return bool(words & _GREET_SEED) and words <= _GREET_WORDS
+
+
 def talk_norm(message: str) -> str:
     """Chuẩn hóa một câu chat: bỏ dấu, hiểu viết tắt, giọng địa phương; giá tiền thành pNNNNN, cỡ gói thành sNNNg."""
     t = unicodedata.normalize("NFC", message or "").lower()

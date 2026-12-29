@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from app.catalog_lookup import normalize_vn
+from app.followup_answers import _GREET_WORDS
 
 OUT_REPLY = "Dạ em chỉ hỗ trợ sản phẩm và đơn hàng của Siêu thị DT, việc này em xin phép không giúp được ạ."
 UNCLEAR_REPLY = "Dạ em chưa hiểu ý anh/chị, anh/chị cần xem sản phẩm hay hỏi về đơn hàng ạ?"
@@ -95,6 +96,24 @@ def _is_gibberish(message: str, norm: str) -> bool:
     def odd(word: str) -> bool:
         return bool(re.search(r"[^aeiouy]{4,}", word)) or not (set(word) & _VOWELS) or bool(re.fullmatch(r"(\w)\1{4,}", word))
     return all(odd(w) for w in long_words)
+
+
+_HI_WORDS = {"hi", "hii", "hello", "helo", "hallo", "hey", "alo", "chao"}
+_CASUAL_WORDS = _GREET_WORDS | _HI_WORDS | {"b", "iu", "yeu", "dai", "ly", "nha", "nhe", "sop", "ad", "admin"}
+# "2 bạn", "2b", "hai shop": viết kiểu "hi bạn", đúng một người được gọi, không kèm gì khác
+_TWO_AS_HI_RE = re.compile(r"(?:2|hai) ?(?:b|ban|shop|sop|em|ad|admin|anh|chi)(?: (?:oi|iu|yeu|nha|nhe|a))*")
+
+
+def reads_two_as_hi(message: str) -> bool:
+    return bool(_TWO_AS_HI_RE.fullmatch(normalize_vn(message)))
+
+
+def is_casual_greeting(message: str) -> bool:
+    """Cả tin chỉ là lời chào kiểu nói chuyện: "2 bạn", "hi em iu", "chào b"."""
+    words = normalize_vn(message).split()
+    if not words or len(words) > 6:
+        return False
+    return reads_two_as_hi(message) or (bool(set(words) & _HI_WORDS) and set(words) <= _CASUAL_WORDS)
 
 
 def judge_scope(message: str, *, waiting_for_info: bool = False) -> str:
