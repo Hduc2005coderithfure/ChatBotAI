@@ -8501,12 +8501,61 @@ class MvpBusinessEngine:
             prods = stocked(["TTRN", "TTRN500", "TTRN1000", "TM4V"])
             return await offer(prods, "Dạ thạch rong nho có các quy cách:", "Anh/chị muốn lấy loại nào ạ?", {"codes": [p["product_code"] for p in prods], "qty": int(qty_match.group(1))})
 
-        if not order and re.search(r"\b(?:an vui vui|an vat|vui mieng|an choi|buon mieng|dai dai)\b", norm):
+        snack_codes = {"TTRN500", "TTRN", "TTRN1000", "TM4V", "CYNV", "CYRN"}
+        active_is_snack = bool(ctx.get("active_product_codes")) and set(ctx.get("active_product_codes") or []) <= snack_codes
+        want_one_snack = bool(
+            re.search(
+                r"\b(?:duy nhat (?:1|mot)|chi (?:chon |goi y |gioi thieu |de xuat )?(?:duy nhat )?(?:1|mot)"
+                r"|(?:chon|goi y|gioi thieu|de xuat) (?:dung |chi |duy nhat )?(?:1|mot) (?:loai|mon|san pham|sp|cai|hop|tui|chen)"
+                r"|(?:ly tuong|ngon|dang thu|noi bat|phu hop|pho bien|tiet kiem|re) nhat)\b",
+                norm,
+            )
+        )
+        is_snack_ask = bool(re.search(r"\b(?:an vui vui|an vat|vui mieng|an choi|buon mieng|dai dai)\b", norm))
+        if not order and (
+            is_snack_ask
+            or (
+                active_is_snack
+                and want_one_snack
+                and not re.search(r"\b(?:yen sao|khanest|baby joy|sua yen|khong duong|isomalt|dong trung|duong phen|tu vi)\b", norm)
+            )
+        ):
+            no_yen = bool(re.search(r"\b(?:ngoai yen|khong lay yen|khong phai yen|khong co yen|khong an yen|khong dung yen)\b", norm))
+            from_rong = bool(re.search(r"\b(?:tu rong nho|ngoai rong nho)\b", norm))
+            if want_one_snack and not re.search(r"\b(?:nhung loai nao|co nhung|cac loai|may loai|bao nhieu loai|khac nhau|so sanh)\b", norm):
+                if re.search(r"\b(?:re|tiet kiem) nhat\b", norm):
+                    pick_codes = ["TTRN500", "TTRN"]
+                elif re.search(r"\bche\b", norm) and not no_yen:
+                    pick_codes = ["CYRN", "CYNV"]
+                elif re.search(r"\bthach mem\b", norm):
+                    pick_codes = ["TM4V", "TTRN"]
+                else:
+                    pick_codes = ["TTRN", "TTRN500"]
+                picked = stocked(pick_codes)[:1]
+                if picked:
+                    p = picked[0]
+                    reason = (
+                        "túi lưới 500g tiết kiệm, ăn liền trực tiếp, ngon hơn khi ướp lạnh"
+                        if p["product_code"] == "TTRN500"
+                        else "chè tổ yến rong nho chưng sẵn tiện lợi, mở nắp dùng trực tiếp, ngon hơn khi ướp mát"
+                        if p["product_code"] == "CYRN"
+                        else "thạch mềm 4 vị mềm mịn bổ sung chất xơ tự nhiên, ăn liền ngon hơn khi để lạnh"
+                        if p["product_code"] == "TM4V"
+                        else "thạch dạng thanh dẻo mát từ rong nho biển, xé đầu túi ăn trực tiếp, ngon hơn khi để ngăn mát"
+                    )
+                    ctx["active_product_codes"] = [p["product_code"]]
+                    ctx["last_product_codes"] = [p["product_code"]]
+                    ctx["active_product_line"] = infer_product_line_for_code(p["product_code"])
+                    ctx["active_format"] = infer_active_format_for_products(picked)
+                    ctx["pending_cart_choice"] = None
+                    await self._save_ctx(session_id, ctx)
+                    return view(
+                        f"Dạ nếu chọn duy nhất 1 món ăn vặt, em gợi ý {p['product_name']} giá {format_vnd(p['price_vnd'])}/{p['unit']} ạ — {reason}. Anh/chị muốn đặt thử món này không ạ?",
+                        picked,
+                    )
             if re.search(r"\b(?:dai dai|thach)\b", norm):
                 prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"])
                 return await offer(prods, "Dạ anh/chị tham khảo thạch rong nho Okinawa ạ:", "Anh/chị thích dạng hộp hay túi ạ?")
-            no_yen = bool(re.search(r"\b(?:ngoai yen|khong lay yen|khong phai yen|khong co yen|khong an yen|khong dung yen)\b", norm))
-            from_rong = bool(re.search(r"\b(?:tu rong nho|ngoai rong nho)\b", norm))
             prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"] if no_yen else ["TTRN500", "TTRN", "TTRN1000", "TM4V", "CYRN"] if from_rong else ["TTRN500", "TTRN", "CYNV", "CYRN"])
             if no_yen:
                 return await offer(prods, "Dạ ngoài yến, bên em có các món thạch rong nho:", "Anh/chị thích dạng túi hay hộp ạ?")
