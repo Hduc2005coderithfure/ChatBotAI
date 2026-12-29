@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 import httpx
 
-from app.contact_fix import FULLER_ADDRESS_ASK, address_line, is_vague_address, join_vague_address, reenter_reply
+from app.contact_fix import FULLER_ADDRESS_ASK, address_line, is_area_only, is_vague_address, join_vague_address, reenter_reply, unknown_ward
 from app.ai_prompt_spec import (
     build_off_topic_safe_reply,
     classify_message_domain,
@@ -35,6 +35,7 @@ from app.ai_prompt_spec import (
     is_unrelated_general_query,
 )
 from app.catalog_lookup import (
+    find_place,
     ATTRIBUTE_LABELS_VI,
     CatalogStore,
     build_fractional_pack_reply,
@@ -72,7 +73,7 @@ from app.curated_answers import (
 from app.diabetes_answers import match_diabetes_product_answer
 from app.followup_answers import (
     _AGREE_WORDS as TALK_AGREE_WORDS, _CONFIRM_RE as TALK_CONFIRM_RE, _NOT_ORDER_RE as TALK_NOT_ORDER_RE, _QUESTION_RE as _TALK_QUESTION_RE,
-    clause_quantity, clean_address, scrub_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, pick_answer, product_fact_answer, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
+    clause_quantity, clean_address, is_said_name, place_or_person, scrub_address, clean_person_name, cued_name, clear_question_answer, codes_listed, draft_brief, draft_next_step, gift_budget_answer, line_list_answer, merge_address, overview_answer, phrase_attrs, pick_answer, product_fact_answer, product_kind, read_cart_changes, read_contact, resolve_product, sibling_products,
     polish_reply, small_talk_answer, talk_answer, talk_norm, who_for_answer,
 )
 from app.n8n_client import UpstreamServiceError
@@ -1514,7 +1515,7 @@ _LOOSE_ADDR_RE = re.compile(
     rf"(?:^|(?<=[\s/=:]))((?:(?:số nhà|so nha|số|so)\s+)?\d+[a-z]?(?:/\d+[a-z]?)*{_NOT_ADDR_UNIT}\s+(?:(?P<cap>[{_VN_UPPER}])|[^\W\d])[^\W\d]*(?:\s+[^\W\d]+){{0,4}})$",
 )
 _ADDR_LEAD_RE = re.compile(
-    r"^(?:(?:à|a|dạ|da)\s+)?(?:(?:đổi|doi|sửa|sua)\s+(?:lại\s+|lai\s+)?)?(?:(?:địa chỉ|dia chi|đ/c|đc|dc)(?:\s+(?:nhận hàng|nhan hang|giao hàng|giao hang|nhận|nhan|giao))?|giao|ship|gửi|gui|(?:ở|tại|tai)(?=\s+(?:(?:số|so)\s+(?:nhà\s+|nha\s+)?)?\d)|(?:nhận|nhan)(?=\s+(?:hàng\s+|hang\s+)?(?:tại|tai|ở)\s))"
+    r"^(?:(?:à|a|dạ|da)\s+)?(?:(?:đổi|doi|sửa|sua)\s+(?:lại\s+|lai\s+)?)?(?:(?:địa chỉ|dia chi|đ/c|đc|dc)(?:\s+(?:nhận hàng|nhan hang|giao hàng|giao hang|nhận|nhan|giao|mới|moi))?|giao|ship|gửi|gui|(?:ở|tại|tai)(?=\s+(?:(?:(?:số|so)\s+(?:nhà\s+|nha\s+)?)?\d|(?:thôn|ấp|xóm|tổ|xã|phường|thị trấn|đường|hẻm|ngõ|khu|huyện|quận)\s+[^\W_]))|(?:nhận|nhan)(?=\s+(?:hàng\s+|hang\s+)?(?:tại|tai|ở)\s))"
     r"(?:\s+(?:hàng|hang|đến|den|tới|toi|về|ve|qua|sang|thành|thanh|lại|lai|ở|o|tại|tai|là|la|cho\s+(?:mình|minh|em|tôi|toi)))*\s*:?\s+(?=\S)",
     re.IGNORECASE,
 )
@@ -1614,6 +1615,10 @@ def _find_recipient_name(text: str) -> tuple[str, int, int] | None:
             start = text.index(words[1], start + len(words[0]))
             words = words[1:]
         name = " ".join(words)
+        if not _NAME_SAID_RE.search(text[max(0, start - 20):start]) and (kind := place_or_person(name)) and (
+            kind == "place" or (nxt := re.match(r"\s*,\s*([^,\d\n]+)", text[m.end():])) and find_place(nxt[1])
+        ):
+            continue  # "Ninh Lộc, Khánh Hòa": tên xã, không phải tên người
         if not _is_full_name(name) or normalize_vn(name) in _PROVINCE_NAMES or re.search(r"\b(?:dtnest|khanest|okinawa|khasea|baby joy)\b", normalize_vn(name)):
             continue
         before, after = text[:start], text[m.end():]
@@ -1648,6 +1653,42 @@ def _near_phone_name_ok(m: re.Match[str], text: str) -> bool:
     if re.search(r"(?<!\w)\d{1,4}[a-zA-Z]?(?:/\d+)*\s+[^\W\d][^,;\d]*,\s*$", before):
         return False  # "5 Lê Lợi, Vĩnh Hải 0977…": đoạn liền sau tên đường là phường, xã
     return not re.search(r"\b(?:sdt|dt|so|zalo|dien thoai|yen|hop|hu|loc|khay|goi|tui|thach|rong nho|dtnest|khanest|khasea|okinawa|baby|joy|cod|shop|dia chi|chot|dat|lay|mua|giao|ship|don|em|anh|chi|minh|ten|da|vang|ok|alo|chao|con|cho|gui|nhan|nguoi)\b", n)
+
+
+_NAME_SAID_RE = re.compile(r"\b(?:tên|ten|người nhận|nguoi nhan)\b", re.IGNORECASE)
+_PLACE_LABEL_RE = re.compile(
+    r"(?:(?:đổi|sửa|thay)\s+)?(?:địa chỉ|dia chi|đ/c)(?:\s+(?:mới|moi|nhận hàng|giao hàng|nhận|giao|là|ở|của (?:mình|chị|anh|em)))*\s*:?\s+(?=[^\W\d_])", re.IGNORECASE
+)
+
+
+def labelled_place(text: str) -> str | None:
+    """"Địa chỉ: Ninh Xuân" -> "Ninh Xuân"; câu nói về địa chỉ mà không nêu nơi nào thì None."""
+    found = _PLACE_LABEL_RE.match(text.strip())
+    place = text.strip()[found.end():].strip(" .,!") if found else ""
+    norm = normalize_vn(place)
+    if not 2 <= len(norm.split()) <= 7 or _has_product_word(place) or re.search(
+        r"\b(?:cu|cho|sai|nham|lon|roi|nay|do|kia|giup|truoc|sau|dau|nao|khac|gui|khong|chua|duoc|shop|sieu thi|cua hang|nhu|van|giu|doi|sua|bi|thieu|dung|la|o)\b", norm
+    ):
+        return None
+    return clean_address(place)
+
+
+def bare_contact_reply(message: str, draft: dict[str, Any] | None, ctx: dict[str, Any]) -> str | None:
+    """Khách đáp gọn một cụm. Đơn chưa có tên: "Gia Hân" là tên (không phải hỏi giá). Đã có tên, thiếu địa chỉ: "Ninh Xuân" là nơi nhận."""
+    has = draft or {}
+    called = (message or "").strip(" .!,")
+    if has.get("items") and not has.get("customer_name") and re.fullmatch(rf"(?:[{_VN_UPPER}][^\W\d_]* ){{1,3}}[{_VN_UPPER}][^\W\d_]*", called):
+        if is_said_name(called) and place_or_person(called) != "place" and not _has_product_word(called) and not re.match(r"(?:Chị|Cô|Chú|Bác|Bà|Ông|Shop|Em) ", called):
+            return f"tên {called}"
+    asked = ctx.get("reenter_fields") == ["shipping_address"]
+    text = (message or "").strip(" .!,")
+    if not has.get("items") or not has.get("customer_name") or has.get("shipping_address") or not re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+){1,4}", text):
+        return None
+    if not _looks_like_person_name(text) or not asked and (_is_full_name(text) or not has.get("customer_phone")):
+        return None
+    if normalize_vn(text).split()[-1] == normalize_vn(str(has["customer_name"])).split()[-1]:
+        return None  # "Hạnh" rồi "Trần Thị Hạnh": bổ sung họ tên
+    return f"địa chỉ {text}" if labelled_place(f"địa chỉ {text}") else None
 
 
 def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[str, Any] | None:
@@ -1690,7 +1731,7 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if not _has_product_word(intro.group(1).lower()) and normalize_vn(intro.group(1)) not in _PROVINCE_NAMES:
             out["name"] = intro.group(1)  # "chị là Ngân 0912…", "em là Thảo ạ"
             text = (text[:intro.start()].rstrip(" ,") + ", " + text[intro.end():].lstrip(" ,.!")).strip(" ,")
-    label = r"(?:\b(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|phone|đt|dt|số|so)\s*(?:là|la|:|-)?\s*)?"
+    label = r"(?:\b(?:sđt|sdt|số điện thoại|so dien thoai|điện thoại|dien thoai|phone|đt|dt|số|so)(?:\s+(?:mới|moi))?\s*(?:là|la|:|-)?\s*)?"
     text = re.sub(rf"[,\s]*{label}(?<!\d)((?:\+?84|0)(?:[\s.]?\d){{9}})(?!\d)", lambda m: ", " + re.sub(r"[\s.]", "", m.group(1)) + ", ", text, flags=re.IGNORECASE)
     if out["name"] is None and (meet := re.search(rf"(?i:(?:^|[,;.]\s*)gặp\s+(?:chị|anh|cô|chú|bác|em)?)\s*([{_VN_UPPER}][^\W\d_]*(?:\s+[{_VN_UPPER}][^\W\d_]*){{0,3}})(?:\s+(?:lễ tân|bảo vệ|kế toán|ở quầy))?", text)):
         out["name"], text = meet.group(1), (text[:meet.start()].rstrip(" ,") + ", " + text[meet.end():].lstrip(" ,.!")).strip(" ,")  # "25 Phan Chu Trinh, gặp chị Diễm lễ tân"
@@ -1825,6 +1866,9 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if test_name:
             out["name"], in_addr = test_name.group(1), False  # tên thử "TEST L4 M10" / "TEST 31" của người kiểm thử
             continue
+        if (place := labelled_place(clean)) and not out["addr"]:
+            out["addr"], in_addr = place, True  # "Địa chỉ: Ninh Xuân": khách đã ghi rõ là địa chỉ, không phải tên người
+            continue
         named = _NAME_LABEL_RE.match(clean)
         named_val = clean[named.end():].strip() if named else ""
         named_norm = normalize_vn(named_val)
@@ -1862,6 +1906,11 @@ def _split_order_contact(message: str, voucher_code: str | None = None) -> dict[
         if lead and is_place and not _PRODUCT_WORD_RE.search(norm):
             out["addr"], in_addr = body, True
             continue
+        if not out["addr"] and not in_addr and (kind := place_or_person(clean)):
+            before_place = idx + 1 < len(segs) and bool(find_place(segs[idx + 1]))
+            if before_place or (kind == "place" or out["name"]) and (out["name"] or out["phone"]):
+                out["addr"], in_addr = clean, True  # "tên Đức Kid, 09…, Ninh Lộc, Khánh Hòa": có trong danh mục xã
+                continue
         if _looks_like_person_name(clean) and not is_place and not _is_full_name(out["name"]):
             out["name"] = clean
             continue
@@ -4103,6 +4152,7 @@ class MvpBusinessEngine:
             result = await self._update_order_draft_from_chat(
                 session_id=session_id, catalog=catalog, existing_draft=draft, extracted_items=prods, item_error=None,
                 extracted_name=name, valid_phone=phone, invalid_phone=bad_phone, extracted_addr=addr, remove_codes=set(remove), raw_message="", hold_draft=hold_draft,
+                name_is_labelled=bool(_NAME_SAID_RE.search(message)),
             )
             draft = await self.storage.get_active_draft(session_id)
             left = {str(i["product_code"]) for i in (draft or {}).get("items") or []}
@@ -4598,7 +4648,7 @@ class MvpBusinessEngine:
         await self._save_ctx(session_id, ctx)
         return self._plain_talk(session_id, reply, await self.storage.get_active_draft(session_id))
 
-    async def ask_contact_again(self, session_id: str, draft: dict[str, Any], fields: list[str]) -> dict[str, Any]:
+    async def ask_contact_again(self, session_id: str, draft: dict[str, Any], fields: list[str], *, changing: bool = False) -> dict[str, Any]:
         """Khách báo nhập sai SĐT/địa chỉ mà chưa gửi giá trị mới: bỏ giá trị cũ, giữ giỏ, xin lại."""
         kept = {k: (None if k in fields else draft.get(k)) for k in ("customer_name", "customer_phone", "shipping_address")}
         fresh = await self.storage.save_or_update_draft(
@@ -4610,9 +4660,10 @@ class MvpBusinessEngine:
         )
         ctx = await self._load_ctx(session_id)
         ctx["pending_contact"] = None
+        ctx["reenter_fields"] = list(fields)
         ctx.pop("vague_address", None)
         await self._save_ctx(session_id, ctx)
-        result = self._plain_talk(session_id, reenter_reply(fields), fresh)
+        result = self._plain_talk(session_id, reenter_reply(fields, changing=changing), fresh)
         result["business_state"] = "DRAFT_COLLECTING"
         return result
 
@@ -4729,7 +4780,7 @@ class MvpBusinessEngine:
                 out = re.sub(tail_re, "", out).rstrip()
         # 4. Đơn chưa có thông tin nào: xin đủ ba thứ trong một câu
         if draft and not any(draft.get(k) for k in ("customer_name", "customer_phone", "shipping_address")):
-            out = re.sub(r"cho em xin họ tên người nhận ạ\.?$", "cho em xin họ tên, số điện thoại và địa chỉ nhận hàng ạ.", out)
+            out = re.sub(r"cho em xin họ tên người nhận ạ\.?$", "cho em xin họ tên, số điện thoại và " + (f"địa chỉ đủ {FULLER_ADDRESS_ASK.replace(' để giao hàng', '')}" if "đã ghi nhận địa chỉ" in out else "địa chỉ nhận hàng") + " ạ.", out)
         if out != reply:
             result["reply"] = out.strip()
         if changed:
@@ -8670,11 +8721,20 @@ class MvpBusinessEngine:
         raw_message: str = "",
         ask_all_missing: bool = False,
         hold_draft: bool = False,
+        name_is_labelled: bool = False,
     ) -> dict[str, Any]:
         extracted_addr = extracted_addr or address_line(raw_message)
         # Mọi luồng đều qua đây: chỉ lưu phần tên, địa chỉ thật, không lưu câu nói của khách
         extracted_name = clean_person_name(extracted_name) if extracted_name else None
         extracted_addr = clean_address(extracted_addr) if extracted_addr else None
+        if extracted_name and not name_is_labelled and not _NAME_SAID_RE.search(raw_message or "") and not is_said_name(extracted_name, with_contact=bool(valid_phone or extracted_addr)):
+            extracted_name = None
+        if extracted_name and not name_is_labelled and not _NAME_SAID_RE.search(raw_message or "") and (place := place_or_person(extracted_name)):
+            has = existing_draft or {}
+            if place == "place" or has.get("customer_name") and not has.get("shipping_address"):
+                # "Ninh Xuân" có trong danh mục xã: là nơi nhận, không ghi thành tên người
+                extracted_addr = extracted_addr or (None if has.get("shipping_address") else clean_address(extracted_name))
+                extracted_name = None
         hold_draft = hold_draft or bool(raw_message and re.search(r"\b(?:chua (?:chot|gui|xac nhan|dat)|chi luu nhap|luu nhap thoi)\b", normalize_vn(raw_message)))
         ctx = await self._load_ctx(session_id, catalog)
         if extracted_items and raw_message and (existing_draft or {}).get("items"):
@@ -8870,12 +8930,19 @@ class MvpBusinessEngine:
             )
 
         # Địa chỉ quá sơ sài ("Nih Thân"): hỏi thêm một lần trước khi cho chốt
-        address_label = "địa chỉ nhận hàng chi tiết"
+        address_label, need_detail = "địa chỉ nhận hàng chi tiết", False
         if extracted_addr and ctx.get("vague_address"):
             shipping_address = join_vague_address(str(ctx.pop("vague_address")), extracted_addr)
+        elif is_area_only(extracted_addr):
+            ctx["vague_address"], need_detail = extracted_addr, True  # ghi nơi khách nói, xin thêm số nhà một lần
         elif extracted_addr and is_vague_address(extracted_addr):
             ctx["vague_address"] = extracted_addr
             shipping_address, address_label = None, FULLER_ADDRESS_ASK
+        elif shipping_address and shipping_address == ctx.get("vague_address"):
+            need_detail = True  # gửi "đà lạt" trước, tên và SĐT sau: vẫn còn thiếu số nhà
+        elif extracted_addr and (wrong := unknown_ward(extracted_addr)):
+            ctx["vague_address"] = extracted_addr  # hỏi lại đúng một lần; khách gửi lại thì nhận theo khách
+            shipping_address, address_label = None, f"địa chỉ nhận hàng đúng (em chưa tìm thấy {wrong[0]} ở {wrong[1]})"
 
         missing_fields: list[str] = []
         if not merged_items:
@@ -8886,6 +8953,8 @@ class MvpBusinessEngine:
             missing_fields.append("số điện thoại 10 chữ số")
         if not shipping_address:
             missing_fields.append(address_label)
+        elif need_detail:
+            missing_fields.append(FULLER_ADDRESS_ASK)
 
         is_ready = len(missing_fields) == 0 and len(warnings) == 0 and not awaiting_prof_flag
 

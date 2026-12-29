@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 from difflib import SequenceMatcher
+from functools import lru_cache
 import json
 import re
 import unicodedata
@@ -410,6 +411,64 @@ def normalize_vn(text: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", stripped).lower()
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return _fix_typos(cleaned) if _TYPO_HINT.search(cleaned) else cleaned
+
+
+# ---------- Danh mục tỉnh, huyện, xã Việt Nam (seed/Dia_Danh_VN.csv, lấy từ provinces.open-api.vn, tra tại máy) ----------
+_PLACE_PREFIX_RE = re.compile(
+    r"^(?:(?:thành phố|thanh pho|tp|tỉnh|tinh|quận|quan|huyện|huyen|thị xã|thi xa|tx|thị trấn|thi tran|tt|phường|phuong|xã|xa|đặc khu|dac khu)\s+|(?:tp|tx|tt|[qhpx])\.\s*)(?=[^\W\d_])", re.IGNORECASE
+)
+_PLACE_ALIAS = {"hcm": "Hồ Chí Minh", "tphcm": "Hồ Chí Minh", "sai gon": "Hồ Chí Minh", "sg": "Hồ Chí Minh", "hn": "Hà Nội", "vung tau": "Bà Rịa - Vũng Tàu", "ba ria": "Bà Rịa - Vũng Tàu"}
+_TONES = "\u0300\u0301\u0303\u0309\u0323"
+
+
+def _accent_key(text: str) -> str:
+    """So tên có dấu mà không phân biệt kiểu bỏ dấu "Hòa"/"Hoà"."""
+    out = []
+    for word in re.findall(r"\w+", unicodedata.normalize("NFC", text).lower()):
+        parts = unicodedata.normalize("NFD", word)
+        out.append("".join(c for c in parts if c not in _TONES) + "".join(c for c in parts if c in _TONES))
+    return " ".join(out)
+
+
+@dataclass(frozen=True)
+class VnPlace:
+    level: str  # tinh, huyen, xa
+    name: str
+    province: str  # tên tỉnh theo bản 34 tỉnh
+    accent: str
+
+
+@lru_cache(maxsize=1)
+def vn_places() -> dict[str, tuple[VnPlace, ...]]:
+    found: dict[str, dict[VnPlace, None]] = {}
+
+    def add(level: str, name: str, province: str) -> None:
+        bare = _PLACE_PREFIX_RE.sub("", name)
+        found.setdefault(normalize_vn(bare), {})[VnPlace(level, bare, province, _accent_key(bare))] = None
+
+    try:
+        with open(_BASE_PROJECT_DIR / "seed" / "Dia_Danh_VN.csv", encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                add("tinh", row["tinh"], row["tinh_moi"])
+                if row["huyen"]:
+                    add("huyen", row["huyen"], row["tinh_moi"])
+                for ward in row["xa"].split(";"):
+                    add("xa", ward, row["tinh_moi"])
+    except OSError:
+        return {}  # thiếu file danh mục: các luật cũ vẫn chạy
+    return {key: tuple(values) for key, values in found.items()}
+
+
+def find_place(text: str) -> tuple[VnPlace, ...]:
+    """Trọn cụm chữ là tên tỉnh/huyện/xã nào; khách gõ có dấu thì phải đúng dấu ("liên quân" không phải nơi nào)."""
+    said = unicodedata.normalize("NFC", text or "").strip(" .,!-")
+    bare = _PLACE_PREFIX_RE.sub("", said)
+    if (alias := _PLACE_ALIAS.get(normalize_vn(bare))) is not None:
+        bare = alias
+    hits = vn_places().get(normalize_vn(bare), ())
+    if bare.lower().replace("đ", "d") != normalize_vn(bare):
+        hits = tuple(p for p in hits if p.accent == _accent_key(bare))
+    return hits
 
 
 # Lỗi gõ hay gặp với tên hãng/dòng yến: "khanet duog fen", "dtnes", "dg phen"

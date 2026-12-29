@@ -31,7 +31,7 @@ from app.brain_tiers import (
     select_llm_brain_route,
     try_tier1_instant_brain,
 )
-from app.contact_fix import fields_to_reenter
+from app.contact_fix import fields_to_reenter, wants_change
 from app.message_buffer import MessageBuffer, merge_events
 from app.scope_gate import SPAM_FROM, is_casual_greeting, judge_scope, reads_two_as_hi, scope_reply
 from app.config import Settings, get_settings
@@ -78,10 +78,11 @@ from app.gemini_chat import (
 )
 from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
 from app.followup_answers import call_guest, guess_address_term, is_plain_greeting, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
-from app.cart_edit import confirm_less, plain_cart_talk, read_back, read_cart_edit
+from app.cart_edit import confirm_less, plain_cart_talk, read_back, read_cart_edit, read_pack_fix
 from app.qwen_chat import DirectQwenChatClient
 from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
+    bare_contact_reply,
     carries_full_order,
     gives_address_only, gives_contact_for_cart,
     order_notes,
@@ -984,7 +985,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         draft = await storage.get_active_draft(session_id)
         ctx = await engine._load_ctx(session_id)
         if guarded is None and draft and (fields := fields_to_reenter(message)):
-            return await engine.ask_contact_again(session_id, draft, fields)
+            return await engine.ask_contact_again(session_id, draft, fields, changing=wants_change(message))
         if guarded is None and not (draft or {}).get("items") and is_casual_greeting(message) and not is_plain_greeting(message):
             # "2 bạn" sau khi đã xem món hoặc bot vừa hỏi mấy hộp/mấy người thì là số lượng, không phải lời chào
             history = await storage.get_session_history(session_id) if reads_two_as_hi(message) else []
@@ -1308,7 +1309,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if draft and draft.get("items") and not draft.get("customer_phone") and re.search(r"[\w.+-]+@[\w-]+\.\w+", message) and not re.search(r"0\d{8,}", message):
                 act, reason = "thong_tin", "answered"  # gửi email thay số điện thoại: xin lại SĐT, giữ giỏ
                 return engine._plain_talk(session_id, "Dạ giao hàng cần số điện thoại, email chưa thay được ạ. Anh/chị cho em xin SĐT 10 số bắt đầu bằng 0 nhé.", draft), None
-            if draft and "[TEST_" not in message and (edit := read_cart_edit(message, draft, catalog)):
+            seen = str(ctx.get("talk_focus") or next(iter(ctx.get("last_product_codes") or []), ""))
+            if "[TEST_" not in message and (edit := read_pack_fix(message, draft, seen, catalog) or (read_cart_edit(message, draft, catalog) if draft else None)):
                 act, reason = "sua_don", "answered"
                 ops = tuple(CartOp(*op) for op in edit.ops)
                 result = await engine.answer_reading(session_id, "sửa đơn", TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn"), checked=True) if ops else None
@@ -1478,6 +1480,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_order(tidy_message(user_msg))) != user_msg:
             user_msg = phone_fixed
             payload = {**payload, "message": phone_fixed}
+        if action == "chat" and not has_uploaded_image and 2 <= len(user_msg.split()) <= 5 and (place := bare_contact_reply(
+            user_msg, await request.app.state.storage.get_active_draft(session_id), await request.app.state.mvp_engine._load_ctx(session_id)
+        )):
+            user_msg = place  # đang xin địa chỉ, khách đáp "Ninh Xuân"
+            payload = {**payload, "message": place}
         if action == "chat" and not has_uploaded_image and re.search(r"\bmỗi\s+(?:đứa|bé|cháu|người)\b", user_msg, re.IGNORECASE) and (
             kid_fixed := per_kid_total(user_msg, (await request.app.state.mvp_engine._load_ctx(session_id)).get("talk_kids"))
         ) != user_msg:

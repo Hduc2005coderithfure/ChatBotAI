@@ -13,8 +13,9 @@ import pytest
 import pytest_asyncio
 
 from app.config import Settings
-from app.contact_fix import fields_to_reenter, is_vague_address
+from app.contact_fix import fields_to_reenter, is_vague_address, unknown_ward
 from app.facebook_messenger import build_messenger_outbound_messages
+from app.followup_answers import clean_address, place_or_person
 from app.gemini_chat import DirectGeminiChatClient
 from app.main import create_app
 from app.message_buffer import plan_turns
@@ -453,3 +454,149 @@ async def test_wrong_address_said_the_short_way_keeps_the_cart(fb):
     assert draft["shipping_address"] is None and draft["customer_phone"] == "0900000333" and draft["items"][0]["qty"] == 3
     await fb.burst("920", "12 Ngô Gia Tự, Nha Trang")
     assert (await fb.draft("920"))["shipping_address"] == "12 Ngô Gia Tự, Nha Trang"
+
+
+# ---- Phiên Messenger 29/12: địa chỉ, tên, hũ/khay ----
+
+@pytest.mark.parametrize("text", [
+    "Chơi liên quân không", "choi lien quan khong", "đi quán nhậu không", "xa quá không em", "đi chơi Nha Trang đi em",
+])
+def test_chat_is_never_an_address(text):
+    assert clean_address(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "phường Vĩnh Hải, Nha Trang", "quận 7, TP.HCM", "quan 7 tphcm", "xã Ninh Thọ, Ninh Hòa", "thon Phuoc Ly, xa Ninh Loc", "Ninh Lộc, Khánh Hòa",
+    "12 Trần Phú, Nha Trang", "số 5 Quán Thánh, Hà Nội",
+])
+def test_real_addresses_are_kept(text):
+    assert clean_address(text) == text
+
+
+BUY_KIDS = ["cho anh 2 hũ sữa yến trẻ em dtnest"]
+FULL_KIDS = [*BUY_KIDS, "tên Đức", "0900000183", "12 Trần Phú, Nha Trang"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["Chơi liên quân hong", "đá cầu không em", "đi đá banh hong em", "đi nhậu hong", "choi lien quan ko"])
+async def test_small_talk_never_touches_the_address(fb, text):
+    await fb.burst("981", *FULL_KIDS)
+    await fb.burst("981", text)
+    assert (await fb.draft("981"))["shipping_address"] == "12 Trần Phú, Nha Trang"
+    await fb.burst("982", *BUY_KIDS)
+    await fb.burst("982", text)
+    assert not (await fb.draft("982"))["shipping_address"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ask", ["Đổi địa chỉ cho anh", "đổi địa chỉ", "sửa địa chỉ giúp anh nhé", "thay địa chỉ giao hàng cho a"])
+async def test_change_address_then_place_is_an_address_not_a_name(fb, ask):
+    await fb.burst("983", *FULL_KIDS)
+    asked = await fb.burst("983", ask)
+    draft = await fb.draft("983")
+    assert "địa chỉ" in asked[0] and not draft["shipping_address"] and draft["customer_name"] == "Đức"
+    told = await fb.burst("983", "Ninh Xuân")
+    draft = await fb.draft("983")
+    assert draft["customer_name"] == "Đức" and draft["shipping_address"] == "Ninh Xuân" and draft["status"] != "READY_TO_CONFIRM" and "số nhà" in told[0]
+    await fb.burst("983", "thôn 3, xã Ninh Xuân, Ninh Hòa")
+    draft = await fb.draft("983")
+    assert draft["customer_name"] == "Đức" and "Ninh Xuân" in draft["shipping_address"] and "thôn 3" in draft["shipping_address"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text,address", [
+    ("Địa chỉ: Ninh Xuân", "Ninh Xuân"), ("địa chỉ: đà lạt", "đà lạt"), ("địa chỉ mới: Ninh Thọ, Ninh Hòa", "Ninh Thọ, Ninh Hòa"),
+    ("Số điện thoại mới 0900000173 địa chỉ ninh thọ", "ninh thọ"),
+])
+async def test_labelled_address_never_becomes_the_name(fb, text, address):
+    await fb.burst("984", *BUY_KIDS)
+    replies = await fb.burst("984", text)
+    draft = await fb.draft("984")
+    assert not draft["customer_name"] and draft["shipping_address"] == address
+    if "," not in address:  # mới có tên xã/thành phố: gửi đủ tên, SĐT rồi vẫn phải xin số nhà, chưa cho chốt
+        replies = await fb.burst("984", "tên Đức, 0900000321")
+        draft = await fb.draft("984")
+        assert "số nhà" in replies[-1] and draft["status"] != "READY_TO_CONFIRM" and draft["customer_name"] == "Đức"
+
+
+@pytest.mark.asyncio
+async def test_named_person_keeps_the_name_when_a_village_follows(fb):
+    await fb.burst("985", *BUY_KIDS)
+    await fb.burst("985", "tên Đức Kid, 0900000183, Ninh Lộc, Khánh Hòa")
+    draft = await fb.draft("985")
+    assert (draft["customer_name"], draft["shipping_address"]) == ("Đức Kid", "Ninh Lộc, Khánh Hòa")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["đang đi làm", "mai anh rảnh", "Đẹp Quá Trời", "anh Tuấn giới thiệu", "Hên Xui", "đi công tác Đà Nẵng rồi", "anh mới đi Đà Lạt về", "hôm trước ra Hà Nội vui lắm"])
+async def test_talk_is_neither_name_nor_address(fb, text):
+    await fb.burst("991", *BUY_KIDS)
+    await fb.burst("991", text)
+    draft = await fb.draft("991")
+    assert not draft["customer_name"] and not draft["shipping_address"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["Gia Hân", "Bảo Ngọc", "Khôi", "Nguyễn Thanh Hà", "Ngô Quốc Bảo", "Kiều Trâm"])
+async def test_bare_names_are_kept(fb, name):
+    await fb.burst("992", *BUY_KIDS)
+    await fb.burst("992", name)
+    assert (await fb.draft("992"))["customer_name"] == name
+
+
+def test_place_list():
+    assert place_or_person("Ninh Xuân") == place_or_person("đà lạt") == "place"
+    assert place_or_person("Thanh Hà") == "maybe" and not place_or_person("Liên quân")
+    assert unknown_ward("12 Trần Phú, phường Vĩnh Hải, Hà Nội") == ("phường Vĩnh Hải", "Hà Nội")
+    for right in ("phường Vĩnh Hải, Nha Trang, Khánh Hòa", "thôn 3, xã Phước Dinh, Khánh Hòa", "xã Phước Dinh, Ninh Thuận", "xã Quang Trung, Đồng Nai"):
+        assert unknown_ward(right) is None  # nhận cả tên trước và sau sáp nhập tỉnh
+
+
+@pytest.mark.asyncio
+async def test_ward_outside_the_province_is_asked_once(fb):
+    replies = await fb.burst("993", *BUY_KIDS, "tên Đức", "0900000321", "12 Trần Phú, phường Vĩnh Hải, Hà Nội")
+    assert not (await fb.draft("993"))["shipping_address"] and "phường Vĩnh Hải" in replies[-1]
+    await fb.burst("993", "12 Trần Phú, phường Vĩnh Hải, Nha Trang")
+    assert (await fb.draft("993"))["shipping_address"] == "12 Trần Phú, phường Vĩnh Hải, Nha Trang"
+
+
+def in_cart(draft):
+    return {i["product_code"]: i["qty"] for i in draft.get("items") or []}
+
+
+@pytest.mark.asyncio
+async def test_jars_are_not_trays(fb):
+    await fb.burst("986", "khay sữa yến trẻ em dtnest giá sao")
+    await fb.burst("986", "Thế chốt anh 2 hũ đi")
+    assert in_cart(await fb.draft("986")) == {"DT-STK70": 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fix", ["A lấy 2 hũ ko phải là 2 khay", "2 hũ chứ không phải 2 khay", "không phải 2 khay mà là 2 hũ", "anh lấy 2 hũ thôi không lấy khay"])
+async def test_correction_replaces_the_wrong_pack(fb, fix):
+    await fb.burst("987", "cho anh 2 khay sữa yến trẻ em dtnest")
+    await fb.burst("987", fix)
+    assert in_cart(await fb.draft("987")) == {"DT-STK70": 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fix", ["Bỏ đơn 2 khay đi", "hủy đơn 2 khay giúp anh", "bỏ khay đi em"])
+async def test_dropping_one_pack_keeps_the_rest(fb, fix):
+    await fb.burst("988", "cho anh 2 khay sữa yến trẻ em dtnest và 2 hũ sữa yến trẻ em dtnest")
+    assert in_cart(await fb.draft("988")) == {"DT-STK70C4": 2, "DT-STK70": 2}
+    await fb.burst("988", fix)
+    assert in_cart(await fb.draft("988")) == {"DT-STK70": 2}
+
+
+@pytest.mark.asyncio
+async def test_cancel_whole_order_still_works(fb):
+    await fb.burst("989", "cho anh 2 khay sữa yến trẻ em dtnest")
+    await fb.burst("989", "hủy đơn đi em")
+    assert not in_cart(await fb.draft("989"))
+
+
+@pytest.mark.asyncio
+async def test_mistyped_ship_is_about_shipping(fb):
+    await fb.burst("990", *FULL_KIDS)
+    replies = await fb.burst("990", "Tiền shop nào nhiu")
+    assert "phí" in replies[0].lower() or "cước" in replies[0].lower()

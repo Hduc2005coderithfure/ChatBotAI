@@ -45,7 +45,8 @@ _OUT_RES: tuple[re.Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:thoi tiet|du bao|nhiet do ngoai troi|troi (?:co )?(?:mua|nang|lanh)|bao so \d+)\b|\b(?:chieu|toi|mai|hom nay)\b.{0,25}\bco (?:mua|lanh|nang) khong\b",
     # kiến thức chung, tin tức, người nổi tiếng
     r"\b(?:thu do|dan so|dien tich|quoc gia nao|nuoc nao|tong thong|chu tich nuoc|thu tuong|quoc hoi|chien tranh|lich su viet nam|the ky|vu tru|hanh tinh|trai dat|mat troi|mat trang)\b",
-    r"\b(?:ca si|dien vien|showbiz|bo phim|phim gi|xem phim|bai hat|hat (?:mot|1|cho|di|nghe)|nghe nhac|youtube|tiktok|game|lien quan mobile|pubg)\b",
+    r"\b(?:ca si|dien vien|showbiz|bo phim|phim gi|xem phim|bai hat|hat (?:mot|1|cho|di|nghe)|nghe nhac|youtube|tiktok|game|lien quan mobile|pubg|free fire)\b",
+    r"\b(?:choi|danh|leo rank) (?:lien quan|lol|lmht|co|bai|bong|cau|da banh|the thao)\b|\bdi (?:da (?:cau|bong|banh)|boi loi|nhau (?:khong|hong|hok|di|nao|thoi))\b|^(?:da cau|nhau) (?:khong|hong|hok|di|nao)\b",
     # thể thao, tài chính, may rủi
     r"\b(?:bong da|da banh|da bong|world cup|ngoai hang anh|cau long|doi tuyen|ty so|viet nam (?:thang|thua|da)|messi|ronaldo)\b",
     r"\b(?:gia vang|vang sjc|vang mieng|bitcoin|crypto|coin|chung khoan|co phieu|ty gia|ngoai te|do la my|do singapore|\d+ do (?:la|hom nay|my)|doi \d+ do|lai suat|vay tien|xo so|so xo|vietlott|danh de|lo de|soi cau|xem boi|boi bai|cung hoang dao|phong thuy)\b",
