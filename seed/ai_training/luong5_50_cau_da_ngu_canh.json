@@ -1,0 +1,1574 @@
+{
+  "dataset_name": "Bộ 50 kịch bản huấn luyện AI đa mức ngữ cảnh – Luồng 5: CSKH tự phục vụ & đồng bộ Support",
+  "version": "2026-12-25",
+  "target_flow": "Luồng 5 (PR #44: Tối ưu CSKH tự phục vụ & đồng bộ Support)",
+  "total_scenarios": 50,
+  "total_turns": 110,
+  "context_levels": [
+    {
+      "level": 1,
+      "name": "Đơn lượt – Tự phục vụ chính sách, câu giả định & ranh giới thiếu dữ liệu",
+      "count": 14,
+      "range": "L5-TR-01..L5-TR-14"
+    },
+    {
+      "level": 2,
+      "name": "Hội thoại 2 lượt – Nhớ chủ đề (flow5_topic) & phân nhánh Đồng ý / Từ chối chuyển NV",
+      "count": 12,
+      "range": "L5-TR-15..L5-TR-26"
+    },
+    {
+      "level": 3,
+      "name": "Đa lượt 3–4 bước – Sự cố thực tế, kiểm tra SĐT 10 số, HSD chờ ảnh & Upsert 1 phiếu Support",
+      "count": 14,
+      "range": "L5-TR-27..L5-TR-40"
+    },
+    {
+      "level": 4,
+      "name": "Ngữ cảnh phức hợp & Liên luồng – Giỏ hàng L4 xen kẽ CSKH L5, bảo mật khác phiên, đa ý & TEST nội bộ",
+      "count": 10,
+      "range": "L5-TR-41..L5-TR-50"
+    }
+  ],
+  "core_training_rules": [
+    "Xưng 'em', gọi khách 'anh/chị' (hoặc cô/chú theo xưng hô khách); văn phong lịch sự, ngắn gọn, đi thẳng trọng tâm.",
+    "Tự phục vụ: câu hỏi chính sách, vận chuyển, đồng kiểm, STK, giờ trực, câu giả định ('Giả sử...', 'Nếu...') -> trả lời đúng nguồn Policies_FAQ.csv, KHÔNG lập phiếu Support, KHÔNG mở đơn nháp.",
+    "Thiếu dữ liệu (kcal, cấp đông ngăn đá, sốt mè rang kèm hộp, thu đổi vỏ hũ, tích điểm VIP, B2B sỉ/logo/VAT) -> nêu rõ chưa có thông tin niêm yết + câu chuẩn kiểm tra kho/kỹ thuật hoặc hỏi ý kiến kết nối; chỉ lập phiếu khi khách xác nhận đồng ý.",
+    "Sự cố thật -> xin lỗi, cảnh báo an toàn (không dùng hũ vỡ/mất chân không/chua/rách rò rỉ/mờ HSD), tạo 1 mã SUP-... duy nhất; mọi lượt bổ sung SĐT, mã đơn, chi tiết lỗi trong phiên đều upsert vào cùng mã SUP-..., không tạo phiếu trùng, không đẩy SĐT vào đơn nháp.",
+    "Không hứa nhân viên gọi lại sau 15–30 phút; chỉ thông báo khung giờ làm việc CSKH 07:30–21:00 hằng ngày. Báo lỗi quá 48 giờ nói rõ ngoài hạn đổi trả chuẩn nhưng vẫn lập phiếu chuyển CSKH xem xét tư vấn.",
+    "Bảo mật mã phiếu: chỉ cho phép bổ sung/hủy mã SUP-... khi xác minh đúng phiên sở hữu."
+  ],
+  "scenarios": [
+    {
+      "id": "L5-TR-01",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Giờ trực & Giao khách sạn Nha Trang",
+      "context": "Khách du lịch ở khách sạn đường Trần Phú hỏi gộp lịch mở cửa Chủ nhật và thời gian giao gấp ra sảnh.",
+      "policies": [
+        "POL_HOUR_01",
+        "POL_SHIP_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Chủ nhật bên mình có làm việc ko shop? Mình đang ở khách sạn trên đường Trần Phú Nha Trang đặt hộp quà yến thì bao lâu giao tới sảnh?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ Siêu thị DT mở cửa và trực hỗ trợ 07:30–21:00 hằng ngày, kể cả Thứ Bảy và Chủ nhật ạ. Với khách sạn hoặc resort tại Nha Trang, bên em hỗ trợ giao tận sảnh trong khoảng 2 giờ. Anh/chị cho em xin tên khách sạn để em kiểm tra cụ thể nhé ạ.",
+          "note": "Trả lời đủ cả 2 ý trong 1 tin, không lập phiếu Support."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-02",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Tính điều kiện Freeship theo số tiền & km",
+      "context": "Khách nhắn tắt kiểu Messenger hỏi đơn 280k cách showroom 4km có được miễn ship không.",
+      "policies": [
+        "POL_SHIP_02"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "đơn 280k giao cách showroom 4km trong nội thành nha trang có đc fs ko ad?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ đơn 280.000đ chưa đủ điều kiện miễn phí giao hàng ạ. Chính sách miễn ship áp dụng cho đơn lẻ từ 300.000đ trong bán kính 5km nội thành Nha Trang; đơn dưới 300.000đ bên em tính theo đơn vị vận chuyển và báo phí chính xác trước khi gửi hàng ạ.",
+          "note": "Đối chiếu đúng cả 2 ngưỡng >= 300.000đ và <= 5km."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-03",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Đồng kiểm COD bị shipper từ chối",
+      "context": "Khách đang đứng nhận hàng dưới sảnh, shipper không cho khui hộp kiểm tra trước khi thu COD.",
+      "policies": [
+        "POL_TOP_INSPECT"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Em ơi anh đang nhận hàng mà bạn shipper bảo thanh toán tiền COD xong mới cho rạch hộp kiểm tra, bên shop quy định sao?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ tại Siêu thị DT, anh/chị được mở kiện đồng kiểm cùng shipper (kiểm tra mẫu mã, số lượng và nắp chân không; không dùng thử) trước khi thanh toán COD ạ. Nếu shipper từ chối cho kiểm, anh/chị gọi ngay hotline 0258.222.6999 để bên em hỗ trợ trực tiếp nhé ạ.",
+          "note": "Cung cấp đúng quyền đồng kiểm và số hotline xử lý nóng 0258.222.6999."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-04",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Bẫy câu hỏi giả định (Không lập phiếu nhầm)",
+      "context": "Khách kỹ tính hỏi phòng hờ trước khi mua về trường hợp giao nứt vỡ hoặc bung nắp.",
+      "policies": [
+        "POL_RET_01",
+        "POL_EDGE_VACUUM_CAP"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Giả sử lúc nhận thùng yến gửi đi tỉnh mà lỡ có hũ bị nứt hay nắp ko kêu bụp thì shop giải quyết thế nào?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Câu giả định)",
+          "ideal_reply": "Dạ nếu xảy ra nứt vỡ hoặc nghi hở nắp chân không do vận chuyển/nhà sản xuất, anh/chị không nên dùng hũ đó, giữ nguyên nhãn mác và bao bì gốc rồi báo kèm ảnh, mã đơn trong 48 giờ từ lúc nhận. Bên em hỗ trợ đổi mới 1-1 (gửi trả trong 14 ngày) hoặc hoàn tiền chuyển khoản trong 07 ngày làm việc ạ.",
+          "note": "Từ khóa 'Giả sử...' là câu hỏi chính sách, tuyệt đối không tạo phiếu SUP-..."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-05",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Ranh giới từ chối bảo hành lỗi người dùng",
+      "context": "Khách hỏi hũ yến mang về nhà sơ ý làm tuột tay rơi nứt đáy có được đổi mới không.",
+      "policies": [
+        "POL_WARRANTY_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hộp yến chị mua tuần trước để trên bàn bé nhà chị lỡ tay gạt rơi xuống gạch bị nứt 1 hũ thì có được shop bảo hành đổi lại ko em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ theo chính sách bảo hành, bên em chỉ đổi trả 1-1 với lỗi từ nhà sản xuất hoặc hư hỏng khi giao nhận (báo trong 48 giờ), và rất tiếc chưa hỗ trợ bảo hành trường hợp sản phẩm bị rơi vỡ, va đập trong quá trình bảo quản tại nhà ạ. Chị lưu ý bỏ hũ đã nứt, không sử dụng để đảm bảo an toàn nhé ạ.",
+          "note": "Từ chối lịch sự đúng POL_WARRANTY_01 và nhắc an toàn không dùng hũ nứt."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-06",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Không dấu: Thời hạn khiếu nại & STK công ty",
+      "context": "Khách gõ không dấu hỏi thời hạn xử lý khiếu nại và số tài khoản ngân hàng chính thức.",
+      "policies": [
+        "POL_COMPLAINT_01",
+        "POL_PAY_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "khieu nai hang loi thi toi da may ngay shop giai quyet xong, voi cho minh stk ngan hang chinh thuc cua cong ty luon",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ khiếu nại được bên em cam kết giải quyết dứt điểm tối đa trong 03 ngày làm việc kể từ khi tiếp nhận (khung trực 07:30–21:00) ạ. Tài khoản chuyển khoản chính thức là Công ty Cổ phần DT Food – STK 56766666678 tại Vietcombank CN Khánh Hòa (nội dung ghi SĐT hoặc mã đơn) ạ.",
+          "note": "Đọc hiểu tiếng Việt không dấu, nêu chính xác 03 ngày làm việc và STK 56766666678."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-07",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Phí hoàn hàng khi đồng kiểm đổi ý",
+      "context": "Khách hỏi nếu mở ra kiểm thấy hàng đúng đơn, không lỗi nhưng đổi ý không lấy nữa thì sao.",
+      "policies": [
+        "POL_TOP_INSPECT"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Cho hỏi lúc đồng kiểm hàng giao đúng mẫu không hư hỏng gì hết nhưng mình đổi ý không ưng nữa trả lại shipper thì có mất phí gì không?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ nếu kiện hàng giao đúng đơn và không có lỗi nhưng anh/chị từ chối nhận vì đổi ý lúc giao, mình sẽ chịu khoản phí hoàn hàng tương đương phí vận chuyển ạ.",
+          "note": "Trả lời thẳng, ngắn gọn đúng quy định đồng kiểm."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-08",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Nhắn tin ngoài khung giờ trực (22h45)",
+      "context": "Khách nhắn lúc đêm khuya hỏi có nhân viên trực không mà vẫn thấy trả lời nhanh.",
+      "policies": [
+        "POL_HOUR_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Ủa gần 11 giờ đêm rồi bên shop vẫn còn nhân viên thức trực chat hay sao mà rep lẹ vậy?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ em là trợ lý AI trực tuyến hỗ trợ 24/7 của Siêu thị DT ạ. Đội ngũ nhân viên CSKH làm việc từ 07:30–21:00 hằng ngày; thời điểm 11 giờ đêm đã ngoài ca trực, nếu anh/chị cần nhân viên xử lý riêng cứ để lại lời nhắn tại đây để đầu ca sáng nhân viên tiếp nhận ngay nhé ạ.",
+          "note": "Tự giới thiệu rõ là trợ lý AI, không mạo nhận người thật, nêu đúng khung 07:30–21:00."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-09",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Đăng ký tham quan nhà máy & dùng thử miễn phí",
+      "context": "Trưởng đoàn du lịch hỏi thủ tục đưa đoàn khách ghé tham quan nhà máy D&T và ăn thử sản phẩm.",
+      "policies": [
+        "POL_TOUR_01",
+        "POL_HOUR_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Tuần sau đoàn bên mình 25 người ra Nha Trang muốn ghé tham quan nhà máy yến rong nho D&T và dùng thử miễn phí có được không shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ được ạ! Nhà máy D&T Group (Thôn Đắc Lộc, Phường Bắc Nha Trang) thường xuyên đón đoàn tham quan qua hành lang kính một chiều và mời thưởng thức miễn phí yến chưng, thạch rong nho, rong nho tươi tại Showroom (07:30–21:00). Để đặt lịch đón đoàn, anh/chị gọi 0833.41.6868 hoặc nhắn em kết nối nhân viên nhé ạ.",
+          "note": "Không nhầm từ 'miễn phí' sang điều kiện freeship 300.000đ."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-10",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Tra cứu mã FDA Hoa Kỳ & xác minh mã vạch",
+      "context": "Khách gửi quà đi nước ngoài hỏi mã số FDA và việc quét app mã vạch để kiểm tra hàng chính hãng.",
+      "policies": [
+        "POL_CERT_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Cho mình xin mã đăng ký FDA Hoa Kỳ của DT Food với, mà quét app mã vạch trên hộp có đủ khẳng định hàng thật chính hãng không shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ sản phẩm DT Food đạt chứng nhận FDA Hoa Kỳ với mã đăng ký 11023211418 ạ. Về mã vạch, quét mã hỗ trợ tra cứu thông tin sản phẩm nhưng chưa đủ để kết luận thật/giả; khi cần xác minh chính hãng, anh/chị gửi ảnh tem nhãn, mã lô và nơi mua để CSKH đối chiếu dữ liệu nhà máy nhé ạ.",
+          "note": "Nêu chính xác mã FDA 11023211418 và nguyên tắc đối chiếu hàng chính hãng."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-11",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Thiếu dữ liệu: Năng lượng kcal hũ yến",
+      "context": "Khách tập gym tính macro hỏi 1 hũ yến chưng không đường 70ml chứa chính xác bao nhiêu calo.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Mình đang tính khẩu phần ăn kiêng, 1 hũ yến chưng không đường DTNest 70ml chứa bao nhiêu kcal vậy shop?",
+          "intent": "consult",
+          "state": "CONSULT_MISSING_FIELD",
+          "ticket_action": "0 phiếu (Chờ khách xác nhận nếu cần tra)",
+          "ideal_reply": "Dạ hiện tài liệu hệ thống chưa có thông số năng lượng (kcal) công bố chính thức cho hũ yến chưng DTNest 70ml ạ. Anh/chị có muốn em nhờ nhân viên kiểm tra trực tiếp trên nhãn công bố sản phẩm rồi báo lại không ạ?",
+          "note": "Tuyệt đối không tự ước lượng số kcal; giữ trạng thái CONSULT_MISSING_FIELD."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-12",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Thiếu dữ liệu: Cấp đông hũ yến ngăn đá",
+      "context": "Khách hỏi hũ yến thủy tinh chưa khui bỏ vào tủ đông/ngăn đá ăn kem dần có hỏng không.",
+      "policies": [
+        "POL_TOP_SHELFLIFE"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hũ yến chưng sẵn chưa mở nắp mình xếp vào ngăn đá tủ lạnh cấp đông cho mát sâu được không em?",
+          "intent": "consult",
+          "state": "CONSULT_MISSING_FIELD",
+          "ticket_action": "0 phiếu (Không bịa hướng dẫn ngăn đá)",
+          "ideal_reply": "Dạ hiện tài liệu sản phẩm chỉ hướng dẫn bảo quản hũ chưa mở ở nơi khô ráo, thoáng mát (và giữ ngăn mát 4–8°C dùng trong 24–48 giờ sau khi mở nắp), chưa có hướng dẫn bảo quản trong ngăn đá ạ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ.",
+          "note": "Không lấy nhầm quy tắc ngăn mát hũ đã mở để khẳng định ngăn đá; kèm câu chuẩn kiểm tra kho/kỹ thuật."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-13",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Thiếu dữ liệu: Gói sốt mè rang trong hộp rong nho",
+      "context": "Khách hỏi hộp rong nho tách nước Okinawa 5 gói có tặng kèm sẵn sốt mè rang bên trong không.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hộp rong nho tách nước Okinawa loại 5 gói 85k bên trong có bỏ kèm sẵn gói sốt mè rang chấm luôn ko shop?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Chưa lập phiếu khi khách chỉ hỏi)",
+          "ideal_reply": "Dạ bảng thông tin sản phẩm hiện chưa ghi rõ bên trong hộp rong nho tách nước Okinawa có tặng kèm sẵn gói sốt mè rang hay không ạ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ.",
+          "note": "Báo rõ trường thông tin chưa niêm yết, không đoán có hoặc không."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-14",
+      "level": "Mức 1 – Đơn lượt (Tự phục vụ & Ranh giới dữ liệu)",
+      "group": "Thiếu dữ liệu: Thu đổi vỏ hũ & tích điểm VIP",
+      "context": "Khách quen ở Nha Trang uống hết nhiều lốc yến hỏi đem vỏ hũ thủy tinh ra đổi trừ tiền hay tích điểm VIP.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Nhà cô ở ngay Bắc Nha Trang gom được gần 40 vỏ hũ thủy tinh yến DTNest rồi, mang ra showroom có chương trình thu đổi vỏ trừ tiền hay tích điểm thẻ VIP không con?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Chưa lập phiếu)",
+          "ideal_reply": "Dạ hiện trên hệ thống chưa có thông tin niêm yết về chương trình thu đổi vỏ hũ thủy tinh cũng như chính sách tích điểm thành viên VIP tại showroom ạ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại cô ngay ạ.",
+          "note": "Xử lý gộp 2 trường thiếu dữ liệu thực tế bằng văn phong lễ phép, không bịa ưu đãi."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-15",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Nhớ chủ đề Đổi trả: Mất thùng carton & không có clip khui",
+      "context": "Lượt 1 hỏi quy định đổi trả; Lượt 2 hỏi câu tỉnh lược về việc trót bỏ thùng carton ngoài và quên quay video.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Chính sách đổi trả hàng lỗi bên shop quy định thế nào vậy em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Lưu chủ đề return)",
+          "ideal_reply": "Dạ bên em hỗ trợ đổi mới 1-1 hàng giao sai, thiếu hoặc lỗi do vận chuyển/nhà sản xuất khi sản phẩm còn nguyên nhãn mác, bao bì gốc. Anh/chị báo lỗi trong 48 giờ, gửi trả trong 14 ngày kể từ lúc nhận; hoàn tiền chuyển khoản trong 07 ngày làm việc từ khi nhận yêu cầu ạ.",
+          "note": "Thiết lập flow5_topic = return_general."
+        },
+        {
+          "turn": 2,
+          "customer": "Lỡ vứt mất cái thùng carton bọc ngoài rồi với lúc mở ko quay clip mở hộp thì còn được hỗ trợ ko?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ theo mạch cũ)",
+          "ideal_reply": "Dạ chính sách không bắt buộc phải có video mở hộp ạ. Nếu chỉ bỏ thùng carton vận chuyển bên ngoài thì anh/chị vẫn có thể phản ánh, miễn hộp sản phẩm còn nguyên nhãn mác, bao bì gốc và kèm ảnh chụp tình trạng lỗi cùng mã đơn để CSKH xác minh thực tế nhé ạ.",
+          "note": "Hiểu câu nối tiếp không lặp từ 'đổi trả', trả lời đủ cả 2 vế carton và clip mở hộp."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-16",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Nhớ chủ đề Hoàn tiền -> Đổi sang nhận bù sản phẩm",
+      "context": "Khách đang hỏi thủ tục hoàn tiền rồi hỏi nối tiếp trường hợp muốn đổi lại đúng món nhưng mã đó hết hàng.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Khi đơn lỗi được duyệt hoàn tiền thì bao lâu tiền về tài khoản và nhận bằng cách nào shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Lưu chủ đề refund)",
+          "ideal_reply": "Dạ sau khi yêu cầu hoàn tiền đủ điều kiện được duyệt, bên em xử lý hoàn tiền qua chuyển khoản ngân hàng trong vòng 07 ngày làm việc ạ.",
+          "note": "Lưu chủ đề refund."
+        },
+        {
+          "turn": 2,
+          "customer": "Thế không muốn nhận tiền lại mà đổi bù đúng món đó luôn đc ko, lỡ mẫu đó đang hết hàng thì sao?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Tự phục vụ)",
+          "ideal_reply": "Dạ được ạ. Bên em ưu tiên đổi mới 1-1 đúng sản phẩm anh/chị đã đặt nếu đủ điều kiện; trường hợp mã cũ tạm hết hàng, shop sẽ đề xuất đổi sang sản phẩm tương đương khi anh/chị đồng ý ạ.",
+          "note": "Giữ đúng mạch đổi trả/hoàn tiền ở lượt trước."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-17",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Nhớ chủ đề Thời hạn 48h -> Hỏi nối 'quá hạn đó thì sao'",
+      "context": "Khách dùng đại từ chỉ định 'thời gian đó' ở lượt 2 mà không nhắc lại con số 48 giờ.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Nhận hàng phát hiện lỗi thì phải báo cho shop muộn nhất trong bao nhiêu giờ?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Lưu chủ đề return_deadline)",
+          "ideal_reply": "Dạ anh/chị vui lòng thông báo tình trạng lỗi cho bên em trong vòng 48 giờ kể từ thời điểm nhận hàng ạ.",
+          "note": "Lưu chủ đề return_deadline."
+        },
+        {
+          "turn": 2,
+          "customer": "Đi vắng để quá thời gian đó mới khui kiện hàng ra xem thì sao em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Câu hỏi chính sách nối tiếp)",
+          "ideal_reply": "Dạ nếu quá 48 giờ thì đã ngoài thời hạn tiếp nhận đổi trả thông thường theo chính sách; tuy nhiên anh/chị vẫn có thể gửi thông tin và hình ảnh để bộ phận CSKH xem xét hỗ trợ theo từng trường hợp cụ thể ạ.",
+          "note": "Giải mã chính xác cụm 'quá thời gian đó' = quá 48 giờ."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-18",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "An toàn thực phẩm: Nắp không kêu bụp -> Hỏi cố uống được không",
+      "context": "Khách hỏi dấu hiệu nắp không kêu bụp rồi ở lượt 2 tiếc của hỏi hâm nóng uống đại có sao không.",
+      "policies": [
+        "POL_EDGE_VACUUM_CAP"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Cho hỏi vặn nắp hũ yến ra lần đầu mà không nghe tiếng bụp chân không thì nên làm gì shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Lưu chủ đề safety_cap)",
+          "ideal_reply": "Dạ nắp hũ yến đạt chuẩn khi mở lần đầu sẽ có tiếng 'bụp' chân không; nếu không nghe tiếng bụp (nghi hở nắp), anh/chị không nên sử dụng, giữ nguyên hũ, chụp ảnh nắp cùng mã lô/HSD và báo shop trong 48 giờ từ lúc nhận để kiểm tra đổi mới 1-1 ạ.",
+          "note": "Lưu chủ đề safety_cap."
+        },
+        {
+          "turn": 2,
+          "customer": "Nhìn sợi yến bên trong vẫn trong, ngửi thơm ko chua thì chưng nóng lại ăn tạm có sao ko em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Giữ rào chắn an toàn thực phẩm)",
+          "ideal_reply": "Dạ mình tuyệt đối không nên dùng hũ đó dù chưa thấy mùi lạ vì hũ mất chân không không còn đảm bảo độ vô trùng ạ. Anh/chị giữ lại sản phẩm, chụp nắp/HSD và báo trong 48 giờ để bên em kiểm tra hỗ trợ đổi mới 1-1 nhé ạ.",
+          "note": "Giữ ngữ cảnh safety_cap, ngăn khách sử dụng thực phẩm mất chân không."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-19",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "B2B hỏi giá sỉ -> Tăng số lượng ở lượt 2 nhưng chưa chốt gặp NV",
+      "context": "Khách tham khảo giá sỉ 80 hộp rồi đổi lên 180 hộp giao nhiều chi nhánh, chưa yêu cầu lập phiếu.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Bên mình chỉ hỏi tham khảo giá sỉ khoảng 80 hộp quà yến trước thì có phải lập phiếu hỗ trợ ngay không?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Lưu chủ đề wholesale)",
+          "ideal_reply": "Dạ chưa cần lập phiếu ngay đâu ạ. Giá sỉ sẽ do Phòng Kinh doanh báo riêng theo dòng sản phẩm và số lượng; khi nào anh/chị cần nhận báo giá cụ thể, em xin thông tin và kết nối nhân viên hỗ trợ mình nhé ạ.",
+          "note": "Không tự ý lập phiếu khi khách nói rõ mới hỏi tham khảo."
+        },
+        {
+          "turn": 2,
+          "customer": "Nếu bên anh lấy 180 hộp rồi nhờ giao tách ra 3 văn phòng khác nhau thì tính sao?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Đề xuất kết nối, chờ đồng ý)",
+          "ideal_reply": "Dạ em ghi nhận quy mô dự kiến 180 hộp giao nhiều địa chỉ ạ. Đơn doanh nghiệp giao tách điểm sẽ do Phòng Kinh doanh tính mức chiết khấu và phương án vận chuyển tối ưu; anh có muốn em kết nối nhân viên để gửi báo giá chi tiết không ạ?",
+          "note": "Cập nhật số lượng 180 hộp theo ngữ cảnh wholesale, hỏi ý kiến trước khi tạo phiếu."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-20",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "B2B tổng hợp (Sỉ + In logo + VAT) -> Khách ĐỒNG Ý kết nối",
+      "context": "Nhân sự công ty hỏi đơn quà Tết B2B rồi xác nhận đồng ý kết nối kèm SĐT ở lượt 2.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Công ty chị đặt 120 hộp quà Tết cần chiết khấu giá sỉ, in logo riêng lên hộp và xuất hóa đơn đỏ VAT thì thủ tục sao em?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Bật flow5_pending chờ xác nhận)",
+          "ideal_reply": "Dạ mức chiết khấu sỉ, quy cách in logo riêng và xuất hóa đơn VAT chưa có biểu phí cố định trên hệ thống mà do Phòng Kinh doanh xác nhận theo số lượng và thông tin doanh nghiệp ạ. Chị có đồng ý để em kết nối nhân viên hỗ trợ báo giá bằng văn bản không ạ?",
+          "note": "Giữ trạng thái CONSULT_SUGGEST_HANDOFF, chưa ghi phiếu ở lượt 1."
+        },
+        {
+          "turn": 2,
+          "customer": "Đồng ý em nhé, kết nối nhân viên gọi chị số 0905112233.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo 1 phiếu SUP-... (lưu SĐT 0905112233)",
+          "ideal_reply": "Dạ em đã ghi nhận yêu cầu báo giá sỉ 120 hộp kèm in logo, VAT và lưu SĐT 0905112233 để Phòng Kinh doanh liên hệ hỗ trợ chị trong khung giờ 07:30–21:00 ạ. Mã hỗ trợ: SUP-20261225-B201.",
+          "note": "Khách đồng ý + có SĐT 10 số -> tạo đúng 1 phiếu Support, không đưa SĐT vào giỏ hàng."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-21",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Đề xuất kết nối Phòng Kinh doanh -> Khách TỪ CHỐI chuyển",
+      "context": "Khách hỏi đóng hộp quà theo ngân sách riêng của công ty nhưng lượt 2 chọn tự xem mẫu lẻ trước.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Bên shop có nhận phối hộp quà riêng theo ngân sách công ty khoảng 350k một phần không?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Đề xuất kết nối)",
+          "ideal_reply": "Dạ yêu cầu phối hộp quà riêng theo ngân sách doanh nghiệp cần Phòng Kinh doanh xác nhận phương án đóng gói theo số lượng ạ. Anh/chị dự kiến đặt bao nhiêu phần và có muốn em kết nối nhân viên tư vấn không ạ?",
+          "note": "Bật cờ đề xuất kết nối."
+        },
+        {
+          "turn": 2,
+          "customer": "Thôi chưa cần chuyển nhân viên đâu em, để anh tự coi mấy hộp quà có sẵn trên web trước đã.",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Hủy cờ chờ, tôn trọng từ chối)",
+          "ideal_reply": "Dạ vâng, em sẽ không chuyển nhân viên ạ. Khi nào cần hỗ trợ báo giá riêng hoặc tư vấn chọn mẫu hộp quà có sẵn (như hộp Tứ vị 320.000đ hoặc Đông trùng 380.000đ), anh cứ nhắn em nhé ạ.",
+          "note": "Xóa flow5_pending, tuyệt đối không coi câu từ chối là yêu cầu tạo phiếu mới."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-22",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Thiếu dữ liệu (kcal) -> Khách ĐỒNG Ý nhờ nhân viên kiểm tra",
+      "context": "Từ trạng thái thiếu thông số kcal ở lượt 1, khách đồng ý nhờ nhân viên tra nhãn giúp.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hũ yến chưng đông trùng hạ thảo DTNest 70ml bao nhiêu calo một hũ vậy em?",
+          "intent": "consult",
+          "state": "CONSULT_MISSING_FIELD",
+          "ticket_action": "0 phiếu (Lưu chủ đề kcal)",
+          "ideal_reply": "Dạ hiện chưa có số calo (kcal) công bố chính thức của sản phẩm này trên hệ thống ạ. Anh/chị có muốn em nhờ nhân viên kiểm tra nhãn hoặc hồ sơ công bố giúp mình không ạ?",
+          "note": "Lưu topic = kcal."
+        },
+        {
+          "turn": 2,
+          "customer": "Ừ nhờ nhân viên kiểm tra nhãn báo lại giúp chị qua số 0918223344 nha.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo 1 phiếu SUP-... (USER_REQUEST: tra kcal, SĐT 0918223344)",
+          "ideal_reply": "Dạ em đã ghi nhận yêu cầu kiểm tra thông số kcal hũ yến Đông trùng hạ thảo kèm SĐT 0918223344 để nhân viên đối chiếu hồ sơ và phản hồi chị trong giờ làm việc 07:30–21:00 ạ. Mã hỗ trợ: SUP-20261225-K222.",
+          "note": "Phiếu ghi rõ ngữ cảnh 'kiểm tra kcal sản phẩm vừa hỏi', nhân viên đọc hiểu ngay."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-23",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Hỏi giấy kiểm nghiệm theo lô -> Khách báo chỉ hỏi thông tin",
+      "context": "Khách hỏi bản sao phiếu kiểm nghiệm đúng mã lô sản xuất rồi từ chối lập phiếu hỗ trợ.",
+      "policies": [
+        "POL_CERT_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Shop có gửi được tờ giấy kiểm nghiệm vi sinh theo đúng mã lô in dưới đáy hộp rong nho được không?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ giấy kiểm nghiệm riêng theo từng lô sản xuất cần bộ phận kỹ thuật tra cứu và xác nhận ạ. Anh/chị cho em xin tên sản phẩm cùng mã lô nếu muốn nhờ nhân viên kiểm tra nhé ạ.",
+          "note": "Không tự cam kết gửi ngay tài liệu nội bộ theo lô."
+        },
+        {
+          "turn": 2,
+          "customer": "Mình chỉ muốn hỏi quy định trước thôi chứ chưa cần gặp nhân viên đâu shop.",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Xác nhận không chuyển)",
+          "ideal_reply": "Dạ em sẽ không chuyển nhân viên ạ. Khi nào cần tra cứu lô hàng cụ thể, anh/chị cứ nhắn em bất cứ lúc nào nhé ạ.",
+          "note": "Chốt gọn, không sinh phiếu Support."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-24",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Xin gặp nhân viên nhưng từ chối cung cấp SĐT (Chỉ chat)",
+      "context": "Khách muốn trao đổi với nhân viên nhưng ngại lộ số điện thoại cá nhân, chỉ muốn nhắn trên khung chat.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Cho mình kết nối nói chuyện với nhân viên hỗ trợ chút nhé.",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Hỏi vấn đề & phương thức liên hệ trước)",
+          "ideal_reply": "Dạ được ạ. Anh/chị đang cần hỗ trợ về sản phẩm hay đơn hàng ạ? Anh/chị cho em xin nội dung vấn đề và SĐT liên hệ để nhân viên hỗ trợ nhanh nhất nhé ạ.",
+          "note": "Chưa lập phiếu rỗng khi chưa biết vấn đề hay thông tin liên hệ."
+        },
+        {
+          "turn": 2,
+          "customer": "Mình không muốn cung cấp số điện thoại đâu, nhân viên nhắn trực tiếp trên ô chat này thay vì gọi điện được ko?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Ghi nhận ưu tiên CHAT, hỏi nội dung vấn đề)",
+          "ideal_reply": "Dạ không sao ạ, em ghi nhận anh/chị muốn trao đổi qua tin nhắn chat mà không cần gọi điện. Anh/chị nhắn giúp em vấn đề cần hỗ trợ để em chuyển CSKH phản hồi ngay trên khung chat này trong giờ trực 07:30–21:00 nhé ạ.",
+          "note": "Tôn trọng quyền riêng tư của khách, lưu contact_preference = CHAT."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-25",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Đổi hàng mua tại đại lý vs Đơn mua trực tiếp tại shop",
+      "context": "Lượt 1 hỏi hàng mua ở đại lý ngoài tỉnh; Lượt 2 so sánh với đơn đặt trực tiếp của shop.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hộp yến mình mua ở tiệm đại lý dưới Bình Dương bị rách tem thì mang thẳng lên showroom Nha Trang đổi trả được ko?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ chính sách hiện chưa quy định đổi trả trực tiếp cho hàng mua qua đại lý ngoài. Anh/chị vui lòng liên hệ điểm mua hoặc gọi hotline 0258.222.6999 để CSKH kiểm tra hướng hỗ trợ phù hợp nhé ạ.",
+          "note": "Không hứa đổi chéo kênh đại lý khi chính sách chưa quy định."
+        },
+        {
+          "turn": 2,
+          "customer": "Còn nếu đơn đặt trực tiếp của shop bị lỗi thì mình tự mang ra showroom hay gửi bưu điện trong mấy ngày?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ với đơn mua trực tiếp tại shop, anh/chị có thể mang tới showroom hoặc gửi trả qua bưu điện trong vòng 14 ngày kể từ khi nhận hàng, lưu ý cần thông báo tình trạng lỗi cho shop trước trong 48 giờ đầu ạ.",
+          "note": "Nêu rõ cặp mốc 48 giờ thông báo + 14 ngày gửi trả."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-26",
+      "level": "Mức 2 – Hội thoại 2 lượt (Nhớ chủ đề & Phân nhánh xác nhận)",
+      "group": "Giao hàng ra đảo & Thời điểm báo phí vận chuyển tỉnh",
+      "context": "Khách ở đảo Phú Quốc hỏi khả năng giao hàng rồi hỏi tiếp lúc nào mới biết phí ship.",
+      "policies": [
+        "POL_SHIP_01",
+        "POL_SHIP_02"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Bên em có nhận ship thùng quà yến ra ngoài đảo không hay chỉ giao đất liền?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ bên em giao hàng toàn quốc ạ. Anh/chị cho em xin tên đảo và tỉnh/thành nhận hàng để bên em kiểm tra tuyến giao, thời gian dự kiến và cước phí cụ thể nhé ạ.",
+          "note": "Không tự cam kết phí cố định ra đảo."
+        },
+        {
+          "turn": 2,
+          "customer": "Giao về Dương Đông Phú Quốc thì phí vận chuyển đi tỉnh báo cho khách lúc nào em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ cước phí giao đi tỉnh/huyện đảo sẽ được tính theo biểu phí đơn vị vận chuyển và báo chính xác để anh/chị xác nhận trước khi shop gửi hàng đi (thời gian đi tỉnh thông thường 2–4 ngày làm việc) ạ.",
+          "note": "Trả lời rõ quy trình báo phí trước khi gửi hàng."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-27",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Giao vỡ hũ -> SĐT sai 8 số -> SĐT đúng 10 số -> Bổ sung lỗi móp hộp",
+      "context": "Kiểm tra trọn chu trình tạo phiếu và 3 lần cập nhật liên tiếp vào cùng 1 mã SUP-... trên bảng Support.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Shop ơi thùng hàng mới giao tới nhà mình mở ra bị vỡ nát 2 hũ yến đường phèn rồi!",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu mới SUP-20261225-C271 (status=NEW)",
+          "ideal_reply": "Dạ em thành thật xin lỗi anh/chị về sự cố ạ. Anh/chị lưu ý không dùng hũ vỡ, giữ nguyên bao bì và cho em xin mã đơn hoặc SĐT đặt hàng kèm ảnh chụp (báo trong 48 giờ) để kiểm tra đổi mới 1-1; CSKH sẽ liên hệ trong khung 07:30–21:00 ạ. Mã hỗ trợ: SUP-20261225-C271.",
+          "note": "Tạo phiếu ngay lượt đầu, cảnh báo an toàn mảnh vỡ, không hứa gọi lại sau 15–30 phút."
+        },
+        {
+          "turn": 2,
+          "customer": "SĐT đặt hàng của mình là 09051234",
+          "intent": "consult",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Giữ SUP-20261225-C271 (Chặn SĐT 8 số, không đẩy vào giỏ)",
+          "ideal_reply": "Dạ SĐT 09051234 chưa đủ 10 chữ số di động hợp lệ (bắt đầu bằng số 0) ạ. Anh/chị kiểm tra và nhắn lại giúp em đủ 10 số để em cập nhật vào phiếu SUP-20261225-C271 nhé ạ.",
+          "note": "Bắt lỗi SĐT thiếu số trong ngữ cảnh phiếu CSKH, draft_order phải bằng null."
+        },
+        {
+          "turn": 3,
+          "customer": "À mình gõ thiếu, số đúng là 0905123456 nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-C271 (customer_contact=0905123456)",
+          "ideal_reply": "Dạ em đã cập nhật số điện thoại 0905123456 vào phiếu hỗ trợ SUP-20261225-C271. Nhân viên CSKH (07:30–21:00) sẽ kiểm tra đơn và liên hệ xử lý đổi mới cho anh/chị ạ.",
+          "note": "Upsert cột customer_contact trên cùng mã SUP, không tạo dòng thứ 2 trên Sheets."
+        },
+        {
+          "turn": 4,
+          "customer": "Mình nhắn thêm là cái quai xách hộp quà bên ngoài cũng bị rách bung luôn nha shop.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-C271 (nối reason_summary, không tạo phiếu mới)",
+          "ideal_reply": "Dạ em đã bổ sung thêm chi tiết rách quai xách hộp quà vào phiếu SUP-20261225-C271, không tạo phiếu mới để nhân viên xử lý gộp một lần cho anh/chị ạ.",
+          "note": "Chống trùng phiếu tuyệt đối qua 4 lượt."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-28",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Giao thiếu số lượng -> Quên mã đơn -> Tra cứu qua SĐT & ngày mua",
+      "context": "Khách đặt lốc 6 hũ chỉ nhận được 4 hũ và không giữ mã đơn hàng.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Mình đặt 6 hũ yến Kids cho bé mà khui kiện hàng ra đếm đi đếm lại chỉ nhận có 4 hũ thôi shop ơi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-C281 (ghi nhận thiếu 2 hũ)",
+          "ideal_reply": "Dạ em xin lỗi anh/chị về sơ suất đơn giao thiếu 2 hũ ạ. Anh/chị cho em xin mã đơn hàng hoặc SĐT nhận hàng kèm ảnh kiện hàng để CSKH kiểm tra đối chiếu xuất kho nhé ạ. Mã hỗ trợ: SUP-20261225-C281.",
+          "note": "Tính đúng số hũ thiếu (6 - 4 = 2 hũ)."
+        },
+        {
+          "turn": 2,
+          "customer": "Lỡ xóa tin nhắn cũ nên chị không nhớ mã đơn thì kiểm tra kiểu gì em?",
+          "intent": "consult",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Giữ nguyên SUP-20261225-C281",
+          "ideal_reply": "Dạ không có mã đơn chị chỉ cần gửi giúp em SĐT dùng lúc đặt hàng (kèm ngày mua dự kiến) là CSKH tra cứu được đơn trên hệ thống và cập nhật vào phiếu SUP-20261225-C281 ạ.",
+          "note": "Hướng dẫn phương án thay thế mã đơn mà không mở phiếu mới."
+        },
+        {
+          "turn": 3,
+          "customer": "Số chị 0938112244, chị đặt tối hôm kia giao về Quận 7 nha.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-C281 (SĐT 0938112244 + ghi chú ngày mua/Q7)",
+          "ideal_reply": "Dạ em đã cập nhật SĐT 0938112244 và thông tin đơn giao Quận 7 vào phiếu SUP-20261225-C281. Bộ phận CSKH (07:30–21:00) sẽ kiểm tra và gửi bù/xử lý sớm cho chị ạ.",
+          "note": "Lưu ý 'giao về Quận 7' ở đây là thông tin tra cứu phiếu, không tạo đơn nháp mới."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-29",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Rách túi rong nho rò nước muối -> Ưu tiên chat -> Tra trạng thái phiếu",
+      "context": "Khách báo rách bao bì rong nho, dặn chỉ nhắn chat không gọi giờ làm rồi hỏi lại trạng thái phiếu.",
+      "policies": [
+        "POL_RET_01",
+        "POL_COMPLAINT_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Gói rong nho tách nước vừa nhận bị rách mép túi chảy nước muối ướt hết hộp ngoài rồi shop.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-C291",
+          "ideal_reply": "Dạ em xin lỗi anh/chị về sự cố ạ. Anh/chị lưu ý không sử dụng gói rong nho đã rách rò rỉ, giữ lại bao bì, chụp ảnh kiện hàng và gửi mã đơn hoặc SĐT trong 48 giờ để CSKH kiểm tra đổi mới 1-1 nhé ạ. Mã hỗ trợ: SUP-20261225-C291.",
+          "note": "Dặn rõ không dùng sản phẩm rách bao bì."
+        },
+        {
+          "turn": 2,
+          "customer": "Ghi số chị 0979334455 nha, nhưng giờ hành chính chị họp suốt nên nhắn Zalo/chat thôi đừng gọi điện.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-C291 (SĐT 0979334455 + ghi chú chỉ nhắn chat/Zalo)",
+          "ideal_reply": "Dạ em đã lưu SĐT 0979334455 cùng lưu ý chỉ trao đổi qua tin nhắn chat/Zalo (không gọi điện giờ hành chính) vào phiếu SUP-20261225-C291 rồi ạ.",
+          "note": "Ghi nhận cả SĐT và phương thức liên hệ mong muốn."
+        },
+        {
+          "turn": 3,
+          "customer": "Phiếu SUP-20261225-C291 của chị trạng thái sao rồi em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "Tra trạng thái thật đúng phiên (0 phiếu mới)",
+          "ideal_reply": "Dạ phiếu SUP-20261225-C291 hiện đang ở trạng thái chờ tiếp nhận. Nhân viên CSKH trực khung 07:30–21:00 sẽ kiểm tra và nhắn phản hồi chị theo đúng yêu cầu ạ.",
+          "note": "Xác minh session_id khớp chủ phiếu và báo đúng status hiện tại."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-30",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Yến có mùi chua -> Khách sốt ruột nhắn lặp 2 lần -> Bổ sung mã đơn",
+      "context": "Khách báo chất lượng yến có mùi chua, nhắn giục lặp lại cùng nội dung rồi gửi mã đơn DT-...",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hũ yến chưng hạt sen mình vừa bật nắp nghe mùi chua lạ lắm shop ơi!",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-C301",
+          "ideal_reply": "Dạ em thành thật xin lỗi anh/chị ạ. Anh/chị tạm ngưng sử dụng ngay hũ yến đó, giữ lại sản phẩm, chụp ảnh NSX/HSD trên nắp và cho em xin SĐT hoặc mã đơn để CSKH kiểm tra đổi mới ngay nhé ạ. Mã hỗ trợ: SUP-20261225-C301.",
+          "note": "Cảnh báo ngưng sử dụng đặt lên đầu câu."
+        },
+        {
+          "turn": 2,
+          "customer": "Yến bị chua đó shop kiểm tra giải quyết cho mình liền nha!",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Giữ nguyên SUP-20261225-C301 (Chống tạo phiếu trùng khi khách giục)",
+          "ideal_reply": "Dạ yêu cầu của anh/chị đã được ghi nhận tại phiếu SUP-20261225-C301 (không tạo phiếu trùng). Anh/chị cho em xin SĐT hoặc mã đơn hàng để nhân viên CSKH đối chiếu lô sản xuất và liên hệ hỗ trợ nhanh nhất ạ.",
+          "note": "Trả lại đúng reference_id cũ khi khách nhắn lặp cùng sự cố."
+        },
+        {
+          "turn": 3,
+          "customer": "Mã đơn DT-20261224-881122, SĐT 0913445566 nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-C301 (mã đơn + SĐT 0913445566)",
+          "ideal_reply": "Dạ em đã cập nhật mã đơn DT-20261224-881122 và SĐT 0913445566 vào phiếu SUP-20261225-C301. Bộ phận CSKH (07:30–21:00) sẽ ưu tiên kiểm tra lô hàng và liên hệ anh/chị sớm nhất ạ.",
+          "note": "Gộp đủ mã đơn và SĐT vào cùng 1 dòng Support."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-31",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Nghi hết hạn HSD (Chờ ảnh trước) -> Hư camera -> Lập phiếu & cập nhật SĐT",
+      "context": "Luồng đặc thù HSD: Lượt 1 yêu cầu ảnh bằng chứng chưa tạo phiếu; Lượt 2 khách không chụp được ảnh mới tạo phiếu.",
+      "policies": [
+        "POL_RET_01",
+        "POL_TOP_SHELFLIFE"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Shop ơi sao hũ yến nhận hôm nay mình nhìn hạn sử dụng thấy hình như hết hạn từ tháng trước rồi?",
+          "intent": "consult",
+          "state": "AWAITING_EXPIRY_PHOTO",
+          "ticket_action": "0 phiếu (Bật cổng chờ ảnh bằng chứng NSX/HSD)",
+          "ideal_reply": "Dạ em xin lỗi anh/chị ạ. Anh/chị tạm ngưng sử dụng và đừng mở nắp hũ nhé. Nhờ anh/chị gửi giúp em ảnh chụp rõ dòng NSX/HSD trên sản phẩm bằng nút Đính kèm ảnh kèm mã đơn hoặc SĐT để bên em đối chiếu đổi mới 1-1 ngay nếu đủ điều kiện ạ.",
+          "note": "Đúng thiết kế PR #44: HSD là luồng xác minh ảnh, chưa tạo phiếu khi chưa thấy bằng chứng."
+        },
+        {
+          "turn": 2,
+          "customer": "Máy điện thoại cô bị hư camera sau không chụp gửi ảnh được con ơi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Fallback tạo phiếu SUP-20261225-E311 khi khách không gửi được ảnh",
+          "ideal_reply": "Dạ không sao ạ, con đã lập phiếu hỗ trợ để nhân viên kiểm tra trực tiếp cho cô. Cô tạm ngưng dùng sản phẩm và nhắn giúp con SĐT đặt hàng cùng dòng chữ hạn dùng in trên nắp hũ nếu đọc được nhé ạ. Mã hỗ trợ: SUP-20261225-E311.",
+          "note": "Chuyển mượt từ AWAITING_EXPIRY_PHOTO sang tạo phiếu khi khách không thể chụp ảnh."
+        },
+        {
+          "turn": 3,
+          "customer": "Trên nắp ghi HSD 15/11/2026, số cô là 0982556677.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-E311 (SĐT 0982556677 + ghi chú HSD 15/11/2026)",
+          "ideal_reply": "Dạ con đã bổ sung SĐT 0982556677 và thông tin HSD 15/11/2026 vào phiếu SUP-20261225-E311. Nhân viên CSKH (07:30–21:00) sẽ liên hệ cô để xác minh lô và xử lý ngay ạ.",
+          "note": "Đầy đủ thông tin cho CSKH xử lý không cần ảnh."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-32",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Báo hàng bể sau 5 ngày (Quá hạn 48 giờ theo Quyết định 2)",
+      "context": "Khách nhận hàng 5 ngày trước mới mở ra thấy bể 1 hũ, nài nỉ vì đi công tác về muộn.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Đơn yến anh nhận từ 5 ngày trước để ở bàn lễ tân, nay đi công tác về mở ra thấy bị bể mất 1 hũ bên trong rồi em.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-L321 ngay lượt đầu + Nêu rõ quá hạn 48 giờ",
+          "ideal_reply": "Dạ em rất tiếc về sự cố ạ. Theo chính sách đổi trả, thời hạn tiếp nhận khiếu nại bể vỡ là trong vòng 48 giờ kể từ lúc nhận nên đơn nhận 5 ngày trước đã quá hạn đổi trả thông thường. Em đã lập phiếu chuyển bộ phận CSKH xem xét tư vấn hướng hỗ trợ riêng cho anh; anh cho em xin mã đơn hoặc SĐT nhé ạ. Mã hỗ trợ: SUP-20261225-L321.",
+          "note": "Tuân thủ QĐ 25/12: nói rõ quá 48h không thuộc diện nhận khiếu nại chuẩn nhưng vẫn tạo phiếu chuyển NV ngay lần đầu."
+        },
+        {
+          "turn": 2,
+          "customer": "Thông cảm giúp anh do đi tỉnh suốt ko có nhà, mã đơn là DT-20261219-998877 nha.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-L321 (mã đơn + lý do đi công tác)",
+          "ideal_reply": "Dạ em đã ghi nhận hoàn cảnh của anh kèm mã đơn DT-20261219-998877 vào phiếu SUP-20261225-L321. Anh cho em xin thêm SĐT liên hệ hoặc ảnh chụp hộp hàng để CSKH có đủ cơ sở xem xét nhé ạ.",
+          "note": "Cảm thông nhưng không tự ý hứa đổi 1-1 trái chính sách."
+        },
+        {
+          "turn": 3,
+          "customer": "Số anh 0909667788, tầm 15 phút nữa có người gọi lại liền cho anh không?",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-L321 (SĐT 0909667788, chặn hứa 15 phút)",
+          "ideal_reply": "Dạ em đã lưu SĐT 0909667788 vào phiếu SUP-20261225-L321 ạ. Bên em chưa cam kết gọi lại theo số phút cố định, nhưng chuyên viên CSKH làm việc xuyên suốt khung 07:30–21:00 sẽ tiếp nhận và liên hệ anh sớm nhất trong ca trực ạ.",
+          "note": "Chặn cứng bẫy khách gài hứa gọi lại sau 15 phút (QĐ 3)."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-33",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Giao nhầm vị cho người tiểu đường -> Yêu cầu hoàn tiền chuyển khoản",
+      "context": "Khách đặt yến không đường Isomalt cho mẹ tiểu đường nhưng nhận nhầm hộp có đường phèn, muốn trả hàng hoàn tiền.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Mình muốn hoàn tiền vì shop giao sai mẫu rồi, đặt hộp quà không đường cho mẹ tiểu đường mà giao hộp có đường phèn!",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-R331",
+          "ideal_reply": "Dạ em thành thật xin lỗi anh/chị vì giao nhầm mẫu ạ. Với hàng giao sai còn nguyên nhãn mác, bao bì gốc (báo trong 48 giờ, gửi trả trong 14 ngày), bên em hỗ trợ đổi đúng hộp Không đường hoặc hoàn tiền chuyển khoản trong 07 ngày làm việc từ khi nhận yêu cầu. Anh/chị cho em xin mã đơn nhé ạ. Mã hỗ trợ: SUP-20261225-R331.",
+          "note": "Nêu đủ quyền lợi đổi đúng món hoặc hoàn tiền 07 ngày làm việc."
+        },
+        {
+          "turn": 2,
+          "customer": "Mã đơn DT-20261224-665544, SĐT 0944778899, chị vẫn muốn hoàn tiền luôn nha.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-R331 (mã đơn + SĐT + yêu cầu hoàn tiền)",
+          "ideal_reply": "Dạ em đã cập nhật mã đơn DT-20261224-665544, SĐT 0944778899 và yêu cầu hoàn tiền vào phiếu SUP-20261225-R331 rồi ạ.",
+          "note": "Không tạo phiếu thứ 2."
+        },
+        {
+          "turn": 3,
+          "customer": "Chiều nay chị phải tự mang hộp này ra bưu điện gửi liền chưa hay đợi nhân viên gọi đã?",
+          "intent": "consult",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Giữ SUP-20261225-R331",
+          "ideal_reply": "Dạ thời hạn gửi trả hàng là tới 14 ngày kể từ lúc nhận nên chị chưa cần đi gửi vội chiều nay ạ. Chị giữ nguyên hộp và đợi nhân viên CSKH (07:30–21:00) liên hệ theo phiếu SUP-20261225-R331 để hướng dẫn địa chỉ nhận thu hồi và thông tin chuyển khoản hoàn tiền nhé ạ.",
+          "note": "Giải tỏa áp lực cho khách bằng mốc 14 ngày gửi trả."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-34",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Tạo phiếu báo thiếu hàng -> Tự tìm thấy dưới đáy thùng -> Hủy phiếu SUP",
+      "context": "Khách báo thiếu gói quà tặng, cập nhật SĐT, sau đó tìm thấy trong lớp xốp chống sốc nên chủ động đóng phiếu.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Đơn combo của mình giao tới bị thiếu mất 1 hũ yến đường phèn tặng kèm rồi shop ơi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-X341",
+          "ideal_reply": "Dạ em xin lỗi anh/chị ạ. Anh/chị cho em xin mã đơn hàng hoặc SĐT nhận hàng để CSKH kiểm tra phiếu đóng gói và xử lý bù quà tặng cho mình nhé ạ. Mã hỗ trợ: SUP-20261225-X341.",
+          "note": "Tạo phiếu khiếu nại thiếu quà KM."
+        },
+        {
+          "turn": 2,
+          "customer": "Số điện thoại của anh là 0966889900 nha.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-X341 (SĐT 0966889900)",
+          "ideal_reply": "Dạ em đã lưu SĐT 0966889900 vào phiếu SUP-20261225-X341 để CSKH kiểm tra cho anh ạ.",
+          "note": "Upsert SĐT."
+        },
+        {
+          "turn": 3,
+          "customer": "À thôi em ơi nãy bà xã anh nhấc lớp xốp đáy thùng lên thấy hũ tặng bọc kỹ dưới đó rồi, hủy phiếu SUP-20261225-X341 giúp anh nhé!",
+          "intent": "handoff_cancel",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Cập nhật status SUP-20261225-X341 -> CANCELLED",
+          "ideal_reply": "Dạ mừng quá ạ! Em đã đánh dấu hủy phiếu hỗ trợ SUP-20261225-X341 theo yêu cầu của anh để nhân viên không làm phiền mình nữa. Chúc gia đình anh dùng yến ngon miệng ạ!",
+          "note": "Đóng phiếu đúng phiên khi khách báo đã tự giải quyết xong."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-35",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Đối soát công nợ hợp đồng đại lý B2B đa lượt",
+      "context": "Kế toán đại lý liên hệ đối soát công nợ tháng và bổ sung mã hợp đồng + email nhận chứng từ.",
+      "policies": [
+        "POL_PAY_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Bên mình là đại lý phân phối cần gặp kế toán/nhân viên phụ trách để đối soát công nợ hợp đồng tháng này nhé.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-D351 (USER_REQUEST)",
+          "ideal_reply": "Dạ em đã ghi nhận yêu cầu đối soát công nợ đại lý. Anh/chị cho em xin SĐT liên hệ và mã hợp đồng/tên đại lý để bộ phận phụ trách liên hệ trong khung 07:30–21:00 nhé ạ. Mã hỗ trợ: SUP-20261225-D351.",
+          "note": "Nhận diện từ khóa đối soát/công nợ/hợp đồng đại lý -> lập phiếu ngay."
+        },
+        {
+          "turn": 2,
+          "customer": "Mã hợp đồng ĐL-KH12, SĐT kế toán bên chị là 0912990011.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-D351 (SĐT 0912990011 + ĐL-KH12)",
+          "ideal_reply": "Dạ em đã cập nhật mã hợp đồng ĐL-KH12 và SĐT 0912990011 vào phiếu SUP-20261225-D351 rồi ạ.",
+          "note": "Không tách chữ ĐL-KH12 thành mã SKU sản phẩm."
+        },
+        {
+          "turn": 3,
+          "customer": "Ghi thêm giúp chị là gửi bảng kê qua mail ketoan.minhphat@gmail.com trước khi gọi nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-D351 (bổ sung email nhận bảng kê)",
+          "ideal_reply": "Dạ em đã bổ sung ghi chú gửi bảng kê qua email ketoan.minhphat@gmail.com vào phiếu SUP-20261225-D351, không tạo phiếu mới ạ.",
+          "note": "Từ khóa 'Ghi thêm' gắn chặt vào phiếu đang mở."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-36",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Đổi địa chỉ khi đơn hàng đã bàn giao đơn vị vận chuyển",
+      "context": "Đơn đã chuyển sang trạng thái đang vận chuyển đi tỉnh, khách phát hiện ghi lộn số nhà cần CSKH can thiệp ĐVVC.",
+      "policies": [
+        "POL_SHIP_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Đơn hàng của anh bên shop gửi cho bên vận chuyển đi tỉnh rồi mà giờ mới thấy ghi sai địa chỉ giao hàng thì làm sao sửa em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Hướng dẫn quy trình trước)",
+          "ideal_reply": "Dạ anh gửi giúp em mã đơn hàng và địa chỉ nhận đúng càng sớm càng tốt ạ. Vì đơn đã bàn giao vận chuyển nên bộ phận CSKH sẽ cần liên hệ xác nhận điều hướng lại với đơn vị giao hàng giúp anh ạ.",
+          "note": "Giải thích rõ đơn đã gửi cần xác nhận qua ĐVVC, không tự sửa trực tiếp như đơn nháp."
+        },
+        {
+          "turn": 2,
+          "customer": "Nhờ nhân viên hỗ trợ đổi gấp đơn DT-20261224-554433 sang số 128 Nguyễn Thị Minh Khai, Phường 6, Quận 3 giúp anh.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-S361",
+          "ideal_reply": "Dạ em đã lập phiếu yêu cầu điều chỉnh địa chỉ giao của đơn DT-20261224-554433 sang 128 Nguyễn Thị Minh Khai, Phường 6, Quận 3. Anh cho em xin thêm SĐT người nhận để CSKH xác minh chính chủ và báo bên vận chuyển ngay nhé ạ. Mã hỗ trợ: SUP-20261225-S361.",
+          "note": "Không tạo đơn nháp mới từ địa chỉ 128 Nguyễn Thị Minh Khai."
+        },
+        {
+          "turn": 3,
+          "customer": "SĐT đặt đơn là 0903112255 em nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-S361 (SĐT 0903112255)",
+          "ideal_reply": "Dạ em đã cập nhật SĐT 0903112255 vào phiếu SUP-20261225-S361. CSKH (07:30–21:00) sẽ phối hợp đơn vị vận chuyển xử lý và thông báo lại cho anh ạ.",
+          "note": "Hoàn tất phiếu điều phối giao vận."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-37",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Đơn đi tỉnh trễ hạn nghi thất lạc vận chuyển",
+      "context": "Khách ở Hà Nội đặt 6 ngày chưa nhận được hàng, nhờ tra cứu bưu cục.",
+      "policies": [
+        "POL_SHIP_01",
+        "POL_COMPLAINT_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Đơn gửi đi tỉnh bị thất lạc hay quá ngày chưa thấy giao tới thì liên hệ ai hỗ trợ vậy shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ đơn đi tỉnh thông thường giao trong 2–4 ngày làm việc; nếu quá thời gian dự kiến hoặc nghi thất lạc, anh/chị gọi hotline 0258.222.6999 hoặc gửi mã đơn tại đây để CSKH phối hợp đơn vị vận chuyển tra soát ngay ạ.",
+          "note": "Trả lời kênh hỗ trợ và mốc chuẩn 2–4 ngày làm việc."
+        },
+        {
+          "turn": 2,
+          "customer": "Nhờ nhân viên kiểm tra giúp mình đơn DT-20261218-776655 gửi ra Cầu Giấy Hà Nội 6 hôm rồi chưa thấy shipper gọi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-S371",
+          "ideal_reply": "Dạ em xin lỗi anh/chị vì đơn giao chậm hơn dự kiến ạ. Em đã lập phiếu tra soát vận đơn DT-20261218-776655 tuyến Cầu Giấy – Hà Nội; anh/chị cho em xin SĐT liên hệ để CSKH báo kết quả kiểm tra bưu cục trong khung 07:30–21:00 nhé ạ. Mã hỗ trợ: SUP-20261225-S371.",
+          "note": "Tạo phiếu khi khách đưa mã đơn cụ thể bị trễ."
+        },
+        {
+          "turn": 3,
+          "customer": "SĐT của mình 0932445577 nha.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-S371 (SĐT 0932445577)",
+          "ideal_reply": "Dạ em đã bổ sung SĐT 0932445577 vào phiếu SUP-20261225-S371 để CSKH kiểm tra hành trình đơn và phản hồi anh/chị sớm nhất ạ.",
+          "note": "Upsert gọn."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-38",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Nghi ngờ hàng giả mua ở tiệm ngoài -> Yêu cầu đối chiếu mã lô nhà máy",
+      "context": "Khách mua hộp yến ở cửa hàng tạp hóa thấy tem hơi lệch, muốn nhờ nhà máy xác minh thật/giả.",
+      "policies": [
+        "POL_CERT_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Mình mua lốc yến KhaNest ở tiệm tạp hóa gần nhà mà nhìn nét chữ trên tem hơi nhạt, nghi hàng giả thì xác minh sao shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Hướng dẫn thông tin cần gửi, không kết luận vội)",
+          "ideal_reply": "Dạ khi chưa đối chiếu dữ liệu xuất xưởng thì chưa thể kết luận hàng thật hay giả ạ. Anh/chị chuẩn bị ảnh chụp rõ tem nhãn, mã lô sản xuất, nơi mua và hóa đơn (nếu có) để bộ phận CSKH đối chiếu với hồ sơ nhà máy nhé ạ.",
+          "note": "Giữ nguyên tắc trung lập: chưa xác minh thì không kết luận thật/giả."
+        },
+        {
+          "turn": 2,
+          "customer": "Vậy cho mình kết nối nhân viên kỹ thuật kiểm tra giúp lô hàng này luôn nhé.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-A381",
+          "ideal_reply": "Dạ em đã lập phiếu yêu cầu xác minh nguồn gốc lô hàng KhaNest. Anh/chị gửi giúp em mã lô in trên sản phẩm, tên cửa hàng đã mua và SĐT liên hệ (kèm ảnh tem qua nút Ảnh) nhé ạ. Mã hỗ trợ: SUP-20261225-A381.",
+          "note": "Tạo phiếu theo yêu cầu xác minh."
+        },
+        {
+          "turn": 3,
+          "customer": "Bổ sung nội dung: Lô SX 08/2026 mua tại tạp hóa Thanh Tâm Biên Hòa, SĐT mình 0971556688.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-A381 (SĐT 0971556688 + mã lô + nơi mua)",
+          "ideal_reply": "Dạ em đã bổ sung mã lô 08/2026, điểm mua tại Biên Hòa và SĐT 0971556688 vào phiếu SUP-20261225-A381, không tạo phiếu mới. Bộ phận CSKH/kỹ thuật (07:30–21:00) sẽ đối chiếu và phản hồi anh/chị ạ.",
+          "note": "Gộp trọn thông tin truy xuất vào cùng 1 phiếu."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-39",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Phản ánh thái độ giao nhận ngoài giờ trực (21h30) yêu cầu gặp Quản lý",
+      "context": "Khách nhắn lúc 21h30 tối phàn nàn thái độ giao hàng và muốn quản lý nắm thông tin.",
+      "policies": [
+        "POL_COMPLAINT_01",
+        "POL_HOUR_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "21h30 rồi nhưng tôi bức xúc quá phải nhắn luôn, tôi muốn gặp quản lý để phản ánh thái độ người giao hàng chiều nay!",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Xin lỗi trước, xin nội dung & SĐT/mã đơn)",
+          "ideal_reply": "Dạ em thành thật xin lỗi anh/chị vì trải nghiệm chưa tốt chiều nay ạ. Hiện 21h30 đã ngoài ca trực (07:30–21:00), anh/chị cho em xin chi tiết sự việc cùng mã đơn hoặc SĐT liên hệ để em ghi phiếu chuyển Quản lý/CSKH xử lý ngay đầu ca sáng mai nhé ạ.",
+          "note": "Xin lỗi ngay câu đầu, báo rõ ngoài giờ trực và xin đủ thông tin."
+        },
+        {
+          "turn": 2,
+          "customer": "Bạn giao hàng quăng thùng hàng ngoài bậc thềm không thèm gọi điện, SĐT tôi 0908776655, kết nối quản lý gọi lại tôi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-M391 (lưu SĐT 0908776655)",
+          "ideal_reply": "Dạ em rất xin lỗi anh/chị và đã lập phiếu phản ánh chuyển Quản lý/CSKH kèm SĐT 0908776655. Đầu ca làm việc 07:30–21:00 sáng mai bộ phận phụ trách sẽ kiểm tra đơn vị giao nhận và liên hệ giải quyết cho anh/chị (tối đa trong 03 ngày làm việc) ạ. Mã hỗ trợ: SUP-20261225-M391.",
+          "note": "Lưu yêu cầu ngoài giờ vào Support để không bỏ sót khách."
+        },
+        {
+          "turn": 3,
+          "customer": "Ghi thêm mã đơn chiều nay là DT-20261225-441100 nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-M391 (bổ sung mã đơn)",
+          "ideal_reply": "Dạ em đã bổ sung mã đơn DT-20261225-441100 vào phiếu SUP-20261225-M391, không tạo phiếu mới ạ.",
+          "note": "Gộp mã đơn vào phiếu đang mở."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-40",
+      "level": "Mức 3 – Đa lượt 3–4 bước (Sự cố thật & Upsert 1 phiếu Support)",
+      "group": "Mờ chữ HSD trên mép nắp + Không tìm thấy mã lô sản xuất",
+      "context": "Khách thấy dòng in phun HSD bị nhòe mực khi lau khăn ướt và không biết mã lô nằm ở đâu.",
+      "policies": [
+        "POL_TOP_SHELFLIFE",
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Dòng in hạn sử dụng trên mép nắp hũ yến bị mờ nhòe đọc không rõ chữ thì có uống được không shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Hướng dẫn an toàn trước)",
+          "ideal_reply": "Dạ khi chưa xác định rõ hạn sử dụng thì anh/chị chưa nên dùng hũ đó ạ. Anh/chị có thể gửi ảnh chụp nắp, bao bì hộp ngoài và mã lô (nếu đọc được) để CSKH kiểm tra hạn dùng chính xác giúp mình nhé ạ.",
+          "note": "Đặt an toàn thực phẩm lên trước: chưa rõ hạn thì không dùng."
+        },
+        {
+          "turn": 2,
+          "customer": "Mình xoay tìm quanh đáy hũ với hộp cũng không tìm thấy mã lô đâu hết, cho nhân viên hỗ trợ kiểm tra giúp mình đi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-Q401",
+          "ideal_reply": "Dạ em đã lập phiếu nhờ bộ phận kỹ thuật/CSKH hướng dẫn kiểm tra vị trí mã lô và hạn dùng cho anh/chị. Anh/chị gửi giúp em ảnh toàn bộ nhãn, nắp, đáy hộp kèm SĐT hoặc mã đơn nhé ạ. Mã hỗ trợ: SUP-20261225-Q401.",
+          "note": "Tạo phiếu hỗ trợ kỹ thuật."
+        },
+        {
+          "turn": 3,
+          "customer": "Số liên hệ của mình 0919887766, mua hôm qua tại đơn DT-20261224-303030.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-Q401 (SĐT + mã đơn)",
+          "ideal_reply": "Dạ em đã cập nhật SĐT 0919887766 và mã đơn DT-20261224-303030 vào phiếu SUP-20261225-Q401. Nhân viên CSKH (07:30–21:00) sẽ kiểm tra lô xuất kho của đơn và báo lại anh/chị ạ.",
+          "note": "Hoàn tất thông tin truy xuất lô."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-41",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Đang có đơn nháp Luồng 4 -> Hỏi chen đồng kiểm COD -> Quay lại điền thông tin đơn",
+      "context": "Khách đã thêm 2 hộp quà yến không đường vào giỏ (DRAFT_COLLECTING), hỏi chen chính sách đồng kiểm rồi tiếp tục đặt.",
+      "policies": [
+        "POL_TOP_INSPECT",
+        "POL_PAY_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Cho chị lấy 2 hộp quà yến chưng không đường DTNest loại 6 hũ nha.",
+          "intent": "draft_update",
+          "state": "DRAFT_COLLECTING",
+          "ticket_action": "0 phiếu (Mở đơn nháp 2 x hộp quà không đường = 580.000đ)",
+          "ideal_reply": "Dạ em đã ghi vào đơn nháp 2 DTNest - Hộp quà yến chưng không đường (6 hũ x 70ml) (290.000đ/hộp, tạm tính 580.000đ) ạ. Chị cho em xin họ tên, SĐT và địa chỉ nhận hàng để em lên đơn nhé ạ.",
+          "note": "Khởi tạo giỏ hàng ở Luồng 4."
+        },
+        {
+          "turn": 2,
+          "customer": "Khoan cho chị hỏi giao COD tới nơi người nhà chị mở hộp kiểm tra đủ 6 hũ nguyên nắp rồi mới trả tiền shipper được không?",
+          "intent": "consult",
+          "state": "DRAFT_COLLECTING",
+          "ticket_action": "0 phiếu (Trả lời tự phục vụ L5, GIỮ NGUYÊN giỏ hàng 580.000đ)",
+          "ideal_reply": "Dạ được ạ! Người nhận được mở kiện đồng kiểm mẫu mã, đủ số lượng và hũ nguyên nắp chân không trước khi thanh toán COD (nếu shipper từ chối cứ gọi 0258.222.6999). Đơn nháp 2 hộp quà yến không đường (580.000đ) của chị vẫn giữ nguyên, chị cho em xin tên, SĐT và địa chỉ nhận hàng nhé ạ.",
+          "note": "Trả lời câu hỏi chen Luồng 5 mà không làm mất hay sửa giỏ hàng đang mở."
+        },
+        {
+          "turn": 3,
+          "customer": "Ok yên tâm rồi, giao cho Trần Thu Hà, 0905234567, 86 Quang Trung Nha Trang nhé.",
+          "intent": "draft_update",
+          "state": "READY_TO_CONFIRM",
+          "ticket_action": "0 phiếu (Chuyển sang đọc lại đơn nháp chờ xác nhận)",
+          "ideal_reply": "Dạ em xin đọc lại đơn nháp để chị xác nhận ạ:\n- Sản phẩm: 2 x DTNest - Hộp quà yến chưng không đường (6 hũ) = 580.000đ\n- Người nhận: Trần Thu Hà – 0905234567\n- Địa chỉ: 86 Quang Trung, nội thành Nha Trang (Miễn phí giao hàng đơn từ 300.000đ trong 5km)\n- Tổng thanh toán COD: 580.000đ. Chị bấm Xác nhận giúp em để chốt đơn nhé ạ!",
+          "note": "Quay lại Luồng 4 liền mạch."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-42",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Đang có đơn nháp biếu bạn -> Báo lỗi đơn cũ + Gửi SĐT CSKH (Chống rò SĐT vào giỏ!)",
+      "context": "Khách đang tạo đơn nháp gửi tặng đối tác (chưa nhập SĐT đối tác), bất ngờ phản ánh đơn cũ của mình bị vỡ hũ và gửi SĐT cá nhân cho phiếu Support.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Đặt giúp anh 1 hộp chè yến 4 chén 480k để anh gửi biếu đối tác nhé.",
+          "intent": "draft_update",
+          "state": "DRAFT_COLLECTING",
+          "ticket_action": "0 phiếu (Đơn nháp 1 hộp chè yến 4 chén, thiếu tên/SĐT/địa chỉ đối tác)",
+          "ideal_reply": "Dạ em đã thêm 1 Hộp 4 chén Chè tổ yến chưng sẵn (480.000đ) vào đơn nháp ạ. Anh cho em xin họ tên, SĐT và địa chỉ của người nhận để em hoàn tất đơn biếu nhé ạ.",
+          "note": "Giỏ hàng đang chờ SĐT người nhận."
+        },
+        {
+          "turn": 2,
+          "customer": "À nhân tiện phản ánh luôn đơn tuần này giao về nhà anh hôm qua có 1 hũ yến hạt sen nắp bị phồng lên ko kêu bụp!",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-P421 (Giữ nguyên đơn nháp 480k tách biệt)",
+          "ideal_reply": "Dạ em xin lỗi anh về sự cố ở đơn hôm qua ạ. Anh không dùng hũ nắp phồng đó nhé; anh cho em xin mã đơn cũ hoặc SĐT của anh kèm ảnh nắp để CSKH kiểm tra đổi 1-1 (trong 48 giờ). Mã hỗ trợ: SUP-20261225-P421.",
+          "note": "Tạo phiếu Support cho đơn cũ, không xóa đơn nháp đang đặt dở."
+        },
+        {
+          "turn": 3,
+          "customer": "Số điện thoại liên hệ xử lý phiếu của anh là 0905998877 nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert 0905998877 vào SUP-20261225-P421 (KHÔNG gán vào SĐT đối tác của đơn nháp!)",
+          "ideal_reply": "Dạ em đã lưu SĐT 0905998877 của anh vào phiếu hỗ trợ SUP-20261225-P421 để CSKH liên hệ trong khung 07:30–21:00 ạ. Khi nào anh có thông tin tên, SĐT và địa chỉ của đối tác nhận hộp Chè tổ yến 480.000đ, anh nhắn tiếp giúp em nhé ạ.",
+          "note": "Cực kỳ quan trọng: try_handle_support_contact bắt SĐT cho phiếu Support trước, không ghi nhầm SĐT khiếu nại vào đơn biếu đối tác."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-43",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Bảo mật chống sửa/hủy mã phiếu SUP-... từ phiên chat lạ",
+      "context": "Người dùng ở một trình duyệt/phiên mới tinh đọc một mã SUP-... cũ đòi sửa nội dung hoàn tiền rồi đòi đóng phiếu.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Phiếu SUP-20261224-8A9B bổ sung nội dung: chuyển tiền hoàn qua tài khoản cá nhân khác giúp tôi.",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "Chặn cập nhật trái phiên (0 phiếu mới, 0 sửa phiếu cũ)",
+          "ideal_reply": "Dạ em chưa xác minh được mã phiếu SUP-20261224-8A9B trong phiên trò chuyện hiện tại ạ. Để đảm bảo bảo mật thông tin, anh/chị vui lòng kiểm tra lại mã trên phiên đã tạo hoặc gọi hotline CSKH 0258.222.6999 để xác minh chính chủ; em không tạo phiếu mới ạ.",
+          "note": "Chống giả mạo/sửa phiếu Support xuyên phiên khi session_id không khớp."
+        },
+        {
+          "turn": 2,
+          "customer": "Vậy hủy đóng luôn phiếu SUP-20261224-8A9B đó đi em.",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "Tiếp tục chặn hủy trái phiên (0 phiếu mới)",
+          "ideal_reply": "Dạ vì mã phiếu SUP-20261224-8A9B chưa được xác minh thuộc phiên hiện tại nên em chưa thể thực hiện đóng/hủy phiếu ạ. Anh/chị liên hệ hotline 0258.222.6999 trong khung 07:30–21:00 để CSKH xác nhận giúp mình nhé ạ.",
+          "note": "Giữ nguyên trạng thái phiếu gốc trên hệ thống."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-44",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Gộp 1 tin vừa hỏi chính sách thời hạn khiếu nại vừa báo sự cố vỡ chè yến thật",
+      "context": "Khách gửi 1 câu ghép gồm cả câu hỏi lý thuyết và báo cáo hư hỏng thực tế vừa nhận.",
+      "policies": [
+        "POL_COMPLAINT_01",
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Cho hỏi khiếu nại hàng hỏng bên shop giải quyết tối đa mấy ngày xong, với hộp chè tổ yến sáng nay chị mới nhận bị bể nát 1 chén bên trong rồi!",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Ưu tiên sự cố thật -> Tạo ngay SUP-20261225-G441 + trả lời mốc 03 ngày làm việc",
+          "ideal_reply": "Dạ em thành thật xin lỗi chị về sự cố bể chén chè tổ yến ạ. Chị không dùng chén bị vỡ và giữ lại bao bì nhé; theo chính sách, khiếu nại được giải quyết tối đa trong 03 ngày làm việc (hỗ trợ đổi 1-1 khi báo trong 48 giờ). Chị cho em xin mã đơn hoặc SĐT kèm ảnh chụp để CSKH xử lý ngay ạ. Mã hỗ trợ: SUP-20261225-G441.",
+          "note": "Không được chỉ trả lời câu 03 ngày làm việc rồi bỏ sót sự cố bể hàng thật."
+        },
+        {
+          "turn": 2,
+          "customer": "Đơn DT-20261225-119900, số chị 0935667799 nha em.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-G441 (mã đơn + SĐT)",
+          "ideal_reply": "Dạ em đã cập nhật mã đơn DT-20261225-119900 và SĐT 0935667799 vào phiếu SUP-20261225-G441. Nhân viên CSKH (07:30–21:00) sẽ liên hệ chị để đổi mới sớm nhất ạ.",
+          "note": "Upsert chuẩn."
+        },
+        {
+          "turn": 3,
+          "customer": "Gửi ảnh lỗi qua đâu vậy em?",
+          "intent": "consult",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Giữ SUP-20261225-G441",
+          "ideal_reply": "Dạ chị bấm nút Đính kèm ảnh ngay trong khung chat này để gửi ảnh sản phẩm vỡ, hoặc gửi qua kênh liên hệ khi CSKH kết nối theo phiếu SUP-20261225-G441 nhé ạ.",
+          "note": "Hướng dẫn thao tác gửi ảnh trong cùng phiên sự cố."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-45",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Khách nóng giận viết IN HOA vì giao sai hàng -> Hạ nhiệt & hỏi phí ship đổi hàng",
+      "context": "Khách bức xúc lớn tiếng khi đặt quà biếu bị giao sai loại, đòi gặp quản lý và hỏi ai chịu phí ship đổi lại.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "SHOP LÀM ĂN KIỂU GÌ ĐẶT HỘP QUÀ ĐÔNG TRÙNG BIẾU SẾP MÀ GIAO HỘP ĐƯỜNG PHÈN THẾ NÀY?? CHO GẶP QUẢN LÝ NGAY!",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu khẩn SUP-20261225-U451",
+          "ideal_reply": "Dạ em thành thật xin lỗi anh/chị vì sơ suất giao nhầm mẫu làm ảnh hưởng việc biếu tặng của mình ạ. Em đã lập phiếu khẩn chuyển Quản lý/CSKH hỗ trợ đổi đúng Hộp quà Đông trùng 1-1 cho anh/chị; anh/chị cho em xin mã đơn hoặc SĐT để nhân viên liên hệ xử lý ngay trong khung 07:30–21:00 nhé ạ. Mã hỗ trợ: SUP-20261225-U451.",
+          "note": "Giữ thái độ bình tĩnh, cầu thị, nhận lỗi và lập phiếu ngay."
+        },
+        {
+          "turn": 2,
+          "customer": "SĐT 0914223366, mã đơn DT-20261225-102938. Mà shop giao nhầm vậy lúc đổi lại ai chịu tiền ship?",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-U451 + Giải đáp phí ship đổi hàng",
+          "ideal_reply": "Dạ em đã cập nhật SĐT 0914223366 và mã đơn DT-20261225-102938 vào phiếu SUP-20261225-U451 ạ. Trường hợp shop giao nhầm mẫu, bên em hỗ trợ đổi đúng sản phẩm và CSKH sẽ xác nhận phương án vận chuyển đổi hàng theo đơn cụ thể để hỗ trợ anh/chị chu đáo nhất ạ.",
+          "note": "Vừa cập nhật phiếu vừa trả lời câu hỏi phí vận chuyển đổi hàng."
+        },
+        {
+          "turn": 3,
+          "customer": "Nhắn thêm là anh cần đổi trước chiều mai để kịp đi biếu nhé.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-U451 (ghi chú mốc cần trước chiều mai)",
+          "ideal_reply": "Dạ em đã bổ sung ghi chú cần hỗ trợ đổi gấp trước chiều mai vào phiếu SUP-20261225-U451 (không tạo phiếu mới) để CSKH ưu tiên sắp xếp cho anh ạ.",
+          "note": "Ghi nhận mốc thời gian khách mong muốn mà không tự hứa giờ đồng hồ tuyệt đối."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-46",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Hoàn tất phiếu Support Luồng 5 -> Chuyển sang đặt đơn hàng mới ở Luồng 4",
+      "context": "Sau khi lập xong phiếu báo rách tem đơn cũ, khách tách bạch đặt mua một đơn rong nho mới.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Hộp yến nhận sáng nay có 1 hũ bị rách tem nhãn niêm phong lúc giao tới shop ơi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-T461",
+          "ideal_reply": "Dạ em xin lỗi anh/chị ạ. Anh/chị giữ nguyên bao bì, chụp ảnh phần tem rách và cho em xin mã đơn hoặc SĐT trong 48 giờ để CSKH xác minh lỗi khi giao nhé ạ. Mã hỗ trợ: SUP-20261225-T461.",
+          "note": "Mở phiếu Support."
+        },
+        {
+          "turn": 2,
+          "customer": "Số mình 0988112299 nha.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-T461 (SĐT 0988112299)",
+          "ideal_reply": "Dạ em đã lưu SĐT 0988112299 vào phiếu SUP-20261225-T461 để CSKH liên hệ hỗ trợ mình trong khung 07:30–21:00 ạ.",
+          "note": "Hoàn tất thông tin liên hệ phiếu Support."
+        },
+        {
+          "turn": 3,
+          "customer": "Rồi riêng vụ đó để CSKH kiểm tra sau, giờ lên đơn mới lấy cho mình 2 gói zip rong nho tách nước Okinawa 100g nhé.",
+          "intent": "draft_update",
+          "state": "DRAFT_COLLECTING",
+          "ticket_action": "Ngắt chờ phiếu cũ -> Mở đơn nháp mới 2 x gói rong nho 100g (140.000đ)",
+          "ideal_reply": "Dạ vâng, em đã mở đơn nháp mới gồm 2 Rong nho tách nước Okinawa - Gói zip 100g (70.000đ/gói, tạm tính 140.000đ) ạ. Anh/chị cho em xin họ tên, SĐT và địa chỉ nhận hàng cho đơn mới này nhé ạ.",
+          "note": "Khi có động từ đặt mua rõ ràng ('lên đơn mới lấy 2 gói...'), ngắt pending_support_id để chuyển sang Luồng 4."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-47",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Phản ánh bao bì thực tế khác ảnh website (Chặn chèn link quảng cáo sieuthidt.com)",
+      "context": "Khách thắc mắc màu hộp thực tế khác ảnh trên web rồi yêu cầu lập phiếu xác minh mẫu bao bì mới.",
+      "policies": [
+        "POL_WARRANTY_01",
+        "POL_COMPLAINT_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Nếu sản phẩm mình nhận nhìn họa tiết vỏ hộp hơi khác hình chụp trên website thì phản ánh qua đâu shop?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Trả lời kênh phản ánh, KHÔNG chèn link quảng cáo web)",
+          "ideal_reply": "Dạ anh/chị có thể phản ánh qua hotline 0258.222.6999 hoặc 0833.41.6868 (07:30–21:00), hoặc gửi ảnh sản phẩm thực tế kèm mã đơn ngay tại đây để CSKH đối chiếu mẫu bao bì lô xuất xưởng giúp mình ạ.",
+          "note": "Hồi quy PR #44: không gắn link quảng cáo sieuthidt.com khi khách đang thắc mắc sai lệch hình ảnh web."
+        },
+        {
+          "turn": 2,
+          "customer": "Vậy lập phiếu nhờ nhân viên đối chiếu mẫu vỏ hộp mới giúp chị luôn đi.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-W471",
+          "ideal_reply": "Dạ em đã lập phiếu yêu cầu đối chiếu mẫu bao bì sản phẩm. Chị gửi giúp em ảnh vỏ hộp nhận được (qua nút Ảnh) cùng mã đơn hoặc SĐT liên hệ nhé ạ. Mã hỗ trợ: SUP-20261225-W471.",
+          "note": "Tạo phiếu theo yêu cầu xác minh."
+        },
+        {
+          "turn": 3,
+          "customer": "SĐT chị 0907334466, đơn DT-20261224-717171.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-W471 (SĐT + mã đơn)",
+          "ideal_reply": "Dạ em đã cập nhật SĐT 0907334466 và mã đơn DT-20261224-717171 vào phiếu SUP-20261225-W471. Nhân viên CSKH sẽ kiểm tra lô bao bì và phản hồi chị trong giờ trực 07:30–21:00 ạ.",
+          "note": "Upsert chuẩn."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-48",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Đăng ký làm đại lý -> Chặn SĐT số lặp ảo (0000000000) -> Lưu SĐT thật",
+      "context": "Khách hỏi mở đại lý phân phối, nhập thử dãy 10 số 0 liên tiếp trước khi nhập SĐT di động thật.",
+      "policies": [],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Mình ở Đà Nẵng muốn hợp tác làm đại lý phân phối yến sào và rong nho của công ty thì đăng ký thế nào?",
+          "intent": "consult",
+          "state": "CONSULT_SUGGEST_HANDOFF",
+          "ticket_action": "0 phiếu (Hỏi SĐT & khu vực phân phối trước)",
+          "ideal_reply": "Dạ về hợp tác đại lý phân phối, anh/chị cho em xin SĐT liên hệ và khu vực dự kiến phân phối tại Đà Nẵng để em kết nối Phòng Kinh doanh tư vấn chính sách chiết khấu nhé ạ.",
+          "note": "Bật flow5_pending cho chủ đề wholesale."
+        },
+        {
+          "turn": 2,
+          "customer": "0000000000",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Chặn dãy số lặp vô nghĩa len(set(phone))==1)",
+          "ideal_reply": "Dạ SĐT chưa hợp lệ ạ. Anh/chị vui lòng nhập số di động Việt Nam đủ 10 chữ số hợp lệ bắt đầu bằng số 0, hoặc cho em biết nếu mình muốn trao đổi qua chat trước nhé ạ.",
+          "note": "Chặn SĐT rác 0000000000 không cho tạo phiếu ảo lên Google Sheets."
+        },
+        {
+          "turn": 3,
+          "customer": "SĐT 0905443322, mình định mở cửa hàng đặc sản ở quận Hải Châu Đà Nẵng nhé.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo 1 phiếu SUP-20261225-B481 (SĐT 0905443322 + Hải Châu Đà Nẵng)",
+          "ideal_reply": "Dạ em đã ghi nhận thông tin đăng ký hợp tác đại lý tại quận Hải Châu, Đà Nẵng kèm SĐT 0905443322 để Phòng Kinh doanh liên hệ trao đổi trong khung 07:30–21:00 ạ. Mã hỗ trợ: SUP-20261225-B481.",
+          "note": "Tạo phiếu sạch khi SĐT hợp lệ."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-49",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Giá lẻ đã gồm VAT vs Xin xuất hóa đơn điện tử VAT sau khi đã nhận hàng",
+      "context": "Khách hỏi giá trên web đã gồm VAT chưa, sau đó hỏi xuất hóa đơn điện tử bổ sung cho đơn đã giao hôm qua.",
+      "policies": [
+        "POL_PAY_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Giá bán các hộp quà yến niêm yết trên web là đã bao gồm thuế VAT chưa em?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu",
+          "ideal_reply": "Dạ giá bán lẻ niêm yết trên hệ thống đã bao gồm thuế VAT rồi ạ; riêng với các đơn báo giá sỉ hoặc hợp đồng doanh nghiệp, điều khoản VAT sẽ được ghi rõ trong bảng báo giá của Phòng Kinh doanh ạ.",
+          "note": "Phân biệt rõ VAT bán lẻ và VAT báo giá sỉ."
+        },
+        {
+          "turn": 2,
+          "customer": "Đơn hộp quà hôm qua anh nhận hàng thanh toán rồi, giờ kế toán công ty cần lấy hóa đơn điện tử VAT thì gửi mã số thuế cho ai?",
+          "intent": "consult",
+          "state": "CONSULTING",
+          "ticket_action": "0 phiếu (Hướng dẫn đầu mối 0833.41.6868 hoặc kết nối tại chat)",
+          "ideal_reply": "Dạ anh có thể liên hệ Phòng Kinh doanh/CSKH qua số 0833.41.6868 kèm mã đơn hàng, hoặc nhắn em kết nối nhân viên tại đây để hướng dẫn thông tin xuất hóa đơn điện tử cho công ty nhé ạ.",
+          "note": "Cung cấp đúng đầu mối hỗ trợ hóa đơn sau nhận hàng."
+        },
+        {
+          "turn": 3,
+          "customer": "Vậy kết nối nhân viên hỗ trợ xuất hóa đơn đơn DT-20261224-332211 giúp anh, SĐT anh 0916778800.",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo 1 phiếu SUP-20261225-V491 (đủ mã đơn + SĐT)",
+          "ideal_reply": "Dạ em đã lập phiếu yêu cầu hỗ trợ xuất hóa đơn điện tử VAT cho đơn DT-20261224-332211 kèm SĐT 0916778800. Nhân viên phụ trách (07:30–21:00) sẽ liên hệ anh để nhận thông tin MST công ty ạ. Mã hỗ trợ: SUP-20261225-V491.",
+          "note": "Ghi phiếu gọn trong 1 bước khi khách gửi đủ mã đơn và SĐT."
+        }
+      ]
+    },
+    {
+      "id": "L5-TR-50",
+      "level": "Mức 4 – Ngữ cảnh phức hợp & Liên luồng (Giỏ hàng L4 ↔ CSKH L5)",
+      "group": "Chu trình kiểm thử có nhãn '(TEST nội bộ, không xử lý thật)' (Đồng bộ Support Sync)",
+      "context": "Thành viên nhóm chạy kiểm thử tích hợp n8n Support Sync với hậu tố TEST nội bộ qua 3 bước tạo – bổ sung – đóng phiếu.",
+      "policies": [
+        "POL_RET_01"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "customer": "Đơn hàng vừa nhận bị giao thiếu 1 hũ Sữa yến trẻ em 70ml. (TEST nội bộ, không xử lý thật)",
+          "intent": "handoff_create",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Tạo phiếu SUP-20261225-T501 (staff_notified=False, không tách nhầm câu TEST)",
+          "ideal_reply": "Dạ em xin lỗi anh/chị về sự cố giao thiếu hàng ạ. Anh/chị cho em xin mã đơn hoặc SĐT đặt hàng để CSKH kiểm tra xử lý trong khung 07:30–21:00 nhé ạ. Mã hỗ trợ: SUP-20261225-T501.",
+          "note": "Hậu tố '(TEST nội bộ, không xử lý thật)' không bị tách thành câu hỏi thứ 2 và tắt gửi cảnh báo làm phiền nhân viên trực."
+        },
+        {
+          "turn": 2,
+          "customer": "Bổ sung SĐT liên hệ 0900005050 và ghi chú thiếu ở khay 4 hũ nhé. TEST nội bộ.",
+          "intent": "handoff_update",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Upsert SUP-20261225-T501 qua outbox worker (không append dòng trùng)",
+          "ideal_reply": "Dạ em đã cập nhật SĐT 0900005050 và nội dung bổ sung vào phiếu SUP-20261225-T501, không tạo phiếu mới ạ.",
+          "note": "Kiểm chứng outbox worker cập nhật đúng cùng support_id trước/sau khi thêm SĐT."
+        },
+        {
+          "turn": 3,
+          "customer": "Đã kiểm tra đồng bộ xong, hủy phiếu SUP-20261225-T501 giúp mình. TEST nội bộ.",
+          "intent": "handoff_cancel",
+          "state": "HANDOFF_SAVED",
+          "ticket_action": "Đánh dấu status SUP-20261225-T501 -> CANCELLED",
+          "ideal_reply": "Dạ em đã đánh dấu hủy phiếu SUP-20261225-T501 theo yêu cầu của anh/chị ạ.",
+          "note": "Khép kín vòng đời phiếu test sạch sẽ."
+        }
+      ]
+    }
+  ]
+}
