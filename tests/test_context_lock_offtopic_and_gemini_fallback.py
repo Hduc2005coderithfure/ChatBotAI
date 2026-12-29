@@ -95,7 +95,7 @@ async def test_conv1_ambiguous_orders_context_lock_colleague_and_cancel_draft(lo
         saved_addr = b_addr["draft_order"]["shipping_address"] or ""
         assert "của mình ở" not in saved_addr.lower()
         assert "hưng yên" in saved_addr.lower()
-        assert "2–4 ngày" in b_addr["reply"]
+        assert "2 đến 4 ngày" in b_addr["reply"]
 
         # 7. 'tôi hủy ship' -> xóa sạch đơn nháp ngay lập tức!
         r_cancel = await client.post("/api/v1/chat/messages", json={"message": "tôi hủy ship"})
@@ -123,7 +123,7 @@ async def test_conv2_and_conv3_filters_offtopic_greeting_and_budget_format_lock(
         # 1. Lời chào gọn 2 câu, không lặp chào 2 lần
         r_greet = await client.post("/api/v1/chat/messages", json={"message": "Chào shop"})
         rep_greet = r_greet.json()["reply"]
-        assert rep_greet.lower().count("chào anh/chị") == 1
+        assert rep_greet.lower().count("chào anh/chị") == 1  # shop gọi khách anh/chị, không gọi "bạn"
         assert len(rep_greet.split()) <= 55
 
         # 2. 'Tư vấn quà biếu ông bà kiêng ngọt dưới 300k' -> CHỈ gợi Isomalt (290k), CẤM chèn đường phèn / chè yến!
@@ -186,11 +186,11 @@ async def test_conv4_history_rongnho_photo_request_and_sensitive_complaints(loca
         assert len(b_img["images"]) >= 1
         assert "chưa hỗ trợ gửi" not in b_img["reply"].lower()
 
-        # 3. Khiếu nại quá 48h: lần 1 từ chối mềm đúng chính sách (không 'lần sau', không 'hệ thống'); lần 2 bức xúc -> chuyển CSKH ngay
+        # 3. Khiếu nại quá 48h (duc chốt 25/12/2026): nói rõ sau 48 giờ không nhận khiếu nại, chuyển nhân viên tư vấn ngay
         r_late1 = await client.post("/api/v1/chat/messages", json={"message": "Vỡ từ 5 ngày trước rồi"})
         b_late1 = r_late1.json()
-        assert b_late1["business_state"] == "CONSULTING"
-        assert "48 giờ" in b_late1["reply"]
+        assert b_late1["business_state"] == "HANDOFF_SAVED" and b_late1["reference_id"].startswith("SUP-")
+        assert "48 giờ" in b_late1["reply"] and "nhân viên tư vấn" in b_late1["reply"]
         assert "lần sau" not in b_late1["reply"].lower()
         assert "hệ thống" not in b_late1["reply"].lower()
 
@@ -297,3 +297,148 @@ async def test_three_tier_n8n_down_falls_back_to_direct_gemini_with_offtopic_gua
             assert b_open["integration_mode"] == "gemini_direct_api"
             assert "kho dữ liệu tự động" not in b_open["reply"].lower()
             assert len(b_open["images"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_n8n_busy_fallback_reply_switches_to_direct_gemini(tmp_path: Path):
+    """n8n trả HTTP 200 kèm câu 'vừa bận trong giây lát' (Gemini 429/Postgres lỗi) -> phải rơi sang Gemini trực tiếp, không báo bận cho khách."""
+    settings = Settings(
+        ORCHESTRATOR_MODE="n8n",
+        SESSION_SECRET_KEY="test-n8n-busy-fallback-key-32-bytes!!",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "busy.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        N8N_WEBHOOK_URL="http://127.0.0.1:5678/webhook/website-mvp",
+        GEMINI_API_KEY="test-injected-gemini-key",
+        GEMINI_DIRECT_FALLBACK_ENABLED=True,
+        RATE_LIMIT_MAX_REQUESTS=60,
+    )
+    app = create_app(settings)
+
+    def _mock_n8n_busy(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "reply": "Dạ hệ thống bên em vừa bận trong giây lát, anh/chị vui lòng thử gửi lại tin nhắn giúp em nhé ạ!",
+                "business_state": "CONSULTING",
+                "integration_mode": "n8n_postgres_gemini_live",
+            },
+        )
+
+    def _mock_gemini_handler(request: httpx.Request) -> httpx.Response:
+        fake_json = {
+            "intent": "consult",
+            "reply": "Dạ em gợi ý hộp quà yến không đường 290.000đ cho bố vợ anh ạ.",
+            "referenced_codes": ["DT-YKD70HQ"],
+            "referenced_policy_ids": [],
+            "draft_proposal": None,
+            "handoff_reason": None,
+        }
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": json.dumps(fake_json, ensure_ascii=False)}]}}]},
+        )
+
+    async with app.router.lifespan_context(app):
+        await app.state.n8n_client.close()
+        app.state.n8n_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_mock_n8n_busy))
+        await app.state.gemini_chat.close()
+        app.state.gemini_chat = DirectGeminiChatClient(
+            app.state.settings,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(_mock_gemini_handler)),
+        )
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await client.post("/api/v1/sessions", json={"reset": False})
+            r = await client.post(
+                "/api/v1/chat/messages",
+                json={"message": "Mình muốn mua mấy xị quà mang về quê biếu nhạc phụ gọn nhẹ"},
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert "vừa bận trong giây lát" not in body["reply"]
+            assert body["integration_mode"] == "gemini_direct_api"
+
+            # Nhóm phải thấy cảnh báo n8n nghẽn ở /api/v1/admin/alerts (admin gọi từ máy chạy server nên không cần mật khẩu).
+            alerts = await client.get("/api/v1/admin/alerts")
+            assert alerts.status_code == 200
+            data = alerts.json()
+            assert data["total"] >= 1
+            assert data["by_source"].get("n8n", 0) >= 1
+            assert data["items"][0]["source"] == "n8n"
+            assert data["items"][0]["code"] == "UPSTREAM_ERROR"
+
+
+def _seed_catalog():
+    import csv
+
+    from app.catalog_lookup import CatalogStore
+
+    rows = list(csv.DictReader(open(Path(__file__).resolve().parents[1] / "seed" / "Products.csv", encoding="utf-8")))
+    for r in rows:
+        r["price_vnd"], r["in_stock"] = int(r["price_vnd"]), r["in_stock"] == "TRUE"
+    return CatalogStore(products=rows)
+
+
+def test_gemini_sees_full_catalog_and_wrong_claims_are_caught():
+    """Gemini chỉ thấy 6 món nên hay nói "KhaNest chỉ có đường phèn": đưa đủ danh mục và bỏ câu nói sai."""
+    from app.gemini_chat import contradicts_catalog, full_catalog_block
+
+    catalog = _seed_catalog()
+    block = full_catalog_block(catalog)
+    assert "(44 mã" in block and "KN-YKC70 |" in block and "BJVVQ" in block and "HẾT HÀNG" in block
+    assert contradicts_catalog("Dạ KhaNest chỉ có dòng đường phèn ạ.", catalog)
+    assert contradicts_catalog("Dạ dòng không đường chưa có loại hũ lẻ ạ.", catalog)
+    assert contradicts_catalog("- KhaNest - Yến chưng đường phèn 70ml: 40.000đ", catalog)
+    assert contradicts_catalog("DT-YDP70 giá 50.000đ ạ", catalog)
+    assert not contradicts_catalog("- KhaNest - Yến chưng đường phèn 70ml: 37.000đ/hũ", catalog)
+    assert not contradicts_catalog("2 hộp KhaNest - Hộp quà yến chưng đường phèn (6 hũ) là 480.000đ", catalog)
+    assert not contradicts_catalog("Dạ đơn từ 300.000đ được miễn phí giao nội thành ạ.", catalog)
+    # Hứa gọi lại sau N phút: không có trong chính sách (bỏ ngày 25/12/2026)
+    assert contradicts_catalog("Dạ nhân viên sẽ gọi lại cho anh/chị trong 15–30 phút ạ.", catalog)
+    assert not contradicts_catalog("Dạ nhân viên sẽ liên hệ mình trong giờ làm việc (07:30–21:00) ạ.", catalog)
+
+
+@pytest.mark.asyncio
+async def test_gemini_wrong_catalog_claim_falls_back_to_local(tmp_path: Path):
+    """Gemini trả "KhaNest chỉ có đường phèn": không gửi câu đó cho khách, dùng lớp tại máy."""
+    settings = Settings(
+        _env_file=None,
+        ORCHESTRATOR_MODE="n8n",
+        SESSION_SECRET_KEY="test-gemini-wrong-claim-key-32-bytes!!",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "claim.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+        N8N_WEBHOOK_URL="http://127.0.0.1:5678/webhook/website-mvp",
+        GEMINI_API_KEY="test-injected-gemini-key",
+        GEMINI_DIRECT_FALLBACK_ENABLED=True,
+        QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=60,
+    )
+    app = create_app(settings)
+
+    def _n8n_down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("n8n tắt")
+
+    seen_prompt: list[str] = []
+
+    def _gemini_wrong(request: httpx.Request) -> httpx.Response:
+        seen_prompt.append(request.content.decode("utf-8"))
+        fake_json = {"intent": "consult", "reply": "Dạ KhaNest chỉ có dòng yến đường phèn thôi ạ.", "referenced_codes": [],
+                     "referenced_policy_ids": [], "draft_proposal": None, "handoff_reason": None}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(fake_json, ensure_ascii=False)}]}}]})
+
+    async with app.router.lifespan_context(app):
+        await app.state.n8n_client.close()
+        app.state.n8n_client._client = httpx.AsyncClient(transport=httpx.MockTransport(_n8n_down))
+        await app.state.gemini_chat.close()
+        app.state.gemini_chat = DirectGeminiChatClient(app.state.settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(_gemini_wrong)))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            await client.post("/api/v1/sessions", json={"reset": True})
+            for text in ("Mình muốn mua mấy xị quà mang về quê biếu nhạc phụ gọn nhẹ", "KhaNest có những loại nào vậy"):
+                if text.startswith("KhaNest"):
+                    assert "DANH MỤC ĐẦY ĐỦ (44 mã" in seen_prompt[-1]
+                body = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
+                assert "chỉ có dòng yến đường phèn" not in body["reply"], body["reply"]
+                assert body["integration_mode"] != "gemini_direct_api", body

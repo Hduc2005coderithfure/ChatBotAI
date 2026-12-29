@@ -26,8 +26,12 @@ _CONTEXT_RULES_CACHE: dict[str, Any] = {"mtime": -1.0, "path": "", "data": None}
 DEFAULT_SLANG_MAP: dict[str, str] = {
     "bn": "bao nhieu tien",
     "bnhiu": "bao nhieu tien",
+    "bnh": "bao nhieu tien",
+    "khanet": "khanest",
+    "dtnes": "dtnest",
+    "duog": "duong",
     "bnhieu": "bao nhieu tien",
-    "nhiu": "bao nhieu tien",
+    "nhiu": "nhieu",
     "ko": "khong",
     "hok": "khong",
     "khum": "khong",
@@ -63,6 +67,7 @@ MEDICAL_PATTERNS = [
     "dieu tri",
     "thay thuoc",
     "thay the thuoc",
+    "giam lieu thuoc",
     "khoi han",
     "khoi mat ngu",
     "khoi tieu duong",
@@ -224,6 +229,104 @@ def load_context_rules() -> dict[str, Any]:
     }
 
 
+_NUM_TENS = {"hai": 20, "ba": 30, "bốn": 40, "năm": 50, "sáu": 60, "bảy": 70, "tám": 80, "chín": 90}
+_YEN_LINE_WORDS = r"(?:yến\s+)?(?:đường|tứ|đông|không|trẻ|canxi|taurine)"
+_ORDER_TYPO_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(p, re.IGNORECASE), r)
+    for p, r in (
+        # Sai chính tả / giọng nói thường gặp khi nhắn đặt hàng
+        (r"\bđặc(?=\s+(?:cho\s+\w+\s+)?\d)", "đặt"), (r"\bhôp\b", "hộp"), (r"\bhủ\b(?!\s+tiếu)", "hũ"),
+        (r"(?<=\d )lốt\b", "lốc"), (r"\bphèng\b", "phèn"), (r"\byếng\b", "yến"), (r"\bkhôg\b", "không"),
+        (r"\bcan\s+xi\b", "canxi"), (r"\bđông\s+(?:chùng|trùn|chùn)\b", "đông trùng"), (r"\bđtht\b", "đông trùng hạ thảo"),
+        (r"\buốn\b(?=\s+(?:yến|sao|lúc|khi|mấy|thế|như|được))", "uống"), (r"\bchẻ\s+em\b", "trẻ em"),
+        (r"\bnhứt\b", "nhất"), (r"\bthàng\b(?=\s+\d)", "thành"), (r"\bxang\b", "sang"), (r"\btặn\b", "tặng"),
+        (r"\bchốc(?=\s+(?:đơn|luôn))", "chốt"), (r"\bchụt\b", "chục"), (r"\bbõ\b", "bỏ"), (r"\brông\s+nho\b", "rong nho"),
+        (r"(?<=\d )tủi\b", "tuổi"), (r"\bmả(?=\s+[A-Z]+\d)", "mã"),
+        # Viết tắt
+        (r"\bđp\b", "đường phèn"), (r"\bntn\b", "như thế nào"), (r"\bsl\b", "số lượng"), (r"\bmik\b", "mình"),
+        (r"\bnhiu\b", "nhiêu"), (r"\bgiá\s+(?:nhiêu|bn)\b", "giá bao nhiêu"), (r"\b(gì|có|tặng)\s+j\b", r"\1 gì"), (r"(?<=\d )hq\b", "hộp quà"),
+        (r"\brn(?=\s+\d{3}\s*g)", "rong nho"), (r"\bKN\b(?!-)", "KhaNest"),
+        (rf"(?<!siêu thị )(?<!-)\bDT\b(?!-)(?=\s+{_YEN_LINE_WORDS})", "DTNest"),
+        (r"(?<=đường )DT\b(?!-)|(?<=đường phèn )DT\b(?!-)|(?<=tứ vị )DT\b(?!-)", "DTNest"),
+        # Tiếng địa phương (chỉ đổi khi gõ có dấu để không đụng tên người, địa chỉ)
+        (r"\b(ở|chỗ|bên)\s+mô\b", r"\1 đâu"), (r"\b(loại|cái|món|hộp|hũ|hàng)\s+mô\b", r"\1 nào"), (r"\b(?:rứa|dzậy|zậy|dậy(?=\s*[?.!]|\s*$))", "vậy"),
+        (r"\b(?:hông|hổng)\b(?!\s+\d)", "không"), (r"(?<!le )(?<!lê )(?<!thi )(?<!thị )\bhong(?=\s*(?:[?.!,]|$|(?:vay|em|con|co|shop|ban|chau)\b))", "không"), (r"\bkhác chi\b", "khác gì"), (r"\blà chi\b", "là gì"), (r"\bchừng nớ\b", "nhiêu đó"),
+        (r"\bbao tiền\b", "bao nhiêu tiền"), (r"\bbây nhiêu(?=\s+(?:phút|tiền|ngày|hũ))", "bao nhiêu"), (r"\bloại ni\b", "loại này"),
+        (r"\b(?:loại|cỡ)\s+(?:ký|kí|ki|kilo)\b", "loại 1kg"),
+        # Động từ đặt hàng kiểu khác ở đầu câu: "Dành mình 2 hũ…", "Cột cho chị 1 túi…", "Em cần 2 hộp…"
+        (r"^(?:dành|cột|gom|để)\s+(?:cho\s+)?(mình|chị|em|anh|tôi|tui)\b(?=\s+\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip))", r"lấy cho \1"),
+        (r"^((?:em|mình|tôi|tui|chị|anh)\s+)cần(?=\s+\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip))", r"\1lấy"),
+        (r"^(?=\d+\s+(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|zip)\b[^?]*\bcho\s+(?:mình|em|chị|anh|tôi|tui)\b)", "lấy "),  # "2 hũ … cho mình"
+        # Nối nhiều món trong một câu
+        (r"\s+(?:với|vs|\+)\s+(?=\d+\s+(?:hộp|hũ|lốc|khay|thạch|túi|gói|chén|thố))", " và "),
+        (r"\b(\d+)\s+thạch(?:\s+rong\s+nho)?\s+3\s+vị\b", r"\1 hộp thạch rong nho 3 vị"),
+        (r"\bhộp\s+thạch\s+3\s+vị\b", "hộp thạch rong nho 3 vị"),
+    )
+)
+
+
+def spell_money(message: str) -> str:
+    """Tiền nói miệng thành số: "3 trăm" -> "300k", "trăm rưỡi" -> "150k", "1 xị" -> "100k", "từ 200 đến 300k" -> "từ 200k đến 300k"."""
+    t = unicodedata.normalize("NFC", message or "")
+    t = re.sub(r"(?i)\b(?:(\d|một|mot|hai|ba|bốn|bon|năm|nam) )?xị\b", lambda m: f"{_HUNDREDS.get((m.group(1) or '1').lower(), 1)}00k", t)
+    t = re.sub(r"(?i)\b(?:(\d|một|hai|ba|bốn|năm|sáu|bảy|tám|chín) )?trăm rưỡi\b", lambda m: f"{_HUNDREDS.get((m.group(1) or '1').lower(), 1)}50k", t)
+    t = re.sub(r"(?i)\b(\d) ?(?:trăm|tram)(?: ?(?:k|nghìn|ngàn|nghin|ngan|đồng))?\b(?! ?(?:hũ|hủ|hộp|lốc|khay|gói|túi|chén|gam|gram|g|ml|hu|hop|loc|goi|\d))", r"\g<1>00k", t)
+    return re.sub(r"(?i)\b(\d{2,3})(?= ?(?:đến|tới|den|toi|-) ?\d{2,3} ?(?:k|nghìn|ngàn)\b)", r"\1k", t)
+
+
+_HUNDREDS = {**{str(i): i for i in range(1, 10)}, "một": 1, "mot": 1, "hai": 2, "ba": 3, "bốn": 4, "bon": 4, "năm": 5, "nam": 5, "sáu": 6, "bảy": 7, "tám": 8, "chín": 9}
+
+
+# Số lượng viết bằng chữ ngay trước quy cách: "hai hũ", "cặp hộp", "một túi" -> số.
+# "hộp sáu hũ", "hộp bốn chén" là tên quy cách nên giữ nguyên; câu hỏi cũng giữ nguyên để không đổi câu trả lời tư vấn.
+_ORDER_NUM_WORD_RE = re.compile(
+    r"(?<!hộp )(?<!lốc )(?<!khay )\b(một|hai|cặp|đôi|ba|bốn|năm|sáu)\s+(?=(?:hũ|hộp|lốc|khay|gói|túi|chén|thố|cây|zip|bịch)\b)", re.IGNORECASE
+)
+_ORDER_NUM_WORDS = {"một": "1", "hai": "2", "cặp": "2", "đôi": "2", "ba": "3", "bốn": "4", "năm": "5", "sáu": "6"}
+
+
+# Câu hỏi thông tin (kể cả một vế đã tách, không còn dấu "?") hoặc xin xem ảnh: không phải câu đặt món
+_ASKING_RE = re.compile(r"\?|\b(?:gì|sao|khác|gồm|bao nhiêu|thế nào|loại nào|cái nào|coi|xem|hình|ảnh)\b", re.IGNORECASE)
+_CHE_BOX_RE = re.compile(r"\bhộp\s+(?:đôi|2|hai|bốn|4)\s+(?:chè|chén)(?:\s+(?:yến|tổ yến))?(?:\s+cao cấp)?", re.IGNORECASE)
+_CHE_FLAVOR_NOTE_RE = re.compile(
+    r"\s*\(?\s*(?:\d|một|hai)\s+(?:chén\s+)?rong nho\s*(?:,|và|với|\+)?\s*(?:\d|một|hai)\s+(?:chén\s+)?ngũ vị\s*\)?", re.IGNORECASE
+)
+
+
+def canon_che_box(text: str) -> str:
+    """"hộp đôi chè yến (1 rong nho, 1 ngũ vị)", "hộp 2 chè yến cao cấp" -> "hộp chè yến 2 chén"; bỏ phần ghi vị trong hộp
+    (chữ "ngũ vị" trong phần ghi chú làm bot chọn nhầm chén lẻ ngũ vị)."""
+    m = _CHE_BOX_RE.search(text or "")
+    if not m or _ASKING_RE.search(text) or re.search(r"\bchén lẻ\b", text, re.IGNORECASE):
+        return text  # "bỏ 2 chén lẻ, đổi thành 1 hộp 2 chè yến": khách đang tách chén lẻ với hộp, để bộ đọc giỏ xử lý
+    n = 4 if re.search(r"\b(?:bốn|4)\b", m.group(0), re.IGNORECASE) else 2
+    out = text[:m.start()] + f"hộp chè yến {n} chén" + text[m.end():]
+    return re.sub(r"\s{2,}", " ", _CHE_FLAVOR_NOTE_RE.sub("", out, count=1)).strip()
+
+
+def fix_order_typos(message: str) -> str:
+    """Sửa lỗi gõ và viết tắt phổ biến trong câu đặt hàng trước khi mọi tầng xử lý đọc câu.
+
+    Câu có SĐT, đường dẫn hoặc mã hàng thì giữ nguyên để không làm sai tên, địa chỉ, mã sản phẩm.
+    """
+    text = unicodedata.normalize("NFC", message or "")
+    boxed = canon_che_box(text)  # tên hộp chè đổi được cả khi câu có SĐT
+    if boxed != text and not re.search(r"https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
+        text, message = boxed, boxed
+    if not text or re.search(r"\d{8,}|https?://|\b[A-Z]{2}-[A-Z0-9]{3,}", text):
+        return message
+    out = spell_money(text)
+    if not _ASKING_RE.search(text):
+        out = _ORDER_NUM_WORD_RE.sub(lambda m: _ORDER_NUM_WORDS[m.group(1).lower()] + " ", out)
+    for pattern, repl in _ORDER_TYPO_RULES:
+        out = pattern.sub(repl, out)
+    out = re.sub(
+        r"\b(hai|ba|bốn|năm|sáu|bảy|tám|chín)\s+(?:chục|mươi)(?=\s+(?:hũ|hộp|lốc|khay|gói|túi|chén))",
+        lambda m: str(_NUM_TENS[m.group(1).lower()]), out, flags=re.IGNORECASE,
+    )
+    return out if out != text else message
+
+
 def normalize_messenger_slang(query: str) -> str:
     """Chuẩn hóa từ viết tắt / tiếng lóng thường gặp trên Facebook Messenger mà không làm hỏng mã SP hay số tiền."""
     if not query:
@@ -247,7 +350,27 @@ def normalize_messenger_slang(query: str) -> str:
             out_tokens.append(normalize_vn(slang_map[tok]))
         else:
             out_tokens.append(tok)
-    return " ".join(out_tokens)
+    normalized = " ".join(out_tokens)
+    # Từ lóng thường gặp khi đặt hàng. Dùng ranh giới token để không làm
+    # thay đổi mã hàng hay các từ dài có chứa cùng ký tự.
+    token_aliases = {
+        "lot": "loc", "thang": "thanh",
+        "rog": "rong", "iens": "yen",
+        "k": "khong", "hq": "hop qua", "dp": "duong phen",
+        "kn": "khanest", "dt": "dtnest",
+        "nhiu": "nhieu", "ko": "khong", "hok": "khong",
+        "khum": "khong", "hong": "khong", "dc": "duoc", "dk": "duoc",
+        "mik": "minh",
+    }
+    for alias, replacement in token_aliases.items():
+        if alias == "k":
+            normalized = re.sub(r"(?<!\d)\bk\b(?!\d)", replacement, normalized)
+        else:
+            normalized = re.sub(rf"\b{alias}\b", replacement, normalized)
+    normalized = re.sub(r"\bsh\s*$", "", normalized).strip()
+    normalized = re.sub(r"\bdong chung\b", "dong trung", normalized)
+    normalized = re.sub(r"\byen tui(?=\s+800\s*(?:g|gr|gram)\b)", "yen tuoi", normalized)
+    return normalized
 
 
 def expand_query_synonyms(query: str) -> str:
@@ -285,7 +408,25 @@ def normalize_vn(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", text)
     stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
     cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", stripped).lower()
-    return re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return _fix_typos(cleaned) if _TYPO_HINT.search(cleaned) else cleaned
+
+
+# Lỗi gõ hay gặp với tên hãng/dòng yến: "khanet duog fen", "dtnes", "dg phen"
+_TYPO_HINT = re.compile(r"\b(?:khanet|khanes|kanest|dtnes|dtnet|duog|duongg|dg|fen|yen phen)\b")
+_TYPOS = (
+    (re.compile(r"\b(?:khanet|khanes|kanest)\b"), "khanest"),
+    (re.compile(r"\b(?:dtnes|dtnet)\b"), "dtnest"),
+    (re.compile(r"\b(?:duog|duongg)\b"), "duong"),
+    (re.compile(r"\b(?:duong|dg) (?:fen|phen)\b"), "duong phen"),
+    (re.compile(r"\byen (?:fen|phen)\b"), "yen duong phen"),  # "2 lốc yến phèn KhaNest"
+)
+
+
+def _fix_typos(text: str) -> str:
+    for pat, rep in _TYPOS:
+        text = pat.sub(rep, text)
+    return text
 
 
 def extract_keywords(text: str) -> list[str]:
@@ -320,6 +461,8 @@ def _parse_money_token(num_str: str, unit_str: str) -> int | None:
 def parse_budget_range(query: str) -> tuple[int | None, int | None]:
     # "1 dòng" (dòng sản phẩm) không phải "1 đồng": đổi trước khi bỏ dấu để không hiểu nhầm thành tiền
     query = re.sub(r"(?i)\bdòng\b", "loại", query)
+    # "từ 1 đến 3 tuổi", "bé 6 tháng": số tuổi không phải tiền
+    query = re.sub(r"(?i)(?:\b(?:từ|tu)\s*)?\b\d{1,2}\s*(?:(?:đến|tới|den|toi|-|–)\s*\d{1,2}\s*)?(?:tuổi|tuoi|tháng|thang)\b", " ", query)
     # Gộp số tiền có dấu chấm phân cách nghìn (250.000đ -> 250000đ) trước khi chuẩn hóa dấu
     dot_collapsed = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", query)
     range_ready_query = re.sub(
@@ -343,6 +486,17 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
         if low is not None and high is not None:
             return (min(low, high), max(low, high))
 
+    # "cao hơn 250k chút, tầm dưới 300k": có cả mức sàn và mức trần
+    both_re = re.search(
+        r"\b(?:tren|cao hon|lon hon|nhinh)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b.*?\b(?:duoi|toi da|khong qua|nho hon)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
+        norm,
+    )
+    if both_re and (both_re.group(2) or both_re.group(4)):
+        low = _parse_money_token(both_re.group(1), both_re.group(2) or both_re.group(4) or "")
+        high = _parse_money_token(both_re.group(3), both_re.group(4) or both_re.group(2) or "")
+        if low is not None and high is not None and low < high:
+            return (low, high)
+
     trailing_max_re = re.search(
         r"(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)\s*(?:do lai|tro xuong|quay dau)",
         norm,
@@ -361,6 +515,13 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
         if amt:
             return (amt, None)
 
+    near_re = re.search(r"\b(?:gan|sat)\s*(\d{2,3})\s*(?:k|nghin|ngan)?\b", norm)
+    if near_re:
+        # Customers commonly omit the thousands marker in questions like
+        # "lựa chọn gần 250 nhất"; in product-price context this means 250k.
+        near_amount = int(near_re.group(1)) * 1_000
+        return (near_amount, near_amount)
+
     ascii_raw = unicodedata.normalize("NFD", raw_lower).encode("ascii", "ignore").decode("ascii")
     dot_match = re.search(
         r"(?:duoi|toi da|khong qua|nho hon|ngan sach|tam|khoang|co)\s*(\d{4,9})\s*(d|dong|vnd)?",
@@ -372,7 +533,7 @@ def parse_budget_range(query: str) -> tuple[int | None, int | None]:
             return (None, amt)
 
     max_re = re.search(
-        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
+        r"(?:duoi|toi da|khong qua|nho hon|<=|ngan sach|tam|khoang|gan|co)\s*(\d+(?:[.,]\d+)?)\s*(k|nghin|ngan|tr|trieu|d|dong|vnd)?\b",
         norm,
     )
     if max_re:
@@ -646,8 +807,9 @@ class CatalogStore:
         active_format: str | None = None,
     ) -> dict[str, Any]:
         # Keep flavor and quantity terms distinct before normalizing the search text.
-        query = re.sub(r"(?iu)\bvài\b", " ", unicodedata.normalize("NFC", query))
+        query = re.sub(r"(?iu)\b(?:vài|đầu)\b", " ", unicodedata.normalize("NFC", query))
         query = re.sub(r"(?i)\b(?:(?:mot|1)\s+vai\b|vai(?=\s+(?:sp|san\s*pham\w*|loai|mon|mau|hop|hu|goi|loc)\b))", " ", query)
+        query = re.sub(r"(?i)\b(?:lan\s+dau|dau\s+tien|(?:loai|mon|cai|hop|hu)\s+dau)\b", " ", query)
         raw_norm_q = normalize_vn(query)
         raw_slang_q = normalize_messenger_slang(query)
         padded_raw = f" {raw_norm_q} {raw_slang_q} "
@@ -658,14 +820,26 @@ class CatalogStore:
 
         if explicit_codes:
             exact = [p for p in self.products if p["product_code"] in explicit_codes]
-            return {
-                "matched": exact[:limit],
-                "min_budget": min_budget,
-                "max_budget": max_budget,
-                "resolved_from_memory": False,
-                "is_budget_only": False,
-                "asking_for_gift_box": False,
-            }
+            asks_for_alternative = bool(
+                (min_budget is not None or max_budget is not None)
+                and re.search(
+                    r"\b(?:qua cao|hoi cao|vuot ngan sach|san pham khac|mau khac|doi sang|thay the|goi y khac|co qua nao)\b",
+                    padded_raw,
+                )
+            )
+            if not asks_for_alternative or not exact or any(
+                (max_budget is None or int(p["price_vnd"]) <= max_budget)
+                and (min_budget is None or int(p["price_vnd"]) >= min_budget)
+                for p in exact
+            ):
+                return {
+                    "matched": exact[:limit],
+                    "min_budget": min_budget,
+                    "max_budget": max_budget,
+                    "resolved_from_memory": False,
+                    "is_budget_only": False,
+                    "asking_for_gift_box": False,
+                }
 
         ref_code = resolve_ordinal_reference(query, last_session_codes or [])
         if ref_code:
@@ -706,7 +880,7 @@ class CatalogStore:
         # 0B. Phát hiện yêu cầu loại trừ Yến ("sản phẩm khác ngoài yến", "ngoài yến", "không lấy yến")
         exclude_yen = bool(
             re.search(
-                r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|tru yen|ngoai to yen|khong an yen|khong dung yen)\b",
+                r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|khong co yen|tru yen|ngoai to yen|khong an yen|khong dung yen)\b",
                 padded_raw,
             )
         )
@@ -749,6 +923,7 @@ class CatalogStore:
             "thanh", "phan", "cong", "dung", "tac", "huong", "dan", "su",
             "cach", "bao", "quan", "gia", "don", "muc", "ngan", "sach",
             "duoi", "tren", "tam", "khoang", "tu", "van", "goi", "y",
+            "gan", "nhat", "lua", "chon", "minh", "xem", "mau", "loai",
         }
         tokens = [
             t
@@ -757,7 +932,7 @@ class CatalogStore:
         ]
 
         asking_for_kids = bool(
-            re.search(r"\b(?:cho be|tre em|tre nho|baby joy|con minh|be nha minh|be \d+)\b", padded_raw)
+            re.search(r"\b(?:cho be|tre em|tre nho|baby joy|con minh|be nha minh|be \d+|chau \d+\s*(?:tuoi|thang))\b", padded_raw)
         )
         asking_for_colleague = bool(
             re.search(r"\b(?:dong nghiep|nhan vien|co quan)\b", padded_raw)
@@ -765,7 +940,7 @@ class CatalogStore:
         asking_for_adults_or_elderly = (
             bool(
                 re.search(
-                    r"\b(?:ong ba|cha me|bo me|nguoi gia|lon tuoi|cao tuoi|bieu sep|doi tac|dong nghiep|nhan vien|nhac phu)\b",
+                    r"\b(?:ong ba|cha me|bo me|nguoi gia|lon tuoi|cao tuoi|sep|doi tac|dong nghiep|nhan vien|nhac phu)\b",
                     padded_raw,
                 )
             )
@@ -773,7 +948,7 @@ class CatalogStore:
         )
         asking_for_gift_box = bool(
             re.search(
-                r"\b(?:hop qua|qua bieu|qua tang|bieu sep|doi tac|yen hop|bieu nhan vien|bieu dong nghiep|cho dong nghiep|tang dong nghiep)\b",
+                r"\b(?:hop qua|qua bieu|qua tang|sep|doi tac|yen hop|bieu nhan vien|bieu dong nghiep|cho dong nghiep|tang dong nghiep)\b",
                 padded_raw,
             )
         )
@@ -785,6 +960,11 @@ class CatalogStore:
             re.search(r"\bhop\b", padded_raw)
         )
         asking_for_canxi = bool(re.search(r"\b(?:canxi|chieu cao)\b", padded_raw))
+        asking_for_rong_nho_only = (
+            bool(re.search(r"\brong nho\b", padded_raw))
+            and not asking_for_thach
+            and not bool(re.search(r"\b(?:che|baby joy|nuoc trai cay)\b", padded_raw))
+        )
         asking_both_yen_and_rongnho = (
             bool(re.search(r"\b(?:yen sao|yen chung|to yen)\b", padded_raw))
             and bool(re.search(r"\brong nho\b", padded_raw))
@@ -822,6 +1002,16 @@ class CatalogStore:
                 or p["product_code"] in ("CYH2", "CYH4", "HCYTT", "DT-YT800")
             )
 
+        q_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", padded_norm_q)}
+        q_weights |= {int(w) * 1000 for w in re.findall(r"\b([1-9]) ?(?:kg|ki|ky|kilo|can)\b", padded_norm_q)}
+        q_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", padded_norm_q)}
+        # Chữ riêng chỉ có trong tên một món ("premium"): khách nói chữ đó là chỉ đúng món đó
+        tok_count: dict[str, int] = {}
+        for prod in self.products:
+            for tok in set(re.findall(r"[a-z]{5,}", prod.get("_norm_name") or "")):
+                tok_count[tok] = tok_count.get(tok, 0) + 1
+        q_unique = {tok for tok in re.findall(r"[a-z]{5,}", padded_norm_q) if tok_count.get(tok) == 1 and tok not in {"khanh", "trang", "thanh"}}  # bỏ chữ địa danh trong địa chỉ
+
         def _run_scoring(enforce_gift_only: bool) -> list[tuple[int, dict[str, Any]]]:
             out: list[tuple[int, dict[str, Any]]] = []
             for prod in self.products:
@@ -851,12 +1041,35 @@ class CatalogStore:
                     score += 120
                 if prod["category"] in matched_categories:
                     score += 25
+                if q_weights:
+                    # "hộp Okinawa 240g loại 12 gói": khối lượng khách nói quyết định quy cách, hơn số gói
+                    p_weights = {int(w) for w in re.findall(r"\b(\d{2,4}) ?(?:g|gr|gram)\b", prod.get("_norm_name") or "")}
+                    if p_weights & q_weights:
+                        score += 80
+                    elif p_weights:
+                        score -= 40
+                if " sua yen " in padded_norm_q or " yen sua " in padded_norm_q:
+                    score += 60 if "sua yen" in (prod.get("_norm_name") or "") else -40  # "hũ sữa yến trẻ em": dòng sữa yến, không phải yến chưng trẻ em
+                    p_khay = "khay" in (prod.get("_norm_name") or "") or "khay" in normalize_vn(str(prod.get("unit") or ""))
+                    if " khay " in padded_norm_q:
+                        score += 30 if p_khay else -30
+                if q_unique and q_unique & set(re.findall(r"[a-z]{5,}", prod.get("_norm_name") or "")):
+                    score += 150
+                if q_packs:
+                    p_packs = {int(w) for w in re.findall(r"\b(\d{1,2}) goi\b", prod.get("_norm_name") or "")}
+                    if p_packs & q_packs:
+                        score += 40
                 if asking_for_thach:
                     score += 45
                     if asking_thach_hop and prod["product_code"] in ("TTRN", "TM4V"):
                         score += 35
                     if asking_thach_tui and prod["product_code"] in ("TTRN500", "TTRN1000"):
                         score += 35
+                if asking_for_rong_nho_only:
+                    if prod["product_code"] in ("DT-RT100", "KS-RN100", "DT-RH100", "DT-RH240"):
+                        score += 45
+                    elif prod["product_code"] in ("TTRN", "TTRN500", "TTRN1000", "TM4V"):
+                        score -= 45
                 if asking_sugar_free and "khong duong" in prod["_norm_name"]:
                     score += 60
                 if asking_for_adults_or_elderly and prod["category"] == "Sản phẩm Trẻ em":
@@ -960,7 +1173,9 @@ class CatalogStore:
             "max_budget": max_budget,
             "resolved_from_memory": False,
             "is_budget_only": (min_budget is not None or max_budget is not None) and not tokens,
-            "asking_for_gift_box": bool(asking_for_gift_box),
+            # Preserve inherited gift-box intent so the caller's no-match answer
+            # does not fall back to unrelated jars or general catalog items.
+            "asking_for_gift_box": bool(asking_for_gift_box or inherited_gift_box),
         }
 
     def search_policies_scored(self, query: str, limit: int = 3) -> list[tuple[int, int, dict[str, Any]]]:
@@ -998,13 +1213,21 @@ class CatalogStore:
             direct_score = 0
             syn_score = 0
             title_norm = normalize_vn(pol.get("title", ""))
-            if title_norm and len(raw_norm) >= 10 and (raw_norm in title_norm or title_norm in raw_norm):
+            # So tiêu đề theo ranh giới từ; tiêu đề chỉ một chữ ("hú", "cậu") không dùng để khớp,
+            # tránh "hu" lẫn trong "chưa / như / chuyển" làm bot chào lại giữa phiên.
+            if (
+                title_norm
+                and len(title_norm.split()) >= 2
+                and len(raw_norm) >= 10
+                and (f" {raw_norm} " in f" {title_norm} " or f" {title_norm} " in f" {raw_norm} ")
+            ):
                 direct_score += 35
 
             raw_kws: list[tuple[int, int, str]] = []
             for kw_raw in pol["keywords"].split(","):
                 kw_phrase = normalize_vn(kw_raw)
-                if kw_phrase:
+                # Từ khóa một chữ dưới 3 ký tự ("hu", "cu") trùng quá nhiều chữ khác ("hũ", "cứ"): bỏ qua
+                if kw_phrase and not (" " not in kw_phrase and len(kw_phrase) < 3):
                     raw_kws.append((len(kw_phrase.split()), len(kw_phrase), kw_phrase))
             raw_kws.sort(key=lambda x: (-x[0], -x[1]))
 
@@ -1680,6 +1903,7 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
 def empty_known_needs() -> dict[str, Any]:
     return {
         "recipient": None,
+        "child_age": None,
         "purpose": None,
         "dietary": None,
         "budget_min": None,
@@ -1729,6 +1953,8 @@ def detect_short_format_reply(query: str) -> str | None:
         return "hop_qua"
     if re.search(r"\b(?:hop|hop di|lay hop|chon hop|dang hop)\b", raw):
         return "hop"
+    if re.search(r"\b(?:tui zip|goi zip)\b", raw):
+        return "goi"
     if re.search(r"\b(?:tui|tui luoi|tui di|lay tui|chon tui|dang tui)\b", raw):
         return "tui"
     if re.search(r"\b(?:loc|loc 6 hu|loc di|lay loc)\b", raw):
@@ -1791,7 +2017,9 @@ def filter_products_by_format(products: list[dict[str, Any]], fmt: str) -> list[
             if "khay" in u or "khay" in n:
                 matched.append(p)
         elif fmt == "hu":
-            if "hu" in u and "hop" not in u and "loc" not in u and "khay" not in u:
+            # A jar is the individual 70ml item; never treat a six-jar tray,
+            # carry pack, or gift box as a jar merely because its name mentions jars.
+            if "hu 70ml" in u or u == "hu":
                 matched.append(p)
         elif fmt == "chen":
             if "chen" in u and "hop" not in u:
@@ -1924,6 +2152,15 @@ _SHIPPING_SPECIAL_EDGE_RE = re.compile(
 )
 
 
+def _is_street_before(tail: str) -> bool:
+    """Chữ đứng trước tên tỉnh là số nhà ("31 thai nguyen") hoặc "đường/phố": tên tỉnh đó là tên đường. Số quận/phường ("quan 10 tp hcm") thì không."""
+    if re.search(r"\b(?:duong|pho|hem|kiet|ngo)\s+$", tail):
+        return True
+    return bool(re.search(r"(?:^|\s)\d+[a-z]?(?:/\d+)*\s+$", tail)) and not re.search(
+        r"\b(?:quan|phuong|huyen|xa|thon|to|khu|lo|tang|km|q|p)\s+\d+[a-z]?(?:/\d+)*\s+$", tail
+    )
+
+
 def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
     """
     Nhận diện địa chỉ hoặc khu vực/tỉnh thành nhận hàng khách cung cấp trong tin nhắn.
@@ -1976,7 +2213,8 @@ def extract_shipping_location_info(message: str) -> dict[str, Any] | None:
         }
 
     for pat, city_label in _PROVINCIAL_PLACES_MAP:
-        if re.search(pat, raw_norm):
+        # "31 Thái Nguyên, Nha Trang", "đường Hà Nội": tên tỉnh đứng ngay sau số nhà hoặc chữ "đường/phố" là tên đường
+        if any(not _is_street_before(raw_norm[:m.start()]) for m in re.finditer(pat, raw_norm)):
             dist_m = re.search(
                 r"\b((?:quận|quan|huyện|huyen|thành phố|tp\.?)\s+[A-Za-zÀ-ỹ0-9]+(?:\s+[A-Za-zÀ-ỹ0-9]+)?)",
                 message,
@@ -2183,10 +2421,11 @@ def extract_needs_from_message(
     elif re.search(r"\b(?:nguoi gia|nguoi lon tuoi|lon tuoi|cao tuoi)\b", combined):
         needs["recipient"] = "ong_ba"
     elif re.search(
-        r"\b(?:cho be|tre em|tre nho|con nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang))\b",
+        r"\b(?:cho be|tre em|tre nho|con nho|be nha minh|con minh|be \d+\s*(?:tuoi|thang)|chau \d+\s*(?:tuoi|thang))\b",
         combined,
     ):
         needs["recipient"] = "be"
+
     elif re.search(r"\b(?:ba bau|me bau|mang thai|phu nu sau sinh)\b", combined):
         needs["recipient"] = "ba_bau"
     elif re.search(r"\b(?:nguoi om|tham nguoi om|moi om day|phau thuat|nguoi benh)\b", combined):
@@ -2197,6 +2436,25 @@ def extract_needs_from_message(
         needs["recipient"] = "dong_nghiep"
     elif re.search(r"\b(?:gia dinh|ca nha|nha minh)\b", combined) and not needs.get("recipient"):
         needs["recipient"] = "gia_dinh"
+
+    ages = list(re.finditer(r"\b(\d+)\s*(tuoi|thang)\b", combined))
+    # "chị 30 tuổi mua cho bé 3 tuổi": tuổi của bé mới là tuổi người dùng
+    age_match = next((a for a in ages if a.group(2) == "thang" or int(a.group(1)) < 18), None)
+    if ages and not age_match:
+        says_child = re.search(r"\b(?:be|tre em|tre nho|con nho)\b", combined)
+        if needs.get("recipient") in (None, "be") and not says_child:
+            needs["recipient"] = (
+                "ba_bau" if re.search(r"\bbau\b", combined)
+                else "ong_ba" if int(ages[0].group(1)) >= 55
+                else "nguoi_lon"
+            )
+        needs["child_age"] = None
+    elif age_match:
+        needs["child_age"] = f"{age_match.group(1)} {age_match.group(2)}"
+        if re.search(r"\b(?:be|chau|con nho)\b", combined):
+            # In phrases such as "đổi sang cho cháu 5 tuổi", the new recipient
+            # takes precedence over an older recipient mentioned earlier.
+            needs["recipient"] = "be"
 
     # Mục đích (purpose)
     if re.search(
@@ -2481,6 +2739,7 @@ def detect_fractional_or_split_request(message: str) -> bool:
         return False
     if _DOSAGE_HALF_JAR_GUARD_RE.search(norm):
         return False
+    norm = re.sub(r"\bnua (?:ky|ki|kg|kilo|can)\b", "500g", norm)  # "nửa ký" là khối lượng 500g, không phải nửa hộp
     return bool(_FRACTIONAL_PACK_RE.search(norm))
 
 
@@ -2697,7 +2956,7 @@ def build_friendly_recipient_and_need_question(
             return "Anh/chị muốn mua dùng bồi bổ hằng ngày tại nhà hay làm quà biếu tặng ạ?"
     yen_like = all(normalize_vn(str(p.get("unit") or "")).startswith(("hu", "loc", "khay", "hop qua")) for p in shown)
     if yen_like and all(_is_gift_box_unit(p) for p in shown):
-        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?"
+        return "Anh/chị chọn mẫu nào và lấy mấy hộp ạ?" if len(shown) > 1 or not re.search(r"\b(?:tam|khoang|duoi|tren|toi da|co|cam)\b.*\d+ ?(?:k|nghin|ngan|tram|trieu|tr|000)\b", normalize_vn(user_message or "")) else ""
     if yen_like and "loc" in norm_q.split():
         has_loc = False
         for p in shown:
@@ -2741,6 +3000,7 @@ def _build_friendly_recipient_and_need_question_raw(
                 return "Anh/chị muốn chọn Hũ lẻ dùng hằng ngày hay Hộp quà 6 hũ để biếu ạ?"
     purpose = merged_needs.get("purpose")
     dietary = merged_needs.get("dietary")
+    child_age = merged_needs.get("child_age")
     qty = merged_needs.get("qty")
 
     # Nhánh riêng theo đơn vị thật cho Rong nho, Thạch, Chè yến, Baby Joy, Yến thố
@@ -2777,7 +3037,7 @@ def _build_friendly_recipient_and_need_question_raw(
         return "Ông bà nhà mình có cần kiêng ngọt không ạ?"
 
     if recipient == "be":
-        if re.search(r"\b\d+\s*(?:tuoi|thang)\b", norm_msg) or (purpose and qty is None):
+        if child_age or re.search(r"\b\d+\s*(?:tuoi|thang)\b", norm_msg) or (purpose and qty is None):
             return "Anh/chị muốn chọn hũ lẻ cho bé dùng thử hay Lốc 6 hũ dùng định kỳ ạ?"
         return "Bé nhà mình hiện mấy tuổi để em gợi ý dòng và liều dùng phù hợp ạ?"
 
@@ -2803,6 +3063,8 @@ def _build_friendly_recipient_and_need_question_raw(
 
     cats = {str(p.get("category") or "") for p in products if p}
     if cats == {"Sản phẩm Trẻ em"}:
+        if child_age:
+            return "Anh/chị chọn dùng hằng ngày hay làm quà tặng cho bé ạ?"
         return "Bé nhà mình hiện mấy tuổi và anh/chị chọn dùng hằng ngày hay làm quà tặng ạ?"
 
     return "Anh/chị đang chọn cho ông bà, cha mẹ, các bé dùng hằng ngày hay làm quà biếu tặng ạ?"
@@ -2821,6 +3083,11 @@ def match_product_line_showcase(
     if not query:
         return None
     if detect_fractional_or_split_request(query):
+        return None
+    if re.search(
+        r"\b(?:chat tao dong|thuc vat|dong vat|gelatin|thuan chay|an chay|chenh nhau|lech nhau|so voi|khac nhau|thuong hieu con)\b",
+        normalize_vn(query),
+    ):
         return None
     if catalog.find_explicit_codes(query):
         return None
@@ -2888,6 +3155,18 @@ def match_product_line_showcase(
         asks_tui = bool(re.search(r"\btui\b", slang_norm))
         if asks_hop != asks_tui:
             return None
+
+    # Khách nêu đúng một hãng (DTNest / KhaNest): chỉ liệt kê quy cách của hãng đó.
+    brand_prefix = None
+    if re.search(r"\bdt ?nest\b", slang_norm) and not re.search(r"\bkha ?nest\b", slang_norm):
+        brand_prefix = "DT-"
+    elif re.search(r"\bkha ?nest\b", slang_norm) and not re.search(r"\bdt ?nest\b", slang_norm):
+        brand_prefix = "KN-"
+    if brand_prefix:
+        kept = [(label, [(c, t) for c, t in pairs if c.startswith(brand_prefix)]) for label, pairs in matched_def["groups"]]
+        kept = [(label, pairs) for label, pairs in kept if pairs]
+        if kept and len(kept) < len(matched_def["groups"]) or sum(len(x[1]) for x in kept) < sum(len(x[1]) for x in matched_def["groups"]):
+            matched_def = {**matched_def, "groups": kept}
 
     total_variants = 0
     for _, code_pairs in matched_def["groups"]:
@@ -3071,7 +3350,7 @@ def build_contextual_quick_replies(
 
     if "bo sung giup em dia chi" in norm_rep or "tinh thanh nhan hang de em" in norm_rep:
         return [
-            {"label": "Nội thành Nha Trang (<= 5km)", "message": "Mình nhận hàng ở nội thành Nha Trang"},
+            {"label": "Nội thành Nha Trang", "message": "Mình nhận hàng ở nội thành Nha Trang"},
             {"label": "Khách sạn / Resort tại Nha Trang", "message": "Mình nhận hàng tại Khách sạn / Resort ở Nha Trang"},
             {"label": "Giao về TP. Hồ Chí Minh", "message": "Mình muốn giao hàng về TP. Hồ Chí Minh"},
             {"label": "Giao về Hà Nội", "message": "Mình muốn giao hàng về Hà Nội"},
@@ -3212,7 +3491,7 @@ def build_contextual_quick_replies(
 # Product browsing: complete requests only, never starts a draft.
 _BROWSE_ITEM = '(?:san pham|mon|loai|mat hang|mau|dong|lua chon)'
 _BROWSE_MORE = f'(?:con |co |con co |xem |doi |them )?(?:(?:{_BROWSE_ITEM} )?(?:nao |gi )?khac(?: nua)?|{_BROWSE_ITEM} nao nua|gi nua|nua|them|xem them(?: {_BROWSE_ITEM})?|them {_BROWSE_ITEM}|tiep|re hon|(?:{_BROWSE_ITEM} )?(?:nao )?re hon)'
-_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
+_BROWSE_INTRO = f'(?:(?:cho |gui |xin |tu van |goi y |gioi thieu |xem |tham khao )+(?:(?:mot |1 )?(?:vai |so )|may |cac |nhung )?{_BROWSE_ITEM}(?: {_BROWSE_ITEM})?(?: tieu bieu| noi bat)?|(?:shop |ben minh |ben ban |ben em )?(?:ban gi|co ban (?:nhung )?gi|co (?:nhung )?gi|co (?:nhung |cac )?{_BROWSE_ITEM}(?: nao| gi)?|ban (?:nhung )?{_BROWSE_ITEM} nao)|(?:mot |1 )?vai {_BROWSE_ITEM}|danh muc san pham)'
 _BROWSE_ORDER = {'dau': 1, 'dau tien': 1, 'nhat': 1, 'mot': 1, 'hai': 2, 'ba': 3, 'bon': 4, 'tu': 4}
 _BROWSE_REF = f'(?:{_BROWSE_ITEM} |cai |hang )?(?:(?:thu |so )?(?:[1-9]|dau tien|dau|nhat|mot|hai|ba|bon|tu)|cuoi cung|cuoi|nay|do|ay)'
 _BROWSE_ASK = '(?:gia|bao nhieu|bao nhieu tien|gia bao nhieu(?: tien)?|gia sao|thanh phan|cach dung|dung the nao|bao quan|quy cach|hinh|anh|chi tiet|thong tin|con hang|co gi|nhu the nao|thi sao)'
@@ -3226,7 +3505,7 @@ def _browse_clean(message):
     s = re.sub('^(?:cho |gui |xem |goi y |gioi thieu )+(?:(?:mot |1 )?vai )?(?=(?:san pham|loai|mon|mau) khac\\b)', '', s)
     s = re.sub('\\b(?:ko|k|khong|hong|khum|kh)\\b', 'khong', s)
     s = re.sub('\\b(?:bn|bnhiu|nhieu tien)\\b', 'bao nhieu tien', s) if 'bao nhieu' not in s else s
-    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
+    return re.sub('(?: (?:a|nhe|nha|di+|voi|ha|shop|khong|duoc|em|ad|nhi|nua a|vay|the|ne))+$', '', re.sub('^(?:da |minh |toi |anh |chi |em |ban (?!gi)|shop oi |shop |ben em |ben minh )+', '', re.sub('\\b(cho|gui|tu van|gioi thieu|goi y) (?:giup |cho )?(?:minh|toi|anh|chi|em|tui) ', '\\1 ', s)))
 
 def _browse_price(p):
     return f"{p['price_vnd']:,}".replace(',', '.') + 'đ/' + p['unit']
@@ -3255,6 +3534,12 @@ def _browse_buttons(rows):
 
 def _browse_detail_buttons():
     return [{'label': label, 'message': label + ' sản phẩm này'} for label in ('Thành phần', 'Cách dùng')] + [_browse_buttons([])[0]]
+
+def product_flavor_reply(product: dict) -> str:
+    if product["product_code"] == "TM4V":
+        return "Dạ thạch mềm rong nho là hộp 12 gói gồm sẵn 4 vị trái cây ạ. Tên từng vị em xin phép kiểm tra lại với bộ phận kho rồi báo anh/chị ngay ạ."
+    return f"Dạ về vị của {product['product_name']}, em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."
+
 
 def browse_products(message, catalog, ctx, session_id):
     """Return a grounded answer, cards, buttons and references, or delegate."""
@@ -3300,7 +3585,7 @@ def browse_products(message, catalog, ctx, session_id):
         if 'cuoi' in s:
             index = len(rows)
         if not rows:
-            return ('Anh/chị gửi em tên hoặc ảnh sản phẩm muốn hỏi nhé.', [], [], [])
+            return ('Dạ anh/chị cho em xin tên hoặc hình món mình đang xem, em báo giá liền ạ.', [], [], [])
         if not index and len(current) == 1:
             index = next((i for i, p in enumerate(rows, 1) if p['product_code'] == current[0]), None)
         if not index or index > len(rows):
@@ -3337,6 +3622,9 @@ def browse_products(message, catalog, ctx, session_id):
         (item := catalog.get_by_code(code)) and "baby joy" in item["_norm_name"]
         for code in current
     )):
+        last_codes = ctx.get("last_product_codes") or current
+        if len(last_codes) == 1 and (product := catalog.get_by_code(last_codes[0])):
+            return (product_flavor_reply(product), [], [], last_codes)
         return ('Anh/chị muốn xem các vị của sản phẩm nào ạ?', [], [], [])
     discard = re.fullmatch('(?:khong thich|bo qua|khong lay|doi) (?:mon|loai|san pham|cai) (?:nay|do|nay di|khac di)', s)
     more = bool(discard or flavor or re.fullmatch(_BROWSE_MORE, s))

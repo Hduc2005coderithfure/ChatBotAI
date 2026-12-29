@@ -249,7 +249,7 @@ async def test_cnv_cskh_scenarios_and_out_of_stock_alternatives(admin_mvp_app) -
     1. Hỏi mã tạm hết hàng (BJVVQ) -> Xin lỗi khéo léo + tự động gợi ý các mã cùng dòng Baby Joy đang sẵn hàng.
     2. Khách băn khoăn chê giá cao -> Phản xạ Cấp 1 đồng cảm + giải thích chất lượng + gợi ý dòng tiết kiệm KhaNest.
     3. Khách hẹn suy nghĩ thêm & Cảm ơn -> Phản xạ Cấp 1 lịch sự, không thúc ép, 0 Token.
-    4. Khách khiếu nại hàng bể vỡ -> Xin lỗi chân thành + mã phiếu + cam kết SLA 15-30 phút & đổi mới 1-1 48h.
+    4. Khách khiếu nại hàng bể vỡ -> Xin lỗi chân thành + mã phiếu + liên hệ trong giờ làm việc & đổi mới 1-1 48h.
     """
     transport = httpx.ASGITransport(app=admin_mvp_app)
 
@@ -284,13 +284,13 @@ async def test_cnv_cskh_scenarios_and_out_of_stock_alternatives(admin_mvp_app) -
         assert r_thx.json()["brain_tier"] == "TIER_1_INSTANT"
         assert "cảm ơn" in r_thx.json()["reply"].lower()
 
-        # 4. Khách khiếu nại hàng bể vỡ -> Xin lỗi + SLA 15-30 phút + đổi mới 1-1
+        # 4. Khách khiếu nại hàng bể vỡ -> Xin lỗi + hạn báo 48 giờ (không hứa số phút gọi lại) + đổi mới 1-1
         r_comp = await cust_client.post("/api/v1/chat/messages", json={"message": "Shop ơi giao hàng bị bể vỡ nắp hũ yến rồi"})
         assert r_comp.status_code == 200
         d_comp = r_comp.json()
         assert d_comp["business_state"] == "HANDOFF_SAVED"
         assert "xin lỗi" in d_comp["reply"].lower()
-        assert "15–30 phút" in d_comp["reply"]
+        assert "48 giờ" in d_comp["reply"] and "30 phút" not in d_comp["reply"]
         assert "1-1" in d_comp["reply"]
 
 
@@ -680,7 +680,7 @@ async def test_dtvietnam_seven_official_policies_synchronization(admin_mvp_app) 
         # 2. Chính sách vận chuyển
         await client.post("/api/v1/sessions", json={"reset": True})
         r_ship = (await client.post("/api/v1/chat/messages", json={"message": "Chính sách vận chuyển và giao nhận bên mình như thế nào?"})).json()
-        assert "24h" in r_ship["reply"] and "2–4 ngày" in r_ship["reply"]
+        assert "24h" in r_ship["reply"] and "2 đến 4 ngày" in r_ship["reply"]
         assert "Hủy đơn" in r_ship["reply"]
 
         # 3. Chính sách đổi trả & hoàn tiền (48 giờ - 14 ngày - 07 ngày làm việc)
@@ -731,7 +731,7 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         await client.post("/api/v1/sessions", json={"reset": True})
         r1 = (await client.post("/api/v1/chat/messages", json={"message": "Phí ship bên mình tính thế nào, giao bao lâu?"})).json()
         assert len(r1["reply"].split()) <= 85
-        assert "2–4 giờ" in r1["reply"] and "2–4 ngày" in r1["reply"]
+        assert "2 đến 4 giờ" in r1["reply"] and "2 đến 4 ngày" in r1["reply"]
         assert "300.000đ" in r1["reply"] and "5km" in r1["reply"]
         assert "bổ sung giúp em địa chỉ" in r1["reply"].lower()
         qr_labels = [q["label"] for q in r1["quick_replies"]]
@@ -745,7 +745,7 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         # 3. Khách bổ sung tỉnh/thành cụ thể -> Báo rõ phí/thời gian đúng vùng + sang bước tiếp theo
         r3_hcm = (await client.post("/api/v1/chat/messages", json={"message": "Mình ở Quận 7, TP. Hồ Chí Minh"})).json()
         assert "Quận 7, TP. Hồ Chí Minh" in r3_hcm["reply"]
-        assert "2–4 ngày làm việc" in r3_hcm["reply"]
+        assert "2 đến 4 ngày làm việc" in r3_hcm["reply"]
         assert "chỉ áp dụng nội thành Nha Trang 5km" in r3_hcm["reply"]
         assert "chọn sản phẩm nào" in r3_hcm["reply"].lower()
 
@@ -757,7 +757,7 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
 
         r_nt = (await client.post("/api/v1/chat/messages", json={"message": "Ở Vĩnh Hải, Nha Trang"})).json()
         assert "Vĩnh Hải, Nha Trang" in r_nt["reply"]
-        assert "2–4 giờ" in r_nt["reply"]
+        assert "2 đến 4 giờ" in r_nt["reply"]
         assert "DTNest - Hộp quà yến chưng không đường (6 hũ)" in r_nt["reply"]
         assert "lên đơn nháp" in r_nt["reply"].lower()
 
@@ -765,6 +765,128 @@ async def test_shipping_clarification_requires_address_before_next_step(admin_mv
         await client.post("/api/v1/sessions", json={"reset": True})
         r_hn = (await client.post("/api/v1/chat/messages", json={"message": "Ship về Quận Cầu Giấy Hà Nội mất mấy ngày và phí ship bao nhiêu?"})).json()
         assert "Hà Nội" in r_hn["reply"]
-        assert "2–4 ngày làm việc" in r_hn["reply"]
+        assert "2 đến 4 ngày làm việc" in r_hn["reply"]
         assert "bổ sung giúp em địa chỉ" not in r_hn["reply"].lower()
         assert "chọn sản phẩm nào" in r_hn["reply"].lower()
+
+
+@pytest.mark.smoke
+@pytest.mark.admin
+@pytest.mark.security
+@pytest.mark.asyncio
+async def test_ai_alerts_persist_across_restart_and_admin_ops_endpoints(tmp_path: Path) -> None:
+    """
+    Kiểm thử 3 hạng mục GĐ2-3 của kế hoạch triển khai:
+    1. Lịch sử ai_alerts lưu bền vững trong SQLite, không mất sau khi khởi động lại server.
+    2. API đối chiếu & đồng bộ một chiều seed -> data/sheets (giữ hit_count của Policies_FAQ).
+    3. Hàng đợi đồng bộ lại đơn hàng PENDING/FAILED lên Google Sheets (chống ghi trùng theo order_id) & giao diện /admin.
+    """
+    db_file = tmp_path / "ops_persist.db"
+    sheets_dir = tmp_path / "sheets_ops"
+    cfg = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="ops-test-secret-key-32-characters-long!",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(db_file),
+        LOCAL_SHEETS_RUNTIME_DIR=str(sheets_dir),
+        GEMINI_API_KEY="",
+        QWEN_ENABLED=False,
+        RATE_LIMIT_MAX_REQUESTS=100,
+    )
+
+    # 1. Server lần 1: ghi cảnh báo AI vào storage bền vững, đóng server rồi bật lại lần 2
+    app1 = create_app(cfg)
+    async with app1.router.lifespan_context(app1):
+        await app1.state.storage.save_ai_alert(
+            {
+                "at": "2026-12-22T11:30:00+07:00",
+                "source": "gemini",
+                "code": "GEMINI_503",
+                "detail": "Gemini quá tải tạm thời, chuyển sang bộ não cục bộ.",
+                "session": "sess_abc1",
+                "question": "Tư vấn quà biếu tết cho đối tác",
+            }
+        )
+
+    app2 = create_app(cfg)
+    async with app2.router.lifespan_context(app2), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app2), base_url="http://testserver"
+    ) as client:
+        # Cảnh báo AI vẫn còn sau khi khởi động lại server
+        alerts_res = await client.get("/api/v1/admin/alerts")
+        assert alerts_res.status_code == 200
+        alerts_data = alerts_res.json()
+        assert alerts_data["total"] == 1
+        assert alerts_data["items"][0]["code"] == "GEMINI_503"
+        assert alerts_data["by_source"]["gemini"] == 1
+
+        # 2. Tạo lệch giả ở runtime Products.csv + tăng hit_count ở Policies_FAQ -> Kiểm tra data-sync -> Reconcile
+        app2.state.sheets_store.update_product_price_for_demo("DT-YDP70", 999999)
+        app2.state.sheets_store.increment_policy_hits(["POL_SHIP_01"])
+        sync_before = (await client.get("/api/v1/admin/data-sync")).json()
+        assert sync_before["catalog"]["in_sync"] is False
+        assert sync_before["catalog"]["files"]["Products.csv"]["diff_count"] == 1
+        assert sync_before["catalog"]["files"]["Policies_FAQ.csv"]["in_sync"] is True
+
+        reconcile = (await client.post("/api/v1/admin/data-sync/reconcile")).json()
+        assert reconcile["catalog"]["in_sync"] is True
+        assert reconcile["catalog"]["total_diffs"] == 0
+        pol_after = [p for p in app2.state.sheets_store.list_policies_raw() if p["policy_id"] == "POL_SHIP_01"][0]
+        assert int(pol_after.get("hit_count") or 0) >= 1
+
+        # 3. Tạo 1 đơn PENDING trong CSV + DB -> Thử retry thất bại (FAILED) -> Thử lại thành công (SYNCED, không trùng dòng)
+        order_row = {
+            "order_id": "DT-RETRY-001",
+            "created_at": "2026-12-22T11:31:00+07:00",
+            "session_id": "sess-retry-1",
+            "draft_id": "draft-retry-1",
+            "customer_name": "Nguyễn Văn An",
+            "customer_phone": "0901234567",
+            "shipping_address": "12 Trần Phú, Nha Trang",
+            "items_summary": "Yến đường phèn x1",
+            "items_json": "[]",
+            "subtotal_vnd": 45000,
+            "discount_vnd": 0,
+            "voucher_code": "",
+            "shipping_fee_vnd": "CAN_XAC_NHAN",
+            "total_vnd": 45000,
+            "payment_method": "COD",
+            "delivery_note": "",
+            "order_status": "NEW",
+            "sheet_sync_status": "PENDING",
+            "updated_at": "2026-12-22T11:31:00+07:00",
+        }
+        app2.state.sheets_store.append_order_verified(order_row)
+        await app2.state.storage.upsert_confirmed_order_record(order_row)
+
+        ov_pending = (await client.get("/api/v1/admin/overview")).json()
+        assert ov_pending["metrics"]["pending_sync_orders_count"] == 1
+        assert ov_pending["metrics"]["ai_alert_count"] == 1
+
+        app2.state.order_sheet_sync_runner = lambda _path, _tab: False
+        retry_fail = (await client.post("/api/v1/admin/orders/retry-sync")).json()
+        assert retry_fail["attempted"] == 1
+        assert retry_fail["synced"] == 0
+        assert retry_fail["failed"] == 1
+        assert app2.state.sheets_store.find_order_by_id("DT-RETRY-001")["sheet_sync_status"] == "FAILED"
+
+        app2.state.order_sheet_sync_runner = lambda _path, _tab: True
+        retry_ok = (await client.post("/api/v1/admin/orders/retry-sync")).json()
+        assert retry_ok["attempted"] == 1
+        assert retry_ok["synced"] == 1
+        assert retry_ok["synced_order_ids"] == ["DT-RETRY-001"]
+        assert app2.state.sheets_store.find_order_by_id("DT-RETRY-001")["sheet_sync_status"] == "SYNCED"
+        assert len([o for o in app2.state.sheets_store.list_orders() if o["order_id"] == "DT-RETRY-001"]) == 1
+        db_order = await app2.state.storage.get_confirmed_order_by_id("DT-RETRY-001")
+        assert db_order["sheet_sync_status"] == "SYNCED"
+
+        # 4. Kiểm tra trang /admin chứa đầy đủ tiện ích vận hành mới
+        admin_html = (await client.get("/admin")).text
+        for elem_id in (
+            "pill-urgent-support",
+            "pill-ai-alerts",
+            "btn-retry-sync-orders",
+            "btn-reconcile-data-sync",
+            "ai-alerts-panel",
+        ):
+            assert elem_id in admin_html

@@ -283,3 +283,40 @@ async def test_frontend_serving_handoff_and_upstream_timeout(tmp_path: Path, tes
             assert t_res.status_code == 504
             assert t_res.json()["error_code"] == "UPSTREAM_TIMEOUT"
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("yes_msg", ["ừ hủy đơn đi", "đồng ý"])
+async def test_cancel_confirmed_order_syncs_sheet_row(test_env, yes_msg):
+    """Hủy đơn đã chốt (kể cả câu đồng ý có chữ "hủy" đi qua nhánh hủy tất định) phải gửi sync_order_update để Sheet ghi CANCELLED."""
+    n8n_requests: list[dict] = []
+
+    class RecordingAsyncTransport(httpx.AsyncHTTPTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            body = json.loads(await request.aread())
+            n8n_requests.append(body)
+            return httpx.Response(200, json={"status": "ok", "reply": "ok", "business_state": "ORDER_SYNCED", "session_id": body["session_id"]}, request=request)
+
+    await test_env.state.n8n_client.close()
+    test_env.state.n8n_client._client = httpx.AsyncClient(transport=RecordingAsyncTransport())
+    transport = httpx.ASGITransport(app=test_env)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        session_id = (await client.post("/api/v1/sessions", json={"reset": False})).json()["session_id"]
+        order_id = "DT-20261225-C4C4C4"
+        await test_env.state.storage.upsert_confirmed_order_record(
+            {
+                "order_id": order_id, "created_at": "2026-12-25T00:00:00+07:00", "session_id": session_id,
+                "draft_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "channel": "WEB", "customer_name": "Khách kiểm thử",
+                "customer_phone": "0900000000", "shipping_address": "12 Trần Phú, Nha Trang", "items_summary": "DT-YDT70 x 1",
+                "items_json": "[]", "subtotal_vnd": 60000, "shipping_fee_vnd": "CAN_XAC_NHAN", "total_vnd": 60000,
+                "payment_method": "COD", "order_status": "NEW",
+            }
+        )
+        ask = await client.post("/api/v1/chat/messages", json={"message": "hủy đơn giúp mình nha"})
+        assert ask.json()["business_state"] == "POST_ORDER_AWAIT_CONFIRM"
+        done = await client.post("/api/v1/chat/messages", json={"message": yes_msg})
+        assert done.json()["business_state"] == "POST_ORDER_UPDATED"
+        assert (await test_env.state.storage.get_confirmed_order_by_id(order_id))["order_status"] == "CANCELLED"
+        syncs = [r for r in n8n_requests if r.get("action") == "sync_order_update"]
+        assert len(syncs) == 1 and syncs[0]["order_row"]["order_status"] == "CANCELLED"
+        assert syncs[0]["session_id"] == session_id

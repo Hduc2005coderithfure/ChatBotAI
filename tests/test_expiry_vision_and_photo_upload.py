@@ -69,7 +69,7 @@ async def test_turn1_expiry_complaint_requests_photo_without_sales_buttons_and_p
         assert r1.status_code == 200
         body = r1.json()
         assert body["business_state"] == "AWAITING_EXPIRY_PHOTO"
-        assert "12–24 tháng" not in body["reply"]
+        assert "12 đến 24 tháng" not in body["reply"]
         assert "chưa sử dụng" in body["reply"].lower()
         assert "nsx / hsd" in body["reply"].lower()
         assert "đổi mới 1-1" in body["reply"].lower()
@@ -88,7 +88,7 @@ async def test_turn1_expiry_complaint_requests_photo_without_sales_buttons_and_p
         )
         assert r_faq.status_code == 200
         assert r_faq.json()["business_state"] != "AWAITING_EXPIRY_PHOTO"
-        assert "12–24 tháng" in r_faq.json()["reply"]
+        assert "12 đến 24 tháng" in r_faq.json()["reply"]
 
         await client.post("/api/v1/sessions", json={"reset": True})
         r_spoil = await client.post(

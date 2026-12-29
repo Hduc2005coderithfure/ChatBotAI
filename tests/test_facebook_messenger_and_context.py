@@ -508,3 +508,104 @@ async def test_facebook_reset_session_does_not_collide_and_allows_continued_chat
             and item.get("content") == "Cho mình gặp nhân viên hỗ trợ"
             for item in old_messages
         )
+
+
+@pytest.mark.smoke
+@pytest.mark.security
+@pytest.mark.messenger
+@pytest.mark.asyncio
+async def test_external_facebook_webhook_requires_app_secret_and_valid_signature(tmp_path: Path) -> None:
+    """Khi nhận webhook từ mạng ngoài (qua tunnel) với Page Token thật, thiếu FB_APP_SECRET hoặc sai chữ ký phải bị chặn 403."""
+    ext_headers = {"cf-connecting-ip": "173.252.87.10", "x-forwarded-for": "173.252.87.10", "Content-Type": "application/json"}
+    body_bytes = json.dumps({"object": "page", "entry": []}).encode("utf-8")
+
+    # 1. Thiếu FB_APP_SECRET trên lưu lượng mạng ngoài -> 403 FB_APP_SECRET_REQUIRED
+    cfg_no_secret = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="fb-sec-test-secret-key-at-least-32-chars",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "fb_no_secret.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets_no_secret"),
+        FB_PAGE_ACCESS_TOKEN="EAATestExternalToken1234567890",
+        FB_APP_SECRET="",
+        QWEN_ENABLED=False,
+        GEMINI_API_KEY="",
+    )
+    app1 = create_app(cfg_no_secret)
+    async with app1.router.lifespan_context(app1), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app1), base_url="http://testserver"
+    ) as c1:
+        r_missing = await c1.post("/api/v1/webhooks/facebook", content=body_bytes, headers=ext_headers)
+        assert r_missing.status_code == 403
+        assert r_missing.json()["error_code"] == "FB_APP_SECRET_REQUIRED"
+
+    # 2. Có FB_APP_SECRET -> chữ ký sai bị 403, chữ ký đúng trả 200
+    secret = "meta_prod_secret_999"
+    cfg_with_secret = Settings(
+        ORCHESTRATOR_MODE="local",
+        SESSION_SECRET_KEY="fb-sec-test-secret-key-at-least-32-chars",
+        DATABASE_URL="",
+        LOCAL_SQLITE_PATH=str(tmp_path / "fb_with_secret.db"),
+        LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets_with_secret"),
+        FB_PAGE_ACCESS_TOKEN="EAATestExternalToken1234567890",
+        FB_APP_SECRET=secret,
+        QWEN_ENABLED=False,
+        GEMINI_API_KEY="",
+    )
+    app2 = create_app(cfg_with_secret)
+    async with app2.router.lifespan_context(app2), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app2), base_url="http://testserver"
+    ) as c2:
+        r_bad = await c2.post(
+            "/api/v1/webhooks/facebook",
+            content=body_bytes,
+            headers={**ext_headers, "X-Hub-Signature-256": "sha256=deadbeef"},
+        )
+        assert r_bad.status_code == 403
+        assert r_bad.json()["error_code"] == "FB_INVALID_SIGNATURE"
+
+        good_sig = "sha256=" + hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+        r_good = await c2.post(
+            "/api/v1/webhooks/facebook",
+            content=body_bytes,
+            headers={**ext_headers, "X-Hub-Signature-256": good_sig},
+        )
+        assert r_good.status_code == 200
+
+
+def _fb_event(messaging: dict[str, Any]) -> dict[str, Any]:
+    return {"object": "page", "entry": [{"id": "PAGE_DT_01", "messaging": [messaging]}]}
+
+
+@pytest.mark.asyncio
+async def test_staff_reply_in_page_inbox_pauses_bot_but_bot_echo_does_not(fb_app):
+    sent = fb_app.state.sent_to_graph_api
+    transport = httpx.ASGITransport(app=fb_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async def post(ev: dict[str, Any]) -> httpx.Response:
+            raw, hdr = _sign_fb_body(ev)
+            return await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)
+
+        # Khách B hỏi -> bot trả lời, mọi tin bot gửi đều gắn metadata của bot
+        r1 = await post(_fb_event({"sender": {"id": "PSID_B"}, "recipient": {"id": "PAGE_DT_01"}, "message": {"mid": "m_b1", "text": "shop có yến đường phèn không"}}))
+        assert r1.status_code == 200 and r1.json()["processed"] == 1
+        assert sent and all(s["payload"]["message"].get("metadata") == "dt_bot" for s in sent)
+
+        # Echo của chính tin bot (có metadata) -> không tiếp quản, bot vẫn trả lời tiếp
+        await post(_fb_event({"sender": {"id": "PAGE_DT_01"}, "recipient": {"id": "PSID_B"}, "message": {"mid": "m_echo_bot", "is_echo": True, "app_id": 123456, "metadata": "dt_bot", "text": "Dạ có ạ"}}))
+        n_before = len(sent)
+        r2 = await post(_fb_event({"sender": {"id": "PSID_B"}, "recipient": {"id": "PAGE_DT_01"}, "message": {"mid": "m_b2", "text": "giá bao nhiêu shop"}}))
+        assert r2.json()["processed"] == 1 and len(sent) > n_before
+
+        # Công cụ khác (app_id riêng, không metadata) gửi -> cũng không tiếp quản
+        await post(_fb_event({"sender": {"id": "PAGE_DT_01"}, "recipient": {"id": "PSID_B"}, "message": {"mid": "m_echo_tool", "is_echo": True, "app_id": 999, "text": "Tin tự động"}}))
+        n_before = len(sent)
+        await post(_fb_event({"sender": {"id": "PSID_B"}, "recipient": {"id": "PAGE_DT_01"}, "message": {"mid": "m_b3", "text": "có giao Nha Trang không"}}))
+        assert len(sent) > n_before
+
+        # Nhân viên gõ trong Hộp thư Page (không app_id, không metadata) -> bật tiếp quản, bot im
+        r3 = await post(_fb_event({"sender": {"id": "PAGE_DT_01"}, "recipient": {"id": "PSID_B"}, "message": {"mid": "m_staff", "is_echo": True, "text": "Dạ chị đợi em kiểm tra kho nhé"}}))
+        assert r3.status_code == 200 and r3.json()["processed"] == 0
+        n_before = len(sent)
+        await post(_fb_event({"sender": {"id": "PSID_B"}, "recipient": {"id": "PAGE_DT_01"}, "message": {"mid": "m_b4", "text": "ok em"}}))
+        assert len(sent) == n_before

@@ -239,6 +239,36 @@ def classify_response_brain_tier(business_state: str, integration_mode: str = ""
     return "TIER_2_CONTEXT_AI"
 
 
+_ORDER_SHAPE_RE = re.compile(
+    r"\b(?:(?:lay|dat|mua|chot|gom|cot)(?: \w+){0,3}?|cho(?: (?:minh|chi|em|anh|toi|tui|mik|co|chu|bac))?) "
+    r"(?:\d+|mot|hai|ba|bon|nam|sau|muoi|cap) (?:hop|hu|loc|khay|tui|goi|chen|thung|cay|tho|set)\b"
+)
+_CONSULT_ASK_RE = re.compile(r"\b(?:xem|nhan|chon giup|goi y|mau nao|loai nao|phuong an|tu van|so sanh|huong dan|bao nhieu|may)\b")
+_ADDRESS_NUM_RE = re.compile(r"\b\d{1,4}(?:[a-c]|/\d+)?\s+(?!tuoi|thang|tuan|ngay|nam|gio|phut|lan|nguoi|be|hu|hop|goi|loc|khay|chen)[a-z]")
+_ADDRESS_AREA_RE = re.compile(
+    r"\b(?:phuong|huyen|thon|tp|thanh pho|quan \d{1,2}|ha noi|hcm|sai gon|nha trang|da nang|khanh hoa|can tho|hai phong|dong nai|hue|binh duong|vung tau)\b"
+)
+
+
+def must_stay_on_local_brain(message: str, *, active_draft: dict[str, Any] | None, ctx: dict[str, Any] | None) -> bool:
+    """Bước nhận đơn chỉ dùng bộ não tại máy: AI tạo sinh hay mời chốt khi chưa đọc lại đơn và bỏ tên người nhận.
+    (Câu chuyển nhân viên chưa đưa về đây: nhận biết ở máy thuộc luồng 5, còn yếu hơn AI.)"""
+    text = message or ""
+    if active_draft and active_draft.get("items"):
+        return True
+    if (ctx or {}).get("pending_post_order_confirm"):
+        return True
+    n = normalize_vn(text)
+    if "?" not in text and not _CONSULT_ASK_RE.search(n) and (
+        _has_order_verb_signal(text, normalize_messenger_slang(text)) or _ORDER_SHAPE_RE.search(n)
+    ):
+        return True
+    # Khách gửi thông tin nhận hàng (tên thử, địa chỉ có số nhà và khu vực) trước hoặc kèm món
+    if re.search(r"\btest [0-9a-z]", n) or (_ADDRESS_NUM_RE.search(n) and _ADDRESS_AREA_RE.search(n)):
+        return True
+    return False
+
+
 def select_llm_brain_route(
     *,
     message: str,
@@ -319,7 +349,7 @@ def select_llm_brain_route(
     ):
         complexity_axes += 1
     if re.search(
-        r"\b(?:kieng ngot|it ngot|khong duong|an kieng|tieu duong|an chay|eat clean|ngoai yen|khong lay yen|khong phai yen)\b",
+        r"\b(?:kieng ngot|it ngot|khong duong|an kieng|tieu duong|an chay|eat clean|ngoai yen|khong lay yen|khong phai yen|khong co yen)\b",
         norm_msg,
     ):
         complexity_axes += 1
@@ -356,6 +386,11 @@ async def try_tier1_instant_brain(
     # 1. Nếu phiên đang có đơn nháp dở dang, đang chờ xác nhận chuyển nhân viên hoặc đang xử lý kiểm tra ảnh HSD -> Đẩy lên Cấp 2/3
     ctx = await mvp_engine._load_ctx(session_id, catalog)
     ctx["known_needs"] = extract_needs_from_message(message, ctx.get("known_needs"))
+    budget_min, budget_max = parse_budget_range(message)
+    has_contextual_budget = bool(
+        (ctx.get("active_product_codes") or ctx.get("last_product_codes"))
+        and (budget_min is not None or budget_max is not None)
+    )
     if ctx.get("awaiting_expiry_photo") or ctx.get("pending_support_id"):
         return None
     if ctx.get("pending_handoff_reason"):
@@ -395,7 +430,7 @@ async def try_tier1_instant_brain(
     if (
         is_prompt_injection_attempt(message)
         or is_inappropriate_or_abusive_message(message)
-        or is_unrelated_general_query(message)
+        or (is_unrelated_general_query(message) and not has_contextual_budget)
         or has_ambiguous_order_quantity(message)
         or detect_expiry_complaint_text(message)
         or is_cancel_order_or_shipping_request(message)
@@ -408,16 +443,21 @@ async def try_tier1_instant_brain(
         return None
     if is_customer_complaint(message) or any(p in norm_msg for p in HANDOFF_DIRECT_PATTERNS):
         return None
-    if is_out_of_scope_policy_query(message, catalog.policies):
+    if is_out_of_scope_policy_query(message, catalog.policies) and not has_contextual_budget:
         return None
     if re.search(
-        r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|tru yen)\b",
+        r"\b(?:ngoai yen|khac ngoai yen|khong lay yen|khong phai yen|khong co yen|tru yen)\b",
         norm_msg,
     ):
         return None
     if re.search(r"\bDT-\d{8}-[A-Z0-9]{4,8}\b", message, re.IGNORECASE) or any(
         k in norm_msg for k in ("dang toi dau", "kiem tra don hang", "tra cuu don hang")
     ):
+        return None
+
+    # Let the context-aware consultation layer apply the current product family,
+    # recipient, and format constraints to a budget-only follow-up.
+    if has_contextual_budget:
         return None
 
     page = browse_products(message, catalog, ctx, session_id)
@@ -724,7 +764,7 @@ async def try_tier1_instant_brain(
                 else f"{format_vnd(prod['price_vnd'])}/{unit_txt}"
             )
             detail_attrs = [a for a in req_attrs if a not in ("price", "in_stock")]
-            if "isomalt" in norm_msg and prod.get("ingredients") and "ingredients" not in detail_attrs:
+            if ("%" in message or re.search(r"\b(?:isomalt|ham luong|ty le|ti le|phan tram)\b", norm_msg)) and prod.get("ingredients") and "ingredients" not in detail_attrs:
                 detail_attrs.insert(0, "ingredients")
             asks_pack_spec = bool(re.search(r"\b(?:thung|quy cach thung|bao nhieu hu mot thung|dong thung)\b", norm_msg))
 

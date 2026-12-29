@@ -12,6 +12,14 @@ from app.storage import now_iso_vn
 logger = logging.getLogger("chatbot_dt.n8n")
 
 
+N8N_BUSY_FALLBACK_MARKER = "vừa bận trong giây lát"
+
+
+def is_n8n_busy_fallback_reply(reply: str) -> bool:
+    """Nhận diện câu dự phòng cố định của node Code Error Fallback trong workflow n8n."""
+    return N8N_BUSY_FALLBACK_MARKER in reply.lower()
+
+
 class UpstreamServiceError(Exception):
     """Ngoại lệ chuẩn hóa khi giao tiếp với n8n gặp lỗi hoặc quá thời gian."""
 
@@ -183,6 +191,22 @@ class N8nWebhookClient:
                 status_code=502,
                 error_code="UPSTREAM_SCHEMA_ERROR",
                 message="Phản hồi từ n8n thiếu trường bắt buộc 'reply'.",
+            )
+
+        # Node "Code Error Fallback" của n8n trả HTTP 200 kèm câu "vừa bận trong giây lát" khi Gemini
+        # (429/hết hạn mức) hoặc Postgres lỗi. Đó là lỗi thật, không phải câu trả lời cho khách:
+        # coi như n8n hỏng để FastAPI tự chuyển sang Gemini trực tiếp / Qwen / engine trong máy.
+        if is_n8n_busy_fallback_reply(str(data.get("reply") or "")):
+            logger.warning(
+                "n8n trả câu dự phòng 'bận' | req=%s sess=%s action=%s -> chuyển dự phòng",
+                request_id[:8],
+                short_session_id(session_id),
+                action,
+            )
+            raise UpstreamServiceError(
+                status_code=502,
+                error_code="UPSTREAM_ERROR",
+                message="n8n báo bận (Gemini hết lượt hoặc Postgres lỗi), chuyển sang dự phòng.",
             )
 
         handoff_raw = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}

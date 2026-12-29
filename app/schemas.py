@@ -93,7 +93,7 @@ class ChatSendRequest(BaseModel):
         if not cleaned and not has_img:
             raise ValueError("Tin nhắn không được để trống.")
         if len(cleaned) > 1000:
-            raise ValueError("Tin nhắn vượt quá giới hạn 1000 ký tự.")
+            raise ValueError("Tin nhắn vượt quá giới hạn 1000 ký tự. Anh/chị chia nhỏ câu hỏi giúp em nhé.")
         self.message = cleaned
         if self.image_data_url is not None:
             self.image_data_url = self.image_data_url.strip() or None

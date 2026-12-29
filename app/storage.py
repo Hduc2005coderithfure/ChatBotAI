@@ -108,6 +108,7 @@ def default_session_context() -> dict[str, Any]:
         "recent_confirmed_order_ids": [],
         "last_order_revision_id": None,
         "pending_post_order_confirm": None,
+        "care": {},
         "known_needs": {
             "recipient": None,
             "purpose": None,
@@ -204,10 +205,12 @@ def normalize_session_context(raw: Any) -> dict[str, Any]:
     pend_po = raw.get("pending_post_order_confirm")
     if isinstance(pend_po, dict) and pend_po.get("action"):
         ctx["pending_post_order_confirm"] = dict(pend_po)
+    if isinstance(raw.get("care"), dict):  # tình trạng sức khỏe / sự cố khách đã kể trong phiên
+        ctx["care"] = {str(k): v for k, v in raw["care"].items() if isinstance(v, (str, int, bool))}
 
     raw_needs = raw.get("known_needs")
     if isinstance(raw_needs, dict):
-        for key in ("recipient", "purpose", "dietary", "shipping_zone", "shipping_location"):
+        for key in ("recipient", "child_age", "purpose", "dietary", "shipping_zone", "shipping_location"):
             val = raw_needs.get(key)
             ctx["known_needs"][key] = str(val).strip() if val else None
         for key in ("budget_min", "budget_max", "qty"):
@@ -348,6 +351,16 @@ class SQLiteFallbackStorage:
                 before_json TEXT NOT NULL DEFAULT '{}',
                 after_json TEXT NOT NULL DEFAULT '{}',
                 undone INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS ai_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                code TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                session_short TEXT NOT NULL DEFAULT '',
+                question TEXT NOT NULL DEFAULT ''
             );
             """
         )
@@ -1678,6 +1691,70 @@ class SQLiteFallbackStorage:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    async def update_order_sheet_sync_status(self, order_id: str, sync_status: str) -> bool:
+        target = str(order_id or "").strip()
+        if not target:
+            return False
+        assert self._conn is not None
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE dt_orders SET sheet_sync_status = ?, updated_at = ? WHERE order_id = ?",
+                (str(sync_status or "SYNCED").strip().upper(), now_iso_vn(), target),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def save_ai_alert_sync(self, alert: dict[str, Any]) -> None:
+        if self._conn is None:
+            return
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO ai_alerts (created_at, source, code, detail, session_short, question)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(alert.get("at") or now_iso_vn()),
+                    str(alert.get("source") or "unknown")[:32],
+                    str(alert.get("code") or "UNKNOWN")[:64],
+                    str(alert.get("detail") or "")[:500],
+                    str(alert.get("session") or "")[:32],
+                    str(alert.get("question") or "")[:200],
+                ),
+            )
+            self._conn.execute(
+                "DELETE FROM ai_alerts WHERE id NOT IN (SELECT id FROM ai_alerts ORDER BY id DESC LIMIT 200)"
+            )
+            self._conn.commit()
+
+    async def save_ai_alert(self, alert: dict[str, Any]) -> None:
+        self.save_ai_alert_sync(alert)
+
+    async def list_ai_alerts(self, limit: int = 100) -> list[dict[str, Any]]:
+        assert self._conn is not None
+        safe_limit = max(1, min(int(limit or 100), 200))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT created_at, source, code, detail, session_short, question
+                FROM ai_alerts
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        return [
+            {
+                "at": str(r["created_at"]),
+                "source": str(r["source"]),
+                "code": str(r["code"]),
+                "detail": str(r["detail"]),
+                "session": str(r["session_short"]),
+                "question": str(r["question"]),
+            }
+            for r in rows
+        ]
+
 
 class PostgresStorage:
     """
@@ -1724,6 +1801,19 @@ class PostgresStorage:
                 conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS delivery_note TEXT NOT NULL DEFAULT '';")
                 conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS sheet_sync_status VARCHAR(24) NOT NULL DEFAULT 'SYNCED';")
                 conn.execute("ALTER TABLE dt_orders ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_alerts (
+                        id BIGSERIAL PRIMARY KEY,
+                        created_at TEXT NOT NULL,
+                        source VARCHAR(32) NOT NULL,
+                        code VARCHAR(64) NOT NULL,
+                        detail TEXT NOT NULL,
+                        session_short VARCHAR(32) NOT NULL DEFAULT '',
+                        question TEXT NOT NULL DEFAULT ''
+                    );
+                    """
+                )
                 chk = conn.execute(
                     "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'chat_messages_role_check'"
                 ).fetchone()
@@ -3596,6 +3686,74 @@ class PostgresStorage:
                 conn.commit()
 
         await asyncio.to_thread(_op)
+
+    async def update_order_sheet_sync_status(self, order_id: str, sync_status: str) -> bool:
+        target = str(order_id or "").strip()
+        if not target:
+            return False
+
+        def _op() -> bool:
+            with self._pool.connection() as conn:
+                cur = conn.execute(
+                    "UPDATE dt_orders SET sheet_sync_status = %s, updated_at = NOW() WHERE order_id = %s",
+                    (str(sync_status or "SYNCED").strip().upper(), target),
+                )
+                conn.commit()
+                return (cur.rowcount or 0) > 0
+
+        return await asyncio.to_thread(_op)
+
+    async def save_ai_alert(self, alert: dict[str, Any]) -> None:
+        def _op() -> None:
+            with self._pool.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO ai_alerts (created_at, source, code, detail, session_short, question)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        str(alert.get("at") or now_iso_vn()),
+                        str(alert.get("source") or "unknown")[:32],
+                        str(alert.get("code") or "UNKNOWN")[:64],
+                        str(alert.get("detail") or "")[:500],
+                        str(alert.get("session") or "")[:32],
+                        str(alert.get("question") or "")[:200],
+                    ),
+                )
+                conn.execute(
+                    "DELETE FROM ai_alerts WHERE id NOT IN (SELECT id FROM ai_alerts ORDER BY id DESC LIMIT 200)"
+                )
+                conn.commit()
+
+        await asyncio.to_thread(_op)
+
+    async def list_ai_alerts(self, limit: int = 100) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit or 100), 200))
+
+        def _op() -> list[dict[str, Any]]:
+            with self._pool.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT created_at, source, code, detail, session_short, question
+                    FROM ai_alerts
+                    ORDER BY id DESC
+                    LIMIT %s
+                    """,
+                    (safe_limit,),
+                ).fetchall()
+                return [
+                    {
+                        "at": str(r["created_at"]),
+                        "source": str(r["source"]),
+                        "code": str(r["code"]),
+                        "detail": str(r["detail"]),
+                        "session": str(r["session_short"]),
+                        "question": str(r["question"]),
+                    }
+                    for r in rows
+                ]
+
+        return await asyncio.to_thread(_op)
 
 
 def build_storage(database_url: str, sqlite_path: str) -> PostgresStorage | SQLiteFallbackStorage:

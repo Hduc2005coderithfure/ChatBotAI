@@ -31,6 +31,16 @@ from app.storage import UNSHIPPED_EDITABLE_ORDER_STATUSES, now_iso_vn
 
 ORDER_ID_EXTRACT_RE = re.compile(r"\b(DT-\d{8}-[A-Z0-9]{4,8})\b", re.IGNORECASE)
 VALID_PHONE_10_RE = re.compile(r"(?<!\d)(0\d{9})(?!\d)")
+_PHONE_84_RE = re.compile(r"(?<![\d+])\+?84(\d{9})(?!\d)")
+
+
+def find_valid_phone(message: str) -> str | None:
+    """SĐT bắt đầu bằng 0 hoặc 84/+84; luôn trả dạng 10 số bắt đầu bằng 0."""
+    m = VALID_PHONE_10_RE.search(message or "")
+    if m:
+        return m.group(1)
+    m84 = _PHONE_84_RE.search(message or "")
+    return "0" + m84.group(1) if m84 else None
 
 OFFICIAL_BANK_TRANSFER_INFO = (
     "Ngân hàng Vietcombank CN Khánh Hòa – STK: 56766666678 – Chủ TK: Công ty Cổ phần DT Food"
@@ -60,6 +70,19 @@ _UNDO_TRIGGER_RE = re.compile(
 _POST_CONFIRM_YES_RE = re.compile(
     r"\b(?:xac nhan cap nhat|xac nhan huy don|xac nhan doi|dong y sua|dong y huy|ok sua luon|ok huy luon|ok cap nhat|dung roi sua giup|xac nhan sua)\b"
 )
+# "đúng rồi hủy giúp mình", "ừ hủy đi", "ok đổi luôn": đáp lại câu bot vừa hỏi xác nhận
+_POST_CONFIRM_YES_LOOSE_RE = re.compile(
+    r"^(?:(?:da|vang|u|uh|um|ok|oke|okay|dung|dung roi|chinh xac|chac|chac chan|chac roi|co|duoc|dong y|xac nhan|vay|roi|ua|a)(?: |$))+(?:(?:huy|sua|doi|cap nhat|lam) )?(?:(?:ca|nguyen|toan bo|don|dia chi|luon|di|giup|gium|nhe|nha|minh|em|a|ak|shop|cho|anh|chi) ?)*$"
+    r"|^(?:huy|sua|doi|cap nhat) (?:(?:ca|nguyen|toan bo) )?(?:don )?(?:luon|di|giup|gium|nhe|nha)(?: \w+){0,3}$"
+)
+# Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới": khách chọn đơn mới / chọn sửa đơn cũ
+REORDER_NEW_CHOICE_RE = re.compile(
+    r"\b(?:don moi|dat (?:them|moi|rieng)(?: don)?|them (?:1 |mot )?don|tao (?:1 |mot )?don(?: moi)?|don (?:khac|rieng|nua)|mua them|len don moi|dat lan nua)\b"
+)
+_REORDER_MODIFY_CHOICE_RE = re.compile(
+    r"\b(?:doi|sua|cap nhat|gop)(?: (?:lai|vao|luon))? (?:don|vao don)\b|\bdon (?:cu|nay|do|truoc|kia|vua (?:dat|chot))\b|\bdoi don\b"
+)
+_POST_CONFIRM_NEG_RE = re.compile(r"\b(?:khong|ko|chua|khoan|dung huy|thoi|giu)\b")
 _POST_CONFIRM_NO_RE = re.compile(
     r"\b(?:giu nguyen don|giu lai don|giu dia chi cu|thoi khong sua|thoi khong huy|khong huy nua|khong doi nua|huy thao tac)\b"
 )
@@ -71,7 +94,7 @@ _BUY_MORE_NEW_ORDER_RE = re.compile(
 
 # 8 Nhóm ý định tác động lên đơn vừa chốt
 _CANCEL_CONFIRMED_RE = re.compile(
-    r"\b(?:huy don|cho (?:minh|anh|chi|em) huy|khong lay don(?: nay| vua chot| vua dat)? nua|bo don vua dat|huy giup (?:minh|anh|chi|em) don)\b"
+    r"\b(?:huy (?:(?:ca|nguyen|toan bo) )?don|cho (?:minh|anh|chi|em) huy|khong lay don(?: nay| vua chot| vua dat)? nua|bo don vua dat|huy giup (?:minh|anh|chi|em) (?:(?:ca|nguyen|toan bo) )?don)\b"
 )
 
 _DELIVERY_SCHEDULE_RE = re.compile(
@@ -82,6 +105,8 @@ _DELIVERY_NOTE_RE = re.compile(
     r"\b(?:ghi chu(?: giao hang| them| don)?|dan shipper|nhan shipper|giao gio hanh chinh|gio hanh chinh|ngoai gio hanh chinh|goi truoc khi giao|alo truoc khi giao|giao buoi sang|giao buoi chieu|giao buoi toi|de o le tan|gui le tan|gui bao ve|de o bao ve|khong bam chuong|dung bam chuong)\b"
 )
 
+_COMPLAINS_TEXT_RE = re.compile(r"\b(?:doc roi|roi (?:ca )?mat|kho doc|kho hieu|dai (?:dong|qua)|ruom ra|nhieu chu)\b")
+
 _SWITCH_TO_BANK_RE = re.compile(
     r"\b(?:doi sang chuyen khoan|chuyen sang chuyen khoan|doi thanh chuyen khoan|thanh toan chuyen khoan|tra chuyen khoan|muon chuyen khoan|doi hinh thuc sang chuyen khoan|doi phuong thuc sang chuyen khoan)\b"
 )
@@ -90,18 +115,23 @@ _SWITCH_TO_COD_RE = re.compile(
 )
 
 _EDIT_PHONE_RE = re.compile(
-    r"\b(?:doi sdt|doi so dien thoai|sua sdt|sua so dien thoai|nhap nham so|nham sdt|nham so dien thoai|cap nhat sdt)\b"
+    r"\b(?:doi sdt|doi so dien thoai|sua sdt|sua so dien thoai|nhap nham so|nham sdt|nham so dien thoai|cap nhat sdt"
+    r"|(?:nhan|nhap|ghi|gui|de) (?:sai|nham|lon) (?:so|sdt)|sai (?:so dien thoai|sdt)|(?:so|sdt)(?: dien thoai)? dung (?:la|ne))\b"
 )
+_EDIT_NAME_RE = re.compile(r"\b(?:doi|sua|thay)(?: lai)? (?:ten )?(?:nguoi nhan|ten(?: nhan| tren don)?)\b(?! (?:mon|san pham))|\bnguoi nhan (?:doi|sua|chuyen) (?:lai )?(?:thanh|sang|la)\b")
 _EDIT_ADDRESS_RE = re.compile(
     r"\b(?:doi dia chi|sua dia chi|cap nhat dia chi|nhap nham dia chi|giao qua dia chi|doi sang dia chi|giao sang|chuyen dia chi|doi noi nhan)\b"
 )
 
 _MODIFY_ORDER_ITEMS_RE = re.compile(
-    r"\b(?:doi sang|doi thanh|doi vi|doi phan loai|doi mau|thay bang|sua don|tang len|tang so luong|giam xuong|giam con|giam so luong|bot di \d+|sua so luong)\b"
+    r"\b(?:doi sang|doi thanh|(?:doi|sua) don(?: hang)?(?: (?:vua|moi) (?:dat|chot)| nay| do| cu| luc nay| cua (?:minh|anh|chi|em|toi))?(?: lai)? (?:thanh|sang)|doi vi|doi phan loai|doi mau|thay bang|sua don|tang len|tang so luong|giam xuong|giam con|giam so luong|bot di \d+|sua so luong"
+    r"|(?:bot|giam) (?:cho (?:minh|anh|chi|em) )?(?:di |bo )?(?:\d{1,2}|mot|hai|ba) (?:hu|hop|loc|khay|goi|tui|chen|tho)"
+    r"|bo (?:\w+ ){1,6}?(?:ra|khoi don)|giu lai (?:\w+ ){1,6}?thoi|them (?:\w+ ){1,8}?vao don"
+    r"|(?:doi|chuyen) (?:giup |gium |cho minh |giup minh )?(?:sang|qua) (?:vi|loai|mau|hop|hu|loc))\b"
 )
 
 _ORDER_STATUS_CHECK_RE = re.compile(
-    r"\b(?:don(?: hang)? (?:minh|anh|chi|em) vua (?:dat|chot)|kiem tra don|trang thai don|don vua chot|bao gio giao don"
+    r"\bdon(?: hang)?(?: (?:nay|do|kia|vua roi|cua (?:minh|anh|chi|em)))? (?:het |tong |tat ca |la )*bao nhieu(?: tien)?\b(?! (?:tien )?(?:thi|duoc|moi|la)\b)|\b(?:don(?: hang)?(?: (?:cua |nay|do|vua dat|vua chot|minh|anh|chi|em|toi|tui)+)* ?(?:khi nao|bao gio|luc nao|chung nao|hom nao|may ngay|bao lau)(?: nua)?(?: thi)? (?:giao|toi|den|nhan|co)|don(?: hang)? (?:minh|anh|chi|em) vua (?:dat|chot)|kiem tra don|trang thai don|don vua chot|bao gio giao don"
     # "bạn có nhớ tôi chốt đơn nào không", "xác nhận đơn hàng trước", "đơn cũ của tôi"
     r"|(?:co )?nho\b.{0,30}\b(?:chot|dat) don|(?:da|tung) (?:chot|dat) don (?:hang )?nao"
     r"|xac nhan (?:lai )?don(?: hang)? (?:truoc|cu|hom truoc|lan truoc)"
@@ -116,8 +146,42 @@ _ORDER_RECALL_RE = re.compile(
 )
 
 
+# "đơn giao tới đâu rồi", "đơn hôm qua đi tới đâu", "hàng tới chưa"
+_TRACKING_RE = re.compile(
+    r"\b(?:giao|di|ve|chay|dang)? ?(?:toi|den) dau (?:roi|vay|the|a)\b|\bdon\b.{0,30}\b(?:giao|di) (?:toi|den) dau\b"
+    r"|\b(?:don|hang)(?: hang)?(?: cua (?:minh|toi|em|anh|chi))? (?:da |sap )?(?:giao|gui|di|toi|den|ve)(?: di| toi| den)? chua\b"
+)
+_SKU_PREFIX_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+ - |(\d+x )[A-Z][A-Z0-9-]{3,} \(([^()]*(?:\([^()]*\))?[^()]*)\)")
+
+
+def is_order_tracking_question(message: str) -> bool:
+    return bool(_TRACKING_RE.search(normalize_vn(message or "")))
+
+
+def public_items_text(items: list[dict[str, Any]] | None, summary: Any = "") -> str:
+    """Danh sách món để nói với khách: không có mã nội bộ, không có mã giảm giá."""
+    if items:
+        return ", ".join(f"{it['qty']} x {it['product_name']}" for it in items)
+    return _SKU_PREFIX_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}" if m.group(1) else "", str(summary or "")).split(" | [ƯU ĐÃI")[0]
+
+
+def _status_text(status: Any) -> str:
+    """Trạng thái đơn nói với khách, không lộ mã nội bộ."""
+    return {
+        "NEW": "đã ghi nhận, chưa giao", "CONFIRMED": "đã xác nhận, chưa giao", "PROCESSING": "đang chuẩn bị hàng", "PACKING": "đang chuẩn bị hàng",
+        "SHIPPING": "đang giao", "DELIVERING": "đang giao", "DELIVERED": "đã giao", "COMPLETED": "đã giao", "CANCELLED": "đã hủy",
+    }.get(str(status or "").upper(), "đã ghi nhận")
+
+
 def _fmt_vnd(amount: int) -> str:
     return f"{int(amount):,}".replace(",", ".") + "đ"
+
+
+def _new_recipient_name(message: str) -> str | None:
+    """"đổi người nhận là chị Lê Hiếu nhé" -> "Lê Hiếu"."""
+    m = re.search(r"(?:người nhận|nguoi nhan|tên|ten)(?: nhận| trên đơn| người nhận)?(?: (?:đổi|sửa|chuyển|doi|sua))?(?: (?:lại|thành|sang|là|lai|thanh|sang|la))+ (?:(?:anh|chị|cô|chú|bác|em|ông|bà|chi|co) )?([^,.;\d\n]{2,40})", message, re.IGNORECASE)
+    name = re.sub(r"(?: (?:nhé|nha|nhe|ạ|giúp|cho|em|mình|anh|chị|shop|luôn|với))+$", "", m[1].strip(), flags=re.IGNORECASE).strip() if m else ""
+    return name if name and 1 <= len(name.split()) <= 5 and all(w[:1].isupper() for w in name.split()) else None
 
 
 def has_post_order_signal(message: str) -> bool:
@@ -138,9 +202,11 @@ def has_post_order_signal(message: str) -> bool:
         or _SWITCH_TO_BANK_RE.search(combined)
         or _SWITCH_TO_COD_RE.search(combined)
         or _EDIT_PHONE_RE.search(combined)
+        or _EDIT_NAME_RE.search(raw_norm)
         or _EDIT_ADDRESS_RE.search(combined)
         or _MODIFY_ORDER_ITEMS_RE.search(combined)
         or _ORDER_STATUS_CHECK_RE.search(combined)
+        or _TRACKING_RE.search(raw_norm)
     )
 
 
@@ -312,15 +378,31 @@ def _extract_delivery_note_text(message: str) -> str:
 
 
 def _extract_new_address_for_post_order(message: str) -> str | None:
+    both = re.search(r"\b(?:đổi|sửa|chuyển)\s+(?:sang|thành|qua|về|lại)\s+(\d{1,4}[^,\n]*(?:,\s*[^,\n\d]{2,40}){0,3})", message, re.IGNORECASE)
+    if both and re.search(r"(?:địa chỉ|dia chi)", message, re.IGNORECASE):
+        cand = re.sub(r"[,\s]*(?:sđt|sdt|số|so)\b.*$", "", both.group(1), flags=re.IGNORECASE).strip(" .,;-")
+        cand = re.sub(r"\s+(?:giúp|nhé|nha|ạ|với)(?:\s+(?:mình|anh|chị|em|ạ|nhé|nha))*$", "", cand, flags=re.IGNORECASE).strip(" .,;-")
+        if len(cand) >= 8:
+            return cand
     m = re.search(
-        r"(?:đổi địa chỉ(?:\s+nhận(?:\s+hàng)?)?(?:\s+sang|\s+thành|\s+về|\s+qua|\s+là)?|sửa địa chỉ(?:\s+sang|\s+thành|\s+là)?|cập nhật địa chỉ(?:\s+là)?|giao\s+(?:qua|sang|về|tới)(?:\s+địa\s+chỉ)?|đổi\s+nơi\s+nhận(?:\s+sang|\s+về)?)\s*[:\-]?\s*([^\n;?]{5,180})",
+        r"(?:đổi địa chỉ(?:\s+(?:nhận|giao)(?:\s+hàng)?)?(?:\s+sang|\s+thành|\s+về|\s+qua|\s+là)?|sửa địa chỉ(?:\s+(?:nhận|giao)(?:\s+hàng)?)?(?:\s+sang|\s+thành|\s+là)?|cập nhật địa chỉ(?:\s+(?:nhận|giao)(?:\s+hàng)?)?(?:\s+là|\s+thành|\s+sang)?|giao\s+(?:qua|sang|về|tới)(?:\s+địa\s+chỉ)?|đổi\s+nơi\s+nhận(?:\s+sang|\s+về)?)\s*[:\-]?\s*([^\n;?]{5,180})",
         message,
         re.IGNORECASE,
     )
     if m:
-        cand = m.group(1).strip(" .,;-")
+        cand = re.sub(r"\s*\((?:đơn|don)\s+[A-Za-z0-9-]+\)", "", m.group(1)).strip(" .,;-")
+        cand = re.sub(
+            r"^(?:cho\s+)?(?:đơn|don)(?:\s+(?:hàng|hang|vừa đặt|vua dat|vừa chốt|vua chot|mới đặt|moi dat|cũ|cu|này|nay|trước|truoc))*\s*(?:sang|thành|về|qua|là|tới|:)?\s*",
+            "",
+            cand,
+            flags=re.IGNORECASE,
+        ).strip(" .,;-")
+        cand = re.sub(r"^(?:địa chỉ|dia chi)(?:\s+(?:mới|moi|nhận hàng|giao hàng))?\s*(?:là|la|:)\s*", "", cand, flags=re.IGNORECASE).strip(" .,;-")
         cand = re.sub(r"\s+(?:giúp|nhé|nha|ạ|với)(?:\s+(?:mình|anh|chị|em|ạ|nhé|nha))*$", "", cand, flags=re.IGNORECASE).strip(" .,;-")
-        if len(cand) >= 5:
+        if len(cand) >= 5 and not re.fullmatch(
+            r"(?:giao|nhan|gui|ship)(?: hang)?|(?:giao|nhan) hang(?: moi)?|moi|khac|(?:dia chi )?(?:nhan|giao) hang|(?:dia chi )?(?:moi|khac)|cai khac",
+            normalize_vn(cand),
+        ):
             return cand
     return None
 
@@ -361,6 +443,25 @@ def _match_product_from_segment(seg: str, catalog: CatalogStore) -> dict[str, An
     return matched[0] if len(matched) == 1 else None
 
 
+_SKU_PARTS_RE = re.compile(r"^(DT|KN)-([A-Z]+\d+)([A-Z0-9]*)$")
+
+
+def _keep_brand_and_pack(target: dict[str, Any], current_item: dict[str, Any], seg: str, catalog: CatalogStore) -> dict[str, Any]:
+    """Khách chỉ nói vị ("đổi thành yến có đường") khi đơn đang là hộp quà DTNest: giữ hãng và quy cách đang đặt."""
+    t = _SKU_PARTS_RE.match(str(target.get("product_code") or ""))
+    c = _SKU_PARTS_RE.match(str(current_item.get("product_code") or ""))
+    if not t or not c:
+        return target
+    n = normalize_vn(seg)
+    said_brand = bool(re.search(r"\b(?:dtnest|dt nest|khanest|kha nest|dt|kn)\b", n))
+    said_pack = bool(re.search(r"\b(?:hop|hu|loc|khay|goi|tui|le|70ml|6 hu)\b", n))
+    code = f"{t.group(1) if said_brand else c.group(1)}-{t.group(2)}{t.group(3) if said_pack else c.group(3)}"
+    alt = catalog.get_by_code(code)
+    if alt and alt.get("in_stock") and alt["product_code"] != current_item.get("product_code"):
+        return alt
+    return target
+
+
 def _parse_post_order_items_modification(
     message: str,
     current_items: list[dict[str, Any]],
@@ -374,12 +475,110 @@ def _parse_post_order_items_modification(
         return (None, None)
     norm = normalize_vn(message)
 
+    # 0. "đổi đơn thành 2 hũ yến tứ vị": thay cả đơn bằng danh sách mới
+    whole = re.search(r"(?:đổi|sửa|doi|sua)\s+(?:đơn|don)(?:\s+(?:hàng|hang))?(?:\s+(?:vừa|mới)\s+(?:đặt|chốt)|\s+(?:này|đó|cũ|lúc nãy))?(?:\s+(?:lại|lai))?\s+(?:thành|sang|thanh)\s+([^\n?]+)", message, re.IGNORECASE)
+    if whole and re.search(r"\d+\s*[^\W\d]+\s+[^\W\d]+", whole.group(1)):
+        from app.mvp_engine import _extract_item_requests
+
+        found, err = _extract_item_requests("đặt " + whole.group(1).strip(), catalog, [], False, None)
+        if found:
+            return (
+                [
+                    {
+                        "product_code": p["product_code"], "product_name": p["product_name"], "qty": int(q),
+                        "unit_price_vnd": int(p["price_vnd"]), "line_total_vnd": int(p["price_vnd"]) * int(q), "image_url": p.get("image_url"),
+                    }
+                    for p, q in found
+                ],
+                None,
+            )
+        if err:
+            return (None, err)
+
+    def _line(p: dict[str, Any], q: int) -> dict[str, Any]:
+        return {"product_code": p["product_code"], "product_name": p["product_name"], "qty": int(q), "unit_price_vnd": int(p["price_vnd"]),
+                "line_total_vnd": int(p["price_vnd"]) * int(q), "image_url": p.get("image_url")}
+
+    def _which(seg: str) -> int | None:
+        """Món trong đơn khớp đoạn khách nói ("hộp thạch thanh"): theo mã khớp, rồi theo số từ trùng tên."""
+        prod = _match_product_from_segment(seg, catalog)
+        for i, it in enumerate(current_items):
+            if prod and it["product_code"] == prod["product_code"]:
+                return i
+        words = set(normalize_vn(seg).split()) - {"hop", "hu", "loc", "khay", "goi", "tui", "chen", "cai", "mon", "luon", "di", "nha", "shop", "ra", "thoi"}
+        scores = [(len(words & set(normalize_vn(str(it.get("product_name") or "")).split())), i) for i, it in enumerate(current_items)]
+        scores.sort(reverse=True)
+        if scores and scores[0][0] >= 1 and (len(scores) == 1 or scores[0][0] > scores[1][0]):
+            return scores[0][1]
+        return None
+
+    # "bớt 1 lốc": đơn một món thì trừ bớt, còn ít nhất 1
+    less = re.search(r"\b(?:bot|giam) (?:cho (?:minh|anh|chi|em) )?(?:di |bo )?(\d{1,2}|mot|hai|ba) (hu|hop|loc|khay|goi|tui|chen|tho)\b", norm)
+    if less and len(current_items) == 1:
+        cur = catalog.get_by_code(current_items[0]["product_code"]) or {}
+        unit_head = normalize_vn(str(cur.get("unit") or "")).split()[:1]
+        left = int(current_items[0]["qty"]) - (int(less[1]) if less[1].isdigit() else {"mot": 1, "hai": 2, "ba": 3}[less[1]])
+        if cur and unit_head == [less[2]] and left >= 1:
+            return ([_line(cur, left)], None)
+
+    # "bỏ hộp thạch thanh ra luôn", "giữ lại hộp chè 4 chén thôi": bỏ món khỏi đơn đã chốt
+    drop_m = re.search(r"\bbo (.+?) (?:ra|khoi don)\b", norm)
+    keep_m = re.search(r"\bgiu lai (.+?) thoi\b", norm)
+    if (drop_m or keep_m) and len(current_items) >= 2:
+        keep_idx = _which(keep_m.group(1)) if keep_m else None
+        drop_idx = _which(drop_m.group(1)) if drop_m else None
+        if keep_idx is not None and (drop_idx is None or drop_idx != keep_idx):
+            return ([dict(current_items[keep_idx])], None)
+        if drop_idx is not None:
+            return ([dict(x) for i, x in enumerate(current_items) if i != drop_idx], None)
+        return (None, "Dạ mình muốn bỏ món nào trong đơn ạ? Đơn đang có: " + ", ".join(f"{it['product_name']} x{it['qty']}" for it in current_items) + ".")
+
+    # "thêm 1 lốc trẻ em KhaNest canxi vào đơn vừa rồi": thêm món vào đơn đã chốt
+    add_m = re.search(r"(?:thêm|them)\s+(.+?)\s+(?:vào|vao)\s+(?:đơn|don)\b", message, re.IGNORECASE)
+    if add_m:
+        from app.mvp_engine import _extract_item_requests
+
+        bare = re.fullmatch(r"(\d{1,3}) ?(hu|hop|loc|khay|goi|tui|chen|tho|cai|phan)?(?: (?:nua|nhe|nha|a))*", normalize_vn(add_m.group(1)).strip())
+        if bare:
+            def _unit_head(code: str) -> str:
+                u = normalize_vn(str((catalog.get_by_code(code) or {}).get("unit") or "")).split()
+                return u[0] if u else ""
+            cands = [i for i, it in enumerate(current_items) if bare.group(2) in (None, "cai", "phan") or _unit_head(it["product_code"]) == bare.group(2)]
+            if len(cands) == 1:
+                merged = [dict(x) for x in current_items]
+                hit = merged[cands[0]]
+                cur = catalog.get_by_code(hit["product_code"])
+                if cur:
+                    merged[cands[0]] = _line(cur, int(hit["qty"]) + int(bare.group(1)))
+                    return (merged, None)
+        found, err = _extract_item_requests("đặt " + add_m.group(1).strip(), catalog, [], False, None)
+        if found:
+            merged = [dict(x) for x in current_items]
+            for p, q in found:
+                hit = next((x for x in merged if x["product_code"] == p["product_code"]), None)
+                if hit:
+                    hit.update(_line(p, int(hit["qty"]) + int(q)))
+                else:
+                    merged.append(_line(p, q))
+            return (merged, None)
+        return (None, err or "Dạ mình muốn thêm món nào vào đơn ạ? Mình nhắn giúp em tên món và số lượng nhé.")
+
     # 1. Mẫu 'đổi [A] sang/thành [B]' hoặc 'đổi sang [B]'
     swap_m = re.search(
         r"(?:đổi|thay)\s+(?:từ\s+|món\s+|vị\s+|loại\s+)?(.*?)\s*(?:sang|thành|bằng|qua)\s+([^\n?]+)",
         message,
         re.IGNORECASE,
     )
+    # "đổi thành 2 hũ được không": chỉ đổi số lượng, cùng quy cách đang có trong đơn
+    qty_only = re.search(r"\b(?:doi|sua|chuyen)(?: don(?: hang)?(?: (?:vua|moi) (?:dat|chot)| nay| do| cu| luc nay)?)?(?: (?:thanh|sang|lai|qua))* (\d{1,3}) ?(hu|hop|loc|khay|goi|tui|chen|tho|cai|phan)?(?: (?:duoc|dc|khong|ko|k|nhe|nha|a|di|giup|minh|em|anh|chi|shop|voi|cho|gium|luon|nhen))*$", normalize_vn(re.split(r"[,.;!?]", message)[0]).strip())
+    if qty_only and len(current_items) == 1:
+        unit_word = normalize_vn(str((catalog.get_by_code(current_items[0]["product_code"]) or {}).get("unit") or "")).split()
+        if qty_only.group(2) in (None, "cai", "phan") or (unit_word and unit_word[0] == qty_only.group(2)):
+            cur = catalog.get_by_code(current_items[0]["product_code"]) or {}
+            q_new = int(qty_only.group(1))
+            if q_new >= 1 and cur:
+                return ([_line(cur, q_new)], None)
+            swap_m = None
     if swap_m:
         src_seg = swap_m.group(1).strip()
         dst_seg = swap_m.group(2).strip()
@@ -410,6 +609,7 @@ def _parse_post_order_items_modification(
             if len(same_cat_idxs) == 1:
                 idx_to_replace = same_cat_idxs[0]
 
+        target_prod = _keep_brand_and_pack(target_prod, current_items[idx_to_replace], dst_seg_clean or dst_seg, catalog)
         qty_m = re.search(r"\b(\d+)\s*(?:hộp|hũ|gói|lốc|khay|chén|thố|túi)\b", dst_seg_clean, re.IGNORECASE)
         new_items = [dict(x) for x in current_items]
         new_qty = int(qty_m.group(1)) if qty_m else int(new_items[idx_to_replace]["qty"])
@@ -425,7 +625,10 @@ def _parse_post_order_items_modification(
         return (new_items, None)
 
     # 2. Tăng / Giảm / Đổi số lượng ('tăng lên 4 hộp', 'giảm còn 1 hộp', 'sửa số lượng thành 3', 'bớt đi 1 hộp')
-    qty_set_m = re.search(r"\b(?:tang len|giam xuong|giam con|doi thanh|sua thanh|sua so luong(?: thanh| la)?|lay)\s+(\d+)\b", norm)
+    qty_set_m = re.search(
+        r"\b(?:tang len|giam xuong|giam con|doi thanh|doi sang|doi lai|sua thanh|sua so luong(?:\s+(?:don(?:\s+(?:vua|moi)\s+(?:dat|chot))?|hang|nay|cu))?(?:\s+(?:len|xuong|thanh|la|con))?|lay)\s+(\d+)\b",
+        norm,
+    )
     qty_delta_sub_m = re.search(r"\b(?:bot(?: di)?|giam(?: di)?)\s+(\d+)\b", norm)
     qty_delta_add_m = re.search(r"\b(?:tang(?: them)?)\s+(\d+)\b", norm)
     if qty_set_m or qty_delta_sub_m or qty_delta_add_m:
@@ -520,6 +723,8 @@ async def _locked_order_handoff_response(
         f"Em đã chuyển gấp yêu cầu của anh/chị kèm mã đơn {oid} sang nhân viên phụ trách (Mã phiếu: {sup_id}) "
         "để kiểm tra trực tiếp với bộ phận kho/vận chuyển và báo lại anh/chị ngay nhé ạ!"
     )
+    if st == "SHIPPING" and re.search(r"\b(?:huy|khong (?:nhan|lay|mua) nua|tu choi)\b", normalize_vn(user_request)):
+        handoff_res["reply"] += " Hàng đúng đơn, không lỗi mà mình từ chối nhận lúc giao thì chịu phí hoàn hàng bằng phí ship ạ."
     return handoff_res
 
 
@@ -616,6 +821,7 @@ async def try_handle_post_order_turn(
     raw_norm = normalize_vn(message)
     slang_norm = normalize_messenger_slang(message)
     combined_norm = f"{raw_norm} {slang_norm}".strip()
+    said_norm = re.sub(r"[^\w]+", " ", raw_norm).strip()  # "chắc rồi, hủy giúp chị": dấu phẩy không làm trượt câu đồng ý
 
     # 1. XỬ LÝ HOÀN TÁC 1 CHẠM (UNDO)
     if _UNDO_TRIGGER_RE.search(raw_norm) and ctx.get("last_order_revision_id"):
@@ -653,7 +859,7 @@ async def try_handle_post_order_turn(
                 "reply": (
                     f"Dạ em đã hoàn tác ({sum_txt}) và khôi phục đơn hàng {oid} về nguyên trạng trước đó rồi ạ:\n"
                     f"- Người nhận: {restored_order['customer_name']} ({restored_order['customer_phone']}) – {restored_order['shipping_address']}\n"
-                    f"- Sản phẩm: {restored_order['items_summary']}\n"
+                    f"- Sản phẩm: {public_items_text(restored_order.get('items'), restored_order['items_summary'])}\n"
                     f"- Tổng thanh toán: {_fmt_vnd(restored_order['total_vnd'])} ({restored_order['payment_method']})"
                 ),
                 "business_state": "POST_ORDER_UNDONE",
@@ -672,6 +878,39 @@ async def try_handle_post_order_turn(
     pending = ctx.get("pending_post_order_confirm")
     if isinstance(pending, dict) and pending.get("action"):
         p_action = pending["action"]
+
+        # 2Z. Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới" (khách đặt lại đúng món của đơn vừa chốt)
+        if pending.get("reorder_message") and not REORDER_NEW_CHOICE_RE.search(raw_norm) and (
+            _REORDER_MODIFY_CHOICE_RE.search(raw_norm)
+            or _POST_CONFIRM_YES_LOOSE_RE.match(said_norm) and not _POST_CONFIRM_NEG_RE.search(raw_norm)
+        ):
+            ctx["pending_post_order_confirm"] = None
+            await mvp_engine._save_ctx(session_id, ctx)
+            cmd = str(pending.get("probe_command") or "")
+            if cmd:
+                probe = await try_handle_post_order_turn(
+                    session_id=session_id, message=cmd, ctx=ctx, catalog=catalog, promotions=promotions,
+                    storage=storage, sheets_store=sheets_store, mvp_engine=mvp_engine,
+                )
+                # Khách đã chọn "đổi đơn" rồi: chỉ hỏi khách một lần, áp luôn thay vì hỏi xác nhận lần hai
+                if probe and (ctx.get("pending_post_order_confirm") or {}).get("action") in ("CONFIRM_PROBE_APPLY", "CONFIRM_REPRICE_ITEMS"):
+                    return await try_handle_post_order_turn(
+                        session_id=session_id, message="đúng rồi", ctx=ctx, catalog=catalog, promotions=promotions,
+                        storage=storage, sheets_store=sheets_store, mvp_engine=mvp_engine,
+                    ) or probe
+                return probe
+            oid_r = str(pending.get("order_id") or "")
+            return {
+                "status": "ok",
+                "reply": f"Dạ mình nhắn giúp em muốn đổi đơn {oid_r} thành loại nào hoặc số lượng bao nhiêu nhé.",
+                "business_state": "CONSULTING",
+                "reference_id": oid_r or None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": None,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
 
         # 2A. Khách đang chọn 1 trong >= 2 đơn chưa xuất kho
         if p_action == "SELECT_ORDER":
@@ -714,6 +953,24 @@ async def try_handle_post_order_turn(
                     "integration_mode": "local_mvp_engine",
                 }
 
+        # 2A-2. Bot vừa xin SĐT/địa chỉ mới cho đơn đã chốt: tin kế tiếp chỉ cần gửi đúng thông tin đó
+        if p_action in ("AWAIT_NEW_PHONE", "AWAIT_NEW_ADDR") and pending.get("order_id"):
+            oid_w = str(pending["order_id"])
+            if p_action == "AWAIT_NEW_PHONE":
+                ph_new = find_valid_phone(message)
+                synth = f"đổi sđt sang {ph_new} (đơn {oid_w})" if ph_new else ""
+            else:
+                addr_like = len(message.strip()) >= 8 and "?" not in message and (
+                    re.search(r"\d", message) or re.search(r"\b(?:phuong|quan|huyen|duong|xa|thi tran|thanh pho|tinh|tp|ap|thon|khom)\b", raw_norm)
+                )
+                synth = f"đổi địa chỉ sang {message.strip()} (đơn {oid_w})" if addr_like else ""
+            ctx["pending_post_order_confirm"] = None
+            await mvp_engine._save_ctx(session_id, ctx)
+            return await try_handle_post_order_turn(
+                session_id=session_id, message=synth or message, ctx=ctx, catalog=catalog, promotions=promotions,
+                storage=storage, sheets_store=sheets_store, mvp_engine=mvp_engine,
+            )
+
         # 2B. Khách bấm Từ chối / Giữ nguyên đơn cũ ở bước xác nhận 1 bước
         if _POST_CONFIRM_NO_RE.search(raw_norm) or raw_norm in ("khong", "thoi", "giu nguyen"):
             oid_keep = str(pending.get("order_id") or "")
@@ -734,7 +991,11 @@ async def try_handle_post_order_turn(
         # 2C. Khách bấm Đồng ý / Xác nhận ở bước xác nhận 1 bước
         is_yes = bool(
             _POST_CONFIRM_YES_RE.search(raw_norm)
+            or (_POST_CONFIRM_YES_LOOSE_RE.match(said_norm) and not _POST_CONFIRM_NEG_RE.search(raw_norm))
             or raw_norm in ("dong y", "ok", "oke", "vang", "dung", "dung roi", "xac nhan", "co", "sua luon", "huy luon")
+            # "ok cảm ơn shop, để đợt sau mình đặt lại" khi bot vừa hỏi xác nhận hủy: đồng ý hủy
+            or p_action == "CONFIRM_CANCEL" and bool(re.match(r"(?:ok|oke|okay|u|uh|vang|da|duoc|dong y)\b", raw_norm))
+            and bool(re.search(r"\b(?:dot sau|lan sau|de sau|hom khac|dip khac)\b|\bdat lai\b", raw_norm)) and not _POST_CONFIRM_NEG_RE.search(raw_norm)
         )
         if is_yes and pending.get("order_id"):
             target_oid = str(pending["order_id"])
@@ -759,7 +1020,8 @@ async def try_handle_post_order_turn(
                     mutator_fn=_cancel_mut,
                     success_reply_builder=lambda u, _r: (
                         f"Dạ em đã hủy thành công đơn hàng {target_oid} trên hệ thống theo yêu cầu của anh/chị rồi ạ "
-                        "(nếu đổi ý ngay lập tức anh/chị có thể bấm Hoàn tác bên dưới). Khi nào muốn đặt mẫu khác anh/chị cứ nhắn em nhé!"
+                        "(nếu đổi ý ngay lập tức anh/chị có thể bấm Hoàn tác bên dưới). "
+                        + ("Em cảm ơn anh/chị, khi nào cần đặt lại anh/chị cứ nhắn em nhé!" if re.search(r"\b(?:cam on|thank|thanks|tks)\b", normalize_vn(message)) else "Khi nào muốn đặt mẫu khác anh/chị cứ nhắn em nhé!")
                     ),
                     allow_undo_button=True,
                 )
@@ -848,7 +1110,7 @@ async def try_handle_post_order_turn(
                     mutator_fn=_items_mut,
                     success_reply_builder=lambda u, _r: (
                         f"Dạ em đã cập nhật đơn hàng {target_oid} thành công ạ:\n"
-                        f"- Chi tiết mới: {new_summary}\n"
+                        f"- Chi tiết mới: {public_items_text((u or {}).get('items'), new_summary)}\n"
                         f"- Tổng tiền thanh toán: {_fmt_vnd(old_total)} → {_fmt_vnd(new_total)}"
                     ),
                 )
@@ -896,11 +1158,12 @@ async def try_handle_post_order_turn(
 
     wants_cancel = bool(_CANCEL_CONFIRMED_RE.search(combined_norm))
     wants_schedule = bool(_DELIVERY_SCHEDULE_RE.search(combined_norm))
-    wants_note = bool(_DELIVERY_NOTE_RE.search(combined_norm))
+    wants_note = bool(_DELIVERY_NOTE_RE.search(combined_norm)) and not _COMPLAINS_TEXT_RE.search(combined_norm)  # "sao ghi chú nhiều đọc rối" là góp ý cách trình bày, không phải ghi chú giao hàng
     wants_bank = bool(_SWITCH_TO_BANK_RE.search(combined_norm))
     wants_cod = bool(_SWITCH_TO_COD_RE.search(combined_norm))
     wants_phone_edit = bool(_EDIT_PHONE_RE.search(combined_norm))
     wants_addr_edit = bool(_EDIT_ADDRESS_RE.search(combined_norm))
+    new_name = _new_recipient_name(message) if _EDIT_NAME_RE.search(raw_norm) else None
     wants_item_mod = bool(_MODIFY_ORDER_ITEMS_RE.search(combined_norm)) and not has_new_purchase_verb
     wants_voucher = bool(v_code_turn) and not has_new_purchase_verb
     is_tracking_shipper_query = bool(re.search(r"\b(?:dang toi dau|vi tri shipper|tra cuu don hang|kiem tra don hang)\b", combined_norm))
@@ -908,6 +1171,7 @@ async def try_handle_post_order_turn(
         (not is_tracking_shipper_query)
         and (_ORDER_STATUS_CHECK_RE.search(combined_norm) or (explicit_oid and not has_new_purchase_verb))
     )
+    wants_tracking = bool(_TRACKING_RE.search(raw_norm)) and not explicit_oid
 
     any_post_order_signal = (
         wants_cancel
@@ -916,10 +1180,12 @@ async def try_handle_post_order_turn(
         or wants_bank
         or wants_cod
         or wants_phone_edit
+        or new_name
         or wants_addr_edit
         or wants_item_mod
         or wants_voucher
         or wants_status_check
+        or wants_tracking
     )
     if not any_post_order_signal:
         return None
@@ -939,6 +1205,15 @@ async def try_handle_post_order_turn(
             customer_phone=known_phone,
             fb_psid=str(ctx.get("fb_psid") or "") or None,
         )
+        # Đơn chỉ trùng SĐT mà khác tên người nhận là đơn của người khác: không đưa ra cho khách này
+        own_name = normalize_vn(str((prof or {}).get("customer_name") or ""))
+        own_psid = str(ctx.get("fb_psid") or "")
+        session_orders = [
+            o for o in session_orders
+            if str(o.get("session_id") or "") == str(session_id)
+            or (own_psid and str(o.get("customer_psid") or "") == own_psid)
+            or (own_name and normalize_vn(str(o.get("customer_name") or "")) == own_name)
+        ]
 
     target_order: dict[str, Any] | None = None
     if explicit_oid:
@@ -960,6 +1235,34 @@ async def try_handle_post_order_turn(
                 "integration_mode": "local_mvp_engine",
             }
     else:
+        if wants_tracking and not (wants_cancel or wants_item_mod or wants_addr_edit or wants_phone_edit):
+            latest = session_orders[0] if session_orders else None
+            if latest is None:
+                track = "Dạ anh/chị cho em xin mã đơn hoặc số điện thoại đặt hàng, em nhờ nhân viên kiểm tra rồi báo mình ngay ạ."
+            elif latest["order_status"] == "CANCELLED":
+                track = "Dạ đơn gần nhất của mình đã hủy rồi ạ. Anh/chị cần đặt lại thì nhắn em nhé."
+            else:
+                loc = extract_shipping_location_info(str(latest.get("shipping_address") or ""))
+                local = bool(loc and loc["zone"] in ("nha_trang_local", "nha_trang_hotel"))
+                place = loc["label"] if loc else str(latest.get("shipping_address") or "").split(",")[-1].strip()
+                if len(place.split()) > 4 or re.search(r"\d", place):
+                    place = ""
+                eta = "giao nội thành Nha Trang khoảng 2–4 giờ" if local else f"{'về ' + place if place else 'giao đi tỉnh'} khoảng 2–4 ngày làm việc"
+                if latest["order_status"] in ("NEW", "CONFIRMED", "NEW_FACEBOOK"):
+                    track = f"Dạ đơn {latest['order_id']} bên em đã nhận, đang chuẩn bị và chưa giao ạ. Thời gian giao {eta.replace('giao ', '', 1)} ạ."
+                else:
+                    track = f"Dạ đơn của mình đã được ghi nhận, {eta} ạ. Đang giao tới đâu em xin phép kiểm tra rồi báo anh/chị nhé."
+            return {
+                "status": "ok",
+                "reply": track,
+                "business_state": "CONSULT_MISSING_FIELD",
+                "reference_id": latest["order_id"] if latest else None,
+                "session_id": session_id,
+                "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+                "draft_order": None,
+                "images": [],
+                "integration_mode": "local_mvp_engine",
+            }
         if not session_orders:
             if wants_status_check and _ORDER_RECALL_RE.search(combined_norm):
                 # Khách hỏi lại đơn cũ nhưng phiên/hồ sơ này chưa có đơn đã chốt -> nói rõ, xin mã đơn (không đoán, không lộ đơn người khác)
@@ -983,7 +1286,7 @@ async def try_handle_post_order_turn(
         # Chỉ tra cứu trạng thái đơn vừa chốt (không sửa/hủy)
         is_mutation_intent = (
             wants_cancel or wants_schedule or wants_note or wants_bank or wants_cod
-            or wants_phone_edit or wants_addr_edit or wants_item_mod or wants_voucher
+            or wants_phone_edit or new_name or wants_addr_edit or wants_item_mod or wants_voucher
         )
         if not is_mutation_intent and wants_status_check:
             latest = session_orders[0]
@@ -991,7 +1294,7 @@ async def try_handle_post_order_turn(
             return {
                 "status": "ok",
                 "reply": (
-                    f"Dạ đơn hàng gần nhất của anh/chị là {latest['order_id']} (Trạng thái: {latest['order_status']}):\n"
+                    f"Dạ đơn hàng gần nhất của anh/chị là {latest['order_id']} ({_status_text(latest['order_status'])}):\n"
                     f"- Người nhận: {latest['customer_name']} ({latest['customer_phone']}) – {latest['shipping_address']}\n"
                     f"- Chi tiết: {latest['items_summary']}\n"
                     f"- Tổng thanh toán: {_fmt_vnd(latest['total_vnd'])} ({latest['payment_method']}){note_line}\n"
@@ -1019,7 +1322,7 @@ async def try_handle_post_order_turn(
             lines = ["Dạ hiện anh/chị đang có nhiều hơn 1 đơn hàng chưa xuất kho trên hệ thống:"]
             qrs = []
             for idx, uo in enumerate(unshipped[:4], start=1):
-                lines.append(f"{idx}. {uo['order_id']}: {uo['items_summary']} – Tổng {_fmt_vnd(uo['total_vnd'])}")
+                lines.append(f"{idx}. {uo['order_id']}: {public_items_text(uo.get('items'), uo['items_summary'])} – Tổng {_fmt_vnd(uo['total_vnd'])}")
                 qrs.append({"label": f"Chọn đơn {uo['order_id']}", "message": uo["order_id"]})
             qrs.append({"label": "Giữ nguyên không sửa nữa", "message": "Giữ nguyên đơn cũ"})
             lines.append("Anh/chị muốn áp dụng thay đổi vừa rồi cho mã đơn nào ạ?")
@@ -1047,16 +1350,16 @@ async def try_handle_post_order_turn(
     # Nếu chỉ hỏi kiểm tra đơn cụ thể DT-... mà không có lệnh sửa
     is_mutation_intent = (
         wants_cancel or wants_schedule or wants_note or wants_bank or wants_cod
-        or wants_phone_edit or wants_addr_edit or wants_item_mod or wants_voucher
+        or wants_phone_edit or new_name or wants_addr_edit or wants_item_mod or wants_voucher
     )
     if not is_mutation_intent:
         note_line = f"\n- Ghi chú giao hàng: {target_order['delivery_note']}" if target_order.get("delivery_note") else ""
         return {
             "status": "ok",
             "reply": (
-                f"Dạ thông tin đơn hàng {oid} (Trạng thái: {target_order['order_status']}):\n"
+                f"Dạ thông tin đơn hàng {oid} ({_status_text(target_order['order_status'])}):\n"
                 f"- Người nhận: {target_order['customer_name']} ({target_order['customer_phone']}) – {target_order['shipping_address']}\n"
-                f"- Chi tiết: {target_order['items_summary']}\n"
+                f"- Chi tiết: {public_items_text(target_order.get('items'), target_order['items_summary'])}\n"
                 f"- Tổng thanh toán: {_fmt_vnd(target_order['total_vnd'])} ({target_order['payment_method']}){note_line}"
             ),
             "business_state": "CONSULTING",
@@ -1096,8 +1399,7 @@ async def try_handle_post_order_turn(
         return {
             "status": "ok",
             "reply": (
-                f"{probe_prefix}Dạ đơn hàng {oid} ({target_order['items_summary']} – Tổng {_fmt_vnd(target_order['total_vnd'])}) "
-                "hiện chưa xuất kho. Anh/chị xác nhận muốn hủy đơn hàng này đúng không ạ?"
+                f"{probe_prefix}{'Anh/chị' if probe_prefix else 'Dạ anh/chị'} xác nhận muốn hủy đơn hàng {oid} ({public_items_text(target_order.get('items'), target_order['items_summary'])} – Tổng {_fmt_vnd(target_order['total_vnd'])}) đúng không ạ?"
             ),
             "business_state": "POST_ORDER_AWAIT_CONFIRM",
             "reference_id": oid,
@@ -1282,16 +1584,39 @@ async def try_handle_post_order_turn(
             )
         return res
 
+    # D0. ĐỔI TÊN NGƯỜI NHẬN
+    if new_name and not wants_phone_edit and not wants_addr_edit:
+        old_name = str(target_order["customer_name"])
+
+        def _name_mut(rec: dict[str, Any]) -> dict[str, Any]:
+            rec["customer_name"] = new_name
+            return rec
+
+        return await _apply_confirmed_order_mutation_and_sync(
+            storage=storage,
+            sheets_store=sheets_store,
+            mvp_engine=mvp_engine,
+            ctx=ctx,
+            session_id=session_id,
+            order_id=oid,
+            action_type="UPDATE_RECIPIENT_NAME",
+            change_summary=f"Người nhận: {old_name} → {new_name}",
+            user_request=message,
+            mutator_fn=_name_mut,
+            success_reply_builder=lambda u, _r: f"Dạ em đã đổi người nhận đơn {oid} từ {old_name} thành {new_name} rồi ạ. Số điện thoại và địa chỉ vẫn giữ như cũ.",
+        )
+
     # D. ĐỔI SĐT HOẶC ĐỊA CHỈ NHẬN HÀNG
     if wants_phone_edit or wants_addr_edit:
-        m_phone = VALID_PHONE_10_RE.search(message)
-        new_phone = m_phone.group(1) if m_phone else None
+        new_phone = find_valid_phone(message)
         new_addr = _extract_new_address_for_post_order(message) if wants_addr_edit else None
 
         if wants_phone_edit and not new_phone and not wants_addr_edit:
+            ctx["pending_post_order_confirm"] = {"action": "AWAIT_NEW_PHONE", "order_id": oid}
+            await mvp_engine._save_ctx(session_id, ctx)
             return {
                 "status": "ok",
-                "reply": f"Dạ đơn {oid} vẫn chưa xuất kho ạ. Anh/chị nhắn giúp em số điện thoại mới đủ 10 chữ số (ví dụ: Đổi SĐT sang 0905123456) để em cập nhật ngay nhé!",
+                "reply": f"Dạ đơn {oid} vẫn chưa xuất kho ạ. Anh/chị nhắn giúp em số điện thoại mới (bắt đầu bằng 0 hoặc 84, ví dụ: Đổi SĐT sang 0905123456) để em cập nhật ngay nhé!",
                 "business_state": "CONSULTING",
                 "reference_id": oid,
                 "session_id": session_id,
@@ -1301,6 +1626,8 @@ async def try_handle_post_order_turn(
                 "integration_mode": "local_mvp_engine",
             }
         if wants_addr_edit and not new_addr and not new_phone:
+            ctx["pending_post_order_confirm"] = {"action": "AWAIT_NEW_ADDR", "order_id": oid}
+            await mvp_engine._save_ctx(session_id, ctx)
             return {
                 "status": "ok",
                 "reply": f"Dạ đơn {oid} vẫn chưa xuất kho ạ. Anh/chị nhắn giúp em địa chỉ nhận hàng mới chi tiết (kèm quận/huyện, tỉnh/thành) để em cập nhật ngay nhé!",
@@ -1315,6 +1642,8 @@ async def try_handle_post_order_turn(
 
         if new_addr:
             old_addr = target_order["shipping_address"]
+            if not extract_shipping_location_info(new_addr) and "," not in new_addr and "," in str(old_addr) and extract_shipping_location_info(str(old_addr)):
+                new_addr = f"{new_addr}, {str(old_addr).split(',', 1)[1].strip()}"  # "17 Quang Trung mới đúng": chỉ sửa số nhà, giữ phường/thành phố cũ
             sub_after = int(target_order["total_vnd"])
             old_bucket, old_fs, _ = classify_shipping_zone_bucket(old_addr, sub_after)
             new_bucket, new_fs, new_zone_lbl = classify_shipping_zone_bucket(new_addr, sub_after)
@@ -1452,9 +1781,10 @@ async def try_handle_post_order_turn(
                     "status": "ok",
                     "reply": (
                         f"Dạ nếu cập nhật đơn {oid} theo yêu cầu của anh/chị:\n"
-                        f"- Hiện tại: {old_summary} ({_fmt_vnd(old_total)})\n"
-                        f"- Sau khi đổi: {new_summary} ({_fmt_vnd(new_total)} – {diff_txt}).\n"
-                        "Anh/chị xác nhận cập nhật đơn theo chi tiết mới này đúng không ạ?"
+                        f"- Hiện tại: {public_items_text(target_order['items'])} ({_fmt_vnd(old_total)})\n"
+                        f"- Sau khi đổi: {public_items_text(new_items)} ({_fmt_vnd(new_total)}, chưa gồm phí giao – {diff_txt})"
+                        + ("".join(f", tặng kèm {g.get('product_name')} x{g.get('qty', 1)}" for g in promo_eval.get("free_gifts") or [] if g.get("product_name")) + ".\n")
+                        + "Anh/chị xác nhận cập nhật đơn theo chi tiết mới này đúng không ạ?"
                     ),
                     "business_state": "POST_ORDER_AWAIT_CONFIRM",
                     "reference_id": oid,

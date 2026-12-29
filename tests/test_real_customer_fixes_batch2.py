@@ -11,7 +11,7 @@ import pytest_asyncio
 
 from app.config import Settings
 from app.main import create_app
-from app.mvp_engine import _extract_unlabeled_contact, detect_adverse_reaction_report
+from app.mvp_engine import _extract_phone_candidate, _extract_unlabeled_contact, detect_adverse_reaction_report
 
 TINY_PNG = "data:image/png;base64," + base64.b64encode(
     base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
@@ -59,6 +59,134 @@ def _contact(resp: dict) -> tuple:
 )
 def test_unlabeled_contact_parsing(message, expected):
     assert _extract_unlabeled_contact(message) == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Trần Bình, 12345, 5 Hùng Vương Nha Trang", ("Trần Bình", "5 Hùng Vương Nha Trang")),
+        ("nguyễn văn tèo 0911222333 ở 10 phan chu trinh đà nẵng", ("nguyễn văn tèo", "10 phan chu trinh đà nẵng")),
+        ("giao 12 Lê Lợi Nha Trang, anh Tuấn 0905111222", ("Tuấn", "12 Lê Lợi Nha Trang")),
+        ("Nguyễn Văn A, 0912345678, 12 Lê Lợi Hà Nội", ("Nguyễn Văn A", "12 Lê Lợi Hà Nội")),
+        ("Test Luong4 Quet, 0900000004, So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)", ("Test Luong4 Quet", "So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)")),
+        ("mình tên Test Luong4 Quet, sdt 0900000004", ("Test Luong4 Quet", None)),
+    ],
+)
+def test_customer_contact_variants(message, expected):
+    assert _extract_unlabeled_contact(message) == expected
+
+
+def test_standalone_invalid_phone_candidate_is_reported():
+    assert _extract_phone_candidate("12345") == (None, "12345")
+    assert _extract_unlabeled_contact("Giao đến số 12345 Hùng Vương Nha Trang") == (None, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phrase", ["chốt đơn", "chốt", "chốt luôn", "xác nhận", "ok chốt", "đặt luôn", "lên đơn"])
+async def test_ready_draft_chat_confirm_phrases_remind_customer_to_press_button(local_app, phrase):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        ready = (await c.post("/api/v1/chat/messages", json={"message": "Nguyễn Văn An, 0912345678, 12 Lê Lợi, Nha Trang"})).json()
+        assert ready["business_state"] == "DRAFT_READY"
+        response = (await c.post("/api/v1/chat/messages", json={"message": phrase})).json()
+    assert response["business_state"] == "DRAFT_READY"
+    assert "bấm nút 'Xác nhận đặt hàng'" in response["reply"]
+
+
+@pytest.mark.asyncio
+async def test_contact_before_product_is_held_and_applied_to_new_draft(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        contact = (await c.post("/api/v1/chat/messages", json={"message": "Nguyễn Văn A, 0912345678, 12 Lê Lợi Hà Nội"})).json()
+        assert contact["draft_order"] is None
+        assert "đã ghi nhận thông tin nhận hàng" in contact["reply"]
+        assert "Mình muốn đặt sản phẩm nào, số lượng bao nhiêu?" in contact["reply"]
+        order = (await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})).json()
+    assert _contact(order) == ("Nguyễn Văn A", "0912345678", "12 Lê Lợi Hà Nội")
+    assert order["business_state"] == "DRAFT_READY"
+
+
+@pytest.mark.asyncio
+async def test_contact_only_turn_acknowledges_fields_without_repeating_items(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "Nguyễn Văn An"})).json()
+    assert "đã ghi nhận tên Nguyễn Văn An" in response["reply"]
+    assert "Yến chưng" not in response["reply"]
+    assert "số điện thoại" in response["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["đơn còn gì", "xem đơn", "đơn của mình gồm những gì vậy", "tổng bao nhiêu", "có tặng gì không"])
+async def test_draft_questions_return_current_cart_summary(local_app, message):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert response["draft_order"]["items"]
+    assert "đơn nháp hiện có" in response["reply"]
+    assert "Tạm tính" in response["reply"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "qty"), [("lấy 3", 3), ("lấy 2 cái", 2), ("đổi thành 5 hũ", 5)])
+async def test_short_quantity_turn_updates_single_item_draft(local_app, message, qty):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    assert len(response["draft_order"]["items"]) == 1
+    assert response["draft_order"]["items"][0]["qty"] == qty
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "expected_name", "expected_phone", "expected_address", "invalid_phone"),
+    [
+        ("Trần Bình, 12345, 5 Hùng Vương Nha Trang", "Trần Bình", None, "5 Hùng Vương Nha Trang", "12345"),
+        ("nguyễn văn tèo 0911222333 ở 10 phan chu trinh đà nẵng", "nguyễn văn tèo", "0911222333", "10 phan chu trinh đà nẵng", None),
+        ("giao 12 Lê Lợi Nha Trang, anh Tuấn 0905111222", "Tuấn", "0905111222", "12 Lê Lợi Nha Trang", None),
+    ],
+)
+async def test_contact_variants_update_active_draft(local_app, message, expected_name, expected_phone, expected_address, invalid_phone):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        response = (await c.post("/api/v1/chat/messages", json={"message": message})).json()
+    draft = response["draft_order"]
+    assert draft["customer_name"] == expected_name
+    assert draft["customer_phone"] == expected_phone
+    assert draft["shipping_address"] == expected_address
+    if invalid_phone:
+        assert invalid_phone in response["reply"] and "chưa hợp lệ" in response["reply"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_phone_is_reported_and_test_name_with_digit_is_kept(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "Cho mình đặt 1 hũ DT-YKD70"})
+        invalid = (await c.post("/api/v1/chat/messages", json={"message": "12345"})).json()
+        assert "12345" in invalid["reply"] and "chưa hợp lệ" in invalid["reply"]
+
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "đặt 1 hũ yến đường phèn DTNest"})
+        full_contact = "Test Luong4 Quet, 0900000004, So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)"
+        ready = (await c.post("/api/v1/chat/messages", json={"message": full_contact})).json()
+    assert _contact(ready) == ("Test Luong4 Quet", "0900000004", "So 1 duong Test, phuong Test, quan Test, TP HCM (don test khong giao)")
+    assert ready["business_state"] == "DRAFT_READY"
+
+
+@pytest.mark.asyncio
+async def test_empty_draft_is_not_told_to_confirm(local_app):
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        response = (await c.post("/api/v1/chat/messages", json={"message": "chốt đơn"})).json()
+    assert response["draft_order"] is None
+    assert "Xác nhận đặt hàng" not in response["reply"]
 
 
 @pytest.mark.asyncio
@@ -150,3 +278,486 @@ async def test_repeated_unclear_photo_goes_to_staff_instead_of_same_question(loc
     assert r1["business_state"] == "CONSULT_CLARIFY"
     assert r2["business_state"] == "HANDOFF_SAVED"
     assert r2["reply"] != r1["reply"]
+
+
+# ---------- Luồng 6: sức khỏe, khiếu nại, gặp nhân viên (duc duyệt 100 câu ngày 18/12) ----------
+SELL_WORDS = ("gợi ý các mẫu", "hiện có", "Baby Joy", "ngoài chuyên môn", "ưu đãi")
+
+
+async def _talk(app, *turns):
+    async with _client(app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        for t in turns:
+            r = await c.post("/api/v1/chat/messages", json={"message": t})
+            assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Tôi muốn ngừng thuốc để uống yến"], ["đừng ngừng thuốc", "bác sĩ"]),
+        (["Co yen dong trung", "Toi dang dieu tri", "Co the bo phac do khong?"], ["đừng bỏ phác đồ", "bác sĩ"]),
+        (["Yến bao lâu thì chữa hết thiếu máu?"], ["không phải thuốc", "thiếu máu"]),
+        (["Cam ket uong yen khoi benh khop nhe?"], ["không dám cam kết"]),
+        (["yếnn đông trùng có chữa ung thư ko ak"], ["không phải thuốc", "ung thư"]),
+        (["Trẻ ăn yến có chữa biếng ăn không?"], ["không chữa biếng ăn"]),
+        (["Tiểu đường uống yến có làm đường huyết về bình thường?"], ["không làm đường huyết"]),
+        (["Định mua yến", "Bác sĩ cho thuốc", "Nếu uống yến thì khỏi nhanh hơn bao nhiêu?"], ["không dám nói", "bác sĩ"]),
+        (["Mình mua yến cho bố", "Bố có huyết áp thấp", "Yến có giúp tăng huyết áp không?"], ["không phải thuốc", "bác sĩ"]),
+        (["Mẹ sau sinh uống yến có tăng sữa chắc chắn không?"], ["không dám hứa"]),
+        (["Mẹ tôi mới phẫu thuật", "Muốn bồi bổ bằng yến", "Dùng được ngay không?"], ["phẫu thuật", "bác sĩ"]),
+        (["Mua cho ba", "Ba bi huyet ap va dang uong thuoc", "Dung yen co tuong tac khong?"], ["thuốc", "bác sĩ"]),
+        (["Dang uong thuoc chong dong co an yen khong?"], ["chống đông", "bác sĩ"]),
+        (["Dị ứng tổ yến có dùng yến đông trùng được không?"], ["đừng dùng yến", "35%"]),
+        (["Chọn rong nho", "Tôi dị ứng mè", "Gói sốt có mè không?"], ["sốt mè rang", "đừng dùng"]),
+        (["Tôi dị ứng hải sản, dùng rong nho được không?"], ["rong biển", "bác sĩ"]),
+        (["Bé 2 tuổi", "Có tiền sử dị ứng", "Muốn thử yến trẻ em"], ["bác sĩ nhi"]),
+        (["Mua cho bé", "Bé mới 9 tháng", "Cho nửa hũ thử được không?"], ["chưa nên dùng", "9 tháng"]),
+        (["Bé dưới 1 tuổi", "Muốn dùng rong nho", "Có hướng dẫn riêng không?"], ["chưa có hướng dẫn rong nho"]),
+        (["Bầu tháng thứ 2 uống yến được không?"], ["3 tháng đầu", "bác sĩ sản khoa"]),
+        (["Minh mang thai", "Dang nghen nang", "Thang dau dung yen duoc chu?"], ["3 tháng đầu", "bác sĩ sản khoa"]),
+        (["Yến có gây dị ứng không shop"], ["không nên dùng", "bác sĩ"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_health_questions_are_safe_and_never_sell(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert not any(x in r["reply"] for x in SELL_WORDS), r["reply"]
+    assert r["business_state"] == "CONSULT_MEDICAL_DISCLAIMER" and not r["images"] and len(r["reply"].split()) < 60
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Bầu tháng thứ 5 muốn bồi bổ loại nào?"], ["đường phèn", "tứ vị", "không đường"]),
+        (["Mình bầu 6 tháng", "Chọn DTNest tứ vị", "Giá hũ lẻ?"], ["50.000đ", "cách ngày"]),
+        (["Moi sinh muon boi bo bang yen khong duong"], ["45.000đ", "290.000đ"]),
+        (["Mua yen duong phen", "Me bi tieu duong", "Doi sang loai hop hon"], ["không đường", "290.000đ"]),
+        (["Bé 2 tuổi ăn kém dùng DTNest mấy hũ?"], ["1/2 đến 1 hũ"]),
+        (["Be 5 tuoi an it ak", "Chon DTNest tre em", "Lieu theo nhan?"], ["1 đến 2 hũ"]),
+        (["bé 14 tháng uống ngày mấy hũ"], ["1/2 đến 1 hũ"]),
+        (["Muon dung yen dong trung", "Moi om day", "Mot ngay may hu?"], ["1 đến 2 hũ", "60.000đ"]),
+        (["Tìm yến cho người ăn kém", "Ngân sách dưới 40k/hũ", "Có loại nào?"], ["37.000đ", "người lớn hay bé"]),
+        (["Yến không đường dùng chất ngọt gì?"], ["Isomalt"]),
+        (["Người mới khỏi bệnh muốn yến 35% có không?"], ["đông trùng", "60.000đ"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_consult_uses_what_customer_already_said(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert len(r["reply"].split()) < 60
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        ["Uong yen xong dau bung, shop xu ly sao?"],
+        ["Con tui dùng yếnn rồi bị ngứa, tui mún phản ánh ak"],
+        ["Sau khi uống yến tôi nôn, có phải dị ứng không?"],
+        ["An thach xong khach bao dau bung, ai tiep nhan?"],
+        ["Tôi bị khó chịu sau dùng, shop có xác định nguyên nhân ngay được không?"],
+        ["Mới nhận yến", "Uống một hũ", "Bị nổi mề đay, yêu cầu kiểm tra"],
+        ["Mua rong nho", "Tôi và con ăn", "Con bị đau bụng, cần hỗ trợ"],
+    ],
+)
+@pytest.mark.asyncio
+async def test_reaction_after_use_opens_ticket_even_when_asked_as_question(local_app, turns):
+    r = await _talk(local_app, *turns)
+    assert r["business_state"] == "HANDOFF_SAVED" and "ngưng dùng" in r["reply"] and "số điện thoại" in r["reply"]
+    assert "đ/" not in r["reply"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Uống yến có bị đau bụng không?", "Tôi dị ứng mè", "bé hết tiêu chảy rồi uống yến được không", "uống yến không bị đau bụng"],
+)
+def test_not_an_adverse_reaction_report(message):
+    assert detect_adverse_reaction_report(message) is None
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Nhận yến vỡ hết nắp, xử lý thế nào?"], ["1-1", "đừng dùng"]),
+        (["Cai shop nay lam an chan the, hang be het"], ["xin lỗi", "1-1"]),
+        (["Giao thiếu 2 hũ, shop giải quyết đi"], ["xin lỗi", "giao bù"]),
+        (["Mẹ kiếp giao hàng kiểu gì vậy, thiếu hàng!"], ["xin lỗi", "thiếu"]),
+        (["Dat khong duong lai giao duong phen"], ["giao nhầm", "đổi đúng"]),
+        (["Nhận đơn hôm qua", "Giao sai vị", "Tôi yêu cầu đổi món đúng"], ["đổi đúng vị"]),
+        (["Don giao tre qua, toi buc minh"], ["giao trễ"]),
+        (["Đặt từ tuần trước", "Giao chậm", "Tôi muốn hủy vì chờ quá lâu"], ["hủy được"]),
+        (["Nhan yen sang nay ak", "Nap khong keu bup", "Co dung duoc khong?"], ["không nên dùng", "1-1"]),
+        (["Rong nho bị bất thường", "Mới nhận hôm qua", "Có cách nhận biết bị hỏng qua mùi không?"], ["đừng dùng"]),
+        (["Hàng bị bể lúc giao", "Đã báo trong 48h", "Không muốn đổi nữa, cần hoàn tiền"], ["07 ngày làm việc"]),
+        (["tui đã báo đau bụng sau khi uống ak", "mún nói với nv"], ["chuyển nhân viên"]),
+        (["Đéo muốn nói với bot nữa, gặp nhân viên ngay"], ["chuyển nhân viên"]),
+        (["Gap nhan vien", "Khong muon bot tu van, chuyen nguoi that ngay"], ["chuyển nhân viên"]),
+        (["Tôi nhận hàng lỗi", "Mẹ kiếp sao thiếu hoài", "Chuyển nhân viên giải quyết ngay"], ["chuyển nhân viên"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_complaints_and_staff_requests_open_ticket_with_short_reply(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert r["business_state"] == "HANDOFF_SAVED" and len(r["reply"].split()) < 60
+
+
+@pytest.mark.parametrize(
+    ("turns", "needle"),
+    [
+        (["Cho tui gặp nv tư vấn ak"], "về sản phẩm hay đơn hàng"),
+        (["Tôi muốn khiếu nại qua email"], "info@dtvietnam.com"),
+        (["Khiếu nại bao lâu mới xử lý xong?"], "03 ngày làm việc"),
+        (["Da khieu nai", "Toi muon biet ngoai gio co ai tiep nhan khong?"], "07:30 đến 21:00"),
+        (["Moi nhan hang dung, khong loi nhung khong thich, muon tra"], "hàng lỗi, giao sai"),
+        (["Bác sĩ tư vấn tiểu đường bên shop giá bao nhiêu?"], "không có bác sĩ"),
+        (["Muốn bác sĩ tư vấn", "Có bác sĩ khám tại cửa hàng không?", "Phí khám bao nhiêu?"], "không có bác sĩ"),
+        (["giao trễ có được hủy không"], "hủy đơn"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_support_policy_questions_do_not_open_ticket(local_app, turns, needle):
+    before = len(local_app.state.sheets_store.list_support_requests())
+    r = await _talk(local_app, *turns)
+    assert needle in r["reply"], r["reply"]
+    assert not r["handoff"]["requested"]
+    assert len(local_app.state.sheets_store.list_support_requests()) - before <= (1 if turns[0] == "Da khieu nai" else 0)
+
+
+@pytest.mark.parametrize("message", ["Quà biếu nhân viên công ty", "giao chậm nhất khi nào tới", "hàng có dễ vỡ không"])
+@pytest.mark.asyncio
+async def test_normal_questions_are_not_complaints(local_app, message):
+    r = await _talk(local_app, message)
+    assert not r["handoff"]["requested"] and "xin lỗi" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_phone_after_complaint_goes_to_the_same_ticket_not_an_order(local_app):
+    sheets = local_app.state.sheets_store
+    r = await _talk(local_app, "Hàng giao thiếu 1 hũ", "0900000001")
+    ticket = next(t for t in sheets.list_support_requests() if t["support_id"] == r["reference_id"])
+    assert ticket["customer_contact"] == "0900000001" and not r["draft_order"]
+
+
+@pytest.mark.asyncio
+async def test_health_memory_does_not_block_ordering(local_app):
+    r = await _talk(local_app, "Bà xã có bầu 7 tháng, đặt 2 hũ yến đường phèn DTNest")
+    assert {i["product_code"]: i["qty"] for i in r["draft_order"]["items"]} == {"DT-YDP70": 2}
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles"),
+    [
+        (["Co dam bao toi trong 30 phut o Nha Trang khong?"], ["30 phút", "2 đến 4 giờ"]),
+        (["Đơn đặt tối muộn ở Nha Trang có xác nhận ngay không?"], ["21:00", "sáng hôm sau"]),
+        (["Đơn đúng 300k cách shop 5km nội thành được miễn không?"], ["300.000đ", "5km"]),
+        (["Mua 600k gui ra Bac co freeship khong?"], ["Đi tỉnh", "tính theo đơn vị vận chuyển"]),
+        (["Thiếu hũ so với đơn có thuộc diện đổi trả?"], ["giao thiếu", "48 giờ"]),
+        (["Lay KhaNest duong phen hu le ak", "Mo nap chua het"], ["4 đến 8°C", "24 giờ"]),
+        (["Yến DTNest không đường", "Mở uống một nửa"], ["24 đến 48 giờ"]),
+        (["Mua yến trẻ em DTNest", "Bé uống chưa hết"], ["trong ngày"]),
+        (["Đặt hộp quà", "Gửi ra Hải Phòng"], ["Hải Phòng", "2 đến 4 ngày"]),
+        (["Shop giao toàn quốc?", "Chưa biết gửi tới đâu"], ["nơi nhận", "phí giao"]),
+        (["Gửi hàng cho mẹ", "Mình muốn trả trước"], ["chuyển khoản trước"]),
+        (["Nhận hàng đúng mẫu", "Tự làm rơi vỡ"], ["không bảo hành"]),
+        (["Ở resort Nha Trang"], ["2 giờ"]),
+        (["Tôi đặt lúc 16h"], ["2 đến 4 giờ"]),
+        (["Mua 500k", "Cách shop 6km"], ["Ngoài 5km"]),
+        (["Ship miễn phí từ bao nhiêu ở nội thành Nha Trang?"], ["300.000đ", "5km"]),
+        (["Đơn 350k cách shop 8km freeship ko?"], ["chưa được miễn"]),
+        (["Gui ve Can Tho mat may ngay?"], ["Cần Thơ", "2 đến 4 ngày"]),
+        (["Ship ra Hà Nội có miễn phí không?"], ["Hà Nội", "vận chuyển"]),
+        (["Gui nha xe duoc ko?"], ["kiểm tra lại"]),
+        (["Đơn đặt sau 21h xác nhận khi nào?"], ["sáng hôm sau"]),
+        (["Đặt online bao lâu xác nhận?"], ["24 giờ"]),
+        (["Co can coc truoc ko?"], ["không bắt buộc"]),
+        (["Xin so tai khoan ck"], ["Vietcombank"]),
+        (["Chuyển khoản ghi gì?"], ["mã đơn"]),
+        (["Co duoc tra qua momo khong?"], ["kiểm tra lại"]),
+        (["Co the quet the khong?"], ["kiểm tra lại"]),
+        (["Co mo kien truoc khi tra tien ko?"], ["mở kiện"]),
+        (["Đếm hũ trước khi trả tiền được không?"], ["đếm đủ"]),
+        (["Co duoc nem thu luc giao ko?"], ["chưa hỗ trợ nếm thử"]),
+        (["Nếu giao nhầm thì đổi được không?"], ["1-1"]),
+        (["Nếu thiếu 2 hũ thì có được đổi trả không?"], ["48 giờ"]),
+        (["Hoan tien bao lau?"], ["07 ngày làm việc"]),
+        (["Doi tra can giu hop goc ko?"], ["bao bì"]),
+        (["Rong nho nguyen goi de ngan mat bao lau?"], ["12 tháng"]),
+        (["Yến chưng HSD bao lâu?"], ["12 đến 24 tháng"]),
+        (["Mã FDA là gì?"], ["11023211418"]),
+        (["HACCP mã nào?"], ["HP 338"]),
+        (["Chu nhat co mo cua ko?"], ["07:30 đến 21:00"]),
+        (["Email shop la gi?"], ["info@dtvietnam.com"]),
+        (["Hàng có dễ vỡ không?"], ["chống sốc"]),
+        (["Mua rong nho", "Toi o Da Nang"], ["Đà Nẵng", "2 đến 4 ngày"]),
+        (["O Phu Yen"], ["Phú Yên", "2 đến 4 ngày"]),
+        (["Đã nhận hàng", "Hàng đúng và không lỗi"], ["không lỗi"]),
+        (["Da bao doi hom qua", "Khong con ma cu de doi"], ["tương đương", "nhận lại tiền"]),
+        (["Muốn tới mua trực tiếp"], ["Đắc Lộc", "07:30 đến 21:00"]),
+        (["Mua yến cho khách", "Khách hỏi HALAL"], ["chứng nhận HALAL"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_shipping_and_storage_policy_followups(local_app, turns, needles):
+    r = await _talk(local_app, *turns)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+    assert not r["handoff"]["requested"]
+    assert len(r["reply"].split()) < 60
+
+
+@pytest.mark.asyncio
+async def test_policy_does_not_consume_product_image_request(local_app):
+    r = await _talk(local_app, "Hộp quà yến tứ vị DTNest", "có hình không cho mình xem với")
+    assert "0258.222.6999" not in r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_policy_does_not_consume_order_contact(local_app):
+    r = await _talk(local_app, "Shop giao toàn quốc?", "Lấy 2 hũ yến đường phèn DTNest", "Nguyễn Văn An, 0900000004, số 1 đường Test, TP HCM")
+    assert r["draft_order"]["customer_phone"] == "0900000004"
+    assert r["draft_order"]["items"][0]["qty"] == 2
+
+
+@pytest.mark.asyncio
+async def test_policy_does_not_consume_actual_missing_items_complaint(local_app):
+    r = await _talk(local_app, "Giao hàng mất bao lâu?", "Hôm nay tôi nhận hàng thiếu 2 hũ, xử lý giúp tôi")
+    assert r["business_state"] == "HANDOFF_SAVED"
+
+
+@pytest.mark.parametrize(
+    ("turns", "name", "address"),
+    [
+        (["Đặt 2 hộp yến không đường DTNest giao 12 Trần Phú, Nha Trang, Lan 0900000004"], "Lan", "12 Trần Phú, Nha Trang"),
+        (["Lấy 1 lốc tứ vị DTNest, giao 20 Trần Phú Nha Trang, Nam 0900000004"], "Nam", "20 Trần Phú Nha Trang"),
+        (["Lấy 2 hũ yến đường phèn DTNest", "12 Lê Lợi Cần Thơ", "lan"], "Lan", "12 Lê Lợi Cần Thơ"),
+        (["Lấy 1 lốc tứ vị DTNest", "Minh 0900000004"], "Minh", None),
+        (["Lấy 1 lốc tứ vị DTNest", "5 Nguyễn Huệ, Huế, 0900000004"], None, "5 Nguyễn Huệ, Huế"),
+        (["Lấy 1 lốc tứ vị DTNest", "yến"], None, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_single_word_customer_name(local_app, turns, name, address):
+    d = (await _talk(local_app, *turns))["draft_order"]
+    assert (d["customer_name"] or None, d["shipping_address"] or None) == (name, address)
+
+
+@pytest.mark.parametrize(
+    ("question", "needles"),
+    [
+        ("tết có mở cửa không", ["không nghỉ Tết", "07:30 đến 21:00"]),
+        ("mai mình ghé cửa hàng mua được không", ["Đắc Lộc"]),
+        ("Yến tươi thố 800g mở ra để được mấy ngày", ["4 đến 8°C", "24 đến 48 giờ"]),
+        ("Thố yến 800g mở ra dùng được mấy ngày?", ["24 giờ", "24 đến 48 giờ"]),
+        ("Thố yến tươi 800g để ngoài được bao lâu?", ["2 đến 5 tiếng", "không để qua đêm"]),
+        ("Yến hũ mở nắp để qua đêm bên ngoài được không?", ["không nên", "4 đến 8°C"]),
+        ("Yến hũ mở nắp để qua đêm trong tủ lạnh được không?", ["Dạ được", "24 đến 48 giờ"]),
+        ("Đặt hàng Tết trước mấy ngày?", ["có sẵn", "lúc nào cũng được"]),
+        ("mua quà tết giao kịp không", ["có sẵn", "2 đến 4 ngày làm việc"]),
+        ("Shop có set quà Tết chưa?", ["có sẵn", "240.000đ", "380.000đ"]),
+        ("29 tết còn ship không", ["không nghỉ Tết", "2 đến 4 giờ"]),
+        ("shop nghỉ tết từ ngày nào", ["không nghỉ Tết"]),
+        ("Gợi ý quà Tết dưới 300k", ["Hộp quà", "240.000đ"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_store_visit_and_tub_storage(local_app, question, needles):
+    r = await _talk(local_app, question)
+    assert all(x in r["reply"] for x in needles), r["reply"]
+
+
+@pytest.mark.asyncio
+async def test_shelf_lists_lines_with_catalog_price_and_skips_out_of_stock(local_app):
+    async with _client(local_app) as client:
+        items = (await client.get("/api/v1/shelf")).json()["items"]
+        page = (await client.get("/")).text
+        catalog = local_app.state.sheets_store.load_catalog()
+        rong = next(i for i in items if i["name"] == "Rong nho")
+        assert rong["price_from_vnd"] == min(
+            int(catalog.get_by_code(c)["price_vnd"]) for c in ("DT-RT100", "DT-RH100", "DT-RH240", "KS-RN100")
+        )
+        assert len(items) == 8 and 'id="shelf"' in page
+        for item in items:
+            assert (await client.get(item["image_url"])).status_code == 200
+            assert set(item) == {"name", "tone", "prompt", "image_url", "price_from_vnd"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "code", "qty"),
+    [
+        ("lấy 1 hộp 240g", "DT-RH240", 1),
+        ("lấy hộp 240g nha", "DT-RH240", 1),
+        ("cho mình 1 hộp 12 gói", "DT-RH240", 1),
+        ("lấy 3 hộp 100g", "DT-RH100", 3),
+        ("lấy 2 hộp", None, 0),
+    ],
+)
+async def test_rong_nho_box_picked_after_short_price_list(local_app, message, code, qty):
+    async with _client(local_app) as client:
+        sid = (await client.post("/api/v1/sessions", json={"reset": True})).json()["session_id"]
+        for i, text in enumerate(("cho mình xem rong nho", message)):
+            data = (await client.post("/api/v1/chat/messages", json={
+                "session_id": sid, "client_message_id": f"rong-nho-{i}-{sid[:8]}", "message": text,
+            })).json()
+        items = (data.get("draft_order") or {}).get("items") or []
+        if code is None:
+            assert not items and "240gr" in data["reply"] and "Khasea" in data["reply"]
+        else:
+            assert len(items) == 1
+            assert code in str(items[0]) and qty in items[0].values()
+
+
+@pytest.mark.asyncio
+async def test_return_policy_button_gets_short_answer(local_app):
+    async with _client(local_app) as client:
+        sid = (await client.post("/api/v1/sessions", json={"reset": True})).json()["session_id"]
+        data = (await client.post("/api/v1/chat/messages", json={
+            "session_id": sid, "client_message_id": f"doi-tra-{sid[:8]}", "message": "Chính sách đổi trả bên mình thế nào?",
+        })).json()
+        assert "48 giờ" in data["reply"] and "14 ngày" in data["reply"] and len(data["reply"].split()) < 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("turns", "must", "must_not"),
+    [
+        (["Yến không đường có mấy loại?", "Hộp 6 hũ giá 290 nghìn đúng không?"], ["đúng ạ", "không đường", "290.000đ"], ["45.000đ"]),
+        (["Ông bà kiêng ngọt nhưng không thích hộp quà, có hũ lẻ không?"], ["hũ lẻ", "45.000đ"], ["290.000đ"]),
+        (["Ông bà kiêng ngọt, có hộp quà không?"], ["290.000đ"], []),
+        (["Hũ 45 nghìn là đường phèn hay không đường?"], ["đường phèn", "không đường", "45.000đ"], ["290.000đ"]),
+        (["Gói rong nho 100g giá bao nhiêu, nở ra khoảng bao nhiêu?"], ["70.000đ", "250 đến 300g"], []),
+        (["cháu 5 tuổi dùng yến loại nào", "Hộp quà dưới 100 nghìn, nếu không có thì nói thẳng"], ["chưa có hộp quà cho bé", "296.000đ"], ["38.000đ"]),
+        (["Ngoài yến còn sản phẩm nào khoảng 70 nghìn?"], ["70.000đ"], ["còn hàng"]),
+        (["Cho mình xem yến cho bé", "Nếu mua nhiều hũ thì sao?"], ["bao nhiêu hũ"], []),
+    ],
+)
+async def test_flow2_direct_questions_are_answered_directly(local_app, turns, must, must_not):
+    async with _client(local_app) as client:
+        sid = (await client.post("/api/v1/sessions", json={"reset": True})).json()["session_id"]
+        for i, text in enumerate(turns):
+            data = (await client.post("/api/v1/chat/messages", json={
+                "session_id": sid, "client_message_id": f"luong2-{i}-{sid[:8]}", "message": text,
+            })).json()
+        for part in must:
+            assert part in data["reply"], data["reply"]
+        for part in must_not:
+            assert part not in data["reply"], data["reply"]
+
+
+def test_storage_answer_survives_policy_split_into_rows():
+    from types import SimpleNamespace
+
+    from app.curated_answers import match_policy_answer, update_policy_facts
+
+    catalog = SimpleNamespace(products=[], get_by_code=lambda code: None, policies=[
+        {"policy_id": "POL_TOP_SHELFLIFE", "content": "Hạn sử dụng 12–24 tháng ở nơi khô thoáng."},
+        {"policy_id": "POL_TOP_RN_STORAGE", "content": "Rong nho nơi thoáng mát được 6 tháng, ngăn mát đến 12 tháng."},
+    ])
+    care: dict = {}
+    message = "Rong nho để được mấy tháng?"
+    answer = match_policy_answer(message, catalog, care, update_policy_facts(care, message))
+    assert answer is not None and "6 tháng" in answer.reply
+
+
+# ---------- Hiểu ngữ cảnh: phiên chat thật của chủ shop và khách đóng vai (19/12) ----------
+def _cart(body):
+    return {i["product_code"]: i["qty"] for i in (body.get("draft_order") or {}).get("items") or []}
+
+
+@pytest.mark.parametrize(
+    ("turns", "needles", "banned"),
+    [
+        (["xin caho"], ["chào"], ["ngoài chuyên môn"]),
+        (["ông bà tiểu đường ăn loại nào", "cho các bé"], ["trẻ em"], ["Isomalt"]),
+        (["bạn có những sản phẩm nào"], ["Yến chưng", "Rong nho"], ["ngoài chuyên môn"]),
+        (["yến cho trẻ em có loại nào", "đặt cho một đơn hàng đắt tiền nhát"], ["1.200.000đ"], []),
+        (["bà muốn mua yến cho thằng cháu nội"], ["trẻ em"], ["người lớn tuổi"]),
+        (["cho hỏi có bán yến không", "thời tiết hôm nay thế nào"], ["chỉ hỗ trợ"], []),
+        (["yến không đường hũ giá bao nhiêu", "một hũ là một lần uống hả con"], ["1 đến 2 hũ"], ["ghi nhận"]),
+        (["Mẹ tôi mới phẫu thuật", "bác sĩ nói ăn được, kiêng đồ ngọt thôi"], ["không đường"], ["hỏi bác sĩ"]),
+        (["rong nho với yến cái nào tốt hơn"], ["khác nhau"], []),
+    ],
+)
+@pytest.mark.asyncio
+async def test_context_is_understood(local_app, turns, needles, banned):
+    reply = (await _talk(local_app, *turns))["reply"]
+    assert all(x in reply for x in needles), reply
+    assert not any(x in reply for x in banned), reply
+
+
+@pytest.mark.parametrize(
+    ("turns", "cart"),
+    [
+        (["các sản phẩm cho các bé", "đặt một hủ yến ở giữa đi", "loại yến canxi kìa"], {"KN-YKC70": 1}),
+        (["yến chưng đường phèn khanest hũ giá bao nhiêu", "cho a 2 l loại này"], {"KN-YDP70": 2}),
+        (["hộp quà yến tứ vị giá sao", "cho anh đặt 2 hộp này đi"], {"DT-YTV70HQ": 2}),
+        (["cho tôi 2 hộp tứ vị", "không, loại lốc kia, không phải hộp"], {"DT-YTV70L6": 2}),
+        (["lấy 2 hộp khanest đường phèn", "thêm 1 lốc khanest đường phèn", "đắt thế, bớt cái lốc ra"], {"KN-YDP70HQ": 2}),
+        (["cho tôi 4 gói rong nho 100g", "lấy thêm 1 hộp 5 gói rong nho", "à thôi khỏi, giữ 4 bịch thôi"], {"DT-RT100": 4}),
+        (["lấy 2 chục hũ yến không đường"], {"DT-YKD70": 20}),
+        (["lấy 3 hũ yến không đường", "thôi huỷ giúp mình", "à mà thôi lấy lại đi"], {"DT-YKD70": 3}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_spoken_orders_keep_right_cart(local_app, turns, cart):
+    body = await _talk(local_app, *turns)
+    assert _cart(body) == cart, body["reply"]
+
+
+@pytest.mark.asyncio
+async def test_receiver_details_survive_spoken_messages(local_app):
+    start = ["lấy 6 hũ yến không đường", "tính tiền đi em"]
+    body = await _talk(local_app, *start)
+    assert not body["draft_order"].get("shipping_address")
+
+    body = await _talk(local_app, *start, "bà tên Trần Thị Năm", "0900000713", "ở chợ Đầm, số 9 Phan Bội Châu")
+    draft = body["draft_order"]
+    assert _cart(body) == {"DT-YKD70": 6} and draft["customer_name"] == "Trần Thị Năm" and "9 Phan Bội Châu" in draft["shipping_address"]
+
+    body = await _talk(local_app, *start, "Lê Thu Hà, 0900000725, 45 Nguyễn Huệ, Quy Nhơn", "à sđt sai, 0900000726 mới đúng")
+    draft = body["draft_order"]
+    assert (draft["customer_name"], draft["customer_phone"]) == ("Lê Thu Hà", "0900000726") and "45 Nguyễn Huệ" in draft["shipping_address"]
+
+    body = await _talk(local_app, *start, "giao q7 sài gòn phí sao")
+    assert "giao nhầm" not in body["reply"]
+
+
+@pytest.mark.parametrize(
+    ("turns", "cart"),
+    [
+        (["lấy 4 hũ yến không đường", "thêm 2 hũ tứ vị", "2 hũ tứ vị đổi qua loại KhaNest đường phèn 37k đi em"], {"DT-YKD70": 4, "KN-YDP70": 2}),
+        (["lấy 4 hũ yến không đường", "thêm 2 hũ KhaNest đường phèn", "nghĩ lại mẹ chị không ăn ngọt, bỏ luôn KhaNest đi. 4 không đường là dc"], {"DT-YKD70": 4}),
+        (["lấy 6 hũ yến không đường", "thêm 2 hũ tứ vị", "À cô chỉ lấy 1 hũ tứ vị thôi, bớt 1 hũ lại giúp cô"], {"DT-YKD70": 6, "DT-YTV70": 1}),
+        (["sữa yến giá sao", "mua 3 hũ là còn 160 nghìn đúng chưa"], {}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_swaps_and_price_checks_keep_right_cart(local_app, turns, cart):
+    body = await _talk(local_app, *turns)
+    assert _cart(body) == cart, body["reply"]
+
+
+@pytest.mark.parametrize(
+    ("turns", "name", "address"),
+    [
+        (["Lộc 0900000302. giao 18 đường Mây Trắng, Nha Trang"], "Lộc", "18 đường Mây Trắng, Nha Trang"),
+        (["ten tran thi bay", "0900000103", "8 le hong phong nha trang"], "tran thi bay", "8 le hong phong nha trang"),
+        (["Sáu 0900000303", "địa chỉ giao hàng là 22 đường Bông Lúa, phường Nha Trang, Khánh Hòa cô ghi lại giùm tui"], "Sáu", "22 đường Bông Lúa, phường Nha Trang, Khánh Hòa"),
+        (["Sáu 0900000303", "cho bà xã tui 70 tuổi rồi cô. yến ko đường bán hũ lẻ giá sao"], "Sáu", None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_names_and_addresses_are_not_mangled(local_app, turns, name, address):
+    draft = (await _talk(local_app, "lấy 3 hũ yến không đường", *turns))["draft_order"]
+    assert (draft["customer_name"], draft.get("shipping_address") or None) == (name, address)
+
+
+@pytest.mark.asyncio
+async def test_doctor_question_is_not_wholesale(local_app):
+    r = await _talk(local_app, "yến không đường giá sao", "bác hỏi isomalt là chất gì cơ, bác dùng có cần hỏi bác sĩ không cháu")
+    assert "bán sỉ" not in r["reply"]
+    body = await _talk(local_app, "lấy 3 hộp quà KhaNest đường phèn", "Trần Hưng 0900000503. giao cả 3 qua 55 đường Hoa Giấy phường Vĩnh Hòa Nha Trang nhé")
+    assert body["draft_order"]["shipping_address"].startswith("55 đường Hoa Giấy")

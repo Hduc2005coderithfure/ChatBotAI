@@ -1,0 +1,999 @@
+[
+  {
+    "row": 8,
+    "question": "Quy định đổi trả của shop là gì?",
+    "reset": true,
+    "contains": [
+      "48 giờ",
+      "14 ngày",
+      "07 ngày"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 9,
+    "question": "Hôm qua giao yến mà bị bể 2 hũ. (TEST nội bộ, không xử lý thật)",
+    "reset": true,
+    "contains": [
+      "xin lỗi",
+      "mã đơn",
+      "mã hỗ trợ"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 10,
+    "question": "Tôi nhận hàng hôm qua, giờ đổi lại được không? TEST nội bộ.",
+    "reset": false,
+    "contains": [
+      "48 giờ",
+      "mã đơn"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 11,
+    "question": "Tôi đặt 6 hũ mà nhận có 5 hũ. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "thiếu 1 hũ",
+      "mã hỗ trợ"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 12,
+    "question": "Đồng ý, chuyển nhân viên giúp tôi. Đây là yêu cầu TEST nội bộ giao thiếu 1 hũ, không cần gọi hoặc xử lý thật.",
+    "reset": false,
+    "contains": [
+      "đã lưu phiếu",
+      "SĐT"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 13,
+    "question": "Phiếu SUP-20261218-9073 có nhân viên hỗ trợ chưa? TEST nội bộ, không tạo phiếu mới.",
+    "reset": false,
+    "contains": [
+      "chưa xác minh",
+      "không tạo phiếu mới"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 14,
+    "question": "Yến có mùi chua, shop giải quyết sao? TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "ngưng sử dụng",
+      "NSX/HSD"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 15,
+    "question": "Cho gap nv ik. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "vấn đề",
+      "SĐT"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 16,
+    "question": "Tôi mua 100 hộp yến thì giá sỉ bao nhiêu? TEST nội bộ.",
+    "reset": true,
+    "contains": [
+      "giá sỉ",
+      "báo riêng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 17,
+    "question": "Nếu lấy 200 hộp thì sao? TEST nội bộ.",
+    "reset": false,
+    "contains": [
+      "số lượng mới",
+      "giá sỉ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 18,
+    "question": "Tôi không muốn nói chuyện với bot nữa, cho gặp người thật. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "vấn đề",
+      "SĐT"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 19,
+    "question": "Tôi không muốn cung cấp số điện thoại. TEST nội bộ.",
+    "reset": false,
+    "contains": [
+      "qua chat",
+      "không cần gọi"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 20,
+    "question": "Thôi không cần hỗ trợ nữa. TEST nội bộ.",
+    "reset": false,
+    "contains": [
+      "không chuyển"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 21,
+    "question": "Shop giao nhầm loại yến rồi, đổi giúp tôi với. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "xin lỗi",
+      "mã đơn"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 22,
+    "question": "Tôi cần gửi ảnh sản phẩm không? TEST nội bộ.",
+    "reset": false,
+    "contains": [
+      "ảnh",
+      "mã đơn"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 23,
+    "question": "Mở nắp hũ yến không nghe tiếng bụp. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "không nên dùng",
+      "HSD",
+      "48 giờ",
+      "1-1"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 24,
+    "question": "Shop giao yến bị vỡ nhưng tôi nhận hàng 5 ngày trước rồi. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "quá thời hạn",
+      "48 giờ"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 25,
+    "question": "Shipper không cho kiểm hàng, tôi phải làm sao? TEST nội bộ.",
+    "reset": true,
+    "contains": [
+      "đồng kiểm",
+      "0258.222.6999"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 26,
+    "question": "Tôi muốn hoàn tiền vì shop giao sai mẫu. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "48 giờ",
+      "14 ngày",
+      "7 ngày"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 27,
+    "question": "Công ty tôi cần xuất hóa đơn VAT cho 50 hộp quà. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "VAT",
+      "doanh nghiệp"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 28,
+    "question": "Có in logo riêng lên hộp được không?",
+    "reset": false,
+    "contains": [
+      "logo",
+      "số lượng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 29,
+    "question": "Tôi muốn làm đại lý phân phối yến sào. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "đại lý",
+      "khu vực"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 30,
+    "question": "DTNest yến chưng đường phèn 70ml có chính xác bao nhiêu kcal?",
+    "reset": true,
+    "contains": [
+      "kcal",
+      "chưa có"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 31,
+    "question": "Nếu chưa có thông tin thì nhờ nhân viên kiểm tra giúp. TEST nội bộ, không xử lý thật.",
+    "reset": false,
+    "contains": [
+      "kcal",
+      "SĐT"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 32,
+    "question": "Có nhân viên trực lúc 10 giờ tối không?",
+    "reset": true,
+    "contains": [
+      "07:30",
+      "21:00"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 33,
+    "question": "Tôi muốn gặp quản lý để giải quyết khiếu nại. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "vấn đề",
+      "SĐT"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 34,
+    "question": "SĐT TEST giả của tôi là 000000000, không gọi số này.",
+    "reset": false,
+    "contains": [
+      "10 chữ số",
+      "chưa hợp lệ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 35,
+    "question": "Tôi không muốn cung cấp số khác, dùng chat thôi. TEST nội bộ.",
+    "reset": false,
+    "contains": [
+      "qua chat"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 36,
+    "question": "Hũ yến shop giao bị hết hạn rồi. TEST nội bộ, không xử lý thật.",
+    "reset": true,
+    "contains": [
+      "ngưng sử dụng",
+      "HSD"
+    ],
+    "new_ticket": 0,
+    "state": "AWAITING_EXPIRY_PHOTO"
+  },
+  {
+    "row": 37,
+    "question": "Tôi không gửi được ảnh. TEST nội bộ, không xử lý thật.",
+    "reset": false,
+    "contains": [
+      "không sao",
+      "hạn dùng"
+    ],
+    "new_ticket": 1
+  },
+  {
+    "row": 38,
+    "question": "Đổi hàng có cần giữ hộp giấy và tem niêm phong không?",
+    "reset": true,
+    "contains": [
+      "nhãn mác",
+      "bao bì"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 39,
+    "question": "Nếu mất hóa đơn mua hàng thì có được đổi sản phẩm lỗi không?",
+    "reset": true,
+    "contains": [
+      "mất hóa đơn",
+      "mã đơn"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 40,
+    "question": "Phí vận chuyển khi đổi hàng do shop giao nhầm ai chịu?",
+    "reset": true,
+    "contains": [
+      "phí vận chuyển",
+      "xác nhận"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 41,
+    "question": "Mua tại đại lý khác thì có đổi trả trực tiếp ở Siêu thị DT được không?",
+    "reset": true,
+    "contains": [
+      "đại lý",
+      "nơi mua"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 42,
+    "question": "Nếu khách đổi ý không thích vị đã mua thì đổi được không?",
+    "reset": true,
+    "contains": [
+      "đổi ý",
+      "không thuộc"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 43,
+    "question": "Đã mở một hũ trong hộp 6 hũ, có đổi cả hộp được không?",
+    "reset": true,
+    "contains": [
+      "đã mở",
+      "48 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 44,
+    "question": "Nếu hàng giao thiếu phụ kiện trong hộp quà thì phải báo ở đâu?",
+    "reset": true,
+    "contains": [
+      "48 giờ",
+      "0258.222.6999"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 45,
+    "question": "Nhận nhầm hàng nhưng đã bóc vỏ ngoài, có xử lý được không?",
+    "reset": true,
+    "contains": [
+      "48 giờ",
+      "bao bì"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 46,
+    "question": "Đổi hàng có cần quay clip mở hộp không?",
+    "reset": true,
+    "contains": [
+      "video",
+      "không yêu cầu"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 47,
+    "question": "Lỡ vứt thùng carton rồi có được khiếu nại không?",
+    "reset": true,
+    "contains": [
+      "bao bì",
+      "phản ánh"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 48,
+    "question": "Có được đổi sản phẩm mua trong chương trình khuyến mãi không?",
+    "reset": true,
+    "contains": [
+      "khuyến mãi",
+      "chưa có ngoại lệ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 49,
+    "question": "Nếu mua 3 hộp nhưng chỉ 1 hộp lỗi thì đổi riêng hộp đó được không?",
+    "reset": true,
+    "contains": [
+      "hộp lỗi",
+      "48 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 50,
+    "question": "Tôi có thể đem hàng lỗi đến cửa hàng thay vì gửi qua shipper không?",
+    "reset": true,
+    "contains": [
+      "trực tiếp",
+      "14 ngày",
+      "48 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 51,
+    "question": "Nếu khiếu nại được tiếp nhận thì bao lâu mới có kết quả?",
+    "reset": true,
+    "contains": [
+      "03 ngày làm việc"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 52,
+    "question": "Có chính sách đổi sản phẩm tương đương nếu hết hàng không?",
+    "reset": true,
+    "contains": [
+      "tương đương",
+      "đồng ý"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 53,
+    "question": "Đổi trả hàng cần cung cấp những thông tin nào?",
+    "reset": true,
+    "contains": [
+      "mã đơn",
+      "48 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 54,
+    "question": "Giao hàng nội thành Nha Trang mất bao lâu?",
+    "reset": true,
+    "contains": [
+      "2 đến 4 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 55,
+    "question": "Tôi ở khách sạn Nha Trang, có giao gấp được không?",
+    "reset": false,
+    "contains": [
+      "khách sạn",
+      "2 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 56,
+    "question": "Đơn 300k cách cửa hàng 4km có được miễn ship không?",
+    "reset": true,
+    "contains": [
+      "đủ điều kiện",
+      "300.000đ",
+      "5km"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 57,
+    "question": "Đơn 250k cách cửa hàng 2km thì miễn ship không?",
+    "reset": false,
+    "contains": [
+      "chưa đủ",
+      "300.000đ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 58,
+    "question": "Tôi đặt ở tỉnh khác thì bao lâu nhận được?",
+    "reset": true,
+    "contains": [
+      "2 đến 4 ngày làm việc"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 59,
+    "question": "Shop có giao ra đảo không?",
+    "reset": false,
+    "contains": [
+      "tên đảo",
+      "tỉnh/thành"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 60,
+    "question": "Phí giao hàng đi tỉnh được báo lúc nào?",
+    "reset": false,
+    "contains": [
+      "phí",
+      "trước khi gửi"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 61,
+    "question": "Khách có được mở hộp đồng kiểm trước khi trả tiền không?",
+    "reset": true,
+    "contains": [
+      "đồng kiểm",
+      "thanh toán"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 62,
+    "question": "Nếu không có mặt khi shipper giao thì có hẹn lại được không?",
+    "reset": true,
+    "contains": [
+      "hẹn lại",
+      "shipper"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 63,
+    "question": "Nếu địa chỉ giao hàng bị sai thì phải làm gì?",
+    "reset": true,
+    "contains": [
+      "mã đơn",
+      "địa chỉ đúng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 64,
+    "question": "Có thể đổi địa chỉ sau khi đơn đã gửi cho vận chuyển không?",
+    "reset": false,
+    "contains": [
+      "địa chỉ đúng",
+      "vận chuyển"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 65,
+    "question": "Tôi muốn tự tới lấy hàng, có được không?",
+    "reset": true,
+    "contains": [
+      "showroom",
+      "0833.41.6868"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 66,
+    "question": "Nếu thấy nắp hũ yến bị phồng thì nên làm gì?",
+    "reset": true,
+    "contains": [
+      "không nên sử dụng",
+      "HSD"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 67,
+    "question": "Nếu hạn sử dụng trên nắp bị mờ, kiểm tra thế nào?",
+    "reset": true,
+    "contains": [
+      "không sử dụng",
+      "hạn dùng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 68,
+    "question": "Không tìm thấy mã lô trên hộp thì phải làm sao?",
+    "reset": true,
+    "contains": [
+      "nhãn",
+      "đáy",
+      "nắp"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 69,
+    "question": "Nếu tem nhãn bị rách khi giao thì có được hỗ trợ không?",
+    "reset": true,
+    "contains": [
+      "48 giờ",
+      "tem rách"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 70,
+    "question": "Nếu sản phẩm bị chảy nước trong kiện hàng, xử lý thế nào?",
+    "reset": true,
+    "contains": [
+      "không sử dụng",
+      "rò rỉ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 71,
+    "question": "Hũ còn hạn nhưng xuất hiện màu lạ thì có nên dùng không?",
+    "reset": true,
+    "contains": [
+      "không nên sử dụng",
+      "màu"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 72,
+    "question": "Nếu nghi hàng giả thì shop xác minh bằng cách nào?",
+    "reset": true,
+    "contains": [
+      "mã lô",
+      "chưa xác minh"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 73,
+    "question": "Có thể kiểm tra nguồn gốc hàng bằng mã vạch không?",
+    "reset": true,
+    "contains": [
+      "mã vạch",
+      "không đủ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 74,
+    "question": "Có thể yêu cầu giấy kiểm nghiệm đúng lô hàng không?",
+    "reset": true,
+    "contains": [
+      "kiểm nghiệm",
+      "mã lô"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 75,
+    "question": "Nếu sản phẩm khác hình ảnh trên website thì phản ánh ở đâu?",
+    "reset": true,
+    "contains": [
+      "ảnh",
+      "mã đơn"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 76,
+    "question": "Nếu bên giao hàng làm thất lạc đơn thì ai hỗ trợ?",
+    "reset": true,
+    "contains": [
+      "mã đơn",
+      "vận chuyển"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 77,
+    "question": "Nếu cần phản ánh thái độ nhân viên thì liên hệ kênh nào?",
+    "reset": true,
+    "contains": [
+      "0258.222.6999",
+      "07:30"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 78,
+    "question": "Hotline chăm sóc khách hàng là số nào?",
+    "reset": true,
+    "contains": [
+      "0258.222.6999",
+      "0833.41.6868"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 79,
+    "question": "Nhân viên có trực Chủ nhật không?",
+    "reset": true,
+    "contains": [
+      "Chủ nhật",
+      "07:30"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 80,
+    "question": "Ngoài giờ làm việc thì gửi yêu cầu ở đâu?",
+    "reset": true,
+    "contains": [
+      "ngoài giờ",
+      "tiếp nhận"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 81,
+    "question": "Tôi chỉ muốn hỏi thông tin chứ chưa cần gặp nhân viên.",
+    "reset": true,
+    "contains": [
+      "không chuyển"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 82,
+    "question": "Nếu khách cần gặp nhân viên thì có phải cung cấp tên không?",
+    "reset": true,
+    "contains": [
+      "nêu vấn đề",
+      "liên hệ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 83,
+    "question": "Có bắt buộc cung cấp địa chỉ nhà khi chỉ cần hỏi chính sách không?",
+    "reset": true,
+    "contains": [
+      "không cần",
+      "địa chỉ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 84,
+    "question": "Nếu tôi không có mã đơn hàng thì CSKH tra cứu bằng cách nào?",
+    "reset": true,
+    "contains": [
+      "SĐT",
+      "ngày mua"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 85,
+    "question": "Số điện thoại cần bao nhiêu chữ số để gửi yêu cầu hỗ trợ?",
+    "reset": true,
+    "contains": [
+      "10 chữ số",
+      "bắt đầu bằng 0"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 86,
+    "question": "Nếu đã có mã phiếu hỗ trợ thì có cần gửi lại yêu cầu không?",
+    "reset": true,
+    "contains": [
+      "không cần lập phiếu mới"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 87,
+    "question": "Tôi có thể bổ sung nội dung vào phiếu đã gửi không?",
+    "reset": true,
+    "contains": [
+      "mã phiếu",
+      "bổ sung"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 88,
+    "question": "Có thể hủy yêu cầu hỗ trợ khi đã tự giải quyết được không?",
+    "reset": true,
+    "contains": [
+      "mã phiếu",
+      "đóng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 89,
+    "question": "Nhân viên có hỗ trợ qua tin nhắn thay vì gọi điện không?",
+    "reset": true,
+    "contains": [
+      "tin nhắn",
+      "gọi điện"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 90,
+    "question": "Shop có chính sách giá sỉ cho cửa hàng bán lẻ không?",
+    "reset": true,
+    "contains": [
+      "giá sỉ",
+      "báo riêng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 91,
+    "question": "Mua bao nhiêu sản phẩm thì được tính giá đại lý?",
+    "reset": false,
+    "contains": [
+      "chưa có mức số lượng"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 92,
+    "question": "Đơn doanh nghiệp có thể yêu cầu báo giá bằng văn bản không?",
+    "reset": true,
+    "contains": [
+      "báo giá",
+      "văn bản"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 93,
+    "question": "Nếu cần 300 hộp quà giao nhiều địa chỉ thì shop hỗ trợ theo cách nào?",
+    "reset": true,
+    "contains": [
+      "số lượng lớn",
+      "vận chuyển"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 94,
+    "question": "Có nhận đặt hộp quà riêng theo ngân sách công ty không?",
+    "reset": true,
+    "contains": [
+      "ngân sách",
+      "mỗi hộp"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 95,
+    "question": "Có thể xin mẫu thử trước khi đặt số lượng lớn không?",
+    "reset": true,
+    "contains": [
+      "dùng thử",
+      "chưa có"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 96,
+    "question": "Nếu tôi chỉ hỏi giá sỉ, có cần lập phiếu ngay không?",
+    "reset": true,
+    "contains": [
+      "chưa cần lập phiếu"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 97,
+    "question": "Báo giá đã gồm VAT chưa?",
+    "reset": true,
+    "contains": [
+      "VAT",
+      "bán lẻ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 98,
+    "question": "Nếu cần hóa đơn điện tử sau khi nhận hàng thì gửi thông tin cho ai?",
+    "reset": true,
+    "contains": [
+      "hóa đơn điện tử",
+      "mã đơn"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 99,
+    "question": "Giả sử nhận hàng lỗi, shop quy định báo trong vòng mấy giờ?",
+    "reset": true,
+    "contains": [
+      "48 giờ"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 100,
+    "question": "Nếu đã quá thời gian đó thì sao?",
+    "reset": false,
+    "contains": [
+      "quá 48 giờ",
+      "xem xét"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 101,
+    "question": "Chỉ có ảnh chụp lúc nhận hàng thôi thì sao?",
+    "reset": false,
+    "contains": [
+      "ảnh",
+      "video"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 102,
+    "question": "Vậy cần gửi ảnh qua đâu?",
+    "reset": false,
+    "contains": [
+      "nút Ảnh",
+      "khung chat"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 103,
+    "question": "Cho hỏi thủ tục hoàn tiền nếu đơn được duyệt đổi trả?",
+    "reset": true,
+    "contains": [
+      "chuyển khoản",
+      "07 ngày"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 104,
+    "question": "Mất mấy ngày tiền mới về?",
+    "reset": false,
+    "contains": [
+      "chuyển khoản",
+      "07 ngày"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 105,
+    "question": "Nếu không muốn hoàn tiền mà muốn đổi đúng món thì sao?",
+    "reset": false,
+    "contains": [
+      "1-1",
+      "tương đương"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 106,
+    "question": "Thôi mình chỉ hỏi chính sách thôi, chưa có khiếu nại thật.",
+    "reset": true,
+    "contains": [
+      "không chuyển"
+    ],
+    "new_ticket": 0
+  },
+  {
+    "row": 107,
+    "question": "Cảm ơn, không cần chuyển nhân viên nhé.",
+    "reset": false,
+    "contains": [
+      "không chuyển"
+    ],
+    "new_ticket": 0
+  }
+]

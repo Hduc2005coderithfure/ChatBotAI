@@ -5,5 +5,5 @@ KM_TREEM_THACH_COMBO,Combo Bé Khỏe: Mua từ 3 món Yến trẻ em / Sữa y�
 KM_CHEYEN_THO_VIP,Ưu đãi Quà VIP: Giảm 5% Hộp Chè Tổ Yến 4 chén / Premium & Thố Yến tươi 800g,PRODUCT_DISCOUNT,PERCENT,5,100000,PRODUCTS,CYH4|HCYTT|DT-YT800,1,0,,,0,FALSE,TRUE,,,"Giảm trực tiếp 5% (tối đa 100.000đ) cho Hộp quà Chè Tổ Yến 4 chén, bản Premium và Thố Yến tươi 800g",2026-12-11
 KM_DON_500K,Đơn hàng từ 500.000đ giảm ngay 30.000đ,ORDER_THRESHOLD,FIXED_VND,30000,30000,ALL,,1,500000,,,0,FALSE,TRUE,,,Đơn hàng từ 500.000đ trở lên được giảm tự động 30.000đ,2026-12-11
 KM_DON_1TRIEU,Đơn hàng từ 1.000.000đ giảm 8% (tối đa 120.000đ),ORDER_THRESHOLD,PERCENT,8,120000,ALL,,1,1000000,,,0,FALSE,TRUE,,,Đơn hàng từ 1.000.000đ trở lên giảm ngay 8% (tối đa 120.000đ),2026-12-11
-VOUCHER_DTFOOD10,Mã Vouche – Giảm 10% (tối đa 50.000đ) cho đơn từ 200.000đ,VOUCHER,PERCENT,10,50000,ALL,,1,200000,DTFOOD10,,0,TRUE,TRUE,,,Nhập mã DTFOOD10 giảm 10% (tối đa 50.000đ) cho đơn từ 200.000đ,2026-12-11
+VOUCHER_DTFOOD10,Mã Vouche – Giảm 10% (tối đa 50.000đ) cho đơn từ 200.000đ,VOUCHER,PERCENT,10,50000,ALL,,1,200000,DTFOOD10,,0,FALSE,TRUE,,,Nhập mã DTFOOD10 giảm 10% (tối đa 50.000đ) cho đơn từ 200.000đ,2026-12-11
 VOUCHER_KHACHMOI20,Mã Voucher – Giảm 20.000đ cho đơn từ 150.000đ,VOUCHER,FIXED_VND,20000,20000,ALL,,1,150000,KHACHMOI20,,0,FALSE,TRUE,,,Nhập mã KHACHMOI20 giảm ngay 20.000đ cho đơn từ 150.000đ,2026-12-11

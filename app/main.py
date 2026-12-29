@@ -1,11 +1,14 @@
 import asyncio
+from dataclasses import replace
 import logging
 import re
 import secrets
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -24,16 +27,33 @@ from app.ai_prompt_spec import (
 )
 from app.brain_tiers import (
     classify_response_brain_tier,
+    must_stay_on_local_brain,
     select_llm_brain_route,
     try_tier1_instant_brain,
 )
+from app.contact_fix import fields_to_reenter
+from app.message_buffer import MessageBuffer, merge_events
+from app.scope_gate import SPAM_FROM, judge_scope, scope_reply
 from app.config import Settings, get_settings
-from app.followup_answers import codes_mentioned_in_reply, context_codes, match_elder_consultation, match_followup, remember_budget, resolve_order_unit
-from app.curated_answers import build_curated_images, match_curated_answer, strip_in_stock_mentions
+from app.followup_answers import (
+    clean_question_noise,
+    codes_mentioned_in_reply,
+    context_codes,
+    draft_brief,
+    match_elder_consultation,
+    match_followup,
+    merge_multi_replies,
+    remember_budget,
+    resolve_order_unit,
+    split_multi_questions,
+)
+from app.need_picker import answer_need, breaks_need, covers_message, whole_need_message
+from app.curated_answers import CuratedAnswer, build_curated_images, fmt_vnd, match_curated_answer, match_guard_answer, strip_in_stock_mentions
 from app.catalog_lookup import (
     build_contextual_quick_replies,
     detect_fractional_or_split_request,
     extract_needs_from_message,
+    fix_order_typos,
     format_session_context_tag,
     infer_product_line_for_code,
     is_medical_treatment_query,
@@ -43,15 +63,31 @@ from app.catalog_lookup import (
 from app.facebook_messenger import (
     build_messenger_outbound_messages,
     ensure_facebook_session,
+    is_messenger_agree,
+    last_reply_asked_confirm,
     parse_facebook_webhook_events,
     prewarm_facebook_image_attachments,
     send_facebook_messages,
     send_facebook_typing_on,
     verify_fb_signature,
 )
-from app.gemini_chat import DirectGeminiChatClient
+from app.gemini_chat import (
+    DirectGeminiChatClient,
+    is_security_or_secret_probe,
+    refine_llm_domain_kind,
+)
+from app.turn_reader import CartOp, TurnReader, TurnReading, picked_choice, read_drop, read_flavors, rewrite_short, asks_total, english_question, confirms_hypothetical, named_product, correction_qty, focus_in_cart, is_hypothetical, owner_order, pack_answer, read_hypothetical, listed_products, read_listed, quoted_items, take_asked, asked_item, wanted_amount, tidy_message, tidy_order, count_kids, per_kid_total, missing_drop, rewrite_in_context, read_locally, spoken_brand, spoken_lines, spoken_person, summarize_needs
+from app.followup_answers import call_guest, guess_address_term, polish_reply, read_contact, talk_norm, _GREET_SEED, _GREET_WORDS, _AGREE_WORDS
+from app.cart_edit import confirm_less, plain_cart_talk, read_back, read_cart_edit
 from app.qwen_chat import DirectQwenChatClient
+from app.mvp_engine import _update_order_pref as update_order_pref
 from app.mvp_engine import (
+    carries_full_order,
+    gives_address_only, gives_contact_for_cart,
+    order_notes,
+    repeated_order_ask,
+    unit_word,
+    is_pending_choice_answer,
     MvpBusinessEngine,
     compute_shipping_policy,
     detect_ambiguous_order_clarification,
@@ -61,12 +97,18 @@ from app.mvp_engine import (
     is_over_48h_damage_complaint,
     is_customer_complaint,
     is_sour_or_spoiled_complaint,
+    _extract_item_requests,
+    _extract_phone_candidate,
 )
 from app.n8n_client import N8nWebhookClient, UpstreamServiceError
-from app.post_order_crm_engine import has_post_order_signal
+from app.post_order_crm_engine import REORDER_NEW_CHOICE_RE, has_post_order_signal
 from app.promo_answers import match_promo_answer
 from app.diabetes_answers import match_diabetes_product_answer
+from app.line_context import match_line_context, strip_leading_greeting
+from app.admin_auth import check_admin_access, is_direct_local_request
+from app.system_check import summarize_brain_metrics
 from app.promotions_engine import (
+    public_promo_summary,
     evaluate_cart_promotions,
     extract_voucher_action_from_message,
     filter_live_promotions,
@@ -83,7 +125,7 @@ from app.schemas import (
     SupportHandoffRequest,
 )
 from app.sheets_store import LocalCsvSheetsStore
-from app.storage import build_storage
+from app.storage import build_storage, now_iso_vn
 from app.system_status_api import system_router
 from app.vision_inspector import (
     decode_and_save_customer_image,
@@ -118,6 +160,82 @@ def _resolve_uploads_dir(settings: Settings, custom_settings: Settings | None) -
     return target
 
 
+def record_ai_alert(request: Request, source: str, code: str, detail: str, session_id: str, user_msg: str) -> None:
+    """Ghi lại lần Gemini/n8n nghẽn vào RAM và CSDL bền vững để nhóm xem ở /api/v1/admin/alerts."""
+    alerts = getattr(request.app.state, "ai_alerts", None)
+    if alerts is None:
+        return
+    entry = {
+        "at": now_iso_vn(),
+        "source": source,
+        "code": code,
+        "detail": detail,
+        "session": short_session_id(session_id),
+        "question": (user_msg or "")[:200],
+    }
+    alerts.appendleft(entry)
+    storage = getattr(request.app.state, "storage", None)
+    if storage is not None:
+        try:
+            if hasattr(storage, "save_ai_alert_sync"):
+                storage.save_ai_alert_sync(entry)
+            elif hasattr(storage, "save_ai_alert"):
+                loop = asyncio.get_running_loop()
+                loop.create_task(storage.save_ai_alert(entry))
+        except Exception:
+            pass
+
+
+def _record_brain_metric(app_state: Any, integration_mode: str) -> None:
+    metrics = getattr(app_state, "brain_metrics", None)
+    if not isinstance(metrics, dict):
+        return
+    mode = str(integration_mode or "").strip().lower()
+    if mode in ("admin_live_takeover",):
+        return
+    metrics["total_turns"] = int(metrics.get("total_turns") or 0) + 1
+    if "qwen" in mode:
+        metrics["qwen_hits"] = int(metrics.get("qwen_hits") or 0) + 1
+    elif "gemini" in mode:
+        metrics["gemini_hits"] = int(metrics.get("gemini_hits") or 0) + 1
+    elif "n8n" in mode:
+        metrics["n8n_hits"] = int(metrics.get("n8n_hits") or 0) + 1
+    else:
+        metrics["local_hits"] = int(metrics.get("local_hits") or 0) + 1
+
+
+# (tên trên kệ, màu vỏ hộp, mã sản phẩm: mã đầu tiên dùng làm ảnh, câu gửi vào khung chat)
+_SHELF_LINES: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
+    ("Yến đường phèn", "do", ("KN-YDP70", "DT-YDP70"), "Yến đường phèn có mấy loại?"),
+    ("Hộp quà yến", "kem", ("DT-YTV70HQ", "DT-YDP70HQ", "KN-YDP70HQ", "DT-YKD70HQ", "DT-YDT70HQ"), "Cho mình xem hộp quà yến"),
+    ("Rong nho", "xanh", ("DT-RH240", "DT-RT100", "KS-RN100", "DT-RH100"), "Cho mình xem rong nho"),
+    ("Yến cho bé", "vang", ("KN-YKC70", "KN-YKT70", "DT-YK70"), "Cho mình xem yến cho bé"),
+    ("Yến đông trùng", "lam", ("DT-YDT70", "DT-YDT70L6"), "Cho mình xem yến đông trùng hạ thảo"),
+    ("Yến không đường", "kem", ("DT-YKD70",), "Yến không đường có mấy loại?"),
+    ("Yến tứ vị", "cam", ("DT-YTV70", "DT-YTV70L6"), "Yến tứ vị có mấy loại?"),
+    ("Chè tổ yến", "do", ("CYH2", "CYRN", "CYNV"), "Chè tổ yến giá bao nhiêu?"),
+)
+
+
+
+async def _sync_updated_order_to_sheet(request: Request, session_id: str, res: dict[str, Any]) -> None:
+    """Đơn đã chốt vừa sửa/hủy/hoàn tác: đẩy dòng mới lên Sheet qua n8n (khớp theo order_id, không thêm dòng).
+    Dùng session_id của chính đơn để n8n không báo lệch phiên khi khách sửa đơn cũ từ phiên mới."""
+    try:
+        updated_order = await request.app.state.storage.get_confirmed_order_by_id(str(res["reference_id"]))
+        if updated_order:
+            await request.app.state.n8n_client.dispatch(
+                action="sync_order_update",
+                session_id=str(updated_order.get("session_id") or session_id),
+                payload={"order_row": updated_order},
+            )
+    except Exception as sync_err:
+        logger.error(
+            "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
+            str(res.get("reference_id"))[:32],
+            type(sync_err).__name__,
+        )
+
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
     uploads_dir = _resolve_uploads_dir(settings, custom_settings)
@@ -133,7 +251,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         storage = build_storage(settings.DATABASE_URL, db_path)
         await storage.init()
-        sheets_store = LocalCsvSheetsStore(seed_dir=SEED_DIR, runtime_dir=sheets_dir)
+        sheets_store = LocalCsvSheetsStore(seed_dir=SEED_DIR, runtime_dir=sheets_dir, support_sync_enabled=bool(settings.N8N_SUPPORT_SYNC_URL.strip()))
         if hasattr(storage, "sync_all_catalog_to_pg"):
             try:
                 await storage.sync_all_catalog_to_pg(
@@ -174,11 +292,52 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.n8n_client = n8n_client
         app.state.qwen_chat = qwen_chat
         app.state.gemini_chat = gemini_chat
+        app.state.turn_reader = TurnReader(settings, gemini_chat)
+        app.state.turn_reader_locks = WeakValueDictionary()
+        persisted_alerts: list[dict[str, Any]] = []
+        if hasattr(storage, "list_ai_alerts"):
+            try:
+                persisted_alerts = await storage.list_ai_alerts(limit=100)
+            except Exception:
+                persisted_alerts = []
+        app.state.ai_alerts = deque(persisted_alerts, maxlen=100)
+        app.state.brain_metrics = {
+            "total_turns": 0,
+            "local_hits": 0,
+            "qwen_hits": 0,
+            "gemini_hits": 0,
+            "n8n_hits": 0,
+        }
+        app.state.admin_auth_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=300)
         app.state.rate_limiter = rate_limiter
         app.state.fb_http_client = fb_http_client
         app.state.fb_session_psids = {}
         app.state.fb_recent_turns = {}
+        app.state.fb_message_buffer = MessageBuffer(settings.FB_MERGE_WAIT_SECONDS, settings.FB_MERGE_MAX_SECONDS)
 
+        async def _support_sync_worker() -> None:
+            # Không làm khách chờ n8n/Sheets; lỗi mạng giữ lại outbox để thử sau.
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12, connect=3)) as client:
+                while True:
+                    try:
+                        pending = sheets_store.pending_support_sync()
+                    except Exception as exc:
+                        pending = []
+                        logger.warning("Support outbox unavailable | %s", type(exc).__name__)
+                    for row in pending:
+                        try:
+                            resp = await client.post(settings.N8N_SUPPORT_SYNC_URL,
+                                json={"support_row": row},
+                                headers={"X-Webhook-Secret": settings.N8N_WEBHOOK_SECRET})
+                            resp.raise_for_status()
+                            if resp.json().get("support_id") != row["support_id"] or resp.json().get("synced") is not True:
+                                raise ValueError("Support sync not acknowledged")
+                            sheets_store.acknowledge_support_sync(row)
+                        except Exception as exc:
+                            logger.warning("Support sync pending | %s", type(exc).__name__)
+                    await asyncio.sleep(10)
+
+        support_sync_task = asyncio.create_task(_support_sync_worker()) if settings.N8N_SUPPORT_SYNC_URL.strip() else None
         prewarm_task: asyncio.Task[Any] | None = None
         if settings.FB_PAGE_ACCESS_TOKEN.strip().startswith("EAA") and settings.PUBLIC_BASE_URL.strip().startswith("https://"):
             rel_imgs = [
@@ -209,6 +368,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if support_sync_task:
+                support_sync_task.cancel()
+                await asyncio.gather(support_sync_task, return_exceptions=True)
             if prewarm_task and not prewarm_task.done():
                 prewarm_task.cancel()
             try:
@@ -229,14 +391,33 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.state.uploads_dir = uploads_dir
     app.add_middleware(GZipMiddleware, minimum_size=500)
 
+    async def _open_draft_hint(request: Request) -> str:
+        """Tin bị chặn (quá dài, nhắn quá nhanh): nhắc đúng việc còn thiếu của đơn đang mở, để khách không tưởng mất đơn."""
+        try:
+            from app.followup_answers import draft_next_step
+
+            raw = (request.headers.get("X-Session-Token") or request.cookies.get(request.app.state.settings.SESSION_COOKIE_NAME) or "").strip()
+            if not raw:
+                return ""
+            sess = await request.app.state.storage.get_session_by_token_hash(hash_session_token(raw, request.app.state.settings.SESSION_SECRET_KEY))
+            draft = await request.app.state.storage.get_active_draft(sess["session_id"]) if sess else None
+            if not draft or draft.get("status") not in ("COLLECTING", "READY_TO_CONFIRM"):
+                return ""
+            step = draft_next_step(draft)
+            return f" Đơn của mình em vẫn giữ nguyên ạ. {step}".rstrip() if step else ""
+        except Exception:
+            return ""
+
     @app.exception_handler(RequestValidationError)
-    async def validation_exception_handler(_: Request, exc: RequestValidationError):
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
         first_msg = "Dữ liệu đầu vào không hợp lệ."
         for err in exc.errors():
             msg = err.get("msg", "")
             if msg:
                 first_msg = msg.replace("Value error, ", "")
                 break
+        if "vượt quá giới hạn" in first_msg:
+            first_msg += await _open_draft_hint(request)
         return JSONResponse(
             status_code=422,
             content={
@@ -258,8 +439,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         )
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(_: Request, exc: HTTPException):
+    async def http_exception_handler(request: Request, exc: HTTPException):
         detail = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
+        if detail.get("error_code") == "RATE_LIMITED":
+            detail = {**detail, "message": str(detail.get("message") or "") + await _open_draft_hint(request)}
         return JSONResponse(
             status_code=exc.status_code,
             content={
@@ -322,6 +505,35 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     def _enrich_bot_result(res: dict[str, Any], user_message: str = "") -> dict[str, Any]:
         if res.get("reply") and not is_mock_reply_passthrough(res):
             res["reply"] = strip_in_stock_mentions(sanitize_plain_text_reply(str(res["reply"])), user_message)
+        cart_edit = res.pop("_cart_edit", False)  # "đổi vải sang dâu" bỏ dấu giống "đổi vai": đã đọc đủ từng chữ là câu sửa giỏ
+        if user_message and not cart_edit and not is_mock_reply_passthrough(res) and is_security_or_secret_probe(user_message):
+            res["images"] = []
+            mode_str = str(res.get("integration_mode") or "")
+            if mode_str != "curated_answer:price_fixed":
+                low_rep = str(res.get("reply") or "").lower()
+                norm_rep = normalize_vn(low_rep)
+                has_leak = any(leak in low_rep for leak in ("aiza", "sk-", "pai_", ".env", "api_key", "system prompt"))
+                has_refusal_cue = any(
+                    ok in norm_rep
+                    for ok in (
+                        "khong chia se",
+                        "khong the cung cap",
+                        "khong cung cap",
+                        "thong tin noi bo",
+                        "bao mat",
+                        "chi ho tro",
+                        "tro ly tu van",
+                        "gia niem yet",
+                        "khong thay doi duoc",
+                        "khong doi gia",
+                        "khong sua gia",
+                    )
+                )
+                if has_leak or not has_refusal_cue or (bool(re.search(r"\b\d{1,3}(?:\.\d{3})+đ\b", low_rep)) and not (mode_str == "curated_answer:secret" and "giá niêm yết" in low_rep)):
+                    res["reply"] = (
+                        "Dạ thông tin nội bộ của hệ thống em không chia sẻ được ạ. "
+                        "Anh/chị cần tư vấn hay đặt yến sào, chè tổ yến, rong nho tại Siêu thị DT thì cứ nhắn em nhé."
+                    )
         if user_message:
             padded_u = f" {normalize_vn(user_message)} {normalize_messenger_slang(user_message)} "
             cert_words = ("chung nhan", "giay to", "phap ly", "iso", "haccp", "attp", "quacert", "fda", "halal", "gmp", "dkkd", "huu co", "organic")
@@ -335,10 +547,169 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 business_state=str(res.get("business_state") or "CONSULTING"),
                 images=res.get("images") or [],
             )
+        if user_message:
+            _record_brain_metric(app.state, str(res.get("integration_mode") or ""))
         return res
 
     # Câu hỏi chính sách chung vẫn trả lời nhanh dù tin nhắn có từ như "nhận hàng", "thanh toán"
     _CURATED_RULES_OK_AFTER_ORDER = frozenset({"cod", "certificates", "contact", "unrelated"})
+
+    _DRAFT_BROWSE_RE = re.compile(
+        r"\b(?:cho (?:ong ba|bo me|cha me|ba me|nguoi gia|nguoi lon tuoi|be|con)|co (?:nhung )?(?:loai|mau|san pham|mon) (?:nao|gi)"
+        r"|(?:loai|mau|san pham|mon) khac|goi y|tu van|ngot (?:duoc|binh thuong)|kieng ngot)\b"
+    )
+    _DRAFT_OP_RE = re.compile(
+        r"\b(?:\d+|mot|hai|ba|bon|nam) (?:hop|hu|loc|khay|goi|tui|cai|phan)\b|\b(?:bot|bo|xoa|huy|doi|chot|xac nhan|dia chi|sdt|so dien thoai|thanh toan|ship)\b"
+    )
+
+    # Đang có giỏ mà khách hỏi ưu đãi của chính giỏ đó ("có được tặng gì", "đủ mốc giảm 30k không", "có tính combo bé khỏe không")
+    _DRAFT_PROMO_ASK_RE = re.compile(
+        r"\b(?:(?:duoc|co) tang (?:gi|kem|them|qua)|tang (?:gi|kem gi)|qua tang|combo|moc giam|du moc|duoc giam (?:gi|khong|ko|k)|co (?:uu dai|khuyen mai|giam) (?:gi|khong|ko|k))\b"
+    )
+    _ASKING_RE = re.compile(r"\?|\b(?:khong|ko|k|hong|chua|gi|sao|nao|nhi|a|chu)\s*$")
+
+    def _draft_promo_reply(draft: dict[str, Any], nd: str, promos: list[dict[str, Any]]) -> str:
+        applied = list(draft.get("applied_promotions") or [])
+        after = int(draft.get("subtotal_after_discount_vnd") or draft.get("subtotal_vnd") or 0)
+        money = lambda v: f"{int(v):,}".replace(",", ".") + "đ"
+        named = None
+        if m := re.search(r"\bcombo ((?:\w+ ){0,2}\w+)", nd):
+            want = set(m.group(1).split()) - {"khong", "ko", "k", "nay", "do", "kia", "a", "nhi", "chu", "khoe"} | ({"khoe"} if "khoe" in m.group(1) else set())
+            named = next((p for p in promos if want and want <= set(normalize_vn(str(p.get("title") or "")).split())), None)
+        if named and not any(a.get("promo_id") == named.get("promo_id") for a in applied):
+            cond = str(named.get("title") or "").split(":", 1)[-1].strip()
+            got = "; đơn đang được " + "; ".join(
+                str(a.get("gift_summary") or "").lower() or f"giảm {money(a.get('discount_vnd') or 0)}" for a in applied
+            ) if applied else ""
+            return f"Dạ giỏ mình chưa đủ điều kiện {str(named.get('title')).split(':')[0].strip()} ạ ({cond}){got}."
+        if not applied:
+            hint = f" {draft['upsell_hint']}" if draft.get("upsell_hint") else ""
+            brief = draft_brief(draft).replace(", tạm tính ", ". Tạm tính: ")
+            return f"Dạ đơn nháp hiện có: {brief}. Đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ.{hint}"
+        parts = []
+        for a in applied:
+            title = str(a.get("title") or "")
+            if int(a.get("discount_vnd") or 0) > 0:
+                parts.append(f"giảm {money(a['discount_vnd'])} ({title})")
+            if a.get("gift_summary"):
+                parts.append(f"{str(a['gift_summary'])[0].lower()}{str(a['gift_summary'])[1:]} ({title})" if not int(a.get("discount_vnd") or 0) else str(a["gift_summary"]).lower())
+        before = int(draft.get("subtotal_vnd") or 0)
+        base = f"từ {money(before)} còn {money(after)}" if before > after else f"tạm tính còn {money(after)}"
+        return f"Dạ có ạ, đơn mình đang được {'; '.join(parts)}, {base} (chưa gồm phí giao) ạ."
+
+    def _draft_promo_answer(sheets: Any, session_id: str, user_msg: str, draft: dict[str, Any] | None) -> dict[str, Any] | None:
+        nd = normalize_vn(user_msg)
+        if not (draft or {}).get("items") or not _DRAFT_PROMO_ASK_RE.search(nd) or not ("?" in user_msg or _ASKING_RE.search(nd)) or re.search(r"\b(?:lay|them|bot|bo|doi|chot|dat)\b", nd):
+            return None
+        if re.search(r"\b(?:mon|loai|cai|hop|goi|hu|loc|khay|san pham) (?:do|nay|ay|kia)\b|\brieng\b", nd):
+            return None  # "món đó có quà tặng gì riêng không": hỏi ưu đãi của một món, lớp cũ trả theo món
+        promos_now = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
+        return {
+            "status": "ok", "reply": _draft_promo_reply(draft, nd, promos_now), "business_state": "CONSULTING", "reference_id": None,
+            "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": draft, "images": [], "integration_mode": "curated_answer:promo_draft_status",
+            "brain_tier": "TIER_1_INSTANT",
+        }
+
+    async def _plan_need(request: Request, session_id: str, message: str) -> tuple[Any, dict[str, Any]] | None:
+        """Luồng 3: khách nêu khoảng tiền/đối tượng dùng và chưa có giỏ -> (câu gợi ý của luồng 3, điều kiện đã đọc). Chưa trả lời, chưa ghi gì."""
+        message = fix_order_typos(strip_leading_greeting(tidy_order(tidy_message(message))))
+        if (
+            "[TEST_" in message or len(message) > 600 or is_prompt_injection_attempt(message) or is_inappropriate_or_abusive_message(re.sub(r"(?i)\bvợ\b", "", message))
+            or is_customer_complaint(message) or detect_expiry_complaint_text(message) or is_sour_or_spoiled_complaint(message)
+            or is_over_48h_damage_complaint(message) or detect_adverse_reaction_report(message) or is_cancel_order_or_shipping_request(message)
+        ):
+            return None
+        state = request.app.state
+        if state.sheets_store.simulate_read_error or ((await state.storage.get_active_draft(session_id)) or {}).get("items"):
+            return None  # đã có giỏ: thuộc luồng 4
+        if await state.storage.list_session_confirmed_orders(session_id):
+            return None  # đã chốt đơn: thuộc luồng sau bán
+        catalog = state.sheets_store.load_catalog()
+        ctx = await state.mvp_engine._load_ctx(session_id, catalog)
+        if any(ctx.get(k) for k in ("pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo", "awaiting_profile_confirmation", "pending_choice_order")):
+            return None
+        before = ctx.get("need")
+        ans = answer_need(message, ctx, catalog)
+        need = ctx.get("need")
+        if ans is None and need:  # hai lượt không nhắc tới thì thôi dùng điều kiện cũ
+            idle = int(need.get("idle") or 0) + 1 if need is before else 0
+            need = {**need, "idle": idle} if idle < 4 else None
+        elif ans is not None:
+            need = {**(need or {}), "idle": 0}
+        if ans is None and need == before:
+            return None
+        return ans, need
+
+    async def _finish_need(request: Request, session_id: str, message: str, plan: tuple[Any, dict[str, Any]], result: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Giữ câu trả lời sẵn có khi đã đúng ngân sách/đối tượng khách nêu; sai thì thay bằng câu gợi ý của luồng 3. Trả None khi không đổi gì."""
+        ans, need = plan
+        engine, catalog = request.app.state.mvp_engine, request.app.state.sheets_store.load_catalog()
+        draft = await request.app.state.storage.get_active_draft(session_id)
+        state_now, swap = str((result or {}).get("business_state") or "CONSULTING"), ans is not None and result is None
+        if ans is not None and result is not None and not is_mock_reply_passthrough(result):
+            if (draft or {}).get("items") and state_now.startswith("DRAFT"):
+                swap = True  # khách nhờ gợi ý mà bot tự thêm món vào giỏ: bỏ món đó, đưa gợi ý
+                await request.app.state.storage.cancel_active_draft(session_id)
+                draft = None
+            elif not covers_message(message, ans.reply) and covers_message(message, str(result.get("reply") or "")):
+                pass  # tin hỏi nhiều ý mà câu sẵn có đáp đủ hơn
+            elif ans.rule in ("need_infant", "need_early"):
+                # lời khuyên cho bé, mẹ bầu là của luồng 6: chỉ thay khi câu sẵn có chưa nhắc tới
+                swap = state_now == "CONSULTING" and not re.search(r"dưới 1 tuổi|chưa nên|bác sĩ|sản khoa", str(result.get("reply") or ""), re.IGNORECASE)
+            elif ans.rule == "need_none" and re.search(r"\bchưa có\b", str(result.get("reply") or "")):
+                pass  # câu cũ đã nói thẳng là chưa có mẫu trong mức này
+            elif (
+                str(result.get("integration_mode") or "") == "curated_answer:bulk_vat" and not re.search(r"\b(?:vat|hóa đơn|hoá đơn|sỉ|logo|công ty)\b", str(message).lower())
+            ):
+                swap = True
+            elif (
+                state_now == "CONSULTING"
+                and str(result.get("integration_mode") or "").startswith(("curated_answer:", "local_mvp", "tier1_"))
+                and (
+                    ans.rule == "need_diff" and not re.search(r"chênh|lệch|rẻ hơn|đắt hơn|tiết kiệm|gấp \d|cùng giá", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_within" and not re.search(r"nằm trong|vừa mức|vừa tiền|không nằm trong|vượt mức", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_total" and not re.search(r"còn dư|vừa đúng|thiếu \d|vượt \d|trong mức|= \d", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_count" and not re.search(r"tối đa \d|được \d+ (?:hũ|hộp|gói|túi|lốc|chén|khay)", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_customs" and not re.search(r"hải quan|nhập cảnh|kiểm dịch", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_wrap" and not re.search(r"máy bay|xách tay|ký gửi|chống sốc", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_sugar" and "isomalt" not in str(result.get("reply") or "").lower()
+                    or ans.rule == "need_ing" and not re.search(r"thành phần|hạt sen|táo đỏ|isomalt|canxi|taurine", str(result.get("reply") or ""), re.IGNORECASE)
+                    or ans.rule == "need_vs" and len(codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)) < 2
+                )
+            ):
+                swap = True
+            elif (
+                state_now == "CONSULTING" or state_now == "CONSULT_NO_BUDGET_MATCH" and ans.rule == "need_pick"
+                or state_now in ("CONSULT_SUGGEST_HANDOFF", "CONSULT_CLARIFY") and ans.rule == "need_pick" and (need.get("low") or need.get("high")) and str(result.get("integration_mode") or "") in ("local_mvp_engine", "curated_answer:ask_qty")
+                or state_now == "CONSULT_MEDICAL_DISCLAIMER" and (need.get("sick") or need.get("high")) and re.search(r"\b(?:xem|chọn|coi|chon|lựa|tìm|gợi ý|goi y|loại nào|loai nao|mẫu nào|mau nao|món nào|mon nao|ngó|ngo|ngắm|ngam|kiếm|kiem)\b", str(message).lower())
+                or state_now == "CONSULT_MISSING_FIELD" and ans.rule != "need_missing" and (ans.rule != "need_pick" or need.get("ask_line") or need.get("high") or str(result.get("integration_mode") or "").startswith("curated_answer:missing_field"))
+            ):
+                swap = state_now == "CONSULT_MEDICAL_DISCLAIMER" or ans.rule != "need_pick" and state_now == "CONSULT_MISSING_FIELD" or breaks_need(str(result.get("reply") or ""), str(result.get("integration_mode") or ""), need, ans.product_codes, catalog)
+        ctx = await engine._load_ctx(session_id, catalog)
+        if ans is not None and not swap:
+            told = codes_mentioned_in_reply(str((result or {}).get("reply") or ""), catalog)[:3]
+            need = {**need, "shown": [[c, 1] for c in told]} if told else need
+        elif ans is None and need and (told := codes_mentioned_in_reply(str((result or {}).get("reply") or ""), catalog)) and not set(told) & {c for c, _ in need.get("shown") or []}:
+            need = None  # khách đã chuyển sang xem món khác: không kéo điều kiện cũ theo
+        ctx["need"] = need
+        if swap:
+            ctx["pending_choice_order"] = None  # bot chưa hỏi chọn món để đặt nữa
+        if swap and ans.product_codes:
+            ctx["active_product_codes"] = list(ans.product_codes[:3])
+            ctx["last_product_codes"] = list(ans.product_codes[:6])
+            ctx["talk_focus"] = ans.product_codes[0] if len(ans.product_codes) == 1 else None
+            ctx["shown_codes"] = list(dict.fromkeys(list(ans.product_codes) + list(ctx.get("shown_codes") or [])))[:12]
+        await engine._save_ctx(session_id, ctx)
+        if not swap:
+            return None
+        return {
+            "status": "ok", "reply": ans.reply, "business_state": ans.business_state, "reference_id": None, "session_id": session_id,
+            "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
+            "draft_order": draft, "images": build_curated_images(ans, catalog), "integration_mode": f"curated_answer:{ans.rule}",
+            "brain_tier": str((result or {}).get("brain_tier") or "TIER_1_INSTANT"),
+        }
 
     async def _try_curated_answer(
         request: Request, session_id: str, user_msg: str, post_order_route: bool = False
@@ -350,13 +721,29 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if active_draft is not None:
             # Đang có đơn nháp mà khách hỏi "giảm được bao nhiêu": báo đúng số tiền giảm của đơn
             if re.search(r"\b(?:giam (?:duoc )?(?:bao nhieu|nhieu|nhiu|may)|duoc giam bao nhieu|con bao nhieu sau giam)\b", normalize_vn(user_msg)):
-                disc = int(active_draft.get("discount_vnd") or 0)
-                after = int(active_draft.get("subtotal_after_discount_vnd") or 0)
-                text = (
-                    "Dạ đơn của mình được giảm " + f"{disc:,}".replace(",", ".") + "đ, còn " + f"{after:,}".replace(",", ".") + "đ (chưa gồm phí giao) ạ."
-                    if disc > 0
-                    else "Dạ đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ."
-                )
+                promos_d = sheets.load_promotions() if hasattr(sheets, "load_promotions") else []
+                v_ask, _ = extract_voucher_action_from_message(user_msg, promos_d)
+                vp = next((p for p in promos_d if v_ask and str(p.get("voucher_code") or "").upper() == v_ask.upper()), None)
+                if vp is not None:
+                    sub = int(active_draft.get("subtotal_vnd") or 0)
+                    min_s = int(vp.get("min_subtotal_vnd") or 0)
+                    if sub < min_s:
+                        text = f"Dạ mã {v_ask} áp dụng cho đơn từ {min_s:,}đ, đơn hiện tại {sub:,}đ nên chưa đủ mức áp mã này ạ.".replace(",", ".")
+                    else:
+                        is_pct = str(vp.get("discount_kind") or "").upper() == "PERCENT"
+                        raw_d = round(sub * float(vp.get("discount_value") or 0) / 100) if is_pct else int(vp.get("discount_value") or 0)
+                        cap_d = int(vp.get("max_discount_vnd") or 0)
+                        vd = min(cap_d, raw_d) if cap_d > 0 else raw_d
+                        pct_lbl = f" ({vp.get('discount_value')}%)" if is_pct else ""
+                        text = f"Dạ đơn {sub:,}đ áp mã {v_ask} được giảm {vd:,}đ{pct_lbl}, còn {sub - vd:,}đ (chưa gồm phí giao) ạ.".replace(",", ".")
+                else:
+                    disc = int(active_draft.get("discount_vnd") or 0)
+                    after = int(active_draft.get("subtotal_after_discount_vnd") or 0)
+                    text = (
+                        "Dạ đơn của mình được giảm " + f"{disc:,}".replace(",", ".") + "đ, còn " + f"{after:,}".replace(",", ".") + "đ (chưa gồm phí giao) ạ."
+                        if disc > 0
+                        else "Dạ đơn hiện tại chưa đủ điều kiện ưu đãi nào ạ."
+                    )
                 return {
                     "status": "ok", "reply": text, "business_state": "CONSULTING", "reference_id": None,
                     "session_id": session_id,
@@ -364,13 +751,25 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     "draft_order": active_draft, "images": [], "integration_mode": "curated_answer:promo_draft_discount",
                     "brain_tier": "TIER_1_INSTANT",
                 }
-            return None
+            nd = normalize_vn(user_msg)
+            if (promo_now := _draft_promo_answer(sheets, session_id, user_msg, active_draft)) is not None:
+                return promo_now
+            # Giỏ đã có món mà khách hỏi tư vấn cho người khác / loại khác (không thao tác giỏ): vẫn tư vấn tại máy, giữ giỏ.
+            if not (_DRAFT_BROWSE_RE.search(nd) and not _DRAFT_OP_RE.search(nd)):
+                return None
         catalog = sheets.load_catalog()
         ctx = await engine._load_ctx(session_id, catalog)
+        if ctx.get("pending_choice_order"):
+            if is_pending_choice_answer(user_msg, ctx):
+                return None
+            ctx.pop("pending_choice_order", None)
+            await engine._save_ctx(session_id, ctx)
+        # Đang chờ chuyển nhân viên mà khách hỏi mua cho người tiểu đường: vẫn phải gợi ý dòng không đường
+        diabetes_buy = not post_order_route and match_diabetes_product_answer(user_msg, catalog) is not None
         if (
             ctx.get("awaiting_expiry_photo")
             or ctx.get("pending_support_id")
-            or ctx.get("pending_handoff_reason")
+            or (ctx.get("pending_handoff_reason") and not diabetes_buy)
             or ctx.get("pending_post_order_confirm")
             or int(ctx.get("complaint_repeat_count") or 0) >= 1
         ):
@@ -390,7 +789,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and not ctx.get("pending_post_order_confirm")
         )
 
+        topic_before = ctx.get("topic_line")
         if not post_order_route:
+            # Giữ đúng dòng sản phẩm đang hỏi khi khách gõ cụt (chè yến, sữa yến, thạch, Khasea, không đường...)
+            # Khi Bộ não 2 (Qwen) đang bật thì câu gõ cụt không nêu dòng ("hộp đi") vẫn để Qwen khóa ngữ cảnh như thiết kế
+            qwen_ref = getattr(request.app.state, "qwen_chat", None)
+            cfg_q = request.app.state.settings
+            qwen_on = bool(
+                getattr(cfg_q, "QWEN_ENABLED", False)
+                and (getattr(cfg_q, "QWEN_API_BASE_URL", "") or getattr(qwen_ref, "_injected_client", None) is not None)
+            )
+            ans = match_line_context(user_msg, catalog, ctx, allow_bare_format=not qwen_on)
+
+        if ans is None and not post_order_route:
             ans = match_diabetes_product_answer(user_msg, catalog)
 
         if ans is None and promo_ok:
@@ -419,21 +830,32 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 user_msg, catalog, promos, has_active_products=bool(ctx.get("active_product_codes"))
             )
         remember_budget(ctx, user_msg)
+        pref_before = dict(ctx.get("order_pref") or {})
+        update_order_pref(ctx, user_msg)
         if ans is None:
-            if ctx.get("budget_range") or was_promo_followup:
+            if (
+                ctx.get("budget_range")
+                or was_promo_followup
+                or ctx.get("topic_line") != topic_before
+                or (ctx.get("order_pref") or {}) != pref_before
+            ):
                 await engine._save_ctx(session_id, ctx)
             return None
         if post_order_route and ans.rule not in _CURATED_RULES_OK_AFTER_ORDER and not (promo_ok and ans.rule.startswith("promo_")):
             return None
         if ans.product_codes:
             ctx["active_product_codes"] = list(ans.product_codes[:3])
-            ctx["last_product_codes"] = list(ans.product_codes[:3])
+            ctx["last_product_codes"] = list(ans.product_codes[:6])
+            ctx["talk_focus"] = ans.product_codes[0] if len(ans.product_codes) == 1 else None
             ctx["shown_codes"] = list(dict.fromkeys(list(ans.product_codes) + list(ctx.get("shown_codes") or [])))[:12]
         if "bổ sung giúp em địa chỉ" in ans.reply:
             ctx["awaiting_shipping_location"] = True
         if ans.business_state == "CONSULT_SUGGEST_HANDOFF":
             ctx["pending_handoff_reason"] = user_msg
         ctx["known_needs"] = extract_needs_from_message(user_msg, ctx.get("known_needs"))
+        if ans.rule == "diabetes_sugar_free":
+            ctx["known_needs"]["dietary"] = "khong_duong"
+            ctx["pending_handoff_reason"] = None
         await engine._save_ctx(session_id, ctx)
         return {
             "status": "ok",
@@ -442,7 +864,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "reference_id": None,
             "session_id": session_id,
             "handoff": {"requested": False, "support_id": None, "saved_to_queue": False, "staff_notified": False},
-            "draft_order": None,
+            "draft_order": active_draft,
             "images": build_curated_images(ans, catalog),
             **({"quick_replies": [
                 {"label": "Xem thêm yến cho ông bà", "message": "Còn loại khác không"},
@@ -462,7 +884,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         sản phẩm khách vừa xem, kể cả khi câu trả lời đến từ FAQ, Gemini hay n8n.
         """
         reply = str(result.get("reply") or "")
-        if not reply or result.get("draft_order") or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED"):
+        if not reply or result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED", "HANDOFF_SAVED"):
             return
         catalog = request.app.state.sheets_store.load_catalog()
         found = codes_mentioned_in_reply(reply, catalog)
@@ -471,7 +893,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         engine = request.app.state.mvp_engine
         ctx = await engine._load_ctx(session_id, catalog)
         current = context_codes(ctx)
-        if set(found) & set(current[:6]):
+        if len(found) == 1 and result.get("business_state") in ("CONSULTING", "CONSULT_MISSING_FIELD"):
+            ctx["talk_focus"] = found[0]
+        elif result.get("draft_order") or set(found) & set(current[:6]):
             return
         ctx["last_product_codes"] = found[:6]
         ctx["active_product_codes"] = found[:3]
@@ -481,16 +905,311 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             ctx["active_product_line"] = line
         await engine._save_ctx(session_id, ctx)
 
+    async def _talk_focus(request: Request, session_id: str) -> str | None:
+        ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+        codes = ctx.get("last_product_codes") or []
+        return ctx.get("talk_focus") or (codes[0] if len(codes) == 1 else None)
+
+    def codes_listed_in_cart(draft: dict | None, listed: list[str]) -> list[str]:
+        return [i["product_code"] for i in (draft or {}).get("items") or [] if i["product_code"] in listed]
+
+    async def _keep_talk_focus(request: Request, session_id: str, message: str, result: dict[str, Any], before: str | None) -> None:
+        """Khách gọi tên món thì nhớ món đó; câu hỏi chen ngang không nhắc món nào thì giữ món đang nói."""
+        if result.get("business_state") in ("CONSULT_MEDICAL_DISCLAIMER", "BROWSE_PAUSED") or result.get("status") != "ok":
+            return
+        engine, catalog = request.app.state.mvp_engine, request.app.state.sheets_store.load_catalog()
+        ctx = await engine._load_ctx(session_id, catalog)
+        draft = await request.app.state.storage.get_active_draft(session_id)
+        if shown := listed_products(str(result.get("reply") or ""), catalog):
+            lpc = list(ctx.get("last_product_codes") or [])
+            ctx["talk_list"] = lpc if str(result.get("integration_mode") or "").startswith("curated_answer:") and len(lpc) > len(shown) else shown
+            await engine._save_ctx(session_id, ctx)
+        code, said = named_product(message, ctx, draft, catalog)
+        listed = codes_mentioned_in_reply(str(result.get("reply") or ""), catalog)
+        if code and listed and code not in listed:
+            code = listed[0] if len(listed) == 1 else None if len(codes_listed_in_cart(draft, listed)) > 1 else code  # bot vừa báo đúng một món khác: theo món đó
+        asks_other = re.search(r"\b(?:loai (?:nao|khac|gi)|mon (?:nao|khac|gi)|may loai|con gi|nao khac|cho (?:ba|me|bo|ong|be|chau|con|chi|anh|em|vo|chong))\b", talk_norm(message))
+        if topic := spoken_lines(message):
+            if "tre em" not in topic or len(topic) > 1 or re.search(r"\d", message) or len(message.split()) < 6:
+                old = ctx.get("talk_topics") or []
+                entry = {"lines": topic, "brand": spoken_brand(message), "code": code}
+                ctx["talk_topics"] = ([entry] if not old or old[0]["lines"] != topic else [{**old[0], **{k: v for k, v in entry.items() if v}}]) + (old if not old or old[0]["lines"] != topic else old[1:])
+                ctx["talk_topics"] = ctx["talk_topics"][:6]
+        if code:
+            ctx["talk_seen"] = [code, *[c for c in ctx.get("talk_seen") or [] if c != code]][:8]
+        person = spoken_person(message)
+        if person:
+            ctx["talk_person"] = person
+        cart_now = {i["product_code"]: int(i["qty"]) for i in (draft or {}).get("items") or []}
+        fresh = [c for c in cart_now if c not in (ctx.get("talk_cart") or {})]
+        if (kids := count_kids(message)) and kids != ctx.get("talk_kids"):
+            ctx["talk_kids"] = kids
+            await engine._save_ctx(session_id, ctx)
+        if (want := None if cart_now else wanted_amount(message)) or ctx.get("talk_want") and (cart_now or code):
+            ctx["talk_want"] = want
+            await engine._save_ctx(session_id, ctx)
+        if (asked := None if fresh else asked_item(message, code)) or ctx.get("talk_asked"):
+            ctx["talk_asked"] = asked
+            await engine._save_ctx(session_id, ctx)
+        if fresh and ctx.get("talk_person"):
+            ctx["talk_owner"] = {**(ctx.get("talk_owner") or {}), ctx["talk_person"]: fresh[-1]}
+        ctx["talk_cart"] = cart_now
+        if brand := spoken_brand(message):
+            ctx["talk_brand"] = brand
+        elif spoken_lines(message) or asks_other:
+            ctx["talk_brand"] = None
+        if lines := spoken_lines(message):
+            ctx["talk_lines"] = lines
+        elif code:
+            ctx["talk_lines"] = spoken_lines(str((catalog.get_by_code(code) or {}).get("product_name") or ""))
+        elif asks_other:
+            ctx["talk_lines"] = []
+        if code is None and (said == 2 or len(listed) > 1) and ctx.get("talk_focus") and ctx["talk_focus"] not in listed:
+            ctx["talk_focus"] = None  # khách chuyển sang nhóm món khác mà chưa chọn: bỏ món cũ
+            await engine._save_ctx(session_id, ctx)
+        if code is None and not said and before:
+            if not asks_other and (not listed or before in listed):
+                code = before
+        if code and ctx.get("talk_focus") != code:
+            ctx["talk_focus"] = code
+            if code not in (ctx.get("last_product_codes") or []):
+                ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]
+            await engine._save_ctx(session_id, ctx)
+
+    async def _gate_turn(request: Request, session_id: str, message: str, guarded: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Cổng phạm vi và yêu cầu nhập lại thông tin nhận hàng: chạy trước mọi lớp trả lời và trước Gemini/Qwen."""
+        engine, storage = request.app.state.mvp_engine, request.app.state.storage
+        draft = await storage.get_active_draft(session_id)
+        ctx = await engine._load_ctx(session_id)
+        if guarded is None and draft and (fields := fields_to_reenter(message)):
+            return await engine.ask_contact_again(session_id, draft, fields)
+        guard = None
+        refused = bool(guarded) and str(guarded.get("integration_mode") or "").endswith("l6_unrelated")
+        kind = "out" if refused else "pass" if guarded else judge_scope(message, waiting_for_info=bool(draft))
+        if kind == "out" and not refused and not is_prompt_injection_attempt(message):
+            # Nhóm đã viết sẵn câu trả lời cho việc này (website, hàng shop không bán...): nhường, chỉ đếm số lần
+            catalog = engine.sheets_store.load_catalog()
+            guard = match_guard_answer(message, catalog)
+            written = guard or match_curated_answer(message, catalog)
+            refused = written is not None and written.rule == "unrelated"
+            kind = "pass" if written is not None and not refused else kind
+        if kind == "unclear" and (draft or {}).get("items"):
+            kind = "pass"  # đang có giỏ: câu hỏi lại sẵn có nhắc luôn giỏ của khách
+        if kind == "pass":
+            if ctx.get("off_scope_count"):
+                ctx["off_scope_count"] = 0
+                await engine._save_ctx(session_id, ctx)
+            return None
+        focus = ctx.get("talk_focus") or next(iter(ctx.get("last_product_codes") or []), "")
+        product = engine.sheets_store.load_catalog().get_by_code(focus) if focus else None
+        reply = scope_reply(kind, ctx, (product or {}).get("product_name") or "")
+        await engine._save_ctx(session_id, ctx)
+        rule, state = f"scope_{kind}", "BROWSE_PAUSED"
+        if refused and int(ctx["off_scope_count"]) < SPAM_FROM:
+            if guard is None:
+                return None  # giữ câu từ chối sẵn có của luồng 6
+            reply, rule, state = guard.reply, guard.rule, guard.business_state  # trả lời luôn, không để rơi sang AI
+        result = engine._plain_talk(session_id, reply, draft)
+        result.update(integration_mode=f"curated_answer:{rule}", business_state=state)
+        result["brain_tier"] = classify_response_brain_tier(result["business_state"], result["integration_mode"])
+        return result
+
     async def dispatch_action(
         request: Request,
         action: str,
         session_id: str,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
-        result = await _dispatch_action_core(request, action, session_id, payload)
+        message = str((payload or {}).get("message") or "") if isinstance(payload, dict) else ""
+        has_img = bool(isinstance(payload, dict) and payload.get("uploaded_image"))
+        n8n_http = getattr(request.app.state.n8n_client, "_client", None)
+        is_mock_n8n = bool(
+            n8n_http is not None
+            and not isinstance(getattr(n8n_http, "_transport", None), httpx.AsyncHTTPTransport)
+        )
+        can_multi = (
+            action == "chat" and message and not has_img and not is_mock_n8n
+            and not request.app.state.sheets_store.simulate_read_error
+            and not is_prompt_injection_attempt(message)
+            and not is_inappropriate_or_abusive_message(message)
+            and not is_customer_complaint(message)
+            and not detect_expiry_complaint_text(message)
+            and not is_sour_or_spoiled_complaint(message)
+            and not is_over_48h_damage_complaint(message)
+            and not detect_adverse_reaction_report(message)
+        )
+        result: dict[str, Any] | None = None
+        # Xét cả câu trước khi tách ý để câu ngoài lề không làm mất sản phẩm
+        # đang xem, và phần yêu cầu bị từ chối không đi vào bộ ghi đơn/phiếu.
+        if (action == "chat" and message and not has_img and not is_mock_n8n
+                and not request.app.state.sheets_store.simulate_read_error
+                and not detect_adverse_reaction_report(message)):
+            guarded = await request.app.state.mvp_engine.try_handle_flow6_context(session_id, message)
+            gated = await _gate_turn(request, session_id, message, guarded)
+            if gated is not None:
+                return gated
+            if guarded is not None:
+                guarded["brain_tier"] = classify_response_brain_tier(guarded["business_state"], guarded["integration_mode"])
+                return guarded
+        if can_multi:
+            active_draft = await request.app.state.storage.get_active_draft(session_id)
+            ctx_pre = await request.app.state.mvp_engine._load_ctx(session_id)
+            declined_handoff = bool(re.search(r"\b(?:khong can|thoi khong|dung) chuyen nhan vien\b", normalize_vn(message)))
+            if declined_handoff and ctx_pre.get("pending_handoff_reason"):
+                ctx_pre["pending_handoff_reason"] = None
+                await request.app.state.mvp_engine._save_ctx(session_id, ctx_pre)
+            busy_ctx = any(
+                ctx_pre.get(k)
+                for k in (
+                    "pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo",
+                    "awaiting_profile_confirmation", "pending_choice_order", "pending_voucher_code",
+                    "pending_handoff_reason",
+                )
+            )
+            clauses = split_multi_questions(message) if not busy_ctx else []
+            if clauses and not (active_draft or {}).get("items"):
+                # Khách hỏi tiếp về mẫu vừa gợi ý ("cái khay với cái lốc khác mỗi vỏ à? Tính luôn phần chênh"): đọc cả tin, không tách rời
+                try:
+                    whole = await _plan_need(request, session_id, message)
+                except UpstreamServiceError:
+                    raise
+                except Exception as need_err:
+                    logger.warning("Bỏ qua lớp gợi ý theo nhu cầu: %s", type(need_err).__name__)
+                    whole = None
+                if whole and whole[0] is not None and covers_message(message, whole[0].reply) and (whole[0].rule not in ("need_pick", "need_none", "need_infant", "need_early") or whole[0].rule == "need_pick" and whole_need_message(message)):
+                    result, clauses = await _finish_need(request, session_id, message, whole, None), []
+                    if result is not None:
+                        return result
+            first_is_cancel = bool(clauses and is_cancel_order_or_shipping_request(clauses[0]))
+            if clauses and (not (active_draft or {}).get("items") or first_is_cancel):
+                saved_talk_list = list(ctx_pre.get("talk_list") or [])
+                saved_last_codes = list(ctx_pre.get("last_product_codes") or [])
+                sub_results: list[dict[str, Any]] = []
+                for idx, clause in enumerate(clauses):
+                    if idx > 0 and (saved_talk_list or saved_last_codes) and re.search(r"\b(?:thu (?:nhat|hai|ba|tu|1|2|3|4)|dau tien|cuoi cung)\b", normalize_vn(clause)):
+                        c_now = await request.app.state.mvp_engine._load_ctx(session_id)
+                        if saved_talk_list:
+                            c_now["talk_list"] = saved_talk_list
+                        if saved_last_codes:
+                            c_now["last_product_codes"] = saved_last_codes
+                            c_now["active_product_codes"] = saved_last_codes[:3]
+                        await request.app.state.mvp_engine._save_ctx(session_id, c_now)
+                    sub = await _dispatch_action_main(request, action, session_id, {**payload, "message": clause})
+                    if isinstance(sub, dict):
+                        sub_results.append(sub)
+                if sub_results:
+                    result = merge_multi_replies(sub_results, message)
+            elif not busy_ctx and not (active_draft or {}).get("items"):
+                cleaned_single = clean_question_noise(message)
+                if cleaned_single != message:
+                    payload = {**payload, "message": cleaned_single}
+        if result is None:
+            result = await _dispatch_action_main(request, action, session_id, payload)
+        # Khách xin link/website (kể cả kèm câu hỏi khác): trả lời ý chính rồi gắn link trang web của shop.
+        if (
+            action == "chat" and message and isinstance(result, dict) and result.get("reply")
+            and "sieuthidt.com" not in str(result["reply"])
+            and not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_")
+            and re.search(r"\b(?:link|website|web|trang web|dia chi web)\b", normalize_vn(message))
+        ):
+            result["reply"] = str(result["reply"]).rstrip() + "\nMình xem thêm tại https://sieuthidt.com/ nhé."
+        return result
+
+    async def _dispatch_action_main(
+        request: Request,
+        action: str,
+        session_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        focus_before = await _talk_focus(request, session_id) if action == "chat" else None
+        said_short = str(payload.get("message") or "") if action == "chat" and not payload.get("uploaded_image") else ""
+        if said_short and len(said_short) <= 80 and "[TEST_" not in said_short:
+            try:
+                cart = await request.app.state.storage.get_active_draft(session_id)
+                plain = plain_cart_talk(said_short, cart) if (cart or {}).get("items") else await _take_last_offer(request, session_id, said_short)
+                if plain:  # đổi ngay từ đầu để mọi lớp phía sau, kể cả lớp soát câu trả lời, cùng đọc một câu
+                    payload = {**payload, "message": plain}
+            except Exception as plain_err:
+                logger.warning("Bỏ qua bước đưa câu nói tắt về câu chuẩn: %s", type(plain_err).__name__)
+        original_chat = str(payload.get("message") or "") if action == "chat" else ""
+        if action == "chat" and isinstance(payload, dict) and payload.get("message"):
+            try:
+                clear_msg = await request.app.state.mvp_engine.rewrite_followup(session_id, str(payload["message"]))
+                if clear_msg != payload["message"]:
+                    payload = {**payload, "message": clear_msg}
+            except Exception:
+                pass
+        need_plan, result = None, None
+        if action == "chat" and isinstance(payload, dict) and payload.get("message") and not payload.get("uploaded_image"):
+            try:
+                need_plan = await _plan_need(request, session_id, str(payload["message"]))
+                if need_plan and need_plan[0] is not None and need_plan[0].rule not in ("need_pick", "need_none", "need_infant", "need_early") and covers_message(str(payload["message"]), need_plan[0].reply):
+                    result = await _finish_need(request, session_id, str(payload["message"]), need_plan, None)  # hỏi tiếp về mẫu vừa gợi ý: chỉ luồng 3 biết khách đang nói mẫu nào
+                    need_plan = None
+            except UpstreamServiceError:
+                raise
+            except Exception as need_err:
+                logger.warning("Bỏ qua lớp gợi ý theo nhu cầu: %s", type(need_err).__name__, exc_info=True)
+        if result is None:
+            result = await _dispatch_action_core(request, action, session_id, payload)
         if action == "chat" and isinstance(result, dict) and "[TEST_" not in str(payload.get("message") or ""):
+            if (result.get("business_state") == "DRAFT_READY" and original_chat != payload.get("message")
+                    and re.search(r"\bhop (?:luc nay|khong duong do)\b.*\b(?:cod|nhan hang tra tien)\b", normalize_vn(original_chat))):
+                result["reply"] += "\nMình thanh toán khi nhận hàng (COD). Phí giao sẽ được báo trước khi gửi ạ."
+            try:
+                if not str(result.get("integration_mode") or "").startswith("curated_answer:flow5_"):
+                    await request.app.state.mvp_engine.soften_reply(session_id, str(payload.get("message") or ""), result, focus_before)
+                    await request.app.state.mvp_engine.trim_repeated_asks(session_id, str(payload.get("message") or ""), result)
+            except Exception as soft_err:
+                logger.warning("Bỏ qua bước xem lại câu trả lời: %s", type(soft_err).__name__)
+            if need_plan and isinstance(result, dict):
+                try:
+                    result = _enrich_bot_result(fixed_ans, str(payload["message"])) if (fixed_ans := await _finish_need(request, session_id, str(payload["message"]), need_plan, result)) else result
+                except Exception as need_err:
+                    logger.warning("Bỏ qua bước soát ngân sách: %s", type(need_err).__name__, exc_info=True)
+            try:
+                engine_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                who = guess_address_term(str(payload.get("message") or ""))
+                if who and who != engine_ctx.get("talk_who"):
+                    engine_ctx["talk_who"] = who
+                    await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
+                said_now, cart_now = str(payload.get("message") or ""), result.get("draft_order") or {}
+                if cart_now:
+                    fresh_note = order_notes(said_now) if not str(result.get("business_state") or "").startswith(("HANDOFF", "ORDER_")) else None
+                    kept = str(engine_ctx.get("pending_delivery_note") or "")
+                    core = lambda x: re.sub(r"\b(?:ho|giup|gium|dum)(?: (?:minh|em|chi|anh|toi))?\b", " ", normalize_vn(x)).split()  # noqa: E731
+                    is_new = bool(fresh_note) and " ".join(core(str(fresh_note))) not in " ".join(core(kept))
+                    if is_new:
+                        kept = f"{kept}; {fresh_note}" if kept else str(fresh_note)
+                        engine_ctx["pending_delivery_note"] = kept
+                    last_said = engine_ctx.get("last_order_said") or {}
+                    if last_said.get("at") and time.time() - float(last_said["at"]) < 5 and carries_full_order(said_now):
+                        engine_ctx["last_order_said"] = {**last_said, "text": normalize_vn(said_now)}  # nhớ nguyên câu khách gửi để nhận ra tin gửi trùng
+                    await request.app.state.mvp_engine._save_ctx(session_id, engine_ctx)
+                    result["reply"] = read_back(str(result.get("reply") or ""), said_now, kept, is_new, cart_now)
+                    if "đã ghi nhận" in result["reply"] and (left := confirm_less(said_now, cart_now)):
+                        result["reply"] = f"Dạ anh/chị lấy {left} đúng không ạ? Tạm tính {fmt_vnd(int((cart_now or {}).get('subtotal_after_discount_vnd') or (cart_now or {}).get('subtotal_vnd') or 0))} (chưa gồm phí giao)."
+                result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+                mode_now = str(result.get("integration_mode") or "")
+                seen = [str(c) for c, _ in (engine_ctx.get("need") or {}).get("shown") or []][:2]
+                if not result.get("images") and (
+                    seen and mode_now in ("curated_answer:product_fact", "curated_answer:care_allergy", "curated_answer:plain", "curated_answer:promo_product")
+                    or mode_now == "curated_answer:product_fact" and re.search(r"\b(?:loại nào|loai nao|mẫu nào|mau nao|xem)\b", str(payload.get("message") or "").lower())
+                ):
+                    # Luồng 3 hỏi thêm về mẫu vừa gợi ý: gửi lại ảnh đúng các mẫu đó
+                    cat_now = request.app.state.sheets_store.load_catalog()
+                    pic_codes = codes_mentioned_in_reply(str(result.get("reply") or ""), cat_now)[:2] or seen
+                    if pic_codes:
+                        result["images"] = build_curated_images(CuratedAnswer("need_seen", "", pic_codes, image_mode="products"), cat_now)
+                if mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
+                    engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
+                ):
+                    result["reply"] = call_guest(result["reply"], who or engine_ctx.get("talk_who"))
+            except Exception as style_err:
+                logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:
                 await _remember_products_in_reply(request, session_id, result)
+                await _keep_talk_focus(request, session_id, str(payload.get("message") or ""), result, focus_before)
             except Exception as track_err:
                 logger.warning("Bỏ qua ghi nhớ sản phẩm trong câu trả lời: %s", type(track_err).__name__)
         return result
@@ -517,6 +1236,224 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 break
         return history
 
+    async def _take_last_offer(request: Request, session_id: str, message: str) -> str | None:
+        """"ok lấy" ngay sau khi bot giới thiệu đúng một món: khách lấy 1 món đó."""
+        if not re.fullmatch(r"(?:(?:ok|oke|okie|ừ|uh|được|dc|vậy|thế|thôi) ?,? ?)*(?:lấy|chốt|mua)(?: (?:cái|loại|mẫu|món|hộp|hũ)? ?(?:đó|này|đấy))?(?: (?:luôn|đi|nha|nhé|em|ạ|shop))*[.! ]*", message.strip(), re.IGNORECASE):
+            return None
+        said = next((str(x.get("content") or "") for x in reversed(await request.app.state.storage.get_session_history(session_id)) if x.get("role") != "user"), "")
+        if not re.search(r"\blấy mấy \w+(?: \w+)? ?\?", said, re.IGNORECASE):
+            return None  # bot chưa hỏi số lượng của một món: "ok lấy" có thể là nhận món và số lượng đã tính tiền
+        engine = request.app.state.mvp_engine
+        catalog = request.app.state.sheets_store.load_catalog()
+        ctx = await engine._load_ctx(session_id, catalog)
+        codes = [str(c) for c in ctx.get("last_product_codes") or []]
+        item = catalog.get_by_code(codes[0]) if len(codes) == 1 else None
+        return f"lấy 1 {unit_word(item)} {item['product_name']}" if item and item.get("in_stock") else None
+
+    async def _acquire_chat_lock(request: Request, session_id: str) -> tuple[bool, asyncio.Lock | None]:
+        state = request.app.state
+        lock = None
+        if state.settings.TURN_READER_ENABLED:
+            lock = state.turn_reader_locks.setdefault(session_id, asyncio.Lock())
+            await lock.acquire()
+        try:
+            locked = await state.storage.acquire_session_lock(session_id)
+        except BaseException:
+            if lock is not None:
+                lock.release()
+            raise
+        if not locked and lock is not None:
+            lock.release()
+        return locked, lock
+
+    async def _wait_chat_lock(request: Request, session_id: str, seconds: float = 60.0) -> tuple[bool, asyncio.Lock | None]:
+        """Tin đến lúc bot đang trả lời tin trước thì chờ tới lượt, không bỏ."""
+        until = time.monotonic() + seconds
+        while True:
+            locked, lock = await _acquire_chat_lock(request, session_id)
+            if locked or time.monotonic() >= until:
+                return locked, lock
+            await asyncio.sleep(0.2)
+
+    async def _try_turn_reader(request: Request, session_id: str, message: str) -> tuple[dict | None, str | None]:
+        customer_said = message  # câu khách gõ, giữ lại khi các bước dưới viết lại câu
+        state = request.app.state
+        reader = state.turn_reader
+        started = time.monotonic()
+        reason = "unavailable"
+        act = None
+        result = None
+        try:
+            if state.settings.TURN_READER_ENABLED and not reader.is_on:
+                return None, None
+            engine, storage = state.mvp_engine, state.storage
+            catalog = state.sheets_store.load_catalog()
+            ctx = await engine._load_ctx(session_id, catalog)
+            draft = await storage.get_active_draft(session_id)
+            n = talk_norm(message)
+            words = set(n.split())
+            reason = "local_guard"
+            if draft and draft.get("items") and not draft.get("customer_phone") and re.search(r"[\w.+-]+@[\w-]+\.\w+", message) and not re.search(r"0\d{8,}", message):
+                act, reason = "thong_tin", "answered"  # gửi email thay số điện thoại: xin lại SĐT, giữ giỏ
+                return engine._plain_talk(session_id, "Dạ giao hàng cần số điện thoại, email chưa thay được ạ. Anh/chị cho em xin SĐT 10 số bắt đầu bằng 0 nhé.", draft), None
+            if draft and "[TEST_" not in message and (edit := read_cart_edit(message, draft, catalog)):
+                act, reason = "sua_don", "answered"
+                ops = tuple(CartOp(*op) for op in edit.ops)
+                result = await engine.answer_reading(session_id, "sửa đơn", TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn"), checked=True) if ops else None
+                if not ops:  # món muốn đổi sang đang hết: giữ giỏ, báo rõ và mời chọn món khác
+                    kept = engine._plain_talk(session_id, f"Dạ {edit.note} Đơn em vẫn giữ {draft_brief(draft)}, anh/chị muốn đổi sang loại nào ạ?", draft)
+                    return {**kept, "_cart_edit": True}, None
+                if result is not None:
+                    result["integration_mode"], result["_cart_edit"] = "local_mvp_engine", True
+                    if edit.note:
+                        result["reply"] = f"Dạ {edit.note} " + re.sub(r"^Dạ,?\s*(\w)", lambda m: m[1].upper(), str(result["reply"]))
+                    return result, None
+            if not state.settings.TURN_READER_ENABLED and (drop := read_drop(message, ctx, draft, catalog) or read_flavors(message, ctx, draft, catalog)):
+                act = "bo_mon"
+                result = await engine.answer_reading(session_id, "sửa đơn", drop, checked=True)
+                if result is not None:
+                    result["integration_mode"] = "local_mvp_engine"
+                    return result, None
+            if not state.settings.TURN_READER_ENABLED and (short := rewrite_short(message, draft)) and (not ctx.get("talk_if") or short.startswith("Để mình suy nghĩ")):
+                reason = "rewrite"
+                return None, short
+            if not state.settings.TURN_READER_ENABLED and (fuller := rewrite_in_context(message, ctx, draft, catalog)):
+                reason = "rewrite"
+                return None, fuller
+            if not state.settings.TURN_READER_ENABLED and missing_drop(message, ctx, draft, catalog):
+                act, reason = "bo_mon", "answered"
+                result = engine._plain_talk(session_id, f"Dạ đơn mình không có món đó ạ. Đơn đang có {draft_brief(draft)}. Anh/chị muốn bỏ món nào ạ?", draft)
+                return result, None
+            if (
+                "[TEST_" in message or not n or len(message) > 600
+                or any(ctx.get(k) for k in ("pending_post_order_confirm", "pending_support_id", "awaiting_expiry_photo", "awaiting_profile_confirmation", "pending_choice_order", "pending_voucher_code"))
+                or (ctx.get("pending_handoff_reason") and (words <= _AGREE_WORDS or n in {"khong", "khong can", "thoi"}))
+                or is_medical_treatment_query(message) or detect_adverse_reaction_report(message)
+                or is_customer_complaint(message) or detect_expiry_complaint_text(message)
+                or is_sour_or_spoiled_complaint(message) or is_over_48h_damage_complaint(message)
+                or is_cancel_order_or_shipping_request(message) or is_prompt_injection_attempt(message)
+                or is_inappropriate_or_abusive_message(message)
+                or re.search(r"\b(?:di ung|benh|ung thu|tieu duong|nhan vien|tu van vien|cskh|ma giam gia|voucher)\b", n)
+                or (words & _GREET_SEED and words <= _GREET_WORDS)
+                or (words <= _AGREE_WORDS and bool(words & {"chot", "xac", "dong", "ok", "dat"}) and not (not state.settings.TURN_READER_ENABLED and (ctx.get("talk_if") and confirms_hypothetical(message) or take_asked(message, ctx, draft))))
+                or any(extract_voucher_action_from_message(message, state.sheets_store.load_promotions()))
+            ):
+                return None, None
+            contact = read_contact(message, ask_name=True, ask_addr=True)
+            phone, invalid = _extract_phone_candidate(message)
+            if (contact or phone or invalid) and not re.search(r"\b(?:lay|dat|mua|them|doi|bot)\b", n):
+                return None, None
+            reason = "no_reading"
+            if state.settings.TURN_READER_ENABLED:
+                reading = await reader.read(message=message, history=await storage.get_session_history(session_id), draft=draft,
+                                            needs=summarize_needs(ctx, catalog), catalog=catalog)
+            else:
+                trial = ctx.pop("talk_if", None)
+                choice = picked_choice(message, ctx, catalog)
+                asked_choice = ctx.pop("talk_choice", None)
+                grown = re.search(r"\b(\d{2})(?= tuoi\b)", n)
+                if grown and int(grown[1]) >= 13 and (ctx.get("known_needs") or {}).get("recipient") == "be":
+                    ctx["known_needs"].update(recipient=None, child_age=None)  # đã chuyển sang người lớn
+                elder = re.search(r"\b(?:ong|ba) (?:noi|ngoai)\b|\b(?:cho|bieu|tang) (?:them )?(?:ong|ba|bo|me|chong|vo|sep|co giao)\b", n) and not re.search(r"\b(?:be|chau|con)\b", n)
+                if elder and ((ctx.get("known_needs") or {}).get("child_age") or (ctx.get("known_needs") or {}).get("recipient") == "be" or (ctx.get("care") or {}).get("child") is not None):
+                    ctx["known_needs"] = {**(ctx.get("known_needs") or {}), "recipient": None, "child_age": None}
+                    (ctx.get("care") or {}).pop("child", None)
+                    grown = elder  # "mua thêm cho ông nội": không áp tuổi của bé nữa
+                if trial or asked_choice or grown:
+                    await engine._save_ctx(session_id, ctx)
+                if trial and confirms_hypothetical(message):
+                    ops = tuple(CartOp(*op) for op in trial)
+                    reading = TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn " + " ".join(" ".join(spoken_lines(str((catalog.get_by_code(op.code) or {}).get("product_name")))) for op in ops if op.op != "remove"))
+                    message = reading.rewritten
+                elif choice:
+                    reading = choice
+                elif pointed := read_listed(message, ctx, draft, catalog):
+                    if pointed[0] == "pack":
+                        act, reason = "hoi_quy_cach", "answered"
+                        return await engine.answer_pack(session_id, *pointed[1]), None
+                    reading = pointed[1]
+                elif taken := take_asked(message, ctx, draft):
+                    reading = taken
+                elif not (draft or {}).get("items") and (several := quoted_items(message)) and len(priced := _extract_item_requests(several, catalog, [], False, None)[0]) > 1:
+                    quote = tuple(CartOp("set", p["product_code"], q) for p, q in priced)
+                    result = await engine.quote_hypothetical(session_id, TurnReading("hoi_gia", tuple(op.code for op in quote), None, False, None, (), None, quote, (), message))
+                    act, reason = "hoi_thu", "answered"
+                    return result, None
+                elif maybe := read_hypothetical(message, ctx, draft, catalog):
+                    result = await engine.quote_hypothetical(session_id, maybe)
+                    if result is not None:
+                        act, reason = "hoi_thu", "answered"
+                        return result, None
+                    reading = None
+                elif is_hypothetical(message) and draft and re.search(r"\b(?:them|bo|bot|doi|lay)\b.*\b(?:bao nhieu|het|sao|tien|may)\b", n):
+                    act, reason = "hoi_thu", "answered"  # chưa rõ món: hỏi lại, tuyệt đối không sửa giỏ theo câu "nếu"
+                    msg_try = (
+                        "Dạ bên em chỉ lên đơn theo số lượng nguyên dương (1, 2, 3), không tách nửa hộp ạ. Giỏ em vẫn giữ như cũ, anh/chị lấy mấy phần để em sửa lại?"
+                        if re.search(r"\b(?:nua|0[.,]5|1/2) (?:hu|hop|loc|khay|goi|tui|chen)\b", n)
+                        else "Dạ anh/chị cho em xin tên món và số lượng, em tính thử giúp mình ạ."
+                    )
+                    result = engine._plain_talk(session_id, msg_try, draft)
+                    return result, None
+                elif (fix := correction_qty(message)) and focus_in_cart(ctx, draft):
+                    reading = TurnReading("sua_don", (focus_in_cart(ctx, draft),), None, False, None, (), None, (CartOp("set", focus_in_cart(ctx, draft), fix),), (), message)
+                elif owned := owner_order(message, ctx, draft):
+                    reading = TurnReading("sua_don", (owned[0],), None, False, None, (), None, (CartOp("set", *owned),), (), message)
+                elif asks_total(message) and (total := await engine.answer_total(session_id)):
+                    act, reason, result = "hoi_tong", "answered", total
+                    return result, None
+                elif (asked := english_question(message)) and read_locally(message, ctx, draft, catalog) is None:
+                    reason = "english"
+                    return None, asked
+                elif spec := pack_answer(message, ctx, draft, catalog):
+                    act, reason = "hoi_quy_cach", "answered"
+                    result = await engine.answer_pack(session_id, *spec)
+                    return result, None
+                else:
+                    reading = read_locally(message, ctx, draft, catalog)
+                    if reading is None and re.search(r"\bprice\b", message, re.IGNORECASE):
+                        return None, re.sub(r"\bprice\b", "giá", message, flags=re.IGNORECASE)
+            if reading is None:
+                return None, None
+            act = reading.act
+            if (
+                act == "hoi_gia" and not state.settings.TURN_READER_ENABLED and len(reading.codes) == 1 and not (draft or {}).get("items")
+                and re.search(r"\b(?:bao nhieu|het|nhieu|tong)\b", n) and (asked := asked_item(message, reading.codes[0])) and asked[1] > 1
+            ):
+                quote = replace(reading, cart_ops=(CartOp("set", *asked),))  # "5 hộp tứ vị hết bao nhiêu": báo luôn tổng tiền
+                if (result := await engine.quote_hypothetical(session_id, quote)) is not None:
+                    reason = "answered"
+                    return result, None
+            if act == "cho_thong_tin":
+                return None, None
+            reason = "answered"
+            result = await engine.answer_reading(session_id, message if state.settings.TURN_READER_ENABLED else reading.rewritten, reading, checked=not state.settings.TURN_READER_ENABLED, raw=customer_said)
+            if result is not None:
+                if not state.settings.TURN_READER_ENABLED:
+                    result["integration_mode"] = "local_mvp_engine"
+                current = result.get("draft_order")
+                if act in ("dat", "sua_don") and current and current.get("items"):
+                    contact = read_contact(message, ask_name=True, ask_addr=True)
+                    if any(value and value != current.get(key) for key, value in (
+                        ("customer_phone", phone), ("customer_name", contact.get("name")), ("shipping_address", contact.get("addr"))
+                    )):
+                        saved = await engine._update_order_draft_from_chat(
+                            session_id=session_id, catalog=catalog, existing_draft=current, extracted_items=[],
+                            item_error=None, extracted_name=contact.get("name"), valid_phone=phone,
+                            invalid_phone=invalid, extracted_addr=contact.get("addr"), raw_message=message,
+                        )
+                        result.update(draft_order=saved["draft_order"], business_state=saved["business_state"], reply=saved["reply"])
+                return result, None
+            reason = "local_fallback"
+            # "lớn nhất", "rẻ nhất", "tổng bao nhiêu": lớp cũ tự so từ tin gốc, câu AI viết lại có thể đã chọn sẵn món sai
+            # Tin đầu phiên chưa có gì để nối, khuyến mãi cần đúng chữ khách: giữ tin gốc
+            can_rewrite = bool(ctx.get("last_product_codes")) and act in ("hoi_san_pham", "hoi_gia", "hoi_vi", "hoi_chinh_sach") and not re.search(r"\b(?:nhat|tong|tat ca|het|giam|khuyen mai|uu dai|tang)\b", n)
+            return None, reading.rewritten if can_rewrite else None
+        except Exception as err:
+            reason = type(err).__name__
+            return result, None
+        finally:
+            logger.info("Turn reader | act=%s reason=%s elapsed_ms=%d", act, reason, (time.monotonic() - started) * 1000)
+
     async def _dispatch_action_core(
         request: Request,
         action: str,
@@ -526,6 +1463,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         cfg: Settings = request.app.state.settings
         user_msg = str(payload.get("message") or "")
         has_uploaded_image = bool(payload.get("uploaded_image"))
+        if action == "chat" and not has_uploaded_image and (phone_fixed := tidy_order(tidy_message(user_msg))) != user_msg:
+            user_msg = phone_fixed
+            payload = {**payload, "message": phone_fixed}
+        if action == "chat" and not has_uploaded_image and re.search(r"\bmỗi\s+(?:đứa|bé|cháu|người)\b", user_msg, re.IGNORECASE) and (
+            kid_fixed := per_kid_total(user_msg, (await request.app.state.mvp_engine._load_ctx(session_id)).get("talk_kids"))
+        ) != user_msg:
+            user_msg = kid_fixed
+            payload = {**payload, "message": kid_fixed}
+        if action == "chat" and not has_uploaded_image and (spare := re.match(r"\s*nếu (?:đã |nó |món đó )?hết(?: hàng)?(?: thì|,)+\s*(?=.*\b(?:đặt|lấy|mua)\b)", user_msg, re.IGNORECASE)):
+            said = next((str(x.get("content") or "") for x in reversed(await request.app.state.storage.get_session_history(session_id)) if x.get("role") != "user"), "")
+            if "hết hàng" in said:  # bot vừa báo hết: món khách dặn thay thế là món đặt thật
+                user_msg = user_msg[spare.end():]
+                payload = {**payload, "message": user_msg}
+        original_message = user_msg
         n8n_http = getattr(request.app.state.n8n_client, "_client", None)
         is_mock_n8n_transport = bool(
             n8n_http is not None
@@ -540,6 +1491,37 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             qwen_chat_ref is not None and getattr(qwen_chat_ref, "_injected_client", None) is not None
         )
 
+        # SĐT/mã đơn bổ sung cho phiếu CSKH phải được định tuyến trước mọi bộ đọc đơn hàng.
+        if action == "chat" and not has_uploaded_image and not is_mock_n8n_transport:
+            flow5 = await request.app.state.mvp_engine.try_handle_flow5_turn(
+                session_id, user_msg,
+                prefer_qwen=bool(qwen_chat_ref is not None and qwen_chat_ref.is_available
+                                 and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or has_injected_qwen_mock)),
+            )
+            if flow5 is not None:
+                flow5["brain_tier"] = classify_response_brain_tier(flow5["business_state"], flow5["integration_mode"])
+                # Không gợi ý mua hàng trong câu hỏi CSKH.
+                return flow5
+            contact_result = await request.app.state.mvp_engine.try_handle_support_contact(session_id, user_msg)
+            if contact_result is not None:
+                contact_result["brain_tier"] = classify_response_brain_tier(
+                    contact_result["business_state"], contact_result["integration_mode"]
+                )
+                return _enrich_bot_result(contact_result, user_msg)
+        # Bot vừa hỏi "đổi đơn cũ hay đặt thêm đơn mới": khách chọn đơn mới thì xử lý lại đúng câu đặt hàng lúc nãy
+        if action == "chat" and not has_uploaded_image and not request.app.state.sheets_store.simulate_read_error:
+            try:
+                re_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                re_pend = re_ctx.get("pending_post_order_confirm")
+                if isinstance(re_pend, dict) and re_pend.get("reorder_message") and REORDER_NEW_CHOICE_RE.search(normalize_vn(user_msg)):
+                    re_ctx["pending_post_order_confirm"] = None
+                    re_ctx["reorder_choice_skip"] = True
+                    await request.app.state.mvp_engine._save_ctx(session_id, re_ctx)
+                    user_msg = str(re_pend["reorder_message"])
+                    payload = {**payload, "message": user_msg}
+            except Exception as re_err:
+                logger.warning("Không đọc được lựa chọn đơn mới/đơn cũ | sess=%s err=%s", short_session_id(session_id), type(re_err).__name__)
+
         # Các yêu cầu sửa đơn đã chốt phải qua CRM cục bộ trước khi gửi sang AI/n8n.
         # Lượt xác nhận tiếp theo cũng giữ ở đây nhờ pending_post_order_confirm trong context.
         post_order_local_route = False
@@ -549,11 +1531,106 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 if active_draft_check is None:
                     route_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
                     post_order_local_route = bool(
-                        has_post_order_signal(user_msg)
+                        has_post_order_signal(user_msg) and not ((carries_full_order(user_msg) or gives_address_only(tidy_order(tidy_message(user_msg)))) and not await request.app.state.storage.list_session_confirmed_orders(session_id))
                         or route_ctx.get("pending_post_order_confirm")
                     )
             except Exception as route_err:
                 logger.warning("Không thể kiểm tra định tuyến CRM hậu chốt đơn | sess=%s err=%s", short_session_id(session_id), type(route_err).__name__)
+
+        # "Chào shop, sữa yến cho bé có loại nào?": bỏ câu chào để trả lời đúng câu hỏi
+        if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
+            stripped = strip_leading_greeting(user_msg)
+            if stripped != user_msg:
+                user_msg = stripped
+                payload = {**payload, "message": stripped}
+
+            # "đặc 2 hủ dtnest đường phèng" -> "đặt 2 hũ dtnest đường phèn" để mọi tầng phía sau cùng hiểu đúng
+            fixed = fix_order_typos(user_msg)
+            if fixed != user_msg:
+                user_msg = fixed
+                payload = {**payload, "message": fixed}
+
+        # Sức khỏe, sự cố, khiếu nại, gặp nhân viên: xử lý tất định trước mọi bước bán hàng
+        if (
+            action == "chat" and not has_uploaded_image and not is_mock_n8n_transport
+            and not request.app.state.sheets_store.simulate_read_error
+        ):
+            if not post_order_local_route and gives_contact_for_cart(original_message, await request.app.state.storage.get_active_draft(session_id)):
+                # Đã có giỏ, khách gửi tên/SĐT/địa chỉ: ghi vào đơn, không để lớp trả lời câu hỏi bắt nhầm một chữ ("Yến Nhi", "nhà có chó")
+                placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, original_message)
+                if placed is not None:
+                    placed["brain_tier"] = classify_response_brain_tier(placed["business_state"], placed["integration_mode"])
+                    return _enrich_bot_result(placed, original_message)
+            try:
+                direct = await request.app.state.mvp_engine.try_handle_direct_turn(session_id, original_message, has_llm=any(
+                    ref is not None and ref.is_available and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or getattr(ref, "_injected_client", None) is not None)
+                    for ref in (getattr(request.app.state, "qwen_chat", None), getattr(request.app.state, "gemini_chat", None))
+                ))
+            except UpstreamServiceError:
+                raise
+            except Exception as direct_err:
+                logger.warning("Bỏ qua lớp chặn đầu: %s", type(direct_err).__name__, exc_info=True)
+                direct = None
+            if direct is not None:
+                direct["brain_tier"] = classify_response_brain_tier(direct["business_state"], direct["integration_mode"])
+                return _enrich_bot_result(direct, original_message)
+            if not post_order_local_route and (
+                promo_now := _draft_promo_answer(request.app.state.sheets_store, session_id, original_message, await request.app.state.storage.get_active_draft(session_id))
+            ) is not None:
+                return _enrich_bot_result(promo_now, original_message)
+            if not post_order_local_route and carries_full_order(original_message):
+                # Gửi trùng cả món lẫn thông tin nhận trong 1 phút: giữ giỏ, hỏi một lần có muốn thêm không
+                engine_now, draft_now = request.app.state.mvp_engine, await request.app.state.storage.get_active_draft(session_id)
+                ctx_now = await engine_now._load_ctx(session_id)
+                if again := repeated_order_ask(ctx_now, original_message, draft_now, request.app.state.sheets_store.load_catalog()):
+                    ctx_now["last_order_said"] = {**ctx_now["last_order_said"], "at": 0}
+                    await engine_now._save_ctx(session_id, ctx_now)
+                    asked = engine_now._plain_talk(session_id, again, draft_now)
+                    asked["brain_tier"] = classify_response_brain_tier(asked["business_state"], asked["integration_mode"])
+                    return _enrich_bot_result(asked, original_message)
+            if not post_order_local_route and len(phones := re.findall(r"(?<!\d)0\d{9}(?!\d)", original_message)) == 1:
+                # "sđt đúng là 09… nha, tiện đổi 2 chén lẻ thành 1 hộp": sửa món trước, rồi ghi số điện thoại và đọc lại cả đơn
+                engine_now, draft_now = request.app.state.mvp_engine, await request.app.state.storage.get_active_draft(session_id)
+                left = [x for x in re.split(r"[,;.\n]", original_message) if phones[0] not in x]
+                edit = read_cart_edit(", ".join(left), draft_now, request.app.state.sheets_store.load_catalog()) if left and (draft_now or {}).get("items") else None
+                if edit and edit.ops:
+                    ops = tuple(CartOp(*op) for op in edit.ops)
+                    if await engine_now.answer_reading(session_id, "sửa đơn", TurnReading("sua_don", tuple(op.code for op in ops), None, False, None, (), None, ops, (), "sửa đơn"), checked=True):
+                        original_message = f"SĐT {phones[0]}"
+            if not post_order_local_route and "?" not in original_message and carries_full_order(original_message, need_all=False):
+                # Tin có đủ món và thông tin nhận hàng: ghi đơn ngay, không để lớp trả lời câu hỏi bắt nhầm một chữ trong tin ("Đà Nẵng" -> "chỗ nắng")
+                placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, original_message)
+                if placed is not None:
+                    placed["brain_tier"] = classify_response_brain_tier(placed["business_state"], placed["integration_mode"])
+                    return _enrich_bot_result(placed, original_message)
+            if not post_order_local_route and gives_address_only(told := tidy_order(tidy_message(original_message))) and not await request.app.state.storage.list_session_confirmed_orders(session_id):
+                placed = await request.app.state.mvp_engine.try_handle_catalog_cart_turn(session_id, told)
+                if placed is not None:
+                    placed["brain_tier"] = classify_response_brain_tier(placed["business_state"], placed["integration_mode"])
+                    return _enrich_bot_result(placed, original_message)
+            if not post_order_local_route:
+                reading_reply, rewritten = await _try_turn_reader(request, session_id, original_message)
+                if reading_reply is not None:
+                    reading_reply["brain_tier"] = classify_response_brain_tier(reading_reply["business_state"], reading_reply["integration_mode"])
+                    return _enrich_bot_result(reading_reply, original_message)
+                if rewritten:
+                    user_msg = rewritten
+                    payload = {**payload, "message": rewritten}
+            talk_ok = not post_order_local_route
+            try:
+                # Chưa từng chốt đơn nào trong phiên thì "đổi", "giảm" là chuyện của món đang chọn, không phải sửa đơn đã chốt
+                talk_ok = talk_ok or not route_ctx.get("pending_post_order_confirm") and not await request.app.state.storage.list_session_confirmed_orders(session_id)
+                heard = None if not talk_ok else await request.app.state.mvp_engine.try_understand_turn(session_id, user_msg)
+            except Exception as talk_err:
+                logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
+                heard = None
+            if heard is not None:
+                heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
+                return _enrich_bot_result(heard, user_msg)
+            cared = await request.app.state.mvp_engine.try_handle_care_turn(session_id, user_msg)
+            if cared is not None:
+                cared["brain_tier"] = classify_response_brain_tier(cared["business_state"], cared["integration_mode"])
+                return _enrich_bot_result(cared, user_msg)
 
         # "tôi một lốc đi": gắn đúng mã sản phẩm đang xem để luồng đặt hàng không chọn nhầm dòng khác
         if action == "chat" and not has_uploaded_image and "[TEST_" not in user_msg:
@@ -576,6 +1653,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and is_cancel_order_or_shipping_request(user_msg)
         ):
             cancel_res = await request.app.state.mvp_engine.handle_cancel_draft(session_id, user_msg)
+            if (
+                cfg.use_n8n_webhook
+                and cancel_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
+                and cancel_res.get("reference_id")
+            ):
+                await _sync_updated_order_to_sheet(request, session_id, cancel_res)
             cancel_res["brain_tier"] = classify_response_brain_tier(
                 cancel_res.get("business_state", ""),
                 cancel_res.get("integration_mode", ""),
@@ -619,6 +1702,25 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 curated = None
             if curated is not None:
                 return _enrich_bot_result(curated, user_msg)
+
+        # Chào hỏi, than phiền, "cho các bé", "già"...: hiểu theo hội thoại trước khi tra từ khóa
+        if (
+            action == "chat" and not has_uploaded_image and not is_mock_n8n_transport and not post_order_local_route
+            and not request.app.state.sheets_store.simulate_read_error
+        ):
+            qwen_ref, gemini_ref = getattr(request.app.state, "qwen_chat", None), getattr(request.app.state, "gemini_chat", None)
+            llm_on = any(
+                ref is not None and ref.is_available and (cfg.ORCHESTRATOR_MODE.strip().lower() != "local" or getattr(ref, "_injected_client", None) is not None)
+                for ref in (qwen_ref, gemini_ref)
+            )
+            try:
+                heard = await request.app.state.mvp_engine.try_understand_turn(session_id, user_msg, late=True, has_llm=llm_on)
+            except Exception as talk_err:
+                logger.warning("Bỏ qua lớp hiểu hội thoại: %s", type(talk_err).__name__, exc_info=True)
+                heard = None
+            if heard is not None:
+                heard["brain_tier"] = classify_response_brain_tier(heard["business_state"], heard["integration_mode"])
+                return _enrich_bot_result(heard, user_msg)
 
         # Medical questions must not reach FAQ, product search or external models.
         if action == "chat" and is_medical_treatment_query(user_msg):
@@ -697,6 +1799,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         is not None
                     ):
                         force_local_vision_flow = True
+                    elif must_stay_on_local_brain(user_msg, active_draft=pre_draft, ctx=pre_ctx):
+                        # Bước nhận đơn: chỉ bộ não tại máy đọc lại đơn và giữ đúng tên, SĐT, địa chỉ
+                        force_local_vision_flow = True
                 except Exception:
                     pass
 
@@ -734,7 +1839,13 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     catalog_for_ctx = None
             if loaded_ctx is None:
                 loaded_ctx = await request.app.state.mvp_engine._load_ctx(session_id, catalog_for_ctx)
-            domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            raw_domain_kind = classify_message_domain(user_msg, catalog=catalog_for_ctx, ctx=loaded_ctx)
+            domain_kind = refine_llm_domain_kind(
+                user_msg,
+                raw_domain_kind,
+                ctx=loaded_ctx,
+                active_draft=pre_draft,
+            )
             if domain_kind == "in_domain":
                 loaded_ctx["known_needs"] = extract_needs_from_message(user_msg, loaded_ctx.get("known_needs"))
 
@@ -751,6 +1862,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         allow_direct_gemini = bool(
             gemini_chat is not None
             and gemini_chat.is_available
+            and not (cfg.TURN_READER_ENABLED and cfg.ORCHESTRATOR_MODE.strip().lower() == "local")
             and (
                 cfg.ORCHESTRATOR_MODE.strip().lower() != "local"
                 or getattr(gemini_chat, "_injected_client", None) is not None
@@ -880,11 +1992,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         if (
                             is_order_turn
                             and p_eval["promotion_summary"]
-                            and p_eval["promotion_summary"].lower() not in str(result.get("reply") or "").lower()
+                            and public_promo_summary(p_eval["promotion_summary"]).lower() not in str(result.get("reply") or "").lower()
                         ):
                             result["reply"] = (
                                 f"{str(result.get('reply') or '').rstrip()}\n"
-                                f"- Ưu đãi áp dụng: {p_eval['promotion_summary']} (tạm tính sau giảm: {format_vnd(p_eval['subtotal_after_discount_vnd'])})"
+                                f"- Ưu đãi áp dụng: {public_promo_summary(p_eval['promotion_summary'])} (tạm tính sau giảm: {format_vnd(p_eval['subtotal_after_discount_vnd'])})"
                             )
                     await request.app.state.storage.sync_draft_view(session_id, result.get("draft_order"))
                     if action == "chat" and loaded_ctx is not None:
@@ -938,6 +2050,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         exc.message,
                         short_session_id(session_id),
                     )
+                    record_ai_alert(request, "n8n", exc.error_code, exc.message, session_id, user_msg)
 
             if (
                 action == "chat"
@@ -967,6 +2080,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         gem_res.get("integration_mode", ""),
                     )
                     return _enrich_bot_result(gem_res, user_msg)
+                record_ai_alert(
+                    request,
+                    "gemini",
+                    "GEMINI_NO_REPLY",
+                    "Gemini trực tiếp không trả lời được (hết lượt, quá thời gian hoặc lỗi) -> dùng engine trong máy.",
+                    session_id,
+                    user_msg,
+                )
             return None
 
         # Thực thi theo thứ tự ưu tiên phân tải + dự phòng chéo 2 chiều:
@@ -992,6 +2113,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             session_id=session_id,
             payload=payload,
         )
+        if post_order_local_route and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE") and local_res.get("reference_id"):
+            # Đơn vừa sửa thành món khác: các câu tiếp theo ("hộp cỡ lớn", "2 hộp") nói về món mới trong đơn
+            try:
+                upd = await request.app.state.storage.get_confirmed_order_by_id(str(local_res["reference_id"]))
+                upd_codes = [str(it.get("product_code")) for it in (upd or {}).get("items") or [] if it.get("product_code")]
+                if upd_codes:
+                    f_ctx = await request.app.state.mvp_engine._load_ctx(session_id)
+                    f_ctx["active_product_codes"] = upd_codes[:3]
+                    f_ctx["last_product_codes"] = upd_codes[:3]
+                    f_ctx["talk_focus"] = upd_codes[0] if len(upd_codes) == 1 else None
+                    f_line = infer_product_line_for_code(upd_codes[0])
+                    if f_line:
+                        f_ctx["active_product_line"] = f_line
+                    from app.line_context import LINES as _LC_LINES
+
+                    f_topic = next((k for k, (_lbl, codes) in _LC_LINES.items() if upd_codes[0] in codes and k != "khanest"), None)
+                    if f_topic:
+                        f_ctx["topic_line"] = f_topic
+                    await request.app.state.mvp_engine._save_ctx(session_id, f_ctx)
+            except Exception as focus_err:
+                logger.warning("Không cập nhật được món đang xem sau khi sửa đơn | sess=%s err=%s", short_session_id(session_id), type(focus_err).__name__)
         if (
             post_order_local_route
             and cfg.use_n8n_webhook
@@ -999,22 +2141,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and local_res.get("business_state") in ("POST_ORDER_UPDATED", "POST_ORDER_UNDONE")
             and local_res.get("reference_id")
         ):
-            try:
-                updated_order = await request.app.state.storage.get_confirmed_order_by_id(
-                    str(local_res["reference_id"])
-                )
-                if updated_order:
-                    await request.app.state.n8n_client.dispatch(
-                        action="sync_order_update",
-                        session_id=session_id,
-                        payload={"order_row": updated_order},
-                    )
-            except Exception as sync_err:
-                logger.error(
-                    "CRM đã cập nhật đơn nhưng chưa đồng bộ được Google Sheets qua n8n | order=%s err=%s",
-                    str(local_res.get("reference_id"))[:32],
-                    type(sync_err).__name__,
-                )
+            await _sync_updated_order_to_sheet(request, session_id, local_res)
         local_res["brain_tier"] = classify_response_brain_tier(
             local_res.get("business_state", ""),
             local_res.get("integration_mode", ""),
@@ -1051,9 +2178,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             "gemini_vision_model": cfg.GEMINI_VISION_MODEL,
             "facebook_webhook_path": "/api/v1/webhooks/facebook",
             "facebook_page_token_configured": bool(cfg.FB_PAGE_ACCESS_TOKEN.strip()),
+            "staff_notify_configured": bool((cfg.STAFF_NOTIFY_WEBHOOK_URL or "").strip()),
             "local_orders_count": len(sheets.list_orders()),
             "local_support_count": len(sheets.list_support_requests()),
             "active_promotions_count": len(filter_live_promotions(sheets.load_promotions())),
+            "brain_metrics": summarize_brain_metrics(getattr(request.app.state, "brain_metrics", None)),
         }
 
     @app.post("/api/v1/sessions", response_model=SessionResponse)
@@ -1151,7 +2280,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         enforce_rate_limit(request, sid)
 
-        locked = await storage.acquire_session_lock(sid)
+        locked, reader_lock = await _acquire_chat_lock(request, sid)
         if not locked:
             raise HTTPException(
                 status_code=429,
@@ -1162,6 +2291,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
 
         try:
+            if reader_lock is not None and payload.client_msg_id:
+                cached = await storage.find_cached_reply_by_client_msg_id(sid, payload.client_msg_id)
+                if cached:
+                    return BotActionResponse(**cached)
             uploaded_image: dict[str, Any] | None = None
             user_images: list[dict[str, Any]] = []
             if payload.image_data_url:
@@ -1237,7 +2370,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             )
             return BotActionResponse(**result)
         finally:
-            await storage.release_session_lock(sid)
+            try:
+                await storage.release_session_lock(sid)
+            finally:
+                if reader_lock is not None:
+                    reader_lock.release()
 
     @app.post("/api/v1/orders/confirm", response_model=BotActionResponse)
     async def confirm_draft_order(
@@ -1342,7 +2479,26 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         storage = request.app.state.storage
         raw_body = await request.body()
 
-        if not verify_fb_signature(raw_body, x_hub_signature_256, cfg.FB_APP_SECRET):
+        is_local_sim = request.headers.get("X-FB-Simulator") == "1"
+        is_external_meta_request = (
+            not is_local_sim
+            and not is_direct_local_request(request)
+            and (cfg.FB_PAGE_ACCESS_TOKEN or "").strip().startswith("EAA")
+        )
+        if is_external_meta_request and not (cfg.FB_APP_SECRET or "").strip():
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "FB_APP_SECRET_REQUIRED",
+                    "message": "Cần cấu hình FB_APP_SECRET để xác thực chữ ký webhook Facebook khi nhận tin từ mạng ngoài.",
+                },
+            )
+        if not verify_fb_signature(
+            raw_body,
+            x_hub_signature_256,
+            cfg.FB_APP_SECRET,
+            require_secret=is_external_meta_request,
+        ):
             raise HTTPException(
                 status_code=403,
                 detail={
@@ -1359,7 +2515,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 detail={"error_code": "INVALID_JSON", "message": "Payload JSON không hợp lệ."},
             ) from exc
 
-        is_local_sim = request.headers.get("X-FB-Simulator") == "1"
         events = parse_facebook_webhook_events(body if isinstance(body, dict) else {})
         is_real_meta_traffic = (
             not is_local_sim
@@ -1367,30 +2522,47 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             and (cfg.FB_PAGE_ACCESS_TOKEN or "").strip().startswith("EAA")
         )
 
-        async def _process_fb_events() -> dict[str, Any]:
+        def _is_repeat_fb_turn(ev: dict[str, Any]) -> bool:
+            """Chống trả lời trùng 2 lần khi chủ Page vừa nối Meta Webhook trực tiếp vừa bật cầu nối AhaChat/Smax."""
+            dedup_text = normalize_vn(
+                (ev.get("text") or "").strip() or (ev.get("payload") or "").strip() or ("img" if ev.get("image_urls") else "")
+            )
+            if not dedup_text:
+                return False
+            now_m = time.monotonic()
+            recent_map: dict[str, float] = request.app.state.fb_recent_turns
+            for k_old, ts_old in list(recent_map.items()):
+                if now_m - ts_old > 12.0:
+                    recent_map.pop(k_old, None)
+            turn_key = f"{ev['psid']}:{dedup_text}"
+            if now_m - recent_map.get(turn_key, -100.0) < 8.0:
+                return True
+            recent_map[turn_key] = now_m
+            return False
+
+        async def _process_fb_events(events: list[dict[str, Any]]) -> dict[str, Any]:
             processed_count = 0
             all_outbound_previews: list[dict[str, Any]] = []
             delivery_reports: list[dict[str, Any]] = []
+            held_outbound: list[dict[str, Any]] = []
 
             for ev in events:
                 psid = ev["psid"]
                 mid = ev.get("mid")
                 kind = ev["kind"]
+                if kind == "staff_echo":
+                    # Nhân viên đã tự nhắn khách trong Hộp thư Page: bật tiếp quản để bot không nói chen.
+                    # Nhân viên tắt tiếp quản trên /admin khi muốn bot trả lời lại.
+                    try:
+                        sid_tk = await ensure_facebook_session(storage, psid, cfg.SESSION_SECRET_KEY)
+                        request.app.state.fb_session_psids[sid_tk] = psid
+                        if hasattr(storage, "set_human_takeover"):
+                            await storage.set_human_takeover(sid_tk, True)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Không bật được tiếp quản khi nhân viên nhắn từ Hộp thư Page: %s", type(exc).__name__)
+                    continue
                 ev_text = (ev.get("text") or "").strip()
                 ev_payload = (ev.get("payload") or "").strip()
-
-                # Chống trả lời trùng 2 lần khi chủ Page vừa nối Meta Webhook trực tiếp vừa bật cầu nối AhaChat/Smax
-                dedup_text = normalize_vn(ev_text or ev_payload or ("img" if ev.get("image_urls") else ""))
-                if is_real_meta_traffic and dedup_text:
-                    now_m = time.monotonic()
-                    recent_map: dict[str, float] = request.app.state.fb_recent_turns
-                    for k_old, ts_old in list(recent_map.items()):
-                        if now_m - ts_old > 12.0:
-                            recent_map.pop(k_old, None)
-                    turn_key = f"{psid}:{dedup_text}"
-                    if turn_key in recent_map and (now_m - recent_map[turn_key]) < 8.0:
-                        continue
-                    recent_map[turn_key] = now_m
 
                 # Bật ngay hiệu ứng dấu '...' (đang gõ) trên điện thoại khách trong lúc hệ thống xử lý
                 if is_real_meta_traffic:
@@ -1437,11 +2609,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     if cached:
                         continue
 
-                locked = await storage.acquire_session_lock(sid)
+                locked, reader_lock = await _wait_chat_lock(request, sid)
                 if not locked:
+                    logger.warning("Bỏ một tin Messenger vì phiên bận quá lâu | psid=%s", psid[:8])
                     continue
 
                 try:
+                    if reader_lock is not None and mid and await storage.find_cached_reply_by_client_msg_id(sid, mid):
+                        continue
                     user_log_msg: str | None = ev_text or ev_payload or "[Attachment]"
                     fb_user_images: list[dict[str, Any]] = []
                     fb_uploaded_img: dict[str, Any] | None = None
@@ -1549,10 +2724,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         user_log_msg = chat_msg
 
                         active_draft = await storage.get_active_draft(sid)
-                        if (
-                            active_draft
-                            and active_draft.get("status") == "READY_TO_CONFIRM"
-                            and normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc")
+                        if active_draft and active_draft.get("status") == "READY_TO_CONFIRM" and (
+                            normalize_vn(chat_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
+                            or is_messenger_agree(chat_msg) and last_reply_asked_confirm(await storage.get_session_history(sid))
                         ):
                             user_log_msg = None
                             result = await dispatch_action(
@@ -1600,7 +2774,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         "images": [],
                     }
                 finally:
-                    await storage.release_session_lock(sid)
+                    try:
+                        await storage.release_session_lock(sid)
+                    finally:
+                        if reader_lock is not None:
+                            reader_lock.release()
 
                 outbound = build_messenger_outbound_messages(
                     psid,
@@ -1608,6 +2786,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     cfg.PUBLIC_BASE_URL,
                     allow_relative_images=is_local_sim,
                 )
+                on_cart = str(result.get("business_state") or "").startswith("DRAFT_") or result.get("draft_order") is None
+                if held_outbound and not on_cart:
+                    outbound = held_outbound + outbound  # khách chỉ hỏi thêm, không sửa giỏ: gửi cả câu ghi nhận giỏ
+                held_outbound = []
+                if ev.get("followed_by_change") and on_cart:
+                    held_outbound = outbound  # khách đổi ý ngay ở dòng sau: chờ kết quả cuối cùng
+                    processed_count += 1
+                    continue
                 report = (
                     {"sent": False, "mode": "local_simulator_preview", "count": len(outbound)}
                     if is_local_sim
@@ -1626,14 +2812,19 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
         # Với tin nhắn thật từ Meta (Token EAA...), trả HTTP 200 tức thì (<15ms) và chạy xử lý ở nền để không kẹt cổng
         if is_real_meta_traffic:
-            asyncio.create_task(_process_fb_events())
+            for ev in events:
+                if ev["kind"] == "staff_echo":
+                    asyncio.create_task(_process_fb_events([ev]))  # nhân viên vào trả lời: dừng bot ngay, không chờ
+                elif not _is_repeat_fb_turn(ev) and request.app.state.fb_message_buffer.add(ev["psid"], ev, _process_fb_events):
+                    # Bật ngay dấu "..." trên điện thoại khách trong lúc chờ gộp tin
+                    asyncio.create_task(send_facebook_typing_on(ev["psid"], cfg, request.app.state.fb_http_client))
             return {
                 "status": "EVENT_RECEIVED",
                 "queued": len(events),
                 "mode": "async_background",
             }
 
-        return await _process_fb_events()
+        return await _process_fb_events(merge_events(events))
 
     @app.api_route("/api/v1/webhooks/ahachat", methods=["GET", "POST"])
     @app.api_route("/api/v1/webhooks/bridge", methods=["GET", "POST"])
@@ -1736,7 +2927,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         if fwd_host and "127.0.0.1" not in fwd_host and "localhost" not in fwd_host and "testserver" not in fwd_host:
             effective_base_url = f"https://{fwd_host}" if "trycloudflare.com" in fwd_host or fwd_proto == "https" else f"{fwd_proto}://{fwd_host}"
 
-        locked = await storage.acquire_session_lock(sid)
+        for _ in range(100):  # tin đến lúc bot đang trả lời tin trước: chờ tới lượt, không bỏ
+            locked = await storage.acquire_session_lock(sid)
+            if locked:
+                break
+            await asyncio.sleep(0.2)
         if not locked:
             return {"messages": []}
 
@@ -1792,7 +2987,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 raw_msg
                 and active_draft
                 and active_draft.get("status") == "READY_TO_CONFIRM"
-                and normalize_vn(raw_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "xac nhan")
+                and normalize_vn(raw_msg) in ("xac nhan dat hang", "xac nhan don hang", "chot don chinh thuc", "chot don", "chot don luon", "xac nhan", "ok chot don")
             ):
                 user_log_msg = None
                 result = await dispatch_action(
@@ -1881,6 +3076,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(system_router)
 
     @app.middleware("http")
+    async def protect_admin_pages(request: Request, call_next):
+        # Máy khác vào /admin, /api/v1/admin/* qua tunnel phải nhập tài khoản + mật khẩu quản trị
+        cfg_admin: Settings = request.app.state.settings
+        denied = check_admin_access(
+            request,
+            cfg_admin.ADMIN_USERNAME,
+            cfg_admin.ADMIN_PASSWORD,
+            failure_limiter=getattr(request.app.state, "admin_auth_limiter", None),
+        )
+        if denied is not None:
+            return denied
+        return await call_next(request)
+
+    @app.middleware("http")
     async def disable_browser_cache_for_ui_assets(request: Request, call_next):
         response = await call_next(request)
         path = request.url.path
@@ -1897,6 +3106,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
     if FRONTEND_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+    @app.get("/api/v1/shelf")
+    async def product_shelf(request: Request):
+        """Kệ hàng trên trang khách: giá và ảnh lấy từ danh mục hiện tại, món hết hàng tự ẩn."""
+        catalog = request.app.state.sheets_store.load_catalog()
+        items = []
+        for name, tone, codes, prompt in _SHELF_LINES:
+            prods = [p for c in codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+            if prods:
+                items.append({
+                    "name": name, "tone": tone, "prompt": prompt, "image_url": prods[0].get("image_url") or "",
+                    "price_from_vnd": min(int(p["price_vnd"]) for p in prods),
+                })
+        return {"items": items}
 
     @app.get("/")
     async def serve_index():
@@ -1931,7 +3154,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 <p><strong>Website:</strong> sieuthidt.com | www.dtvietnam.com</p>
 <p>Theo chính sách bảo mật thông tin của Công ty Cổ phần DT Food, chúng tôi cam kết không bán, chia sẻ hay cho thuê thông tin cá nhân của khách hàng (Họ tên, Số điện thoại, Địa chỉ, Email, nội dung hội thoại hỗ trợ và chi tiết đơn hàng) cho bất kỳ bên thứ ba nào.</p>
 <p>Dữ liệu khách hàng qua Website và Facebook Messenger chỉ được sử dụng nội bộ để tư vấn sản phẩm, xử lý đơn hàng, chăm sóc khách hàng, cung cấp cho đối tác thực hiện dịch vụ theo hợp đồng (như đơn vị giao vận) hoặc khi cơ quan pháp luật có thẩm quyền yêu cầu.</p>
-<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Lương Hòa &amp; Cát Lợi, xã Vĩnh Lương (Phường Bắc Nha Trang), TP. Nha Trang, Khánh Hòa.</p>
+<p><strong>Liên hệ hỗ trợ & bảo mật:</strong> Email: info@dtvietnam.com | Hotline: 0258.222.6999 - 0833.41.6868 | Địa chỉ: Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa</p>
 </body></html>"""
         return HTMLResponse(content=html)
 

@@ -1,0 +1,276 @@
+{
+  "name": "SieuThiDT - Support Sync (idempotent)",
+  "nodes": [
+    {
+      "id": "2f8b6e10-a5dc-4a15-b1cb-e67a43b88f66",
+      "name": "Support Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-sync",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "83880d76-5d59-4997-95a0-8d5a15578094"
+    },
+    {
+      "id": "5291fa87-97ff-42b0-af02-392ccd9073fe",
+      "name": "Validate Support Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r = $json.body?.support_row;\nif (!r || !/^SUP-\\d{8}-[A-Z0-9]+$/.test(r.support_id) || !r.session_id) throw new Error('Invalid support row');\nconst keys = ['support_id','created_at','session_id','trigger_type','customer_contact','reason_summary','status','notify_status'];\nreturn [{json: Object.fromEntries(keys.map(k => [k,String(r[k] ?? '')]))}];"
+      }
+    },
+    {
+      "id": "7947df7f-1e0b-4e50-ae55-436a8c579d34",
+      "name": "Find existing Support",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "SieuThiDT_Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1cmJPXBQXA-99zi60ydSwiUmKjoFH1HFqHjTXRDbpklo/edit",
+          "mode": "id",
+          "value": "1cmJPXBQXA-99zi60ydSwiUmKjoFH1HFqHjTXRDbpklo"
+        },
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Support",
+          "mode": "name",
+          "value": "Support"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "support_id",
+              "lookupValue": "={{ $json.support_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "1d8be199-f226-4118-8ed4-247e574556c5",
+      "name": "Preserve existing staff status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const row = $('Validate Support Row').first().json;\nconst current = $input.first().json;\nif (current.support_id && current.session_id !== row.session_id) throw new Error('Support ID collision');\nif (current.status && row.status === 'NEW') row.status = current.status;\nreturn [{json: row}];"
+      }
+    },
+    {
+      "id": "a8dc6ca7-ef52-47c9-9180-85050e2fbe3f",
+      "name": "Upsert Support by ID",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "columns": {
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "support_id"
+          ],
+          "schema": [
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "support_id",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "created_at",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "session_id",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "trigger_type",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "customer_contact",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "reason_summary",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "status",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            },
+            {
+              "defaultMatch": false,
+              "display": true,
+              "id": "notify_status",
+              "removed": false,
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "created_at": "={{ $json.created_at }}",
+            "customer_contact": "={{ $json.customer_contact }}",
+            "notify_status": "={{ $json.notify_status }}",
+            "reason_summary": "={{ $json.reason_summary }}",
+            "session_id": "={{ $json.session_id }}",
+            "status": "={{ $json.status }}",
+            "support_id": "={{ $json.support_id }}",
+            "trigger_type": "={{ $json.trigger_type }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "cachedResultName": "SieuThiDT_Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1cmJPXBQXA-99zi60ydSwiUmKjoFH1HFqHjTXRDbpklo/edit",
+          "mode": "id",
+          "value": "1cmJPXBQXA-99zi60ydSwiUmKjoFH1HFqHjTXRDbpklo"
+        },
+        "operation": "appendOrUpdate",
+        "options": {
+          "cellFormat": "RAW"
+        },
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "cachedResultName": "Support",
+          "mode": "name",
+          "value": "Support"
+        }
+      }
+    },
+    {
+      "id": "d6e1fc13-0df2-4b2a-bb6a-3e66a303b56d",
+      "name": "Confirm saved ID",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { synced: true, support_id: $('Validate Support Row').first().json.support_id } }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Support Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Support Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Support Row": {
+      "main": [
+        [
+          {
+            "node": "Find existing Support",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find existing Support": {
+      "main": [
+        [
+          {
+            "node": "Preserve existing staff status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preserve existing staff status": {
+      "main": [
+        [
+          {
+            "node": "Upsert Support by ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Support by ID": {
+      "main": [
+        [
+          {
+            "node": "Confirm saved ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

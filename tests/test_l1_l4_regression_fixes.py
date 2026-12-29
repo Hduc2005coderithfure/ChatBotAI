@@ -1,0 +1,311 @@
+"""Regression tests for L1-L4 customer reply fixes (Groups 1-5)."""
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app.config import Settings
+from app.main import create_app
+
+
+def _make_app(tmp_path: Path):
+    return create_app(
+        Settings(
+            _env_file=None,
+            ORCHESTRATOR_MODE="local",
+            SESSION_SECRET_KEY="x" * 40,
+            DATABASE_URL="",
+            LOCAL_SQLITE_PATH=str(tmp_path / "test.db"),
+            LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "sheets"),
+            LOCAL_UPLOADS_DIR=str(tmp_path / "uploads"),
+            GEMINI_API_KEY="",
+            QWEN_ENABLED=False,
+            N8N_WEBHOOK_URL="",
+            STAFF_NOTIFY_WEBHOOK_URL="",
+            RATE_LIMIT_MAX_REQUESTS=500,
+        )
+    )
+
+
+async def _chat(client: httpx.AsyncClient, message: str) -> dict:
+    r = await client.post(
+        "/api/v1/chat/messages",
+        json={"message": message, "client_msg_id": uuid.uuid4().hex[:32]},
+    )
+    assert r.status_code == 200
+    return r.json()
+
+
+@pytest.mark.asyncio
+async def test_group1_allergy_safety_never_pushes_nest(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Yến đông trùng hạ thảo 35% tổ yến giá sao?")
+            res = await _chat(cl, "Người từng có tiền sử dị ứng tổ yến thì có uống yến đông trùng hạ thảo 35% được không?")
+            low = res["reply"].lower()
+            assert "đừng dùng" in low or "không nên" in low
+            assert "thích mẫu nào" not in low
+
+
+@pytest.mark.asyncio
+async def test_group1_rong_nho_overnight_soaking_refused(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Rong nho tách nước Okinawa gói zip 100g giá bao nhiêu?")
+            res = await _chat(cl, "Mình ngâm cả gói từ tối để qua đêm trong tủ lạnh sáng mai ăn tiếp được không?")
+            low = res["reply"].lower()
+            assert not low.startswith("dạ được")
+            assert "không nên" in low or "30 phút" in low
+
+
+@pytest.mark.asyncio
+async def test_group1_no_false_cart_but_polite_question_order_still_works(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            # 1. Info / comparison / photo / schedule questions must NOT create draft
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Sữa yến trẻ em có những loại nào?")
+            r1 = await _chat(cl, "Mua khay màng co 4 hũ sữa yến 230k tiết kiệm được mấy nghìn so với 4 hũ lẻ?")
+            assert not (r1.get("draft_order") or {}).get("items")
+
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Nước trái cây Baby Joy có mấy vị?")
+            r2 = await _chat(cl, "Còn trên bảng dữ liệu vị Dâu BJVD phần thành phần đang ghi thế nào?")
+            assert not (r2.get("draft_order") or {}).get("items")
+            r2b = await _chat(cl, "Cách uống và bảo quản nước trái cây Baby Joy ngon nhất là gì?")
+            assert "Dạ  ạ" not in r2b["reply"]
+            assert "lắc" in r2b["reply"].lower()
+
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Rong nho Okinawa hộp 5 gói và 12 gói giá sao?")
+            r3 = await _chat(cl, "Cho mình xem hình hộp rong nho Okinawa 5 gói 85k và 12 gói 190k nhé")
+            assert not (r3.get("draft_order") or {}).get("items")
+
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hộp quà yến đông trùng giá bao nhiêu?")
+            r4 = await _chat(cl, "Đặt hàng vào tối Chủ nhật thì thứ Hai bên mình giao bình thường chứ?")
+            assert not (r4.get("draft_order") or {}).get("items")
+
+            # 2. Polite question-mark order MUST STILL create a draft cart!
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hộp quà yến đường phèn DTNest giá sao?")
+            r5 = await _chat(cl, "Cho anh 2 hộp được không?")
+            items = (r5.get("draft_order") or {}).get("items") or []
+            assert items and items[0]["qty"] == 2
+
+
+@pytest.mark.asyncio
+async def test_group1_no_false_complaints_or_bulk_vat_or_privacy_storage(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            r1 = await _chat(cl, "Rong nho tách nước bản chất là thực vật biển thuần chay đúng không shop?")
+            assert "VAT" not in r1["reply"] and "Phòng Kinh doanh" not in r1["reply"]
+
+            r2 = await _chat(cl, "Yến trẻ em có phải là thuốc chữa hết hẳn chứng biếng ăn không shop?")
+            assert r2["business_state"] != "AWAITING_EXPIRY_PHOTO"
+
+            r3 = await _chat(cl, "Hạn sử dụng hũ yến không đường chưa mở nắp để ở phòng được bao lâu?")
+            assert r3["business_state"] != "HANDOFF_SAVED"
+            assert "nắp đã hở" not in r3["reply"].lower()
+
+            r4 = await _chat(cl, "Mã DTFOOD10 yêu cầu giá trị đơn hàng tối thiểu từ bao nhiêu mới dùng được?")
+            assert r4["business_state"] != "HANDOFF_SAVED"
+            assert "giao thiếu" not in r4["reply"].lower()
+
+            r5 = await _chat(cl, "Thông tin họ tên, số điện thoại và địa chỉ đặt hàng của mình được bảo mật thế nào?")
+            assert "bảo mật" in r5["reply"].lower()
+            assert "ngăn mát" not in r5["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_group2_multipart_and_comparisons(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            r1 = await _chat(cl, "Mã DT-YDT70HQ giá bao nhiêu và hàm lượng yến mấy %?")
+            assert "380.000đ" in r1["reply"] and "35%" in r1["reply"]
+
+            r2 = await _chat(cl, "Mua 1 khay màng co DTNest đường phèn 254k tiết kiệm được bao nhiêu so với 6 hũ lẻ 45k?")
+            assert "16.000đ" in r2["reply"]
+
+            r3 = await _chat(cl, "Hộp quà đường phèn KhaNest 240k và DTNest 290k đều có sẵn quai hay túi xách đi biếu chứ?")
+            assert "quai" in r3["reply"].lower() or "túi" in r3["reply"].lower()
+
+            r4 = await _chat(cl, "Sản phẩm TPBS Sữa yến dành cho trẻ em của DTNest giá lẻ và giá khay bao nhiêu?")
+            assert "60.000đ" in r4["reply"] and "230.000đ" in r4["reply"]
+
+            r5 = await _chat(cl, "Túi lưới thạch thanh 500g và túi lưới 1000g tính theo gam thì giá bằng nhau không?")
+            assert "60.000đ" in r5["reply"] and "120.000đ" in r5["reply"]
+
+            r6 = await _chat(cl, "Hộp Okinawa 100g 85k khác Gói zip Okinawa 100g 70k như thế nào?")
+            assert "5 gói" in r6["reply"].lower() and "85.000đ" in r6["reply"] and "70.000đ" in r6["reply"]
+
+            r7 = await _chat(cl, "Gói zip rong nho Okinawa 100g giá bao nhiêu và mua mấy gói thì được tặng thêm 1 gói?")
+            assert "70.000đ" in r7["reply"] and "4" in r7["reply"]
+
+            r8 = await _chat(cl, "Hũ yến trẻ em DTNest giá mấy tiền và bé 2 tuổi uống liều lượng thế nào?")
+            assert "46.000đ" in r8["reply"] and "1/2" in r8["reply"]
+
+            r9 = await _chat(cl, "Sữa yến trẻ em DTNest giá hũ lẻ với khay 4 hũ bao nhiêu và có chứa bột sữa không?")
+            assert "60.000đ" in r9["reply"] and "230.000đ" in r9["reply"] and "bột sữa" in r9["reply"].lower()
+
+            r10 = await _chat(cl, "6 hũ lẻ yến đường phèn DTNest với 1 lốc 6 hũ đường phèn DTNest giá lần lượt bao nhiêu?")
+            assert "270.000đ" in r10["reply"] and "264.000đ" in r10["reply"]
+
+
+@pytest.mark.asyncio
+async def test_group3_attributes_promos_ship_specs(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            # 1. Highest nest % (K12.L01)
+            r1 = await _chat(cl, "Trong danh mục yến hũ DT hiện có, loại nào tỷ lệ tổ yến cao nhất?")
+            assert "35%" in r1["reply"] and "đông trùng" in r1["reply"].lower()
+
+            # 2. VIP 5% product discount on CYH4 480k -> 456.000d + image (K28.L08 / K16.L04)
+            r2 = await _chat(cl, "Hộp chè yến 4 vị 480k giảm 5% còn bao nhiêu vậy shop?")
+            assert "456.000đ" in r2["reply"]
+            assert r2.get("images")
+
+            # 3. Combo Be Khoe (K22.L08 / K43.L07)
+            r3 = await _chat(cl, "Bên mình có Combo Bé Khỏe không shop, gồm những gì và giá bao nhiêu?")
+            assert "20.000đ" in r3["reply"] and "3" in r3["reply"]
+
+            # 4. Hypothetical voucher math without leaking unprompted codes (K44.L08)
+            r4 = await _chat(cl, "Đơn 400k dùng mã DTFOOD10 thì được giảm bao nhiêu tiền?")
+            assert "40.000đ" in r4["reply"] or "360.000đ" in r4["reply"]
+
+            # 5. Customs / international shipping (K11.L10)
+            r5 = await _chat(cl, "Bên mình có hỗ trợ thủ tục hải quan gửi tổ yến sang Mỹ không?")
+            assert "kiểm tra" in r5["reply"].lower() or "cskh" in r5["reply"].lower() or "hải quan" in r5["reply"].lower()
+
+            # 6. Unpublished specs -> warehouse/technical check (K49.L01, L02, L06)
+            r6a = await _chat(cl, "Độ Brix chính xác của hũ yến đường phèn DTNest là bao nhiêu?")
+            assert "kho" in r6a["reply"].lower() or "kỹ thuật" in r6a["reply"].lower()
+            r6b = await _chat(cl, "Hàm lượng axit sialic trong 1 hũ yến đông trùng là bao nhiêu mg?")
+            assert "kho" in r6b["reply"].lower() or "kỹ thuật" in r6b["reply"].lower()
+            r6c = await _chat(cl, "Trong một hũ yến hạt sen có chính xác bao nhiêu hạt sen?")
+            assert "kho" in r6c["reply"].lower() or "kỹ thuật" in r6c["reply"].lower()
+
+            # 7. Unstocked specialty & largest fresh nest (K46.L05, K46.L08)
+            r7a = await _chat(cl, "Bên mình có yến chưng nhân sâm Hàn Quốc không?")
+            assert "chưa có" in r7a["reply"].lower() or "chưa kinh doanh" in r7a["reply"].lower()
+            r7b = await _chat(cl, "Chè tổ yến chưng tươi có hũ thố to nhất bao nhiêu gam?")
+            assert "800g" in r7b["reply"].lower()
+
+            # 8. Not medicine for picky eating (K25.L02)
+            r8 = await _chat(cl, "Yến trẻ em có phải là thuốc chữa hết hẳn chứng biếng ăn không shop?")
+            assert "không phải thuốc" in r8["reply"].lower() or "thực phẩm" in r8["reply"].lower()
+
+            # 9. Milk nest 1yo usage (K22.L05)
+            r9 = await _chat(cl, "Sữa yến trẻ em bé 1 tuổi uống mấy hũ một ngày?")
+            assert "1 hũ" in r9["reply"].lower() or "1/2" in r9["reply"].lower()
+
+            # 10. Kids Canxi+D3 vs Taurine+Lysine (K21.L04)
+            r10 = await _chat(cl, "Yến trẻ em DTNest bổ sung Canxi D3 và yến trẻ em KhaNest Taurine Lysine khác gì nhau?")
+            assert "canxi" in r10["reply"].lower() and "taurine" in r10["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_group4_greetings_thanks_and_brand_menu(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            await cl.post("/api/v1/sessions", json={"reset": True})
+
+            # 1. Unaccented greeting & closing thanks never hit out-of-scope (K02.L01, K02.L10, K39.L10)
+            r1 = await _chat(cl, "hi shop oi, co ai truc hong")
+            assert "ngoài chuyên môn" not in r1["reply"].lower()
+            assert "chào" in r1["reply"].lower()
+
+            r2 = await _chat(cl, "ok thank u shop nha")
+            assert "ngoài chuyên môn" not in r2["reply"].lower()
+            assert "cảm ơn" in r2["reply"].lower()
+
+            r3 = await _chat(cl, "Cảm ơn em, mọi thứ rõ ràng hết rồi")
+            assert "ngoài chuyên môn" not in r3["reply"].lower()
+            assert "cảm ơn" in r3["reply"].lower()
+
+            # 2. Browse-only intro with city (K50.L01)
+            r4 = await _chat(cl, "Chào shop, mình ở Đà Nẵng muốn tìm hiểu kỹ sản phẩm trước, chưa đặt hàng ngay đâu nha")
+            assert "chào" in r4["reply"].lower() and "hỗ trợ" in r4["reply"].lower()
+
+            # 3. Cheapest synonym "giá mềm nhất" (K01.L04) & choice guide (K01.L09)
+            r5 = await _chat(cl, "Món nào đang có giá mềm nhất bên shop vậy em?")
+            assert "37.000đ" in r5["reply"]
+
+            r6 = await _chat(cl, "Mình chưa biết nên chọn loại nào trước, shop gợi ý hướng chọn giúp mình đi")
+            assert "biếu" in r6["reply"].lower() or "quà" in r6["reply"].lower()
+
+            # 4. D&T Group company & sub-brands (K03.L02, K03.L05, K04.L01)
+            r7 = await _chat(cl, "Siêu thị DT là thuộc công ty nào ở Khánh Hòa vậy em?")
+            assert "d&t" in r7["reply"].lower() or "dt food" in r7["reply"].lower()
+
+            r8 = await _chat(cl, "Bên em có những thương hiệu con nào cho dòng yến và rong nho?")
+            assert "dtnest" in r8["reply"].lower() and "okinawa" in r8["reply"].lower()
+
+            # 5. Giftbox menu & che to yen giftboxes (K02.L06, K03.L07)
+            r9 = await _chat(cl, "cho mình xem menu hộp quà biếu bên shop đi")
+            assert "240.000đ" in r9["reply"] and "380.000đ" in r9["reply"]
+
+            r10 = await _chat(cl, "Còn quà biếu dòng chè tổ yến thì có những hộp nào?")
+            assert "250.000đ" in r10["reply"] and "480.000đ" in r10["reply"]
+
+
+@pytest.mark.asyncio
+async def test_group5_l3_l4_remaining_fixes(tmp_path: Path):
+    app = _make_app(tmp_path)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            # 1. K04.L09: 2-active-ref price difference
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hũ yến 70ml nào từ 50k đến 60k?")
+            r1 = await _chat(cl, "Hai hũ đó lệch nhau mấy nghìn?")
+            assert "10.000đ" in r1["reply"]
+
+            # 2. K09.L09 & K09.L10: budget containment
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            r2 = await _chat(cl, "Hộp quà trẻ em 296k có nằm trong mức 280k không?")
+            assert "không nằm trong" in r2["reply"].lower() and "296.000đ" in r2["reply"]
+            r3 = await _chat(cl, "Nếu cô tăng trần lên 300k thì hộp 296k đó vừa tiền chưa?")
+            assert "vừa" in r3["reply"].lower() and "296.000đ" in r3["reply"]
+
+            # 3. K11.L08: giftbox carry bag/handle includes product image
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hộp quà yến không đường 6 hũ giá bao nhiêu?")
+            r4 = await _chat(cl, "Mẫu hộp quà không đường bà cầm tay có túi hay quai theo hộp chứ?")
+            assert "quai" in r4["reply"].lower() or "túi" in r4["reply"].lower()
+            assert r4.get("images")
+
+            # 4. K14.L09 & K14.L10: 6 loose jars vs giftbox & remainder math
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            r5 = await _chat(cl, "6 hũ lẻ tứ vị 50k so với hộp quà tứ vị 320k rẻ hơn bao nhiêu?")
+            assert "320.000đ" in r5["reply"] and "20.000đ" in r5["reply"]
+            r6 = await _chat(cl, "Mình có 350k lấy hộp tứ vị 320k còn dư mấy k?")
+            assert "30.000đ" in r6["reply"]
+
+            # 5. K33.L03: L4 out-of-stock flavor swap keeps cart and clearly reports hết hàng
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Cho mình đặt 1 hộp Baby Joy vị dâu, Nguyễn Văn A, 0902000033, 102 Nguyễn Thị Minh Khai, Nha Trang")
+            r7 = await _chat(cl, "Đổi vị dâu sang vị việt quất được không?")
+            assert "hết hàng" in r7["reply"].lower()
+            items = (r7.get("draft_order") or {}).get("items") or []
+            assert items and items[0]["product_code"] == "BJVD"
+
+
+
+

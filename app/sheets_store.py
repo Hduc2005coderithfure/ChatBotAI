@@ -7,11 +7,12 @@ và kiểm đếm dòng thực tế trong kiểm thử tích hợp trước khi 
 from __future__ import annotations
 
 import csv
+import json
 import shutil
 import subprocess
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.catalog_lookup import CatalogStore
 from app.promotions_engine import PROMO_FIELDNAMES, normalize_promotion_row
@@ -77,7 +78,7 @@ class SheetsWriteUncertainTimeoutError(Exception):
 class LocalCsvSheetsStore:
     """Quản lý 4 file CSV tương ứng 4 tab Google Sheets với khóa luồng an toàn."""
 
-    def __init__(self, seed_dir: str | Path, runtime_dir: str | Path) -> None:
+    def __init__(self, seed_dir: str | Path, runtime_dir: str | Path, *, support_sync_enabled: bool = False) -> None:
         self.seed_dir = Path(seed_dir)
         self.runtime_dir = Path(runtime_dir)
         self._lock = threading.Lock()
@@ -88,6 +89,7 @@ class LocalCsvSheetsStore:
         self._catalog_cache: tuple[tuple[int, int, int, int], CatalogStore] | None = None
         self._promotions_cache: tuple[tuple[int, int], list[dict[str, Any]]] | None = None
         self._gsheet_sync_lock = threading.Lock()
+        self.support_sync_enabled = support_sync_enabled
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> None:
@@ -434,6 +436,31 @@ class LocalCsvSheetsStore:
         self.trigger_gsheet_tab_sync_async("Orders")
         return dict(clean_row)
 
+    def _queue_support_sync_locked(self, row: dict[str, str]) -> None:
+        """Persist only changed local tickets; never bulk overwrite the shared sheet."""
+        if not self.support_sync_enabled:
+            return
+        folder = self.runtime_dir / "support_outbox"
+        folder.mkdir(exist_ok=True)
+        sid = row.get("support_id", "")
+        if not sid or not sid.replace("-", "").isalnum():
+            return
+        path = folder / (sid + ".json")
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+        temp.replace(path)
+
+    def pending_support_sync(self) -> list[dict[str, str]]:
+        with self._lock:
+            return [json.loads(p.read_text(encoding="utf-8"))
+                    for p in sorted((self.runtime_dir / "support_outbox").glob("*.json"))]
+
+    def acknowledge_support_sync(self, row: dict[str, str]) -> None:
+        with self._lock:
+            path = self.runtime_dir / "support_outbox" / (row["support_id"] + ".json")
+            if path.exists() and json.loads(path.read_text(encoding="utf-8")) == row:
+                path.unlink()
+
     def append_support_row(self, support_row: dict[str, Any]) -> dict[str, str]:
         if self.simulate_support_write_error or self.simulate_read_error:
             raise SheetsServiceUnavailableError("Không thể ghi yêu cầu hỗ trợ vào tab Support.")
@@ -445,6 +472,7 @@ class LocalCsvSheetsStore:
                 if not file_exists:
                     writer.writeheader()
                 writer.writerow(clean_row)
+            self._queue_support_sync_locked(clean_row)
         return clean_row
 
     def update_support_notify_status(self, support_id: str, notify_status: str) -> None:
@@ -457,6 +485,7 @@ class LocalCsvSheetsStore:
             for r in rows:
                 if r.get("support_id") == support_id:
                     r["notify_status"] = notify_status
+                    self._queue_support_sync_locked(r)
             with self.support_path.open("w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=SUPPORT_HEADERS)
                 writer.writeheader()
@@ -478,6 +507,7 @@ class LocalCsvSheetsStore:
                         curr_reason = (r.get("reason_summary") or "").strip()
                         r["reason_summary"] = f"{curr_reason} | {extra_note.strip()}".strip(" |")
                     updated = True
+                    self._queue_support_sync_locked(r)
             if updated:
                 with self.support_path.open("w", encoding="utf-8-sig", newline="") as f:
                     writer = csv.DictWriter(f, fieldnames=SUPPORT_HEADERS)
@@ -828,6 +858,178 @@ class LocalCsvSheetsStore:
         t = threading.Thread(target=_worker, daemon=True)
         t.start()
 
+    def compare_seed_vs_runtime(
+        self,
+        filenames: tuple[str, ...] = ("Products.csv", "Policies_FAQ.csv", "Promotions.csv"),
+    ) -> dict[str, Any]:
+        """So sánh dữ liệu gốc seed/*.csv với bản chạy data/sheets/*.csv (bỏ qua cột hit_count chạy runtime)."""
+        key_cols = {
+            "Products.csv": "product_code",
+            "Policies_FAQ.csv": "policy_id",
+            "Promotions.csv": "promo_id",
+        }
+        ignore_cols = {
+            "Policies_FAQ.csv": {"hit_count"},
+        }
+
+        def _load_keyed(path: Path, key_col: str, ignored: set[str]) -> dict[str, dict[str, str]]:
+            if not path.exists():
+                return {}
+            out: dict[str, dict[str, str]] = {}
+            with path.open("r", encoding="utf-8-sig", newline="") as f:
+                for row in csv.DictReader(f):
+                    k = str(row.get(key_col) or "").strip().upper()
+                    if not k:
+                        continue
+                    out[k] = {
+                        str(col): str(val or "").strip()
+                        for col, val in row.items()
+                        if col and col not in ignored
+                    }
+            return out
+
+        files_report: dict[str, dict[str, Any]] = {}
+        total_diffs = 0
+        with self._lock:
+            for name in filenames:
+                kcol = key_cols.get(name, "")
+                ignored = ignore_cols.get(name, set())
+                seed_map = _load_keyed(self.seed_dir / name, kcol, ignored)
+                rt_map = _load_keyed(self.runtime_dir / name, kcol, ignored)
+                diff_keys: list[str] = []
+                for k in sorted(set(seed_map) | set(rt_map)):
+                    if seed_map.get(k) != rt_map.get(k):
+                        diff_keys.append(k)
+                total_diffs += len(diff_keys)
+                files_report[name] = {
+                    "seed_rows": len(seed_map),
+                    "runtime_rows": len(rt_map),
+                    "diff_count": len(diff_keys),
+                    "in_sync": len(diff_keys) == 0,
+                    "sample_diff_keys": diff_keys[:10],
+                }
+        return {
+            "in_sync": total_diffs == 0,
+            "total_diffs": total_diffs,
+            "files": files_report,
+        }
+
+    def sync_seed_to_runtime(
+        self,
+        filenames: tuple[str, ...] = ("Products.csv", "Policies_FAQ.csv", "Promotions.csv"),
+    ) -> dict[str, Any]:
+        """Đồng bộ một chiều từ nguồn gốc seed/*.csv sang data/sheets/*.csv (giữ lại hit_count của Policies_FAQ)."""
+        synced_files: list[str] = []
+        with self._lock:
+            self.runtime_dir.mkdir(parents=True, exist_ok=True)
+            for name in filenames:
+                src = self.seed_dir / name
+                dst = self.runtime_dir / name
+                if not src.exists():
+                    continue
+                if name == "Policies_FAQ.csv" and dst.exists():
+                    existing_hits: dict[str, str] = {}
+                    with dst.open("r", encoding="utf-8-sig", newline="") as rf:
+                        for row in csv.DictReader(rf):
+                            pid = str(row.get("policy_id") or "").strip().upper()
+                            if pid:
+                                existing_hits[pid] = str(row.get("hit_count") or "0").strip() or "0"
+                    with src.open("r", encoding="utf-8-sig", newline="") as sf:
+                        reader = csv.DictReader(sf)
+                        fieldnames = list(reader.fieldnames or [])
+                        rows = [dict(r) for r in reader if str(r.get("policy_id") or "").strip()]
+                    if "hit_count" in fieldnames:
+                        for r in rows:
+                            pid = str(r.get("policy_id") or "").strip().upper()
+                            if pid in existing_hits:
+                                r["hit_count"] = existing_hits[pid]
+                    with dst.open("w", encoding="utf-8", newline="") as wf:
+                        writer = csv.DictWriter(wf, fieldnames=fieldnames, quoting=csv.QUOTE_MINIMAL)
+                        writer.writeheader()
+                        writer.writerows(rows)
+                else:
+                    shutil.copyfile(src, dst)
+                synced_files.append(name)
+            self._catalog_cache = None
+            self._promotions_cache = None
+        report = self.compare_seed_vs_runtime(filenames)
+        report["synced_files"] = synced_files
+        return report
+
+    def list_pending_sync_orders(self) -> list[dict[str, str]]:
+        """Lấy danh sách các đơn hàng có trạng thái đồng bộ Google Sheets là PENDING hoặc FAILED."""
+        pending: list[dict[str, str]] = []
+        for row in self.list_orders():
+            st = str(row.get("sheet_sync_status") or "").strip().upper()
+            if st in ("PENDING", "FAILED"):
+                pending.append(row)
+        return pending
+
+    def retry_pending_orders_sync(
+        self,
+        sync_runner: Callable[[Path, str], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Thử đồng bộ lại các đơn hàng PENDING/FAILED lên Google Sheets (chống ghi trùng theo order_id)."""
+        pending = self.list_pending_sync_orders()
+        order_ids = list(dict.fromkeys(str(r.get("order_id") or "").strip() for r in pending if str(r.get("order_id") or "").strip()))
+        if not order_ids:
+            return {
+                "attempted": 0,
+                "synced": 0,
+                "failed": 0,
+                "synced_order_ids": [],
+                "failed_order_ids": [],
+                "reason": "no_pending_orders",
+            }
+
+        with self._gsheet_sync_lock:
+            ok = False
+            reason = "ok"
+            if sync_runner is not None:
+                try:
+                    ok = bool(sync_runner(self.orders_path, "Orders"))
+                    if not ok:
+                        reason = "runner_failed"
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    reason = f"runner_error:{type(exc).__name__}"
+            else:
+                gsheets_bin = shutil.which("gsheets")
+                if not gsheets_bin:
+                    return {
+                        "attempted": len(order_ids),
+                        "synced": 0,
+                        "failed": len(order_ids),
+                        "synced_order_ids": [],
+                        "failed_order_ids": order_ids,
+                        "reason": "gsheets_cli_missing",
+                    }
+                try:
+                    proc = subprocess.run(
+                        [gsheets_bin, "mutate", "import-csv", LIVE_GSHEET_SPREADSHEET_ID, str(self.orders_path), "--sheet", "Orders"],
+                        capture_output=True,
+                        text=True,
+                        timeout=18,
+                    )
+                    ok = proc.returncode == 0
+                    if not ok:
+                        reason = f"gsheets_exit_{proc.returncode}"
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    reason = f"gsheets_error:{type(exc).__name__}"
+
+        target_status = "SYNCED" if ok else "FAILED"
+        for oid in order_ids:
+            self.mark_order_sheet_sync_status(oid, target_status)
+        return {
+            "attempted": len(order_ids),
+            "synced": len(order_ids) if ok else 0,
+            "failed": 0 if ok else len(order_ids),
+            "synced_order_ids": order_ids if ok else [],
+            "failed_order_ids": [] if ok else order_ids,
+            "reason": reason,
+        }
+
     def update_support_status(self, support_id: str, new_status: str) -> bool:
         target = support_id.strip()
         with self._lock:
@@ -841,6 +1043,7 @@ class LocalCsvSheetsStore:
             for r in rows:
                 if r.get("support_id", "").strip() == target:
                     r["status"] = new_status.strip().upper()
+                    self._queue_support_sync_locked(r)
                     changed = True
             if changed:
                 with self.support_path.open("w", encoding="utf-8-sig", newline="") as f:

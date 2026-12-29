@@ -50,11 +50,15 @@ class Settings(BaseSettings):
     GEMINI_CHAT_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_CHAT_TIMEOUT_SECONDS: float = 15.0
     GEMINI_DIRECT_FALLBACK_ENABLED: bool = True
+    TURN_READER_ENABLED: bool = False
+    TURN_READER_TIMEOUT_SECONDS: float = 4.0
 
     N8N_WEBHOOK_URL: str = Field(
         default="http://127.0.0.1:5678/webhook/website-mvp",
         validation_alias=AliasChoices("N8N_TARGET_WEBHOOK_URL", "N8N_WEBHOOK_URL"),
     )
+    # Webhook riêng chỉ nhận đồng bộ Support; để trống khi chưa cấu hình workflow.
+    N8N_SUPPORT_SYNC_URL: str = ""
     N8N_WEBHOOK_SECRET: str = "dev-internal-n8n-token"
     N8N_CONNECT_TIMEOUT_SECONDS: float = 3.0
     N8N_READ_TIMEOUT_SECONDS: float = 20.0
@@ -68,8 +72,15 @@ class Settings(BaseSettings):
     FB_PAGE_ACCESS_TOKEN: str = ""
     FB_APP_SECRET: str = ""
     FB_GRAPH_API_VERSION: str = "v21.0"
+    # Khách nhắn nhiều tin liền: chờ khách ngừng nhắn bấy nhiêu giây (tối đa FB_MERGE_MAX_SECONDS) rồi trả lời một lần
+    FB_MERGE_WAIT_SECONDS: float = 2.5
+    FB_MERGE_MAX_SECONDS: float = 8.0
     # URL HTTPS công khai (ngrok / Cloudflare Tunnel / tên miền thật) để gửi ảnh sản phẩm sang Messenger
     PUBLIC_BASE_URL: str = ""
+
+    # Đăng nhập trang quản trị khi truy cập từ máy khác qua tunnel (trên chính máy server thì không cần)
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = ""
 
     MAX_MESSAGE_LENGTH: int = 1000
     RATE_LIMIT_MAX_REQUESTS: int = 10

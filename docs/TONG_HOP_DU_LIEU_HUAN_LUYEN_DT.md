@@ -23,8 +23,7 @@ Tài liệu này là nguồn dữ liệu gốc chính thức kết hợp **Hồ 
   4. Du lịch canh nông trải nghiệm.
   5. Bất động sản.
 - **Địa chỉ Nhà máy & Showroom Siêu thị DT:**
-  - Nhà máy & Showroom Vĩnh Lương: Thôn Lương Hòa & Thôn Cát Lợi, xã Vĩnh Lương (nay thuộc khu vực Phường Bắc Nha Trang), TP. Nha Trang, tỉnh Khánh Hòa (Quốc lộ 1A số 316).
-  - Cơ sở Khu công nghiệp: Khu công nghiệp Đắc Lộc, xã Vĩnh Phương, TP. Nha Trang, tỉnh Khánh Hòa.
+  - Nhà máy & Showroom: Thôn Đắc Lộc, Phường Bắc Nha Trang, Tỉnh Khánh Hòa.
 - **Thông tin liên hệ chính thức:**
   - Website: `sieuthidt.com` | `www.dtvietnam.com`
   - Email: `info@dtvietnam.com`

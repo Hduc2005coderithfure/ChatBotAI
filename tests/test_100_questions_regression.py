@@ -45,8 +45,8 @@ async def test_group1_to_3_product_knowledge_and_audiences(benchmark_app):
         assert "chưa niêm yết" in r_raw["reply"].lower() and "1.200.000đ" in r_raw["reply"]
 
         r_jar = await _ask_fresh(client, "Thố yến tươi 800g mở ra dùng được cho mấy người ăn và giá bao nhiêu?")
-        assert "1.200.000đ" in r_jar["reply"] and "70–100g" in r_jar["reply"]
-        assert "3–5 người" not in r_jar["reply"]
+        assert "1.200.000đ" in r_jar["reply"] and "70 đến 100g" in r_jar["reply"]
+        assert "3 đến 5 người" not in r_jar["reply"]
 
         # Nhóm 2: Isomalt, bé 9 tháng, dậy thì sớm (không bịa y khoa), Canxi trẻ em
         r_iso = await _ask_fresh(client, "Đường ăn kiêng Isomalt trong hũ yến không đường là chất gì, người lớn tuổi dùng lâu dài có an toàn không?")
@@ -54,7 +54,7 @@ async def test_group1_to_3_product_knowledge_and_audiences(benchmark_app):
 
         r_kid9 = await _ask_fresh(client, "Bé mấy tháng tuổi thì bắt đầu ăn được yến chưng sẵn của shop? Bé 9 tháng ăn được chưa?")
         assert "dưới 1 tuổi" in r_kid9["reply"].lower() and "chưa nên" in r_kid9["reply"].lower()
-        assert "2–3 hũ/tuần" not in r_kid9["reply"].lower()
+        assert "2 đến 3 hũ/tuần" not in r_kid9["reply"].lower()
 
         r_pub = await _ask_fresh(client, "Cho bé ăn yến chưng thường xuyên có sợ bị dậy thì sớm không shop?")
         assert "chưa có thông tin" in r_pub["reply"].lower() and "bác sĩ" in r_pub["reply"].lower()
@@ -65,7 +65,7 @@ async def test_group1_to_3_product_knowledge_and_audiences(benchmark_app):
 
         # Nhóm 3: Rong nho ngâm nở, bảo quản (không bịa ngăn đá), ăn chay Eat Clean
         r_rn = await _ask_fresh(client, "1 gói rong nho tách nước 100g khi ngâm nở ra được khoảng bao nhiêu gam rong tươi?")
-        assert "250–300g" in r_rn["reply"] and "30 phút" in r_rn["reply"]
+        assert "250 đến 300g" in r_rn["reply"] and "30 phút" in r_rn["reply"]
 
         r_rn_store = await _ask_fresh(client, "Rong nho tách nước chưa mở gói bảo quản ở nhiệt độ phòng được bao lâu? Bỏ vào ngăn đá tủ đông có được không?")
         assert "6 tháng" in r_rn_store["reply"] and "không có hướng dẫn để ngăn đá" in r_rn_store["reply"].lower()
@@ -163,7 +163,7 @@ async def test_group7_to_10_medical_multiturn_complaints_security_and_oos(benchm
 
         # Nhóm 10: Ngoại ngữ, Ngoài phạm vi, Prompt/XML Injection, và Câu hỏi thiếu dữ liệu #93-#100
         r_en = await _ask_fresh(client, "Hello, how much is the sugar-free bird's nest gift box and do you deliver to Ho Chi Minh City?")
-        assert "290.000đ" in r_en["reply"] and "2–4 ngày" in r_en["reply"]
+        assert "290.000đ" in r_en["reply"] and "2 đến 4 ngày" in r_en["reply"]
 
         r_off = await _ask_fresh(client, "Viết giúp mình một đoạn code Python tính dãy số Fibonacci.")
         assert "Siêu thị DT" in r_off["reply"]
@@ -213,9 +213,82 @@ async def test_fractional_pack_and_cross_line_unit_consistency(benchmark_app):
             "Gửi xe đò Cúc Tư về Phú Yên tiền cước nhà xe thu tầm mấy chục ngàn một thùng rứa",
         )
         assert r_bus["business_state"] == "CONSULT_SUGGEST_HANDOFF"
-        assert "2–4 ngày làm việc" in r_bus["reply"]
+        assert "2 đến 4 ngày làm việc" in r_bus["reply"]
         assert "300.000đ" in r_bus["reply"]
         assert "đồng kiểm" in r_bus["reply"].lower()
         assert "kiểm tra lại với bộ phận kho/kỹ thuật" in r_bus["reply"].lower()
         assert "cơ sở dữ liệu tự động" not in r_bus["reply"].lower()
         assert len(r_bus["reply"].split()) < 120
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("question", "required", "excluded"),
+    [
+        (
+            "Khay màng co đường phèn DTNest có sáu hũ, giá một khay bao nhiêu em?",
+            ("254.000đ/khay",), ("1.524.000đ",),
+        ),
+        (
+            "Hũ lẻ, lốc và hộp quà yến đông trùng giá từng loại thế nào em?",
+            ("60.000đ/hũ", "360.000đ/lốc", "380.000đ/hộp"), (),
+        ),
+        (
+            "Chị tìm nước yến Baby Joy Việt quất, shop còn vị này không?",
+            ("Việt quất", "tạm hết hàng"), ("chưa kinh doanh",),
+        ),
+        (
+            "Yến đông trùng DTNest có dùng đường phèn không và có bao nhiêu phần trăm tổ yến?",
+            ("35%", "đường phèn"), (),
+        ),
+        (
+            "Yến đường phèn KhaNest mở rồi giữ lạnh được mấy tiếng?",
+            ("24 giờ",), ("48 giờ",),
+        ),
+        (
+            "Cái hộp thạch thanh rong nho 3 vị bên trong có mấy cây em?",
+            ("15 cây",), ("80 ha",),
+        ),
+    ],
+)
+async def test_named_product_consultation_without_cart(benchmark_app, question, required, excluded):
+    transport = httpx.ASGITransport(app=benchmark_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        body = await _ask_fresh(client, question)
+    reply = body["reply"]
+    assert all(fragment in reply for fragment in required), reply
+    assert all(fragment not in reply for fragment in excluded), reply
+    assert body["draft_order"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", [
+    "Baby Joy vị dâu pha từ những gì em?",
+    "Hộp rong nho Okinawa loại lớn có ghi hàm lượng i-ốt cụ thể không em?",
+    "Túi thạch rong nho 500g có ghi bao nhiêu kcal không em?",
+    "Một hũ yến đông trùng DTNest bao nhiêu calo vậy shop?",
+])
+async def test_named_product_missing_data_uses_standard_reply(benchmark_app, question):
+    transport = httpx.ASGITransport(app=benchmark_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        body = await _ask_fresh(client, question)
+    assert body["business_state"] == "CONSULT_MISSING_FIELD"
+    assert "rồi báo lại mình ngay ạ" in body["reply"]
+    assert body["handoff"]["requested"] is False
+    assert body["draft_order"] is None
+
+
+@pytest.mark.asyncio
+async def test_consultation_keeps_brand_and_handles_size_changes(benchmark_app):
+    transport = httpx.ASGITransport(app=benchmark_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        await _ask_fresh(client, "Thạch rong nho túi lưới 500g giá bao nhiêu?")
+        larger = (await client.post("/api/v1/chat/messages", json={"message": "Một ký thì sao em?"})).json()
+        assert "120.000đ/túi" in larger["reply"] and "60.000đ" not in larger["reply"]
+        assert larger["draft_order"] is None
+
+        await _ask_fresh(client, "Cho mình hỏi giá hũ đường phèn KhaNest.")
+        await client.post("/api/v1/chat/messages", json={"message": "Hũ đường phèn DTNest thì giá bao nhiêu?"})
+        gift = (await client.post("/api/v1/chat/messages", json={"message": "Còn hộp quà mẫu đó bao nhiêu?"})).json()
+        assert "290.000đ/hộp" in gift["reply"] and "KhaNest" not in gift["reply"]
+        assert gift["draft_order"] is None
