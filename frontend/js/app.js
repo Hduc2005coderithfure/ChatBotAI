@@ -1026,7 +1026,62 @@
     if (e.key === "ArrowRight") els.btnNextImg.click();
   });
 
+  const VN_FONT_RANGE =
+    "U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, " +
+    "U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB";
+
+  function delayMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function waitForImageQueueIdle() {
+    let waited = 0;
+    while ((activeImageLoads > 0 || imageLoadQueue.length > 0) && waited < 4000) {
+      await delayMs(80);
+      waited += 80;
+    }
+  }
+
+  async function fetchFontBuffer(url) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const resp = await fetch(url, { credentials: "same-origin" });
+        if (resp.ok) return await resp.arrayBuffer();
+      } catch (_) {
+        // Thử lại khi cầu nối mạng tạm nghẽn
+      }
+      await delayMs(350 * (attempt + 1));
+    }
+    return null;
+  }
+
+  async function loadBrandFonts() {
+    if (typeof FontFace !== "function" || !document.fonts) return;
+    await delayMs(250);
+    const weights = ["400", "700", "600", "500"];
+    for (const weight of weights) {
+      await waitForImageQueueIdle();
+      const latinBuf = await fetchFontBuffer("/static/fonts/be-vietnam-pro-latin-" + weight + ".woff2");
+      if (!latinBuf) continue;
+      await delayMs(40);
+      await waitForImageQueueIdle();
+      const vnBuf = await fetchFontBuffer("/static/fonts/be-vietnam-pro-vietnamese-" + weight + ".woff2");
+      if (!vnBuf) continue;
+      try {
+        const latinFace = new FontFace("Be Vietnam Pro", latinBuf, { weight: weight, style: "normal", display: "swap" });
+        const vnFace = new FontFace("Be Vietnam Pro", vnBuf, { weight: weight, style: "normal", display: "swap", unicodeRange: VN_FONT_RANGE });
+        await Promise.all([latinFace.load(), vnFace.load()]);
+        document.fonts.add(latinFace);
+        document.fonts.add(vnFace);
+      } catch (_) {
+        // Giữ font hệ thống đồng nhất nếu trình duyệt không hỗ trợ
+      }
+      await delayMs(40);
+    }
+  }
+
   loadShelf();
   initOrResetSession(false);
+  loadBrandFonts();
   setInterval(pollLiveSessionUpdates, 3500);
 })();
