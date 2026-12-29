@@ -13,7 +13,7 @@ import re
 import unicodedata
 from typing import Any
 
-from app.catalog_lookup import CatalogStore, normalize_vn, product_flavor_reply, spell_money
+from app.catalog_lookup import CatalogStore, find_place, normalize_vn, product_flavor_reply, spell_money
 from app.curated_answers import CuratedAnswer, _has, _r_rong_nho_prep, fmt_vnd, parse_budget
 
 # Nhóm sản phẩm theo đối tượng và quy cách, theo thứ tự hiển thị.
@@ -1523,6 +1523,74 @@ def scrub_address(raw: str | None) -> str | None:
     return s.strip(" ,.-:") or None
 
 
+_PLACE_WORDS_VI = {  # chữ chỉ nơi ở viết đúng dấu; "quân", "quán", "quản" không phải "quận"
+    "quan": "quận", "xa": "xã", "ngo": "ngõ", "ap": "ấp", "toa": "tòa toà", "tinh": "tỉnh", "pho": "phố", "duong": "đường duong", "phuong": "phường phuong",
+    "huyen": "huyện huyen", "thon": "thôn thon", "xom": "xóm xom", "hem": "hẻm hem", "kiet": "kiệt kiet",
+}
+_CHAT_START_RE = re.compile(r"(?:chơi|choi|xem|nghe|đá|đi|hôm|hom|bữa|(?:đi|di) (?:chơi|choi|nhậu|nhau|đá|da|ăn|an|uống|uong|xem|làm|lam|học|hoc|ngủ|ngu|cà phê|ca phe))(?![^\W_])")
+_TELLING_RE = re.compile(r"(?:(?:mai|nay|hôm nay|hom nay|tối|chiều|sáng) )?(?:anh|chị|em|mình|tôi|tui|cô|chú|bác|bà|ông|vợ anh|chồng chị) (?:mới|đang|sắp|định|đã|sẽ|vừa|hay|từng|thích|muốn|không|có|cũng|đi|đến|chưa|rảnh|bận|moi|dang|sap|dinh|se|vua|tung|thich|muon|khong|cung|di|chua|ranh|ban)(?![^\W_])")
+_CHAT_END_RE = re.compile(r"(?<![^\W_])(?:không|khong|hông|hong|hok|hem|ko|gì|nào|chơi|choi|lắm|quá|ghê)$")
+
+
+_PERSON_LEAD = frozenset(  # họ thường gặp và chữ lót/tên đứng đầu: "Thanh Hà", "Kim Liên" có thể là người
+    "nguyễn trần lê phạm hoàng huỳnh phan vũ võ đặng bùi đỗ hồ ngô dương lý đinh trương lâm mai đào đoàn trịnh hà lương lưu cao châu tạ tô thái quách tăng "
+    "kim ngọc bảo gia hồng mỹ minh thanh thu thúy thùy tuấn văn thị xuân quang quốc phương phượng hoài khánh diệu tuyết bích anh đức hải hữu công thành trọng việt như".split()
+)
+_PERSON_LEAD_PLAIN = frozenset(normalize_vn(w) for w in _PERSON_LEAD)
+
+
+def place_or_person(text: str | None) -> str:
+    """"place": chắc chắn là nơi ("Ninh Xuân", "Đà Lạt"); "maybe": xã trùng tên người ("Thanh Hà"); "": không có trong danh mục."""
+    hits = find_place(text or "")
+    if not hits:
+        return ""
+    words = unicodedata.normalize("NFC", text or "").lower().split()
+    if any(p.level == "tinh" for p in hits):
+        return "place"
+    lead = words[0] in _PERSON_LEAD or words[0].isascii() and words[0] in _PERSON_LEAD_PLAIN
+    return "maybe" if len(words) == 1 or lead else "place"
+
+
+_NEVER_IN_NAME = frozenset(  # chữ không bao giờ nằm trong tên người, xét đúng dấu
+    "đi đang làm rảnh bận quá trời đẹp mới về ăn ngủ chơi buồn vui học nghe biết thích muốn cần chưa rồi xong lắm ghê ngon nhanh lâu chậm tới đến đây kia nào gì sao vì nên nếu "
+    "cũng vẫn còn nữa hết xin nhờ gửi gởi trả bán tìm chờ đợi hỏi nói kêu nghĩ thấy khách quen hàng tiệm quán nhà bạn vợ chồng hôm mai mốt lát tí xíu chút khỏi miễn cả mấy nhiều ít "
+    "dang ranh qua roi khong duoc nhanh lau cham muon thich".split()
+) - {"mai", "ngủ"}
+
+
+_MORE_GIVEN = frozenset("anh khoi tram nguyet ngan diep thy nghi khang khiem kien lam nguyen hoang tuong nhat nhut thien ky dan dang han uyen thu tho sang tin loi trung vuong".split())
+
+
+def is_said_name(name: str, *, with_contact: bool = False) -> bool:
+    """Tên khách gửi không kèm nhãn "tên": phải có họ hoặc tên người Việt, hoặc viết hoa từng chữ; không nhận lời nói ("đang đi làm")."""
+    words = unicodedata.normalize("NFC", name or "").split()
+    if not words or words[0] == "TEST":
+        return bool(words)
+    low = [w.lower() for w in words]
+    if any(w in _NEVER_IN_NAME for w in low) or re.search(r"\b(?:đông trùng|tứ vị|đường phèn|rong nho)\b", " ".join(low)) or _TELLING_RE.match(" ".join(low)):
+        return False
+    capital = all(w[:1].isupper() for w in words)
+    if len(words) == 1 or capital and (with_contact or "".join(low).isascii()):
+        return True  # "Khôi"; "Anna Smith"; "Dũng Mẫu, 09…, 14 Lê Lợi": đi kèm SĐT/địa chỉ
+    lead = low[0] in _PERSON_LEAD or low[0].isascii() and low[0] in _PERSON_LEAD_PLAIN
+    return normalize_vn(low[0]) in _SURNAME_WORDS or normalize_vn(low[-1]) in _GIVEN_NAMES | _MORE_GIVEN or lead and capital
+
+
+def is_chat_not_place(text: str) -> bool:
+    """Câu không có số nhà mà chỉ là lời nói chuyện ("Chơi liên quân không"): không được ghi thành địa chỉ."""
+    low = unicodedata.normalize("NFC", text or "").lower().strip(" .,!?")
+    if re.search(r"\d", low):
+        return False
+    if _CHAT_START_RE.match(low) or _TELLING_RE.match(low) or _CHAT_END_RE.search(low):
+        return True
+    words = re.findall(r"[^\W_]+", low)
+    plain = [normalize_vn(w) for w in words]
+    if not _ADDR_PLACE_RE.search(" ".join(plain)) or words == plain:
+        return False
+    right = " ".join("-" if n in _PLACE_WORDS_VI and w not in _PLACE_WORDS_VI[n].split() else n for w, n in zip(words, plain))
+    return not _ADDR_PLACE_RE.search(right) and not all(w[:1].isupper() for w in re.findall(r"[^\W\d_]+", text))
+
+
 def clean_address(raw: str | None) -> str | None:
     """Giữ đúng phần địa chỉ, bỏ lời nói kèm; câu hỏi hay lời dặn -> None."""
     s = re.sub(r"[<>{}$\\|`]", "", unicodedata.normalize("NFC", scrub_address(raw) or "")).strip(" ,.-:/")[:200]
@@ -1533,7 +1601,7 @@ def clean_address(raw: str | None) -> str | None:
     if re.search(r"[,;]\s*(?:người nhận|nguoi nhan)\b", s, re.IGNORECASE):
         s = re.split(r"[,;]\s*(?:người nhận|nguoi nhan)\b", s, maxsplit=1, flags=re.IGNORECASE)[0].strip(" ,.-:")  # "Kon Tum, người nhận Hạnh": phần sau là tên
     labels = list(re.finditer(
-        r"\b(?:địa chỉ|dia chi|đ/c)\b\s*(?:(?:mới|nhận hàng|giao hàng|nhận|giao|là|ở|thành|sang|của (?:mình|chị|anh|cô|bà|em))\s+)*[:\-]?\s*", s, flags=re.IGNORECASE
+        r"\b(?:địa chỉ|dia chi|đ/c)\b\s*(?:(?:mới|nhận hàng|giao hàng|nhận|giao|là|ở|thành|sang|của (?:mình|chị|anh|cô|bà|em))(?=[\s:])\s*)*[:\-]?\s*", s, flags=re.IGNORECASE
     ))
     if labels and len(s) - labels[-1].end() >= 5 and (re.search(r"\d", s[labels[-1].end():]) or _ADDR_PLACE_RE.search(normalize_vn(s[labels[-1].end():]))):
         s = s[labels[-1].end():]
@@ -1575,11 +1643,11 @@ def clean_address(raw: str | None) -> str | None:
         return None
     if not re.search(r"\d", s) and not (had_prefix and len(n.split()) >= 2) and (len(n.split()) < 2 or not _ADDR_PLACE_RE.search(n) and re.search(r"\b(?:noi|thay|nay gio|vua|hoi|dau|sao|khong|nghe|doc|ghi|goi|lay|can|muon|cam on|ba|me|con|chau)\b", n)):
         return None
-    if len(s) < 5 or _ADDR_BAD_RE.search(n) or re.match(r"^(?:goi truoc|giup|thoi|khong|sau \d|chieu|sang mai|moi ngay|gio hanh chinh|gio lam viec|ngoai gio|buoi (?:sang|trua|chieu|toi))\b", n):
+    if len(s) < 5 or _ADDR_BAD_RE.search(normalize_vn(re.sub(r"\bPhi (?=[A-ZĐÀ-Ỹ])", "", s))) or re.match(r"^(?:goi truoc|giup|thoi|khong|sau \d|chieu|sang mai|moi ngay|gio hanh chinh|gio lam viec|ngoai gio|buoi (?:sang|trua|chieu|toi))\b", n):
         return None
     if not re.search(r"\d", s) and not _ADDR_PLACE_RE.search(n) and len(n.split()) > 6:
         return None
-    return s
+    return None if is_chat_not_place(s) else s
 
 
 _WHO_FEMALE = re.compile(r"(?<![\w])(?:chị\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+chị\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+chị\b)", re.IGNORECASE)

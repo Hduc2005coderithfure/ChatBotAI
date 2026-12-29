@@ -299,6 +299,7 @@ def order_in_focus(message: str, n: str, focus: dict[str, Any] | None, catalog: 
     name = re.sub(r" \([^)]*,[^)]*\)", "", str(focus.get("product_name") or ""))  # "(1 rong nho, 1 ngũ vị)" dễ bị đọc thành món khác
     kinds = [k for k in _KIND if re.search(rf"\b{k}\b", n)]
     nname = normalize_vn(re.sub(r"\([^)]*\)", "", name + " " + str(focus.get("unit") or "")))
+    nname = re.sub(r"\b\d+ (?:hu|goi|chen|cay)\b", " ", nname)  # đơn vị "khay 4 hũ" là khay, không phải hũ
     if any(not re.search(rf"\b{k}\b", nname) for k in kinds):
         return None
     pointing = bool(re.search(r"\b(?:do|nay|kia|dang xem|vua xem)\b", n))

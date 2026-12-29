@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.catalog_lookup import CatalogStore, normalize_vn
-from app.followup_answers import product_kind
+from app.followup_answers import product_kind, sibling_products, talk_norm
 from app.need_picker import product_line
 
 _FLAVOR = r"dau|xoai|vai|dua luoi|viet quat"
@@ -276,6 +276,67 @@ def read_cart_edit(message: str, draft: dict[str, Any] | None, catalog: CatalogS
         return None
     ops = [("remove", c, None) for c in have if not after.get(c)] + [("set", c, q) for c, q in after.items() if q and q != have.get(c)]
     return CartEdit(tuple(ops), " ".join(notes))
+
+
+_PACK = r"(hu|hop qua|hop|loc|khay|goi|tui|chen)"
+_COUNT = r"(\d{1,2}|mot|hai|ba|bon|nam|sau)"
+_PACK_FIX_RES = (  # "2 hũ không phải 2 khay" / "không phải 2 khay mà là 2 hũ"
+    re.compile(rf"(?P<lead>.*?)\b{_COUNT.replace('(', '(?P<qty>', 1)} {_PACK.replace('(', '(?P<new>', 1)}(?: (?:le|thoi|ma|nha|nhe|a|em|shop))* (?:chu |ma )?(?:khong|dung) (?:phai |lay )?(?:la )?(?:{_COUNT} )?{_PACK.replace('(', '(?P<old>', 1)}(?P<tail>.*)"),
+    re.compile(rf"(?P<lead>.*?)\b(?:khong|dung) (?:phai |lay )?(?:la )?(?:{_COUNT} )?{_PACK.replace('(', '(?P<old>', 1)}(?: (?:dau|nha|nhe|em|shop))* (?:ma |la |lay |anh |chi |em )*{_COUNT.replace('(', '(?P<qty>', 1)} {_PACK.replace('(', '(?P<new>', 1)}(?P<tail>.*)"),
+)
+_PACK_DROP_RE = re.compile(rf"(?P<lead>.*?)\b(?:bo|huy|xoa) (?:cai |mon |don |hang )*(?:{_COUNT.replace('(', '(?P<qty>', 1)} )?{_PACK.replace('(', '(?P<old>', 1)}(?P<tail>.*)")
+_ORDER_WORDS = re.compile(r"\b(?:co|chot|dat|mua|don|le|roi|phai|khong|vay|a)\b")
+
+
+def _only_filler(text: str) -> bool:
+    said = _read(_ORDER_WORDS.sub(" ", text))
+    return not said.rest and not said.named and said.qty is None
+
+
+def _kind(word: str) -> str:
+    return "hop" if word == "hop qua" else word
+
+
+def _same_in(old: dict[str, Any], kind: str, catalog: CatalogStore) -> list[dict[str, Any]]:
+    """Đúng món đó ở quy cách khác; yến trẻ em có hai loại thì giữ loại Canxi/Taurine đang nói."""
+    found = sibling_products(old, kind, catalog)
+    kept = [t for t in ("canxi", "taurine") if t in _name(old)]
+    return [p for p in found if all(t in _name(p) for t in kept)] if len(found) > 1 else found
+
+
+def read_pack_fix(message: str, draft: dict[str, Any] | None, seen: str, catalog: CatalogStore) -> CartEdit | None:
+    """Khách chỉ nói quy cách, không nói tên món: "lấy 2 hũ không phải 2 khay", "bỏ đơn 2 khay", hoặc đang xem khay 4 hũ mà "chốt 2 hũ"."""
+    if "?" in (message or "") or len(message or "") > 120 or re.search(r"\d{6,}", message):
+        return None
+    n = re.sub(r"\s+", " ", re.sub(r"[^\w ]", " ", talk_norm(message))).strip()
+    have = {str(i["product_code"]): int(i["qty"]) for i in (draft or {}).get("items") or []}
+    cart = [p for c in have if (p := catalog.get_by_code(c))]
+    for pattern in _PACK_FIX_RES if cart else ():
+        m = pattern.fullmatch(n)
+        if not m or _kind(m["new"]) == _kind(m["old"]) or not _only_filler(m["lead"]) or not _only_filler(m["tail"]):
+            continue
+        old = [p for p in cart if product_kind(p) == _kind(m["old"])]
+        new = _same_in(old[0], _kind(m["new"]), catalog) if len(old) == 1 else []
+        if len(new) != 1:
+            return None
+        qty = int(m["qty"]) if m["qty"].isdigit() else _NUM[m["qty"]]
+        return CartEdit((("remove", str(old[0]["product_code"]), None), ("set", str(new[0]["product_code"]), qty)))
+    if len(cart) > 1 and (m := _PACK_DROP_RE.fullmatch(n)) and _only_filler(m["lead"]) and _only_filler(m["tail"]):
+        old = [p for p in cart if product_kind(p) == _kind(m["old"])]
+        if len(old) != 1:
+            return None
+        code = str(old[0]["product_code"])
+        less = (int(m["qty"]) if m["qty"].isdigit() else _NUM[m["qty"]]) if m["qty"] else have[code]
+        return CartEdit((("set", code, have[code] - less),) if less < have[code] else (("remove", code, None),))
+    viewing = catalog.get_by_code(seen) if seen and not cart else None
+    size = re.search(r"\((\d+) hũ\)", unicodedata.normalize("NFC", str(viewing["product_name"]))) if viewing else None
+    if size and re.search(r"\b(?:lay|chot|dat|mua|cho)\b", n):
+        said = _read(_ORDER_WORDS.sub(" ", n))
+        if said.kind == "hu" and said.qty and said.qty % int(size[1]) and not (said.rest or said.line or said.brand or said.tokens):
+            new = _same_in(viewing, "hu", catalog)  # khay 4 hũ mà khách lấy 2 hũ: là hũ lẻ
+            if len(new) == 1:
+                return CartEdit((("set", str(new[0]["product_code"]), said.qty),))
+    return None
 
 
 _HALF_RE = re.compile(r"^Dạ Siêu thị DT chỉ lên đơn theo số lượng nguyên dương")

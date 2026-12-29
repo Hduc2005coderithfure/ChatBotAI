@@ -926,7 +926,7 @@ def tidy_order(message: str) -> str:
     out = message
     if len(re.findall(_FORM_LABEL, message, re.IGNORECASE)) >= 3:
         # Phiếu "Giao: … Món: … SL: 2 hộp ĐT: … Tên: …" gửi liền một mạch: mỗi nhãn là một phần
-        out = message = re.sub(rf"[\s,;]+(?={_FORM_LABEL})", ", ", message, flags=re.IGNORECASE)
+        out = message = re.sub(rf"(?<!người)(?<!nguoi)[\s,;]+(?={_FORM_LABEL})", ", ", message, flags=re.IGNORECASE)
     if "?" not in message:
         for pat, rep in _ORDER_TALK:
             if "cũ" in pat and re.search(r"\b(?:đổi|chuyển|khác|không|từ|sửa|thay)\b(?! lịch)", message, re.IGNORECASE):
@@ -966,7 +966,7 @@ def tidy_message(message: str) -> str:
         text = re.sub(rf"\b(?:{pattern})(?= {_UNIT_WORDS}\b)", value, text, flags=re.IGNORECASE)
     if len(re.findall(r"\d+", text)) == 1:
         text = re.sub(r"(?<=[^\W\d_] )(hộp|hũ|lốc|khay|túi) (\d{1,2})\s*$", r"\2 \1", text, flags=re.IGNORECASE)  # "thạch mềm hộp 1"
-    for pattern, value in ((r"\bđp\b", "đường phèn"), (r"\bvs\b", "với"), (r"^dc\s*:", "địa chỉ:"), (r"\bck dc k\b", "chuyển khoản được không"), (r"\bck\b", "chuyển khoản"),
+    for pattern, value in ((r"\bđp\b", "đường phèn"), (r"\bvs\b", "với"), (r"\b(tiền|phí) (?:shop|sip)\b(?= (?:nào|bao|nhiu|nhiêu|mấy|sao|hết))", r"\1 ship"), (r"\b(tiền ship|phí ship) nào nhi[uê]u?\b", r"\1 bao nhiêu"), (r"^dc\s*:", "địa chỉ:"), (r"\bck dc k\b", "chuyển khoản được không"), (r"\bck\b", "chuyển khoản"),
                            (r"(?<=\d)\s?h(?= (?:đường|đp|đông|đt|không|khong|tứ|tu vi|dtnest|khanest|baby|rong|thạch|chè))", " hũ"), (r"(?<=\d hũ) đt\b", " đông trùng")):
         text = re.sub(pattern, value, text, flags=re.IGNORECASE)
     return re.sub(r"^\s*sh?o+p+\s*[oơ]+i+\b", "shop ơi", text, flags=re.IGNORECASE)
