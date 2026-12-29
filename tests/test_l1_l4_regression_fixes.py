@@ -307,5 +307,91 @@ async def test_group5_l3_l4_remaining_fixes(tmp_path: Path):
             assert items and items[0]["product_code"] == "BJVD"
 
 
+@pytest.mark.asyncio
+async def test_messenger_kids_pack_formats_and_show_images(tmp_path: Path):
+    # Live server runs with QWEN_ENABLED=True so bare formats flow through match_followup
+    app = create_app(
+        Settings(
+            _env_file=None,
+            ORCHESTRATOR_MODE="local",
+            SESSION_SECRET_KEY="x" * 40,
+            DATABASE_URL="",
+            LOCAL_SQLITE_PATH=str(tmp_path / "fb_live.db"),
+            LOCAL_SHEETS_RUNTIME_DIR=str(tmp_path / "fb_sheets"),
+            LOCAL_UPLOADS_DIR=str(tmp_path / "fb_uploads"),
+            GEMINI_API_KEY="",
+            QWEN_ENABLED=True,
+            QWEN_API_BASE_URL="http://127.0.0.1:9",
+            QWEN_TIMEOUT_SECONDS=0.2,
+            N8N_WEBHOOK_URL="",
+            STAFF_NOTIFY_WEBHOOK_URL="",
+            RATE_LIMIT_MAX_REQUESTS=500,
+        )
+    )
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
+            # 1. Full 12-turn Messenger sequence
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hi")
+            await _chat(cl, "Yến đường phèn")
+            await _chat(cl, "Có Yến cho bé k ạ")
+
+            r4 = await _chat(cl, "Cho mình xem qua hũ 6 hộp đi")
+            assert "228.000đ" in r4["reply"] and "296.000đ" in r4["reply"]
+            assert "264.000đ" not in r4["reply"]
+            assert r4.get("images") and not (r4.get("draft_order") or {}).get("items")
+
+            await _chat(cl, "Sao đang hỏi Yến sữa cho bé lại đưa Yến cho người già v")
+            r6 = await _chat(cl, "Đâu")
+            assert "sữa yến" in r6["reply"].lower() and "baby joy" not in r6["reply"].lower()
+            assert r6.get("images")
+
+            await _chat(cl, "Cho bé nhà anh")
+            r8 = await _chat(cl, "Bé nhà 3 tuổi có bán lẻ thôi à có bán hộp k")
+            assert "296.000đ" in r8["reply"] and "baby joy" not in r8["reply"].lower()
+            assert r8.get("images")
+
+            r9 = await _chat(cl, "Cho a loại 6 hũ đi")
+            assert "228.000đ" in r9["reply"] and "276.000đ" in r9["reply"] and "296.000đ" in r9["reply"]
+            assert not (r9.get("draft_order") or {}).get("items")
+            assert r9.get("images")
+
+            r10 = await _chat(cl, "Có bán loại hộp k, có hình ảnh minh họa k")
+            assert "296.000đ" in r10["reply"] and "baby joy" not in r10["reply"].lower()
+            assert "lốc 4 hũ" not in r10["reply"].lower()
+            assert r10.get("images")
+
+            r11 = await _chat(cl, "Một khay bao nhiêu hũ")
+            assert "4 hũ" in r11["reply"] and "230.000đ" in r11["reply"]
+            assert "6 hũ" in r11["reply"] and "266.000đ" in r11["reply"]
+            assert len(r11.get("images") or []) >= 2
+
+            r12 = await _chat(cl, "Đâu a coi như thế nào")
+            assert "ngoài chuyên môn" not in r12["reply"].lower()
+            assert "230.000đ" in r12["reply"] and "266.000đ" in r12["reply"]
+            assert len(r12.get("images") or []) >= 2
+
+            # 2. Fresh session asking "Cho a loại 6 hũ đi" immediately after greeting
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            await _chat(cl, "Hi")
+            rf2 = await _chat(cl, "Cho a loại 6 hũ đi")
+            assert "6 hũ" in rf2["reply"] and rf2.get("images")
+            assert not (rf2.get("draft_order") or {}).get("items")
+            rf3 = await _chat(cl, "Một khay bao nhiêu hũ")
+            assert "254.000đ" in rf3["reply"] and "266.000đ" in rf3["reply"] and "230.000đ" in rf3["reply"]
+
+            # 3. Genuine quantity orders without "loại" still create draft cart normally
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            ro1 = await _chat(cl, "Cho anh 6 hũ yến trẻ em DTNest")
+            items1 = (ro1.get("draft_order") or {}).get("items") or []
+            assert items1 and items1[0]["product_code"] == "DT-YK70" and items1[0]["qty"] == 6
+
+            await cl.post("/api/v1/sessions", json={"reset": True})
+            ro2 = await _chat(cl, "Cho anh 2 hộp quà yến trẻ em được không?")
+            items2 = (ro2.get("draft_order") or {}).get("items") or []
+            assert items2 and items2[0]["product_code"] == "DT-YK70HQ" and items2[0]["qty"] == 2
+
+
+
 
 

@@ -815,7 +815,9 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         ctx["promo_followup"] = bool(
             ans is not None and ans.rule.startswith("promo_")
         )
-        if ans is None and not post_order_route and context_codes(ctx):
+        if ans is None and not post_order_route and (
+            context_codes(ctx) or re.search(r"\b(?:(?:4|6) hu|hu 6 hop|hop 6 hu)\b", normalize_vn(user_msg))
+        ):
             last_bot_reply = ""
             try:
                 hist = await storage.get_session_history(session_id)

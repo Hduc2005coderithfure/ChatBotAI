@@ -140,6 +140,10 @@ def context_group(ctx: dict[str, Any]) -> str | None:
 
 def _unit_matches(p: dict[str, Any], unit: str) -> bool:
     u = normalize_vn(p["unit"])
+    if unit == "6 hu":
+        return "6 hu" in u
+    if unit == "4 hu":
+        return "4 hu" in u
     if unit == "hop qua":
         return u.startswith("hop qua") or u.startswith("hop premium")
     if unit == "hu":
@@ -150,6 +154,7 @@ def _unit_matches(p: dict[str, Any], unit: str) -> bool:
 def _ask_unit(n: str) -> str | None:
     for key, unit in (
         ("hop qua", "hop qua"), ("loc", "loc"), ("khay", "khay"), ("tui", "tui"),
+        ("6 hu", "6 hu"), ("hu 6 hop", "6 hu"), ("hop 6 hu", "6 hu"), ("4 hu", "4 hu"),
         ("hu le", "hu"), ("hu", "hu"), ("goi", "goi"), ("chen", "chen"), ("hop", "hop"),
     ):
         if _has(n, key):
@@ -158,6 +163,7 @@ def _ask_unit(n: str) -> str | None:
 
 
 _UNIT_LABEL = {
+    "6 hu": "quy cách 6 hũ", "4 hu": "khay 4 hũ",
     "hop qua": "hộp quà", "loc": "lốc", "khay": "khay", "tui": "túi", "hu": "hũ lẻ",
     "goi": "gói", "chen": "chén", "hop": "hộp",
 }
@@ -353,33 +359,75 @@ def _more(ctx: dict[str, Any], catalog: CatalogStore, show_all: bool) -> Curated
 
 
 def _format(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
-    unit = _ask_unit(n)
-    n_no_pack = re.sub(r"\b(?:4|6) hu\b", " ", n)
+    n_clean = re.sub(r"\bban le thoi\b", " ", n)
+    n_clean = re.sub(r"\b(?:co|kem) (?:hinh|anh)(?: anh)?(?: minh hoa)?(?: khong| ko| k)?\b", " ", n_clean)
+    unit = _ask_unit(n_clean)
+    max_words = 9 if unit in ("6 hu", "4 hu") else 7
+    if len(n_clean.split()) > max_words:
+        return None
+    n_no_pack = re.sub(r"\b(?:(?:4|6) hu|hu 6 hop|hop 6 hu|\d+ tuoi)\b", " ", n_clean)
     if unit is None or re.search(r"\d", n_no_pack):
         return None
-    if _has(n, "rong nho", "rong", "thach", "che", "yen", "sua yen", "baby joy", "nua", "le", "tach le", "gia", "bao nhieu"):
-        return None  # câu nêu dòng/ý khác (nửa hộp, giá...): để luồng chính xử lý
-    if not _has(n, "loai", "co", "thi sao", "nao", "khong", "ko", "xem", "con"):
+    if _has(n_clean, "rong nho", "rong", "thach", "che", "yen", "sua yen", "baby joy", "nua", "le", "tach le", "gia", "bao nhieu", "menu", "qua bieu", "ben shop", "tat ca", "danh sach"):
+        return None  # câu nêu dòng/ý khác hoặc xin menu toàn shop: để luồng chính xử lý
+    if not _has(n_clean, "loai", "co", "thi sao", "nao", "khong", "ko", "k", "xem", "con", "cho"):
         return None
     codes = context_codes(ctx)
     if not codes:
+        if unit == "6 hu":
+            packs_6 = _stocked(catalog, ["KN-YDP70L6", "DT-YDP70C", "DT-YDP70L6", "DT-YDP70HQ", "DT-YK70L6", "DT-YK70HQ"])
+            if packs_6:
+                return _list_answer(
+                    "followup_format",
+                    "Dạ quy cách 6 hũ bên em có cả dòng cho gia đình và cho bé:",
+                    packs_6[:6],
+                    "Anh/chị đang tìm cho gia đình, cho bé hay mua làm quà biếu để em gửi đúng mẫu ạ?",
+                )
+        if unit == "4 hu":
+            p4 = _stocked(catalog, ["DT-STK70C4"])
+            if p4:
+                return CuratedAnswer(
+                    "followup_format",
+                    f"Dạ quy cách 4 hũ bên em có {short_name(p4[0])}, giá {fmt_vnd(p4[0]['price_vnd'])} ạ.",
+                    product_codes=["DT-STK70C4"],
+                )
         return None
-    # 1) cùng dòng sản phẩm đang xem (xét tối đa 2 mã nếu vừa so sánh 2 vị cùng hãng)
-    fam = list(dict.fromkeys(v for c in codes[:2] for v in family_variants(c, catalog)))
+    is_bj_ctx = codes[0].startswith("BJ") or "baby joy" in n_clean
+    # 1) cùng dòng sản phẩm đang xem (xét tới 4 mã để bao phủ cả KhaNest + DTNest khi đang xem nhóm trẻ em / người lớn)
+    scan_codes = [c for c in codes[:4] if is_bj_ctx or not c.startswith("BJ")]
+    fam = list(dict.fromkeys(v for c in scan_codes for v in family_variants(c, catalog)))
     prods = [p for p in _stocked(catalog, fam) if _unit_matches(p, unit)]
     # 2) cùng đối tượng (trẻ em / người lớn / rong nho, thạch / chè), ưu tiên nhóm đang xem
     g0 = group_of(codes[0])
     aud = audience_of(g0)
+    # Với yến trẻ em khi khách hỏi "loại hộp" (đối lập với hũ lẻ), gom đủ hộp quà + lốc + khay của yến trẻ em (không nhảy sang Baby Joy)
+    if aud == "kids" and not is_bj_ctx and unit == "hop":
+        kids_packs = _stocked(catalog, [c for c in PRODUCT_GROUPS["kids_multi"] if not c.startswith("BJ")])
+        if kids_packs:
+            return _list_answer(
+                "followup_format",
+                "Dạ dòng yến cho bé ngoài hũ lẻ còn có các quy cách hộp/lốc/khay sau ạ:",
+                kids_packs[:6],
+                "Em gửi kèm hình ảnh minh họa, anh/chị muốn chọn mẫu nào cho bé ạ?",
+            )
     if not prods and aud:
-        order = [g0] + [g for g in AUDIENCES[aud] if g != g0]
+        order = [g0] + [g for g in AUDIENCES[aud] if g != g0 and (is_bj_ctx or g != "baby_joy")]
         if aud == "sea":
             order = [g0]  # rong nho và thạch là hai món khác nhau, không trộn khi hỏi quy cách
-        pool = list(dict.fromkeys(c for g in order for c in PRODUCT_GROUPS[g]))
+        pool = list(dict.fromkeys(c for g in order for c in PRODUCT_GROUPS[g] if is_bj_ctx or not c.startswith("BJ")))
         prods = [p for p in _stocked(catalog, pool) if _unit_matches(p, unit)]
-    # bổ sung các mẫu cùng nhóm có quy cách này (ví dụ thạch hộp 15 cây và thạch mềm hộp 12 gói)
+    # bổ sung các mẫu cùng nhóm có quy cách này (ví dụ thạch hộp 15 cây và thạch mềm hộp 12 gói, hoặc đủ bộ 6 hũ trẻ em)
     if prods and g0:
         have = {p["product_code"] for p in prods}
-        prods += [p for p in _stocked(catalog, PRODUCT_GROUPS[g0]) if _unit_matches(p, unit) and p["product_code"] not in have]
+        extra_groups = [g0] + (["kids_multi"] if aud == "kids" and not is_bj_ctx and "kids_multi" != g0 else [])
+        for eg in extra_groups:
+            prods += [
+                p for p in _stocked(catalog, PRODUCT_GROUPS[eg])
+                if (is_bj_ctx or not p["product_code"].startswith("BJ"))
+                and _unit_matches(p, unit)
+                and p["product_code"] not in have
+            ]
+            have = {p["product_code"] for p in prods}
     # Baby Joy nhiều vị cùng giá: chỉ giữ 1 dòng đại diện
     seen_bj = False
     dedup = []
@@ -618,11 +666,13 @@ def match_followup(
 ) -> CuratedAnswer | None:
     if not message or "[TEST_" in message or catalog.extract_explicit_codes(message):
         return None
-    if not context_codes(ctx):
-        return None
     n = f" {normalize_vn(message)} "
     words = n.split()
-    if len(words) > 12 or " mua nhieu " in n or " lay nhieu " in n:
+    if not context_codes(ctx):
+        if len(words) <= 14 and re.search(r"\b(?:(?:4|6) hu|hu 6 hop|hop 6 hu)\b", n):
+            return _format(n, ctx, catalog)
+        return None
+    if len(words) > 14 or " mua nhieu " in n or " lay nhieu " in n:
         return None
     if " ".join(words) in ("ca 2", "ca hai", "ca 2 loai", "ca hai loai", "ca 2 a", "ca hai a"):
         return _both(ctx, catalog)
@@ -667,7 +717,33 @@ def match_followup(
         if got and re.search(r"\b(?:tim hieu (?:them|ky|chi tiet)|biet (?:them|nhieu hon)|chi tiet hon|thong tin day du)\b", n):
             got = __import__("dataclasses").replace(got, reply=got.reply + " Anh/chị xem thêm tại https://sieuthidt.com/ nhé.")
         return got
-    if len(words) <= 7:
+    # Khách xin xem hình ảnh của món vừa nhắc ("Đâu", "Đâu a coi như thế nào", "Hình đâu", "Cho xem hình")
+    if (
+        re.fullmatch(r"(?:dau|hinh dau|anh dau)(?: (?:shop|em|ad|roi|vay|a|nhi))?", joined)
+        or (
+            re.search(r"\b(?:dau (?:anh|chi|em|minh|a) (?:coi|xem)|coi nhu the nao|xem nhu the nao|cho (?:anh|chi|em|minh|a) xem (?:hinh|anh))\b", joined)
+            and _ask_unit(n) is None
+        )
+    ) and not _has(n, "dia chi", "showroom", "cua hang", "nha may", "don", "ship", "giao"):
+        recent_codes = [str(c) for c in (ctx.get("last_product_codes") or []) if c and catalog.get_by_code(str(c))]
+        focus_c = str(ctx.get("talk_focus") or "").strip()
+        target_codes = recent_codes[:3] or ([focus_c] if (focus_c and catalog.get_by_code(focus_c)) else context_codes(ctx)[:3])
+        vis_prods = _stocked(catalog, target_codes) or [p for c in target_codes if (p := catalog.get_by_code(c))]
+        if vis_prods:
+            if len(vis_prods) == 1:
+                p = vis_prods[0]
+                return CuratedAnswer(
+                    "followup_show_image",
+                    f"Dạ em gửi anh/chị hình ảnh thực tế của {p['product_name']} ({fmt_vnd(p['price_vnd'])}) ngay bên dưới ạ. Anh/chị xem mẫu này có ưng ý không ạ?",
+                    product_codes=[p["product_code"]],
+                )
+            return _list_answer(
+                "followup_show_image",
+                "Dạ em gửi anh/chị hình ảnh thực tế các mẫu đang xem ngay bên dưới ạ:",
+                vis_prods[:3],
+                "Anh/chị ưng mẫu nào nhắn em nhé!",
+            )
+    if len(words) <= 14:
         ans = _format(n, ctx, catalog)
         if ans is not None:
             return ans
@@ -3179,7 +3255,7 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
         return CuratedAnswer(rule="pick_none", reply=f"Dạ {edge} thì bên em chưa có mẫu đúng ý mình ạ. Gần nhất là {near['product_name']} giá {_per(near)}. Mình xem mẫu này nhé?", product_codes=[str(near["product_code"])], image_mode="products")
     if not hits or len(hits) > 4:
         return None
-    if re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu)\b", n):
+    if re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu|khac gi|khac nhau|so voi)\b", n):
         return None
     codes = [str(p["product_code"]) for p in hits]
     if len(hits) == 1:

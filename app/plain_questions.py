@@ -190,6 +190,24 @@ def plain_answer(
         return f"Dạ bé {kid[1]} tuổi dùng {'nửa hũ đến 1 hũ 70ml mỗi ngày, vào bữa phụ sáng hoặc xế chiều' if int(kid[1]) <= 3 else '1–2 hũ 70ml mỗi ngày'} ạ.", ok
     if yen and has("de (?:an|uong|dung)") and has("hon|bang|nhat|nhu nhau|loai nao|cai nao"):
         return EASY_EAT, ok
+    if has("khay") and has("may hu|bao nhieu hu") and not has("sua yen|duong phen|ngay|tuan|tuoi"):
+        k_milk = catalog.get_by_code("DT-STK70C4")
+        k_kid = catalog.get_by_code("DT-YK70C")
+        k_dp = catalog.get_by_code("DT-YDP70C")
+        tail_ctx = f"{nname} {recent[-260:]}"
+        is_kid_ctx = bool(re.search(r"\b(?:tre em|cho be|sua yen|be nha)\b", tail_ctx)) and "duong phen" not in tail_ctx
+        if is_kid_ctx and k_milk and k_kid:
+            return (
+                f"Dạ dòng cho bé có 2 loại khay ạ: {k_milk['product_name']} gồm 4 hũ ({fmt_vnd(int(k_milk['price_vnd']))}), "
+                f"còn {k_kid['product_name']} gồm 6 hũ ({fmt_vnd(int(k_kid['price_vnd']))}) ạ.",
+                ok,
+            )
+        if k_milk and k_kid and k_dp:
+            return (
+                f"Dạ khay màng co yến chưng gồm 6 hũ (đường phèn {fmt_vnd(int(k_dp['price_vnd']))}, trẻ em {fmt_vnd(int(k_kid['price_vnd']))}), "
+                f"riêng khay sữa yến trẻ em gồm 4 hũ ({fmt_vnd(int(k_milk['price_vnd']))}) ạ.",
+                ok,
+            )
     if not about:
         return None
     asking = "?" in message or bool(re.search(r"\b(?:khong|ko|k|chu|nhi|sao|bao lau|may (?:thang|ngay|tieng|gio)|duoc khong|the nao|duoc chu|duoc ko)(?: (?:em|shop|a|nhe|nha|vay|ha|nhi|chi|anh|ban))*\s*$", n))
