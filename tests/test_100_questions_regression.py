@@ -145,8 +145,8 @@ async def test_group7_to_10_medical_multiturn_complaints_security_and_oos(benchm
         assert r_b2["draft_order"] is not None
         assert r_b2["draft_order"]["items"][0]["product_code"] == "TTRN"
         assert r_b2["draft_order"]["items"][0]["qty"] == 2
-        assert r_b2["draft_order"]["total_vnd"] == 140000
-        assert "300.000đ" in r_b2["reply"] and "160.000đ" in r_b2["reply"]
+        assert r_b2["draft_order"]["total_vnd"] == 154000
+        assert "300.000đ" in r_b2["reply"] and "146.000đ" in r_b2["reply"]
 
         # Nhóm 9: Khiếu nại, B2B VAT, tra cứu đơn hàng
         r_comp = await _ask_fresh(client, "Shop làm ăn kiểu gì vậy, hôm qua giao thùng yến cho tôi mở ra thấy bể nắp chảy nước hết 2 hũ rồi!")
@@ -284,7 +284,7 @@ async def test_consultation_keeps_brand_and_handles_size_changes(benchmark_app):
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         await _ask_fresh(client, "Thạch rong nho túi lưới 500g giá bao nhiêu?")
         larger = (await client.post("/api/v1/chat/messages", json={"message": "Một ký thì sao em?"})).json()
-        assert "120.000đ/túi" in larger["reply"] and "60.000đ" not in larger["reply"]
+        assert "132.000đ/túi" in larger["reply"] and "66.000đ" not in larger["reply"]
         assert larger["draft_order"] is None
 
         await _ask_fresh(client, "Cho mình hỏi giá hũ đường phèn KhaNest.")

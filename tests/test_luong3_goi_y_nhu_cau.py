@@ -110,10 +110,10 @@ def test_snack_single_pick_does_not_repeat_full_list(tmp_path):
     assert "một số món ăn vặt" in replies[0].lower() and "Chè Yến" in replies[0]
     for single_reply in (replies[1], replies[2]):
         assert "Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)" in single_reply
-        assert "70.000đ" in single_reply
+        assert "77.000đ" in single_reply
         assert "một số món ăn vặt" not in single_reply.lower()
         assert "Chè Yến" not in single_reply
-    assert "túi lưới 500gr" in replies[3] and "60.000đ" in replies[3]
+    assert "túi lưới 500gr" in replies[3] and "66.000đ" in replies[3]
     assert "Chè Yến" not in replies[3]
     assert not cart
 

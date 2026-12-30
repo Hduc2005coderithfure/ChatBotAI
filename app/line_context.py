@@ -66,7 +66,7 @@ def strip_leading_greeting(message: str) -> str:
 
 LINES: dict[str, tuple[str, list[str]]] = {
     "sua_yen": ("sữa yến cho bé", ["DT-STK70", "DT-STK70C4"]),
-    "baby_joy": ("nước trái cây yến sào rong nho Baby Joy", ["BJVD", "BJVDL", "BJVX", "BJVV", "BJVVQ"]),
+    "baby_joy": ("nước trái cây yến sào rong nho Baby Joy", ["BJVD", "BJVDL", "BJVX", "BJVV", "BJVVQ", "BJH15"]),
     "che": ("chè tổ yến DTNest", ["CYRN", "CYNV", "CYH2", "CYH4", "HCYTT"]),
     "thach": ("thạch rong nho", ["TTRN500", "TTRN", "TTRN1000", "TM4V"]),
     "khong_duong": ("yến chưng không đường", ["DT-YKD70", "DT-YKD70HQ"]),
@@ -268,7 +268,7 @@ def match_line_context(
     return ans
 
 
-_PACK_RE = re.compile(r" (?:hop|loai|goai) (\d+) (goi|cay) ")
+_PACK_RE = re.compile(r" (?:hop|loai|goai) (\d+) (goi|cay|tui|thanh) ")
 
 # Đối tượng / nhu cầu đã nêu rõ: luật chung phải nhường cho luật tư vấn theo đối tượng
 _AUDIENCE_WORDS = (
@@ -701,19 +701,80 @@ def _match(
             product_codes=[p["product_code"] for p in _stocked(catalog, ["DT-RT100"])],
         )
 
-    # 77. "mấy vị vậy shop?" (đang xem thạch)
-    if line == "thach" and _has(n, "may vi", "vi gi", "nhung vi"):
-        if _has(n, "thanh") or (recent_codes[:1] and recent_codes[0].startswith("TTRN") and not _has(n, "mem")):
-            stick = _vnd(catalog, "TTRN")
-            if stick:
-                return CuratedAnswer("line_thach_flavors", f"Dạ thạch thanh có 3 vị trái cây, hộp 15 cây giá {stick} ạ. Anh/chị lấy mấy hộp ạ?", product_codes=["TTRN"])
-        tm = catalog.get_by_code("TM4V")
-        if tm:
+    # 77. Hỏi vị cụ thể hoặc "mấy vị vậy shop?" (đang xem thạch)
+    if line == "thach" and not order_like(n):
+        stick_p, b500_p, b1000_p, soft_p = (
+            _vnd(catalog, "TTRN"),
+            _vnd(catalog, "TTRN500"),
+            _vnd(catalog, "TTRN1000"),
+            _vnd(catalog, "TM4V"),
+        )
+        if (_has(n, "tao xanh", "vi tao xanh") or (_has(n, "vi tao", "tao") and not _has(n, "tao do"))) and stick_p:
+            specs = ", ".join(
+                x for x in (
+                    f"hộp 15 cây {stick_p}",
+                    f"túi lưới 500g {b500_p}" if b500_p else "",
+                    f"túi 1kg {b1000_p}" if b1000_p else "",
+                ) if x
+            )
             return CuratedAnswer(
-                "line_thach_flavors",
-                f"Dạ thạch mềm có 4 vị trái cây, hộp 12 gói giá {fmt_vnd(tm['price_vnd'])} ạ. Anh/chị lấy 1 hộp cho cả nhà thử nhé ạ?",
+                "line_thach_flavor_pick",
+                f"Dạ vị táo xanh có trong dòng Thạch thanh rong nho Okinawa 3 vị (mix sẵn dâu, táo xanh, xoài): {specs} ạ. Anh/chị lấy hộp hay túi ạ?",
+                product_codes=[p["product_code"] for p in _stocked(catalog, ["TTRN", "TTRN500", "TTRN1000"])],
+            )
+        if (_has(n, "vi cam") or (_has(n, "cam") and not _has(n, "mau cam", "hop cam", "cam on"))) and soft_p:
+            return CuratedAnswer(
+                "line_thach_flavor_pick",
+                f"Dạ vị cam có trong Okinawa Thạch mềm rong nho 4 vị (hộp 12 gói mix sẵn dâu, cam, xoài, vải), giá {soft_p} ạ. Anh/chị lấy mấy hộp ạ?",
                 product_codes=["TM4V"],
             )
+        if (_has(n, "vi vai") or (_has(n, "vai") and not re.search(r" vai (?:hop|tui|goi|cay|thanh|loai|mon|san pham) ", n))) and soft_p:
+            return CuratedAnswer(
+                "line_thach_flavor_pick",
+                f"Dạ vị vải có trong Okinawa Thạch mềm rong nho 4 vị (hộp 12 gói mix sẵn dâu, cam, xoài, vải), giá {soft_p} ạ. Anh/chị lấy mấy hộp ạ?",
+                product_codes=["TM4V"],
+            )
+        if _has(n, "vi dau", "dau", "vi xoai", "xoai") and stick_p and soft_p:
+            fl_lbl = "dâu và xoài" if (_has(n, "vi dau", "dau") and _has(n, "vi xoai", "xoai")) else ("dâu" if _has(n, "vi dau", "dau") else "xoài")
+            return CuratedAnswer(
+                "line_thach_flavor_pick",
+                f"Dạ vị {fl_lbl} đều có sẵn trong cả 2 dòng thạch rong nho Okinawa (mix chung vị trong hộp/túi) ạ:\n"
+                f"- Thạch thanh 3 vị (dâu, táo xanh, xoài): hộp 15 cây {stick_p}" + (f", túi 500g {b500_p}" if b500_p else "") + "\n"
+                f"- Thạch mềm 4 vị (dâu, cam, xoài, vải): hộp 12 gói {soft_p}\n"
+                "Anh/chị thích dạng thạch thanh hay thạch mềm ạ?",
+                product_codes=["TTRN", "TM4V"],
+            )
+        if _has(n, "may vi", "vi gi", "nhung vi", "vi nao", "gom vi"):
+            wants_stick = _has(n, "thanh", "3 vi", "15 cay", "15 thanh", "500g", "500gr", "1000g", "1000gr", "1kg", "tui luoi") or (
+                recent_codes[:1] and recent_codes[0].startswith("TTRN") and not _has(n, "mem", "4 vi", "12 goi")
+            )
+            wants_soft = _has(n, "mem", "4 vi", "12 goi", "12 tui") or (
+                recent_codes == ["TM4V"] and not _has(n, "thanh", "3 vi")
+            )
+            if wants_stick and not _has(n, "mem") and stick_p:
+                return CuratedAnswer(
+                    "line_thach_flavors",
+                    f"Dạ thạch thanh rong nho gồm 3 vị: dâu, táo xanh và xoài, hộp 15 cây giá {stick_p} ạ. Anh/chị lấy mấy hộp ạ?",
+                    product_codes=["TTRN"],
+                )
+            if wants_soft and soft_p:
+                return CuratedAnswer(
+                    "line_thach_flavors",
+                    f"Dạ thạch mềm rong nho gồm 4 vị: dâu, cam, xoài và vải, hộp 12 gói giá {soft_p} ạ. Anh/chị lấy 1 hộp cho cả nhà thử nhé ạ?",
+                    product_codes=["TM4V"],
+                )
+            if stick_p and soft_p:
+                return CuratedAnswer(
+                    "line_thach_flavors",
+                    "Dạ thạch rong nho Okinawa có 2 dòng mix sẵn vị trái cây ạ:\n"
+                    f"- Thạch thanh 3 vị (dâu, táo xanh, xoài): hộp 15 cây {stick_p}"
+                    + (f", túi 500g {b500_p}" if b500_p else "")
+                    + (f", túi 1kg {b1000_p}" if b1000_p else "")
+                    + "\n"
+                    f"- Thạch mềm 4 vị (dâu, cam, xoài, vải): hộp 12 gói {soft_p}\n"
+                    "Anh/chị muốn xem dạng thạch thanh hay thạch mềm ạ?",
+                    product_codes=["TTRN", "TM4V"],
+                )
 
     # 1) Chè yến: "Rong nho với ngũ vị hả?" -> xác nhận 2 vị chè, không đổ danh sách rong nho tách nước
     # Ngoại lệ: nếu khách chuyển hẳn sang hỏi dòng Rong nho ("Còn rong nho thì sao?", "Rong nho có loại nào?") thì nhường dòng rong nho.
@@ -739,19 +800,33 @@ def _match(
         reply += " ạ."
         return CuratedAnswer("line_che_flavors", reply, product_codes=["CYRN", "CYNV"])
 
-    # 2) Baby Joy: hỏi theo vị
+    # 2) Baby Joy: hỏi hộp 15 túi hoặc hỏi theo vị
     if line == "baby_joy":
+        single_prods = [q for q in prods if q["product_code"] != "BJH15"]
+        bj15 = catalog.get_by_code("BJH15")
+        if _has(n, "15 tui", "hop 15", "mix", "5 vi", "nam vi") and bj15 and bj15.get("in_stock"):
+            if any(c in n for c in _ORDER_CUES):
+                return CuratedAnswer(
+                    "line_baby_joy_15",
+                    f"Dạ {_short(bj15)} giá {fmt_vnd(bj15['price_vnd'])}/hộp (mix đủ 5 vị dâu, xoài, vải, dưa lưới, việt quất) ạ. Anh/chị lấy mấy hộp để em lên đơn ạ?",
+                    product_codes=["BJH15"],
+                )
+            return CuratedAnswer(
+                "line_baby_joy_15",
+                f"Dạ có {_short(bj15)}, giá {fmt_vnd(bj15['price_vnd'])}/hộp (gồm 5 vị: dâu, xoài, vải, dưa lưới, việt quất) ạ.",
+                product_codes=["BJH15"],
+            )
         flavor = next((code for key, code in _FLAVORS.items() if _has(n, key, "vi " + key)), None)
         if flavor:
             p = catalog.get_by_code(flavor)
             if p is None:
                 return None
             if not p.get("in_stock"):
-                others = ", ".join(_short(q).split("(")[-1].rstrip(")") for q in prods)
+                others = ", ".join(_short(q).split("(")[-1].rstrip(")") for q in single_prods)
                 return CuratedAnswer(
                     "line_baby_joy_flavor",
-                    f"Dạ, {_short(p)} giá {fmt_vnd(p['price_vnd'])}/hộp, đang tạm hết hàng ạ. Hiện có các vị: {others}, cùng giá {fmt_vnd(prods[0]['price_vnd'])}/hộp ạ.",
-                    product_codes=[q["product_code"] for q in prods[:3]],
+                    f"Dạ, {_short(p)} giá {fmt_vnd(p['price_vnd'])}/hộp, đang tạm hết hàng ạ. Hiện có các vị: {others}, cùng giá {fmt_vnd(single_prods[0]['price_vnd'])}/hộp ạ.",
+                    product_codes=[q["product_code"] for q in single_prods[:3]],
                 )
             if any(c in n for c in _ORDER_CUES):
                 vi = _short(p).split("(")[-1].rstrip(")").replace("Vị", "vị")
@@ -766,11 +841,15 @@ def _match(
                 product_codes=[flavor],
             )
         if named and (_has(n, *_LIST_CUES) or _has(n, "khong", "ko", "hok", "k")):
-            flavors = ", ".join(_short(q).split("(")[-1].rstrip(")").replace("Vị ", "") for q in prods)
+            flavors = ", ".join(_short(q).split("(")[-1].rstrip(")").replace("Vị ", "") for q in single_prods)
+            mix_tail = f", và hộp 15 túi mix 5 vị giá {fmt_vnd(bj15['price_vnd'])}/hộp" if bj15 and bj15.get("in_stock") else ""
+            codes_out = [q["product_code"] for q in single_prods[:3]]
+            if bj15 and bj15.get("in_stock") and _has(n, "loai nao", "nhung loai nao", "may loai", "co gi", "nhung gi"):
+                codes_out = ["BJH15", *codes_out[:2]]
             return CuratedAnswer(
                 "line_baby_joy_list",
-                f"Dạ, nước trái cây yến sào rong nho Baby Joy có các vị: {flavors}, giá {fmt_vnd(prods[0]['price_vnd'])}/hộp ạ.",
-                product_codes=[q["product_code"] for q in prods[:3]],
+                f"Dạ, nước trái cây yến sào rong nho Baby Joy có các vị lẻ: {flavors}, giá {fmt_vnd(single_prods[0]['price_vnd'])}/hộp{mix_tail} ạ.",
+                product_codes=codes_out,
             )
         return None
 
@@ -872,7 +951,7 @@ def _match(
         return None  # "Thạch rong nho túi lưới": khách đang xem, để luồng chính giới thiệu
     if unit:
         prefix, ulabel = unit
-        num = re.search(r" (\d+) (chen|hu|goi) ", n)
+        num = re.search(r" (\d+) (chen|hu|goi|tui|cay|thanh) ", n)
         if prefix == "hu" and num and num.group(2) == "hu" and num.group(1) in ("4", "6") and not _has(n, "hu le"):
             matches = [p for p in prods if f"{num.group(1)} hu" in _unit_norm(p)]
             ulabel = f"quy cách {num.group(1)} hũ"

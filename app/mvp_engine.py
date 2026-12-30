@@ -987,9 +987,9 @@ def detect_ambiguous_order_clarification(
     if any(p in norm for p in ("dau tien", "thu nhat", "thu hai", "thu 2", "thu ba", "thu 3", "so 1", "so 2", "so 3", "loai 1", "loai 2", "cuoi")):
         return None
 
-    # Trường hợp 1: Đặt 'thạch rong nho' dạng hộp nhưng chưa nói rõ Hộp 15 cây (70k) hay Hộp 12 gói thạch mềm (216k)
+    # Trường hợp 1: Đặt 'thạch rong nho' dạng hộp nhưng chưa nói rõ Hộp 15 cây (77k) hay Hộp 12 gói thạch mềm (238k)
     if " thach " in padded and " hop " in padded and not re.search(
-        r"\b(?:15 cay|3 vi|thach thanh|12 goi|4 vi|thach mem|70k|216k)\b", norm
+        r"\b(?:15 cay|15 thanh|3 vi|thach thanh|12 goi|12 tui|4 vi|thach mem|70k|77k|216k|238k)\b", norm
     ):
         cands = [p for c in ("TTRN", "TM4V") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
         boxed_in_context = [p for p in cands if p["product_code"] in last_codes]
@@ -1009,7 +1009,7 @@ def detect_ambiguous_order_clarification(
             }
 
     # Trường hợp 2: Đặt 'thạch rong nho' dạng túi nhưng chưa nói 500g hay 1kg
-    if " thach " in padded and " tui " in padded and not re.search(r"\b(?:500g|500gr|1kg|1000g|1000gr|60k|120k)\b", norm):
+    if " thach " in padded and " tui " in padded and not re.search(r"\b(?:500g|500gr|1kg|1000g|1000gr|60k|66k|120k|132k)\b", norm):
         cands = [p for c in ("TTRN500", "TTRN1000") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
         if len(cands) >= 2:
             return {
@@ -2033,8 +2033,8 @@ def _canon_item(item: str) -> str:
     t = re.sub(r"\btaurine\s*\+\s*lysine\b", "Taurine Lysine", t, flags=re.IGNORECASE)  # tên một món, dấu + không tách món
     t = re.sub(r"^(?:món|mon)\b[^\d,]{0,20}?\b(?:là|la)\s+", "", t, flags=re.IGNORECASE)
     t = re.sub(rf"^(?:(?:em|mình|minh|anh|chị|chi|tôi|toi|tui|cho|lấy|lay|đặt|dat|mua|cần|can|muốn|muon)\s+)+(?=\d{{1,3}}\s+{_ITEM_UNITS}\b)", "", t, flags=re.IGNORECASE)  # "Em lấy một hộp …"
-    # "1 khay màng co 6 hũ yến đường phèn", "2 hộp 12 gói thạch mềm": số hũ/gói bên trong là quy cách, đưa ra sau tên món
-    if inner := re.match(r"^(\d{1,3}\s+(?:khay(?:\s+màng\s+co|\s+mang\s+co)?|lốc|loc|hộp(?:\s+quà)?|hop(?:\s+qua)?))\s+((?:\d{1,2}|sáu|bốn|sau|bon)\s+(?:hũ|hu|gói|goi|chén|chen|cây|cay))\s+(\S.*)$", t, re.IGNORECASE):
+    # "1 khay màng co 6 hũ yến đường phèn", "2 hộp 12 gói thạch mềm", "1 hộp 15 túi Baby Joy": số hũ/gói/túi bên trong là quy cách, đưa ra sau tên món
+    if inner := re.match(r"^(\d{1,3}\s+(?:khay(?:\s+màng\s+co|\s+mang\s+co)?|lốc|loc|hộp(?:\s+quà)?|hop(?:\s+qua)?))\s+((?:\d{1,2}|sáu|bốn|sau|bon)\s+(?:hũ|hu|gói|goi|chén|chen|cây|cay|túi|tui|thanh))\s+(\S.*)$", t, re.IGNORECASE):
         t = f"{inner.group(1)} {inner.group(3)} {inner.group(2)}"
     if re.match(r"\d", t):
         return t
@@ -2457,8 +2457,8 @@ def _extract_item_requests(
     # Đặt theo tên sản phẩm tự nhiên hoặc đại từ ("đặt 2 hũ yến đông trùng", "đặt 2 KhaNest - Hộp quà yến chưng đường phèn (6 hũ)", "lấy 2 hộp loại đầu tiên")
     if not found and has_order_verb:
         cleaned_for_qty = re.sub(r"\([^)]*\)", " ", norm_msg)
-        # "hộp 12 gói", "lốc 6 hũ": số đứng sau hộp/lốc/khay là quy cách, không phải số lượng đặt
-        cleaned_for_qty = re.sub(r"\b(hop qua|hop|loc|khay)\s+\d+\s*(?:goi|hu|chen|cay)\b", r"\1", cleaned_for_qty)
+        # "hộp 12 gói", "hộp Baby Joy 15 túi", "lốc 6 hũ": số đứng sau hộp/lốc/khay là quy cách, không phải số lượng đặt
+        cleaned_for_qty = re.sub(r"\b(hop qua|hop|loc|khay)((?:\s+\w+){0,5}?)\s+\d+\s*(?:goi|hu|chen|cay|tui|thanh)\b", r"\1\2", cleaned_for_qty)
         verb_qty_m = re.search(
             r"(?:đặt|mua|lấy|dat|lay)\s+(?:cho\s+(?:mình|em|anh|chị|minh|chi)\s+|giúp\s+(?:mình|em|anh|chị|minh|chi)\s+)?(\d+)\b",
             cleaned_for_qty,
@@ -2484,7 +2484,7 @@ def _extract_item_requests(
         brand_dt = bool(re.search(r"\b(?:dtnest|dt nest)\b", norm_msg))
         brand_kn = bool(re.search(r"\b(?:khanest|kha nest)\b", norm_msg))
         fmt = next((f for f, pat in (("hop_qua", r"\b(?:hop qua|hq)\b"), ("loc", r"\bloc\b"), ("khay", r"\bkhay\b"), ("hu", r"\b(?:hu|hu le|hũ)\b")) if re.search(pat, norm_msg)), None)
-        if re.search(r"\byen\b", padded) and not re.search(r"\b(?:sua yen|yen sua)\b", norm_msg):  # "sữa yến trẻ em" là dòng sữa yến, để bộ tìm theo tên
+        if re.search(r"\byen\b", padded) and not re.search(r"\b(?:sua yen|yen sua|baby joy|nuoc trai cay)\b", norm_msg):  # "sữa yến trẻ em" / "nước trái cây yến sào" là dòng riêng, để bộ tìm theo tên
             if re.search(r"\b(?:tu vi|bon vi)\b", norm_msg):
                 structured_codes = (["DT-YTV70HQ"] if fmt == "hop_qua" else ["DT-YTV70L6"] if fmt in ("loc", "khay") else ["DT-YTV70"])
             elif re.search(r"\b(?:dong trung|dong trung ha thao)\b", norm_msg):
@@ -2525,6 +2525,8 @@ def _extract_item_requests(
             structured_codes = ["DT-YT800"]
         if not structured_codes and re.search(r"\bthach rong nho\b", norm_msg) and re.search(r"\b3 vi\b", norm_msg):
             structured_codes = ["TTRN"]
+        if not structured_codes and re.search(r"\b(?:baby joy|nuoc trai cay)\b", norm_msg) and re.search(r"\b(?:15 tui|hop 15|mix 5 vi)\b", norm_msg):
+            structured_codes = ["BJH15"]
         # Nhận diện theo dòng + quy cách kể cả khi khách lược từ "yến".
         if not structured_codes and not re.search(r"\b(?:sua yen|yen sua)\b", norm_msg):
             if re.search(r"\bdong trung(?: ha thao)?\b", norm_msg):
@@ -4467,7 +4469,7 @@ class MvpBusinessEngine:
             reply, state = found.reply, found.business_state
         elif act == "hoi_vi" and len(products) == 1:
             reply = product_flavor_reply(products[0]).replace("Dạ thạch mềm", "Dạ Thạch mềm", 1)
-            state = "CONSULT_MISSING_FIELD"
+            state = "CONSULT_MISSING_FIELD" if "kiểm tra lại" in reply else "CONSULTING"
         elif act == "hoi_chinh_sach":
             policies = {p["policy_id"]: p for p in catalog.policies}
             # Câu ngắn duc đã duyệt được ưu tiên, miễn là nói đúng chính sách AI chọn

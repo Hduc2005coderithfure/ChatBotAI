@@ -135,7 +135,7 @@ async def test_actual_conversation(shop):
     assert "thạch" in a["reply"].lower() and "chè" in a["reply"].lower()
     assert len(a["images"]) >= 2
     a = await say(shop, "ăn vui vui á kiểu dai dai")
-    assert all(x in a["reply"] for x in ("60.000", "70.000", "120.000"))
+    assert all(x in a["reply"] for x in ("66.000", "77.000", "132.000"))
     a = await say(shop, "Cho mình xin bảng giá các sản phẩm yến sào và rong nho hiện có của shop?")
     assert "Chè" in a["reply"] and "Thạch" in a["reply"]
     a = await say(shop, "Cho mình đặt 2 DTNest - Yến chưng đường phèn 70ml")
@@ -143,8 +143,8 @@ async def test_actual_conversation(shop):
     assert a["draft_order"]["subtotal_vnd"] == 90000
     a = await say(shop, "cho tôi thêm 2 phần thạch rong nho")
     assert items(a) == {"DT-YDP70": 2}
-    assert "70.000" in a["reply"] and len(a["images"]) >= 2
-    a = await say(shop, "lấy cái 70k á")
+    assert "77.000" in a["reply"] and len(a["images"]) >= 2
+    a = await say(shop, "lấy cái 77k á")
     assert items(a) == {"DT-YDP70": 2, "TTRN": 2}
     a = await say(shop, "lấy 1 hợp yến sữa cho trẻ em nữa")
     assert items(a) == {"DT-YDP70": 2, "TTRN": 2}
@@ -163,12 +163,12 @@ async def test_remove_existing_wrong_pack_and_recheck(shop):
     await say(shop, "thêm 2 hộp TTRN")
     await say(shop, "thêm 1 lốc KN-YKT70L6")
     old = await say(shop, "thêm 1 hũ KN-YKT70")
-    assert old["draft_order"]["subtotal_vnd"] == 496000, old
+    assert old["draft_order"]["subtotal_vnd"] == 510000, old
     a = await say(shop, "bỏ cái lốc ik hết tiền rồi")
     assert items(a) == {"DT-YDP70": 2, "TTRN": 2, "KN-YKT70": 1}, a
-    assert a["draft_order"]["subtotal_vnd"] == 268000
+    assert a["draft_order"]["subtotal_vnd"] == 282000
     total = a["draft_order"]["total_vnd"]
-    assert total == 268000 - a["draft_order"]["discount_vnd"]
+    assert total == 282000 - a["draft_order"]["discount_vnd"]
     assert not any("KN-YKT70L6" in str(i) for i in a["images"])
     a = await say(shop, "ủa thấy trên đơn còn kìa")
     assert "Lốc" not in a["reply"] and a["draft_order"]["total_vnd"] == total
@@ -204,11 +204,11 @@ async def test_remove_milk_by_spoken_name(shop, message):
     await say(shop, "đặt 2 hũ DT-YDP70")
     await say(shop, "thêm 2 hộp TTRN")
     before = await say(shop, "thêm 1 hũ DT-STK70")
-    assert before["draft_order"]["subtotal_vnd"] == 290000
+    assert before["draft_order"]["subtotal_vnd"] == 304000
     after = await say(shop, message)
     assert items(after) == {"DT-YDP70": 2, "TTRN": 2}, after
-    assert after["draft_order"]["subtotal_vnd"] == 230000
-    assert after["draft_order"]["total_vnd"] == 230000 - after["draft_order"]["discount_vnd"]
+    assert after["draft_order"]["subtotal_vnd"] == 244000
+    assert after["draft_order"]["total_vnd"] == 244000 - after["draft_order"]["discount_vnd"]
     assert after["draft_order"]["version"] > before["draft_order"]["version"]
     assert not any("DT-STK70" in str(im) for im in after["images"])
     again = await say(shop, "vẫn còn trên đơn kìa")
@@ -234,7 +234,7 @@ async def test_remove_quantity_does_not_delete_entire_line(shop):
     await say(shop, "đặt 2 hộp TTRN")
     a = await say(shop, "bỏ 1 hộp thạch rong nho")
     assert items(a) == {"TTRN": 1}
-    assert a["draft_order"]["subtotal_vnd"] == 70000
+    assert a["draft_order"]["subtotal_vnd"] == 77000
 
 
 @pytest.mark.asyncio
