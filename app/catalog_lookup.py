@@ -3357,6 +3357,11 @@ def build_contextual_quick_replies(
         ]
 
     if business_state == "HANDOFF_SAVED":
+        norm_handoff = normalize_vn(reply_text or "")
+        if any(k in norm_handoff for k in ("da cap nhat", "da bo sung", "da ghi chu")):
+            return [
+                {"label": "📷 Gửi thêm ảnh sản phẩm", "message": "", "action": "open_image_picker"},
+            ]
         return [
             {"label": "Cung cấp SĐT hoặc Mã đơn hàng", "message": "", "prefill": "SĐT liên hệ của mình: 09"},
             {"label": "📷 Gửi thêm ảnh sản phẩm", "message": "", "action": "open_image_picker"},
@@ -3539,7 +3544,19 @@ def build_contextual_quick_replies(
             {"label": "Mua Hộp quà đi biếu tặng", "message": "Mình muốn mua làm hộp quà đi biếu tặng lịch sự"},
         ]
         if prod_names:
-            opts.append({"label": f"Đặt 2 {_short(prod_names[0])}", "message": f"Cho mình đặt 2 {prod_names[0]}"})
+            first_price = 0
+            if images and isinstance(images[0], dict):
+                cap_txt = str(images[0].get("price_caption") or images[0].get("caption") or "")
+                pm = re.search(r"(\d{1,3}(?:\.\d{3})+)", cap_txt)
+                if pm:
+                    first_price = int(pm.group(1).replace(".", ""))
+            budget_cap = 0
+            bm = re.search(r"\b(?:toi da|duoi|khong qua|trong muc|muc)\s+(\d{1,3}(?:[ .]\d{3})+|\d{2,4}k)(?:d|đ)?\b", norm_rep)
+            if bm:
+                raw_b = bm.group(1).replace(" ", "")
+                budget_cap = int(raw_b[:-1]) * 1000 if raw_b.endswith("k") else int(raw_b.replace(".", ""))
+            default_qty = 1 if ((budget_cap and first_price and first_price * 2 > budget_cap) or first_price >= 500_000) else 2
+            opts.append({"label": f"Đặt {default_qty} {_short(prod_names[0])}", "message": f"Cho mình đặt {default_qty} {prod_names[0]}"})
         return opts
 
     return [

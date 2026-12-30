@@ -271,6 +271,10 @@ def _find_products(n: str, raw: str, message: str, ctx: dict, draft: dict | None
         shown = [p for p in hits if 'yen chung' in normalize_vn(p['product_name']) and p['product_code'] in (ctx.get('shown_codes') or [])]
         if len(shown) == 1 and a.get('kind'):
             hits, strong = shown, True
+    if re.search(r"\bhop qua\b", n):
+        gift_hits = [p for p in hits if "hop qua" in normalize_vn(p["product_name"] + " " + p["unit"])]
+        if gift_hits:
+            hits = gift_hits
     if pack:
         hits = [p for p in hits if re.search(r'\b' + pack[1] + ' ' + pack[2] + r'\b', normalize_vn(p['unit']))]
         if not strong and len(hits) > 1:
@@ -286,6 +290,8 @@ def _find_products(n: str, raw: str, message: str, ctx: dict, draft: dict | None
         hits = [p for p in hits if p['product_code'] == ordinal]
     elif removing:
         pass  # không chọn theo món vừa xem khi khách đang xóa món trong giỏ
+    elif re.search(r"\bhop qua\b", n) and not strong and not pack and len(cart_gifts := [p for p in in_cart if p in hits]) == 1:
+        hits = cart_gifts  # "thêm 2 hộp quà nữa": chọn đúng hộp quà đang có trong giỏ thay vì món focus khác (vd rong nho)
     elif basis and not explicit:
         if not strong and not pack:
             hits = [p for p in hits if p == basis] or (sibling_products(basis, a['kind'], catalog) if a.get('kind') else [])

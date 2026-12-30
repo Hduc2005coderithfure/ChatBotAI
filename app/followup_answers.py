@@ -1440,17 +1440,24 @@ def read_cart_changes(
             continue  # "45.000 một hũ": nhắc giá
         if re.search(r"\bthieu\b", c) and not any(place.get(k) for k in ("lines", "brand", "price")):
             continue  # "còn thiếu 2 hộp kia": nói thiếu, món cần thêm nằm ở ý sau
-        if cart and re.search(r"\bgiu\b", c) and not re.search(r"\bgiu (?:lanh|hang|giup)\b", c):
+        if cart and re.search(r"\b(?:giu|chi (?:lay|mua))\b", c) and not re.search(r"\bgiu (?:lanh|hang|giup)\b", c):
             kept = in_cart(c)
             same_qty = [x for x, q in cart.items() if q == clause_quantity(c)]
             if len(kept) != 1 and len(same_qty) == 1 and re.search(r"\bthoi\b", whole):
                 keep, res["explicit"], res["kept"] = same_qty, True, True  # "thôi khỏi, giữ 4 bịch thôi": bỏ các món còn lại
                 res["remove"] += [x for x in cart if x not in same_qty]
                 continue
-            keep += kept
-            dropping = False
-            if clause_quantity(c) is None or len(in_cart(c)) != 1:
+            if re.search(r"\bchi (?:lay|mua)\b", c) and kept and clause_quantity(c) is None and not _is_remove(raw_c, c):
+                keep += kept
+                res["explicit"] = True
+                res["remove"] += [x for x in cart if x not in kept and x not in keep]
+                dropping = False
                 continue
+            if re.search(r"\bgiu\b", c):
+                keep += kept
+                dropping = False
+                if clause_quantity(c) is None or len(in_cart(c)) != 1:
+                    continue
         if re.search(r"\b(?:bao nhieu|gia)\b", c) and not re.search(r"\b(?:lay|dat|them|chot|mua|doi|sua|len|thanh)\b", c) and not cart.get(str(last)):
             asked_about = resolve_product(c, catalog, refs, list(cart), allow_bare=False)
             last = str(asked_about[0]["product_code"]) if len(asked_about) == 1 else last
@@ -1474,6 +1481,10 @@ def read_cart_changes(
                 hit = [x for x in cart if "tre em" in normalize_vn(catalog.get_by_code(x)["product_name"])]
             if not hit and not loose and (_DEICTIC_RE.search(c) or a.get("kind") or re.search(r"\b(?:mon|cai)\b", c)):
                 kind_hit = [x for x in cart if not a.get("kind") or product_kind(catalog.get_by_code(x)) == a["kind"]]
+                if re.search(r"\bhop qua\b", c):
+                    gift_hit = [x for x in kind_hit if "hop qua" in normalize_vn(catalog.get_by_code(x)["product_name"] + " " + catalog.get_by_code(x)["unit"])]
+                    if gift_hit:
+                        kind_hit = gift_hit
                 hit = kind_hit if len(kind_hit) == 1 or not (last in cart and _DEICTIC_RE.search(c)) else [last]
             hit = list(dict.fromkeys(hit))
             if not hit and loose:
@@ -3364,6 +3375,48 @@ def lines_price_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
     n = talk_norm(message)
     attrs = phrase_attrs(n, set())
     lines = list(attrs.get("lines") or [])
+    # Câu hỏi xem/báo giá 2+ dòng khác nhau có kèm thạch / Baby Joy / rong nho / chè (vd "thạch rong nho với hộp Baby Joy 15 túi giá sao?")
+    if (
+        len(lines) >= 2
+        and bool(set(lines) & {"thach", "baby joy", "rong nho", "che"})
+        and re.search(r"\b(?:gia|bao nhieu|xem|loai (?:nao|gi)|co (?:\w+ ){0,6}?(?:khong|ma))\b", n)
+        and not re.search(r"\b(?:so sanh|khac nhau|chenh|dat|mua|them|bot|bo|xoa)\b", n)
+    ):
+        brand = {"brand": attrs["brand"]} if attrs.get("brand") else {}
+        groups: list[list[dict[str, Any]]] = []
+        for ln in lines:
+            hits = [p for p in find_products({"lines": [ln], **brand}, catalog) if p.get("in_stock")]
+            if ln == "baby joy":
+                if re.search(r"\b15\s*tui\b", n):
+                    hits = [p for p in hits if "15 tui" in normalize_vn(f"{p['product_name']} {p['unit']}")] or hits
+                else:
+                    bj15 = [p for p in hits if "15 tui" in normalize_vn(f"{p['product_name']} {p['unit']}")]
+                    bj_std = [p for p in hits if p not in bj15]
+                    hits = [*bj_std[:1], *bj15[:1]] or hits[:2]
+            elif ln == "thach":
+                hits = hits[:4]
+            else:
+                hits = hits[:2]
+            if hits:
+                groups.append(hits)
+        if len(groups) >= 2:
+            picks = [p for g in groups for p in g]
+            # Đan xen mã đại diện của từng dòng lên đầu để hiển thị đủ thẻ sản phẩm của các dòng khách hỏi
+            interleaved: list[str] = []
+            max_len = max(len(g) for g in groups)
+            for idx in range(max_len):
+                for g in groups:
+                    if idx < len(g):
+                        code = str(g[idx]["product_code"])
+                        if code not in interleaved:
+                            interleaved.append(code)
+            codes_all = [str(p["product_code"]) for p in picks]
+            return CuratedAnswer(
+                rule="talk_lines_price",
+                reply=f"Dạ giá các dòng anh/chị hỏi ạ:\n{_price_lines(codes_all, catalog)}\nAnh/chị muốn xem kỹ hay lấy loại nào ạ?",
+                product_codes=interleaved[:6],
+                image_mode="products",
+            )
     if re.search(r"\b(?:loc|khay|tui|quai|thiep)\b", n):
         return None  # hỏi lốc, túi xách: để luật quy cách trả lời
     want_giftbox = bool(re.search(r"\bhop(?: qua)?\b", n))

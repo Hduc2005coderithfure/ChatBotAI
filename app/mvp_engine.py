@@ -3594,14 +3594,19 @@ class MvpBusinessEngine:
             text = f"Dạ đơn mình đang có {draft_brief(draft)}." + (f" Giao tới: {where}." if where else "") + f" {draft_next_step(draft)}"
             return self._plain_talk(session_id, text.strip(), draft)
 
-        # "thôi bỏ hết giỏ giúp mình": bỏ mọi món trong giỏ nháp
+        # "thôi bỏ hết giỏ giúp mình": bỏ mọi món trong giỏ nháp (không kích hoạt khi khách chỉ định rõ món cần bỏ/giữ)
         clear_said = re.search(r"\b(?:bo|xoa|huy) (?:het|tat ca|sach)(?: (?:gio|gio hang|mon|do))?\b|\b(?:bo|xoa) (?:het )?gio(?: hang)?\b", nr)
-        if not late and items and clear_said and not re.search(r"\b(?:tru|giu|chi bo|tru ra)\b", nr) and (
+        keeps_or_names_item = bool(re.search(
+            r"\b(?:tru|giu|chi bo|tru ra|chi lay|de lai|lay moi)\b"
+            r"|\b(?:bo|xoa|huy) (?:het|tat ca|sach) (?:hop qua|hop|hu|loc|khay|goi|tui|chen|yen|rong nho|thach|che|sua yen|baby joy|khanest|dtnest|okinawa|khasea)\b",
+            nr,
+        ))
+        if not late and items and clear_said and not keeps_or_names_item and (
             "?" in message or re.search(r"\b(?:duoc khong|dc khong|duoc ko|dc ko|duoc k|dc k|duoc chu|co the|neu)\b", nr)
         ) and not re.search(r"\b(?:dung|khong can|khoi)\b", nr):
             # "Có xóa hết giỏ được không?": hỏi lại một lần, chưa xóa
             return self._plain_talk(session_id, f"Dạ được ạ, giỏ mình đang có {draft_brief(draft)}. Anh/chị nhắn \"bỏ hết giỏ\" là em xóa luôn ạ.", draft)
-        if not late and items and clear_said and not re.search(r"\b(?:tru|giu|chi bo|tru ra|dung|khong can|khoi)\b", nr):
+        if not late and items and clear_said and not keeps_or_names_item and not re.search(r"\b(?:dung|khong can|khoi)\b", nr):
             result = await self._update_order_draft_from_chat(
                 session_id=session_id, catalog=catalog, existing_draft=draft, extracted_items=[],
                 remove_codes={str(i["product_code"]) for i in items}, item_error=None, extracted_name=None, valid_phone=None,
@@ -3610,6 +3615,7 @@ class MvpBusinessEngine:
             result["reply"] = "Dạ em đã bỏ hết món khỏi giỏ ạ. Khi nào cần mình cứ nhắn em nhé."
             if not (result.get("draft_order") or {}).get("items"):
                 result["business_state"] = "CONSULTING"
+                result["reference_id"] = None
             return result
 
         # "không, loại lốc kia nha" sau khi vừa báo giá lốc: đổi món trong giỏ sang đúng món vừa báo, giữ số lượng
@@ -5918,12 +5924,37 @@ class MvpBusinessEngine:
             return None
         ctx = await self._load_ctx(session_id)
         care = dict(ctx.get("care") or {})
+        norm = normalize_vn(message)
         ticket_id = str(ctx.get("pending_support_id") or (
             care.get("ticket") if care.get("await_contact") else ""
         ) or "")
         if not ticket_id:
+            recent_ticket = str(care.get("recent_support_id") or care.get("ticket") or "")
+            is_callback_note = bool(re.search(
+                r"\b(?:goi som|goi lai|lien he som|nho goi|goi giup|goi nhanh|trong sang|trong chieu|xu ly som|ho tro som|kiem tra som|nhanh giup|nho lien he)\b",
+                norm,
+            ))
+            asks_shop = bool(re.search(
+                r"\b(?:yen|rong nho|thach|che|baby joy|dtnest|khanest|okinawa|khasea|gia|bao nhieu|dat|mua|xem|tu van|hoa don|vat|thoi tiet|gio mo cua)\b",
+                norm,
+            ))
+            if recent_ticket and is_callback_note and not asks_shop:
+                if not (self.sheets_store.simulate_support_write_error or self.sheets_store.simulate_read_error):
+                    self.sheets_store.update_support_contact(
+                        recent_ticket, "", extra_note=f"Khách dặn thêm: {message}"
+                    )
+                return {
+                    "status": "ok",
+                    "reply": f"Dạ em đã ghi chú lời dặn của anh/chị vào phiếu {recent_ticket} để nhân viên CSKH ưu tiên liên hệ sớm trong giờ trực 07:30–21:00 ạ.",
+                    "business_state": "HANDOFF_SAVED",
+                    "reference_id": recent_ticket,
+                    "session_id": session_id,
+                    "handoff": {"requested": True, "support_id": recent_ticket, "saved_to_queue": True, "staff_notified": False},
+                    "draft_order": await self.storage.get_active_draft(session_id),
+                    "images": [],
+                    "integration_mode": "local_mvp_engine",
+                }
             return None
-        norm = normalize_vn(message)
         if _has_order_verb_signal(message, norm, has_active_draft=False):
             ctx["pending_support_id"] = None
             care["await_contact"] = False
@@ -5944,9 +5975,15 @@ class MvpBusinessEngine:
             if saved:
                 ctx["pending_support_id"] = None
                 care["await_contact"] = False
+                care["recent_support_id"] = ticket_id
                 ctx["care"] = care
                 await self._save_ctx(session_id, ctx)
-                reply = f"Dạ em đã cập nhật {'SĐT' if phone else 'mã đơn hàng'} {phone or oid} vào phiếu {ticket_id}. Nhân viên CSKH sẽ hỗ trợ mình trong giờ trực 07:30–21:00 ạ."
+                detail = (
+                    f"SĐT {phone} và mã đơn {oid}" if (phone and oid)
+                    else f"SĐT {phone}" if phone
+                    else f"mã đơn hàng {oid}"
+                )
+                reply = f"Dạ em đã cập nhật {detail} vào phiếu {ticket_id}. Nhân viên CSKH sẽ hỗ trợ mình trong giờ trực 07:30–21:00 ạ."
             else:
                 reply = "Dạ em chưa cập nhật được thông tin vào phiếu hỗ trợ. Anh/chị vui lòng thử lại hoặc bấm Gặp nhân viên ạ."
         else:

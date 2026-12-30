@@ -184,7 +184,8 @@ _CLEAR_VOUCHER_RE = re.compile(
     r"\b(?:bo ma|go ma|xoa ma|huy ma|khong dung ma|bo voucher|go voucher|huy voucher)\b"
 )
 _EXPLICIT_VOUCHER_CUE_RE = re.compile(
-    r"(?:ap\s+ma|dung\s+ma|nhap\s+ma|ma\s+giam\s+gia|ma\s+khuyen\s+mai|ma\s+uu\s+dai|voucher|code)\s*[:=-]?\s*([A-Z0-9_-]{4,24})",
+    r"(?:(?:ap|dung|nhap)\s+)?(?:ma\s+giam\s+gia|ma\s+khuyen\s+mai|ma\s+uu\s+dai|ma\s+voucher|voucher|code)\s*[:=-]?\s*([A-Z0-9_-]{4,24})"
+    r"|(?:ap\s+ma|dung\s+ma|nhap\s+ma)\s*[:=-]?\s*([A-Z0-9_-]{4,24})",
     re.IGNORECASE,
 )
 
@@ -230,7 +231,7 @@ def extract_voucher_action_from_message(
     )
     m = _EXPLICIT_VOUCHER_CUE_RE.search(unaccented)
     if m:
-        candidate = m.group(1).strip().upper()
+        candidate = (m.group(1) or m.group(2) or "").strip().upper()
         # Tránh bắt nhầm từ tiếng Việt thông thường sau chữ 'mã' (VD: 'mã hàng', 'mã đơn', 'mã sản')
         ignore_words = {"HANG", "DON", "SAN", "PHAM", "VACH", "SO", "THUE", "QR", "COD", "KHONG", "KO", "CHUA", "NAO", "GI", "NHIEU", "LUON", "NHE", "NHA", "HONG", "DAU", "NAY"}
         if candidate not in ignore_words and not candidate.startswith(("DT-", "KN-", "KS-", "SUP-")):

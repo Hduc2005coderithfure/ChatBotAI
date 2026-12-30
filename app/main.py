@@ -1258,7 +1258,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             return history
         for turn in history:
             if turn.get("role") == "assistant" and turn.get("business_state") == "CONSULT_MEDICAL_DISCLAIMER":
-                turn["images"] = []
                 turn["quick_replies"] = []
         for idx in range(len(history) - 1, -1, -1):
             m = history[idx]
