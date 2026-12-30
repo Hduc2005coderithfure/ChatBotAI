@@ -23,7 +23,7 @@ _LINE = (  # xét theo thứ tự: tên dài trước
 )
 _KIND = (("hop", r"hop(?: qua)?"), ("loc", r"loc"), ("khay", r"khay(?: mang co)?"), ("hu", r"hu(?: le| roi)?"), ("goi", r"goi(?: zip)?|zip"), ("tui", r"tui(?: luoi)?|bich"), ("chen", r"chen"), ("tho", r"tho"))
 _UNIT = r"hu|hop(?: qua)?|loc|khay|goi|tui|bich|chen|phan|cai"
-_TOKEN = (("500gr", r"(?:500|nua) ?(?:gr|gram|gam|g|ky|kg)|nua ky"), ("1000gr", r"1000 ?(?:gr|gram|gam|g)|1 ?(?:kg|ky|ki)"), ("240gr", r"240 ?(?:gr|gram|gam|g)|12 goi"), ("5 goi", r"5 goi"), ("premium", r"premium"), ("canxi", r"canxi"), ("taurine", r"taurine(?: (?:va )?lysine)?|lysine"), ("ngu vi", r"ngu vi"))
+_TOKEN = (("500gr", r"(?:500|nua) ?(?:gr|gram|gam|g|ky|kg)|nua ky"), ("1000gr", r"1000 ?(?:gr|gram|gam|g)|1 ?(?:kg|ky|ki)"), ("240gr", r"240 ?(?:gr|gram|gam|g)|12 goi"), ("100g", r"100 ?(?:gr|gram|gam|g)"), ("5 goi", r"5 goi"), ("premium", r"premium"), ("canxi", r"canxi"), ("taurine", r"taurine(?: (?:va )?lysine)?|lysine"), ("ngu vi", r"ngu vi"))
 _FILLER = set(
     "da vang ok oke uh u um shop oi em e anh a chi c minh m mk tui toi ban nha nhe nhen nghen nghe ne hen di giup gium dum ho cho luon thoi lai ra cai mon loai vi dong hang hieu "
     "le tien the san nhan di do nay ay kia la thi ma voi va roi nua dung chi duoc xin y dinh muon can lay yen chung 70ml giup gui co the con".split()

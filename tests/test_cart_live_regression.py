@@ -745,3 +745,31 @@ async def test_after_confirm_tracking_change_and_cancel_hide_internal_codes(shop
 async def test_short_order_questions(shop, message, needle):
     r = await say(shop, message)
     assert needle in r["reply"] and len(r["reply"].split()) < 60
+
+
+@pytest.mark.asyncio
+async def test_compound_edit_100g_empty_cart_reset_and_dual_intent_images(shop):
+    """Hồi quy 3 lỗi E2E 30/12: sửa gộp bớt+đổi có '100g', xóa món cuối không hiện nút điền SĐT, và đủ ảnh DTNest ở câu 2 ý."""
+    # 1. Sửa gộp: bớt 1 hộp quà KhaNest + đổi gói zip 100g sang 2 hộp rong nho 100g 5 gói
+    r1 = await say(shop, "thôi lấy 2 hộp quà KhaNest đường phèn 6 hũ với 1 gói zip rong nho Okinawa 100g")
+    assert items(r1) == {"KN-YDP70HQ": 2, "DT-RT100": 1}
+    r2 = await say(shop, "bớt 1 hộp quà KhaNest, đổi gói zip rong nho thành 2 hộp rong nho 100g 5 gói giúp anh")
+    assert items(r2) == {"KN-YDP70HQ": 1, "DT-RH100": 2}, r2["reply"]
+    assert r2["draft_order"]["subtotal_vnd"] == 410000
+    assert r2["draft_order"]["discount_vnd"] == 0
+
+    # 2. Xóa hết món cuối cùng: chuyển về CONSULTING, draft_order=None, không hiện nút "Điền nhanh Họ tên, SĐT và Địa chỉ"
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    r_add = await say(shop, "ok đặt 2 hũ DTNest đường phèn đi")
+    assert items(r_add) == {"DT-YDP70": 2} and r_add["business_state"] == "DRAFT_COLLECTING"
+    r_del = await say(shop, "bỏ 2 hũ DTNest đường phèn luôn đi")
+    assert items(r_del) == {}
+    assert r_del["business_state"] == "CONSULTING"
+    assert not any("Điền nhanh" in str(q.get("label") or "") for q in (r_del.get("quick_replies") or []))
+
+    # 3. Câu hỏi 2 ý: phải kèm ảnh DTNest đường phèn 70ml khách hỏi giá trực tiếp, và không tạo giỏ
+    await shop.post("/api/v1/sessions", json={"reset": True})
+    r_dual = await say(shop, "Yến đường phèn có mấy loại? 2 hũ DTNest đường phèn bao nhiêu tiền?")
+    assert items(r_dual) == {}
+    titles = [str(im.get("title") or "") for im in (r_dual.get("images") or [])]
+    assert any("DTNest - Yến chưng đường phèn 70ml" in t for t in titles), titles

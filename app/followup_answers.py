@@ -3709,8 +3709,7 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
     base = dict(results[-1])
     parts: list[str] = []
     states: list[str] = []
-    images: list[dict[str, Any]] = []
-    seen_img: set[str] = set()
+    img_buckets: list[list[Any]] = []
     for idx, res in enumerate(results):
         rep = str(res.get("reply") or "").strip()
         state = str(res.get("business_state") or "CONSULTING")
@@ -3738,11 +3737,19 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
             rep = rep_clean or rep
         parts.append(rep)
         states.append(state)
-        for im in res.get("images") or []:
-            key = str(im.get("url") or im) if isinstance(im, dict) else str(im)
-            if key not in seen_img:
-                seen_img.add(key)
-                images.append(im)
+        if res.get("images"):
+            img_buckets.append(list(res["images"]))
+    images: list[dict[str, Any]] = []
+    seen_img: set[str] = set()
+    max_bucket = max((len(b) for b in img_buckets), default=0)
+    for slot in range(max_bucket):
+        for bucket in img_buckets:
+            if slot < len(bucket):
+                im = bucket[slot]
+                key = str(im.get("url") or im) if isinstance(im, dict) else str(im)
+                if key not in seen_img:
+                    seen_img.add(key)
+                    images.append(im)
     merged_reply = "\n".join(parts) if parts else str(base.get("reply") or "")
     final_state = (
         "CONSULT_MEDICAL_DISCLAIMER" if "CONSULT_MEDICAL_DISCLAIMER" in states
