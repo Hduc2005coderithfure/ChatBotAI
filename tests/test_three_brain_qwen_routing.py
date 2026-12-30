@@ -104,7 +104,7 @@ async def test_three_brain_smart_routing_web_and_facebook_messenger(tmp_path: Pa
             content_str = json.dumps(
                 {
                     "intent": "consult",
-                    "reply": "Dạ thạch rong nho dạng hộp bên em có hộp 15 cây 77.000đ và hộp thạch mềm 238.000đ ạ.",
+                    "reply": "Dạ thạch rong nho dạng hộp bên em có hộp 15 cây 70.000đ và hộp thạch mềm 216.000đ ạ.",
                     "referenced_codes": ["TTRN", "TM4V"],
                     "referenced_policy_ids": [],
                     "draft_proposal": None,
@@ -116,7 +116,7 @@ async def test_three_brain_smart_routing_web_and_facebook_messenger(tmp_path: Pa
             content_str = json.dumps(
                 {
                     "intent": "consult",
-                    "reply": "Dạ thạch thanh rong nho túi lưới có Túi 500g giá 66.000đ và Túi 1000g giá 132.000đ ạ.",
+                    "reply": "Dạ thạch thanh rong nho túi lưới có Túi 500g giá 60.000đ và Túi 1000g giá 120.000đ ạ.",
                     "referenced_codes": ["TTRN500", "TTRN1000"],
                     "referenced_policy_ids": [],
                     "draft_proposal": None,
@@ -260,7 +260,7 @@ async def test_three_brain_smart_routing_web_and_facebook_messenger(tmp_path: Pa
             ).json()
             assert r_order["integration_mode"] == "local_mvp_engine"
             assert r_order["draft_order"] is not None
-            assert r_order["draft_order"]["subtotal_vnd"] == 77_000
+            assert r_order["draft_order"]["subtotal_vnd"] == 70_000
             assert call_counters["gemini"] == 1
 
 
@@ -417,7 +417,7 @@ async def test_upbase_gateway_question_payload_and_plain_text_compatibility(tmp_
                     "choices": [
                         {
                             "message": {
-                                "content": "Dạ thạch rong nho dạng hộp có loại 15 cây giá 77.000đ và thạch mềm 238.000đ ạ."
+                                "content": "Dạ thạch rong nho dạng hộp có loại 15 cây giá 70.000đ và thạch mềm 216.000đ ạ."
                             }
                         }
                     ]
@@ -425,7 +425,7 @@ async def test_upbase_gateway_question_payload_and_plain_text_compatibility(tmp_
             )
         return httpx.Response(
             200,
-            json={"answer": "Dạ thạch thanh rong nho túi lưới có túi 500g giá 66.000đ và túi 1000g giá 132.000đ ạ."},
+            json={"answer": "Dạ thạch thanh rong nho túi lưới có túi 500g giá 60.000đ và túi 1000g giá 120.000đ ạ."},
         )
 
     app = create_app(custom_settings=settings)

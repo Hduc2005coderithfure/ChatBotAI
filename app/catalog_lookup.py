@@ -3470,8 +3470,8 @@ def build_contextual_quick_replies(
 
     if "thach thanh rong nho 3 vi" in norm_rep and "thach mem rong nho 4 vi" in norm_rep and "tui luoi" not in norm_rep:
         return [
-            {"label": "Đặt 1 Hộp 15 cây thạch thanh (77k)", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
-            {"label": "Đặt 1 Hộp 12 gói thạch mềm 4 vị (238k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+            {"label": "Đặt 1 Hộp 15 cây thạch thanh (70k)", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
+            {"label": "Đặt 1 Hộp 12 gói thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
             {"label": "Xem thêm dạng Túi lưới tiết kiệm", "message": "Cho mình xem thạch rong nho túi lưới"},
         ]
 
@@ -3479,7 +3479,7 @@ def build_contextual_quick_replies(
         return [
             {"label": "Đặt 2 Hộp Thạch thanh 3 vị 15 cây", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
             {"label": "Đặt 2 Túi lưới 500g tiết kiệm", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho túi lưới 500gr"},
-            {"label": "Đặt 1 Hộp Thạch mềm 4 vị (238k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+            {"label": "Đặt 1 Hộp Thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
         ]
 
     if "hu le hay" in norm_rep and "hop qua 6 hu" in norm_rep and "khanest" in norm_rep and "dtnest" in norm_rep:

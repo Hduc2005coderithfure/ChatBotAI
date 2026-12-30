@@ -159,9 +159,9 @@ Toàn bộ sản phẩm Yến chưng hũ 70ml của D&T Group cam kết sử d�
 - **Okinawa – Thạch thanh rong nho 3 vị (`TTRN`, `TTRN500`, `TTRN1000`):**
   - Gồm **3 vị trái cây mix sẵn** trong mỗi hộp/túi: **vị dâu, vị táo xanh, vị xoài** (`30g/thanh`; không tách bán riêng lẻ từng vị).
   - Thành phần công bố: Nước, Đường, Rong nho `3g`, Nước cốt trái cây (xoài, táo, dâu `300mg`), Taurine, Lysine, Bột rau câu dẻo, Carrageenan, Canxi, hương trái cây tổng hợp.
-  - Quy cách & giá bán trên `sieuthidt.com`: Hộp 15 cây (`TTRN`): **`77.000đ`**; Túi lưới `500gr` (`TTRN500`): **`66.000đ`**; Túi lưới `1000gr` (`TTRN1000`): **`132.000đ`**.
+  - Quy cách & giá niêm yết đồng bộ hệ thống: Hộp 15 cây (`TTRN`): **`70.000đ`**; Túi lưới `500gr` (`TTRN500`): **`60.000đ`**; Túi lưới `1000gr` (`TTRN1000`): **`120.000đ`**.
 - **Okinawa – Thạch mềm rong nho 4 vị (`TM4V`):**
-  - Gồm **4 vị trái cây mix sẵn** trong hộp `12 gói/túi`: **vị dâu, vị cam, vị xoài, vị vải** (giá **`238.000đ/hộp`**, hạn sử dụng `2 năm`, bảo quản nơi khô thoáng dưới `30°C` hoặc bảo quản lạnh).
+  - Gồm **4 vị trái cây mix sẵn** trong hộp `12 gói/túi`: **vị dâu, vị cam, vị xoài, vị vải** (giá **`216.000đ/hộp`**, hạn sử dụng `2 năm`, bảo quản nơi khô thoáng dưới `30°C` hoặc bảo quản lạnh).
   - Thành phần công bố: Nước trái cây từ nước ép trái cây cô đặc (`75%`), chiết xuất rong nho (`5%`), đường phèn (`5%`), Carrageenan (`1%`), bột Konjac (`0,16%`), Canxi (`700mg`), Vitamin D3, hương trái cây tổng hợp.
 - **Baby Joy – Hộp nước trái cây yến sào rong nho 15 Túi/Hộp (`BJH15`):**
   - Hộp `15 Túi/Hộp` mix sẵn đủ **5 vị**: **vị dâu, vị xoài, vị vải, vị dưa lưới, vị việt quất**, giá **`330.000đ/hộp`**.

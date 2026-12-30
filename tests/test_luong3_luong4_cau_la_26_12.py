@@ -324,11 +324,11 @@ async def test_l4_repeat_chot_don_after_confirmed_reminds_order_id(tmp_path):
 
 def test_l3_l4_sync_50_customers_regressions(tmp_path):
     replies, cart, _, _ = run(tmp_path, [
-        "Nếu muốn mua thêm đồ ăn vặt chay dưới 135k thì có thạch nào?",
-        "Túi thạch 500g 66k với hộp 15 cây 77k chênh mấy k?",
-        "Túi 1kg 132k gấp mấy lần túi 500g 66k?",
+        "Nếu muốn mua thêm đồ ăn vặt chay dưới 130k thì có thạch nào?",
+        "Túi thạch 500g 60k với hộp 15 cây 70k chênh mấy k?",
+        "Túi 1kg 120k gấp mấy lần túi 500g 60k?",
     ])
-    assert not cart and "11.000đ" in replies[1] and ("gấp 2" in replies[2] or "2 lần" in replies[2]), replies
+    assert not cart and "10.000đ" in replies[1] and ("gấp 2" in replies[2] or "2 lần" in replies[2]), replies
     replies_v, _, _, _ = run(tmp_path, ["Bà ngoại lại ăn chay trường, dưới 100k có món thực vật nào cho ngoại không?"])
     assert "tổ yến" not in replies_v[0].lower() and "VAT" not in replies_v[0], replies_v[0]
     replies_s, _, _, _ = run(tmp_path, ["Ngân sách 2 triệu, kiếm quà cho 8 nhân viên"])

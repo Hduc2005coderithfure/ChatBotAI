@@ -147,7 +147,7 @@ async def test_group2_multipart_and_comparisons(tmp_path: Path):
             assert "60.000đ" in r4["reply"] and "230.000đ" in r4["reply"]
 
             r5 = await _chat(cl, "Túi lưới thạch thanh 500g và túi lưới 1000g tính theo gam thì giá bằng nhau không?")
-            assert "66.000đ" in r5["reply"] and "132.000đ" in r5["reply"]
+            assert "60.000đ" in r5["reply"] and "120.000đ" in r5["reply"]
 
             r6 = await _chat(cl, "Hộp Okinawa 100g 85k khác Gói zip Okinawa 100g 70k như thế nào?")
             assert "5 gói" in r6["reply"].lower() and "85.000đ" in r6["reply"] and "70.000đ" in r6["reply"]
@@ -439,7 +439,7 @@ async def test_continuous_multi_persona_and_product_contexts(tmp_path: Path):
             assert "40" in r_vegan["reply"] and "dị ứng tổ yến" not in r_vegan["reply"].lower()
 
             r_thach = await _chat(cl, "Thạch rong nho bên mình có những loại nào, có loại hộp quà đi biếu ko?")
-            assert "66.000đ" in r_thach["reply"] and "chưa có loại hộp quà" in r_thach["reply"].lower()
+            assert "60.000đ" in r_thach["reply"] and "chưa có loại hộp quà" in r_thach["reply"].lower()
             assert "tiểu đường" not in r_thach["reply"].lower()
 
             r_che = await _chat(cl, "Chè tổ yến có những vị nào và hộp quà mấy chén, mua về ăn lạnh hay hâm nóng sao em?")
@@ -476,27 +476,27 @@ async def test_web_catalog_jelly_flavors_images_and_baby_joy_15_box(tmp_path: Pa
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as cl:
             await cl.post("/api/v1/sessions", json={"reset": True})
 
-            # 1. Thạch thanh rong nho 3 vị: dâu, táo xanh, xoài + giá web 77k/66k/132k + hình ảnh túi 500g/1000g
+            # 1. Thạch thanh rong nho 3 vị: dâu, táo xanh, xoài + giá đồng bộ 70k/60k/120k + hình ảnh túi 500g/1000g
             r_stick = await _chat(cl, "Cho mình hỏi thạch thanh rong nho 3 vị gồm những vị gì và giá bao nhiêu?")
             low_stick = r_stick["reply"].lower()
             assert "dâu" in low_stick and "táo xanh" in low_stick and "xoài" in low_stick
-            assert "77.000đ" in r_stick["reply"]
+            assert "70.000đ" in r_stick["reply"]
             assert r_stick.get("images")
 
             r_bag = await _chat(cl, "Cho mình xem hình túi lưới thạch thanh rong nho 500g và 1000g")
-            assert "66.000đ" in r_bag["reply"] and "132.000đ" in r_bag["reply"]
+            assert "60.000đ" in r_bag["reply"] and "120.000đ" in r_bag["reply"]
             bag_urls = " ".join(img.get("url", "") for img in (r_bag.get("images") or []))
             assert "okinawa_thach_thanh_500g" in bag_urls or "okinawa_thach_thanh_1000g" in bag_urls
 
             # 2. Hỏi đích danh thạch vị táo xanh (không nhầm sang yến tứ vị táo đỏ) & thạch vị cam
             r_green_apple = await _chat(cl, "Bên mình có thạch rong nho vị táo xanh không?")
-            assert "táo xanh" in r_green_apple["reply"].lower() and "77.000đ" in r_green_apple["reply"]
+            assert "táo xanh" in r_green_apple["reply"].lower() and "70.000đ" in r_green_apple["reply"]
             assert "tứ vị" not in r_green_apple["reply"].lower() and "táo đỏ" not in r_green_apple["reply"].lower()
 
             r_orange = await _chat(cl, "Còn thạch rong nho vị cam là loại nào, gồm những vị gì và giá sao?")
             low_orange = r_orange["reply"].lower()
             assert "dâu" in low_orange and "cam" in low_orange and "xoài" in low_orange and "vải" in low_orange
-            assert "238.000đ" in r_orange["reply"] and r_orange.get("images")
+            assert "216.000đ" in r_orange["reply"] and r_orange.get("images")
 
             # 3. Sản phẩm mới Baby Joy hộp 15 túi mix 5 vị (330.000đ): tư vấn + hình ảnh + lên đơn đúng số lượng hộp (không nhầm 15 hộp)
             r_bj15 = await _chat(cl, "Shop có hộp nước trái cây Baby Joy 15 túi không, giá bao nhiêu?")

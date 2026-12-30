@@ -89,7 +89,7 @@ async def test_sua_yen_context_kept(app):
 @pytest.mark.asyncio
 async def test_thach_small_pick(app):
     r = await _chat(app, ["Shop ơi, thạch rong nho có những dạng nào?", "Loại túi lưới á", "Túi đi", "loai nho thui nhe"])
-    assert "túi lưới 500gr" in r[3] and "66.000đ" in r[3]
+    assert "túi lưới 500gr" in r[3] and "60.000đ" in r[3]
     assert "Rong nho tách nước" not in r[3]
 
 
@@ -148,7 +148,7 @@ async def test_baby_joy_flavor_not_seaweed(app):
         (["Yến tươi thố 800g là sao shop?", "dùng được mấy lần?"], ["8 đến 11 lần"], ["1.200.000đ"]),
         (["Rong nho có mấy loại?", "hộp 12 gói thì sao"], ["190.000đ"], ["85.000đ"]),
         (["shop co rog nho hok", "bn 1 hop v"], ["85.000đ", "190.000đ"], ["Thạch"]),
-        (["Thạch rong nho loại mềm có không?", "mấy vị vậy shop?", "còn loại túi lưới thì sao?", "túi lớn đi"], ["132.000đ"], ["66.000đ"]),
+        (["Thạch rong nho loại mềm có không?", "mấy vị vậy shop?", "còn loại túi lưới thì sao?", "túi lớn đi"], ["120.000đ"], ["60.000đ"]),
         (["Cho mình xem rong nho", "thôi cho xem yến đi", "hộp đi"], ["240.000đ", "380.000đ"], ["Rong nho"]),
         (["Chè yến có những vị nào?", "hộp 4 chén bao nhiêu?"], ["480.000đ"], ["250.000đ", "600.000đ"]),
         (["Cho xem yến đông trùng", "thế loại không đường thì sao?", "hai loại đó loại nào nhiều yến hơn?"], ["35%", "30%"], ["Chè"]),
@@ -176,7 +176,7 @@ async def test_luong1_100_cau(app, turns, must, must_not):
         (["rong nho uống nóng được không"], [], ["lắc nhẹ"]),
         (["Cho mình xem rong nho", "có hộp nào màu đỏ không"], [], ["KhaNest"]),
         (["Cho mình xem rong nho", "loại nào bán chạy nhất"], [], ["tứ vị"]),
-        (["Cho mình xem thạch mềm", "thạch thanh có mấy vị"], ["3 vị"], ["238.000đ"]),
+        (["Cho mình xem thạch mềm", "thạch thanh có mấy vị"], ["3 vị"], ["216.000đ"]),
         (["Cho mình đặt vài hộp quà yến chưng đường phèn nhé"], ["số lượng"], []),
         (["yến đường phèn loại nào rẻ nhất"], ["rẻ nhất là KhaNest", "37.000đ"], ["290.000đ"]),
         (["6 hũ yến không đường DTNest có được freeship không"], ["ship"], []),

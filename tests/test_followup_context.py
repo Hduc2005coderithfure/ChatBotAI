@@ -92,7 +92,7 @@ async def test_both_and_prices_yen_che(appf):
         ("Có sản phẩm nào không dùng đường kính không?", "Isomalt", "Thạch"),
         ("muốn mua số lượng lớn", "bao nhiêu", "ngoài chuyên môn"),
         ("Mình muốn mua quà cho sếp.", "380.000đ", "không có bán"),
-        ("Tìm sản phẩm dùng cho bé trong khoảng 200.000–300.000đ.", "296.000đ", ": 38.000đ"),
+        ("Tìm sản phẩm dùng cho bé trong khoảng 200.000–300.000đ.", "296.000đ", "38.000đ"),
         ("Hộp 240.000đ có gì", "KhaNest Hộp quà yến chưng đường phèn", "kiểm tra lại"),
         ("Mình muốn mua rong nho, không lấy yến", "190.000đ", "Yến chưng"),
         ("Mình kiêng ngọt, nhưng tìm hộp yến đường phèn rẻ nhất nhé.", "240.000đ", "chưa phù hợp"),
@@ -132,7 +132,7 @@ def test_literal_backslash_n_and_line_budget_parse():
         ("Yến không đường có loại nào", "có loại nào rẻ hơn không", "37.000đ", "trẻ em"),
         ("Cho tôi xem yến đông trùng hạ thảo", "giá bao nhiêu", "380.000đ", "số mấy"),
         ("Nước trái cây Baby Joy có vị gì", "tất cả đi", "Việt quất", "Yến chưng"),
-        ("Thạch rong nho có những loại nào", "có loại hộp nào", "238.000đ", "Rong nho tách nước"),
+        ("Thạch rong nho có những loại nào", "có loại hộp nào", "216.000đ", "Rong nho tách nước"),
         ("Yến cho bé 5 tuổi", "có loại hộp nào", "296.000đ", "đường phèn (6"),
     ],
 )
