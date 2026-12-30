@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 
 from app.config import Settings
-from app.facebook_messenger import setup_messenger_welcome
+from app.facebook_messenger import FB_ICE_BREAKERS, setup_messenger_welcome
 from app.main import create_app
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -682,8 +682,39 @@ async def test_setup_messenger_welcome_registers_get_started_button():
         assert calls[0].url.path == "/v21.0/me/messenger_profile"
         assert body["get_started"] == {"payload": "GET_STARTED"}
         assert len(body["greeting"][0]["text"]) <= 160
+        questions = body["ice_breakers"][0]["call_to_actions"]
+        assert len(questions) == 3
+        assert all(len(q["question"]) <= 80 and q["payload"] == f"ASK|{q['question']}" for q in questions)
         # Facebook từ chối thì báo lỗi trong log, không làm hỏng server
         assert await setup_messenger_welcome(real, client) is False
         # Token thử không được gọi ra ngoài
         assert await setup_messenger_welcome(Settings(FB_PAGE_ACCESS_TOKEN="test_token"), client) is False
         assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,expected", list(zip(FB_ICE_BREAKERS, ("Đường phèn", "Hộp quà", "miễn phí ship"))))
+async def test_ice_breaker_is_answered_directly(fb_app, question, expected):
+    sent = fb_app.state.sent_to_graph_api
+    raw, hdr = _sign_fb_body(
+        {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "USER_CHAM_CAU_HOI"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "postback": {"title": question, "payload": f"ASK|{question}"},
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fb_app), base_url="http://testserver") as client:
+        assert (await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)).status_code == 200
+    assert expected in sent[0]["payload"]["message"]["text"]
+    sid = next(s for s, p in fb_app.state.fb_session_psids.items() if p == "USER_CHAM_CAU_HOI")
+    assert await fb_app.state.storage.get_active_draft(sid) is None
