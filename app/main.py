@@ -67,6 +67,7 @@ from app.facebook_messenger import (
     last_reply_asked_confirm,
     parse_facebook_webhook_events,
     prewarm_facebook_image_attachments,
+    setup_messenger_welcome,
     send_facebook_messages,
     send_facebook_typing_on,
     verify_fb_signature,
@@ -359,6 +360,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
             prewarm_task = asyncio.create_task(_bg_prewarm())
 
+        async def _bg_messenger_welcome() -> None:
+            await asyncio.sleep(1.2)
+            await setup_messenger_welcome(settings, app.state.fb_http_client)
+
+        welcome_task = asyncio.create_task(_bg_messenger_welcome())
+
         logger.info(
             "FastAPI khởi động 3 Bộ não | brain1_local=on | brain2_qwen=%s | brain3_gemini=%s | orchestrator=%s | storage=%s",
             "enabled" if qwen_chat.is_available else "standby(chua_dien_URL)",
@@ -372,6 +379,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if support_sync_task:
                 support_sync_task.cancel()
                 await asyncio.gather(support_sync_task, return_exceptions=True)
+            welcome_task.cancel()
             if prewarm_task and not prewarm_task.done():
                 prewarm_task.cancel()
             try:
@@ -989,6 +997,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                 ctx["last_product_codes"], ctx["active_product_codes"] = [code], [code]
             await engine._save_ctx(session_id, ctx)
 
+    def _shop_greeting(engine: Any) -> str:
+        """Câu chào của nhóm trong Policies_FAQ.csv."""
+        greet = next((p for p in engine.sheets_store.load_catalog().policies if p["policy_id"] == "POL_TOP_GREET"), None)
+        return str((greet or {}).get("content") or "Dạ em chào anh/chị ạ. Anh/chị cần em hỗ trợ gì ạ?").strip()
+
     async def _gate_turn(request: Request, session_id: str, message: str, guarded: dict[str, Any] | None) -> dict[str, Any] | None:
         """Cổng phạm vi và yêu cầu nhập lại thông tin nhận hàng: chạy trước mọi lớp trả lời và trước Gemini/Qwen."""
         engine, storage = request.app.state.mvp_engine, request.app.state.storage
@@ -1001,8 +1014,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             history = await storage.get_session_history(session_id) if reads_two_as_hi(message) else []
             last_bot = next((str(m.get("content") or "") for m in reversed(history) if m.get("role") == "assistant"), "")
             if not (reads_two_as_hi(message) and (ctx.get("last_product_codes") or re.search(r"\b(?:may|bao nhieu)\b", normalize_vn(last_bot)))):
-                greet = next((p for p in engine.sheets_store.load_catalog().policies if p["policy_id"] == "POL_TOP_GREET"), None)
-                result = engine._plain_talk(session_id, str((greet or {}).get("content") or "Dạ em chào anh/chị ạ. Anh/chị cần em hỗ trợ gì ạ?").strip(), draft)
+                result = engine._plain_talk(session_id, _shop_greeting(engine), draft)
                 result["integration_mode"] = "curated_answer:greet"
                 result["brain_tier"] = classify_response_brain_tier(result["business_state"], result["integration_mode"])
                 return result
@@ -2728,6 +2740,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                             "draft_order": await storage.get_active_draft(sid),
                             "images": [],
                         }
+                    elif kind == "payload" and ev_payload in ("GET_STARTED", "START"):
+                        # Khách vừa mở khung chat, chưa nhắn gì: bot chào trước, không ghi hộ khách câu nào
+                        user_log_msg = None
+                        greet = _shop_greeting(request.app.state.mvp_engine)
+                        result = request.app.state.mvp_engine._plain_talk(sid, greet, await storage.get_active_draft(sid))
+                        result["quick_replies"] = build_contextual_quick_replies(
+                            reply_text=greet, business_state=result["business_state"], images=[]
+                        )
                     elif kind == "payload" and ev_payload.startswith("CONFIRM_ORDER|"):
                         parts = ev_payload.split("|")
                         d_id = parts[1] if len(parts) > 1 else ""
@@ -2754,8 +2774,6 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         if kind == "payload":
                             if ev_payload.startswith("ASK|"):
                                 chat_msg = ev_payload.split("|", 1)[1].strip()
-                            elif ev_payload in ("GET_STARTED", "START"):
-                                chat_msg = "Xin chào shop, tư vấn giúp mình"
                             else:
                                 chat_msg = ev_text or ev_payload
                         chat_msg = chat_msg[: cfg.MAX_MESSAGE_LENGTH]
