@@ -604,33 +604,98 @@ def _higher_price(n: str, raw: str, ctx: dict[str, Any], catalog: CatalogStore) 
     return _list_answer("followup_higher", head, pool[:4])
 
 
-def _cheaper(ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
-    """"có loại nào rẻ hơn không": tìm trong cùng nhóm/đối tượng, rẻ hơn sản phẩm đang xem."""
+def _cheaper(ctx: dict[str, Any], catalog: CatalogStore, n: str = "") -> CuratedAnswer | None:
+    """"có loại nào rẻ hơn không": tìm trong cùng nhóm/đối tượng, lấy mốc giá thấp nhất vừa giới thiệu và không rơi từ hộp quà sang chén lẻ."""
     codes = context_codes(ctx)
-    cur = catalog.get_by_code(codes[0]) if codes else None
-    if not cur:
+    shown = [p for c in codes if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+    if not shown:
         return None
+    yen_only = bool(n and _has(n, "yen"))
+    if yen_only:
+        yen_shown = [p for p in shown if group_of(p["product_code"]) in ("adult_gift", "adult_single", "adult_multi", "kids_single", "kids_multi")]
+        if yen_shown:
+            shown = yen_shown
+    cur = min(shown, key=lambda p: int(p["price_vnd"]))
+    limit_vnd = int(cur["price_vnd"])
+    mentioned_vnd: int | None = None
+    if n:
+        m_price = re.search(
+            r"\b(\d{2,3})\s*(?:k|nghin|ngan|000)?\b(?!\s*(?:ml|g|gr|gam|hu|hop|goi|chen|cay|tuoi|thang|lan|ngay|gio)\b)",
+            n,
+        )
+        if m_price and 20 <= int(m_price.group(1)) <= 999:
+            mentioned_vnd = int(m_price.group(1)) * 1000
+            limit_vnd = min(limit_vnd, mentioned_vnd)
     g = group_of(cur["product_code"])
     if g is None:
         return None
+    all_boxed = all(normalize_vn(str(p.get("unit") or "")).startswith("hop") for p in shown)
+    gift_box_ctx = all_boxed and (
+        any(group_of(p["product_code"]) == "adult_gift" or "hop qua" in normalize_vn(str(p.get("unit") or "")) for p in shown)
+        or len({group_of(p["product_code"]) for p in shown}) > 1
+    )
+    pushback = bool(mentioned_vnd and _has(n, "ua", "o tren", "luc nay", "vua nay", "thay co", "thay o tren"))
+    ref_p = None
+    if pushback and mentioned_vnd is not None:
+        seen_codes = list(dict.fromkeys([*codes, *(ctx.get("browse_seen") or []), *(ctx.get("active_product_codes") or [])]))
+        ref_pool = [p for c in seen_codes if (p := catalog.get_by_code(c)) and int(p["price_vnd"]) == mentioned_vnd]
+        if not ref_pool:
+            ref_pool = [p for p in catalog.products if p.get("in_stock") and int(p["price_vnd"]) == mentioned_vnd]
+        if ref_pool:
+            ref_p = next((p for p in ref_pool if normalize_vn(str(p.get("unit") or "")).startswith("hop")), ref_pool[0])
+
+    if gift_box_ctx or g == "adult_gift":
+        cheaper = sorted(
+            [p for p in _stocked(catalog, PRODUCT_GROUPS["adult_gift"]) if int(p["price_vnd"]) < limit_vnd],
+            key=lambda p: int(p["price_vnd"]),
+        )
+        if not cheaper and not yen_only:
+            boxed_pool = [
+                p for p in catalog.products
+                if p.get("in_stock")
+                and int(p["price_vnd"]) < limit_vnd
+                and normalize_vn(str(p.get("unit") or "")).startswith("hop")
+            ]
+            cheaper = sorted(boxed_pool, key=lambda p: int(p["price_vnd"]))
+        if not cheaper:
+            anchor = ref_p or cur
+            return CuratedAnswer(
+                "followup_cheaper",
+                f"Dạ, {short_name(anchor)} ({fmt_vnd(anchor['price_vnd'])}) đã là loại hộp giá thấp nhất của nhóm này ạ.",
+                product_codes=[anchor["product_code"]],
+            )
+        if ref_p is not None and mentioned_vnd is not None:
+            head = f"Dạ đúng rồi ạ, ở trên có {short_name(ref_p)} giá {fmt_vnd(mentioned_vnd)}. Rẻ hơn {fmt_vnd(mentioned_vnd)} dạng hộp còn có:"
+        elif yen_only:
+            head = f"Dạ, riêng hộp quà yến rẻ hơn {fmt_vnd(limit_vnd)} có:"
+        else:
+            head = f"Dạ, rẻ hơn {fmt_vnd(limit_vnd)} dạng hộp làm quà còn có:"
+        return _list_answer("followup_cheaper", head, cheaper[:4])
+
     pool = _stocked(catalog, PRODUCT_GROUPS[g])
-    cheaper = sorted([p for p in pool if p["price_vnd"] < cur["price_vnd"]], key=lambda p: p["price_vnd"])
+    cheaper = sorted([p for p in pool if int(p["price_vnd"]) < limit_vnd], key=lambda p: int(p["price_vnd"]))
     if not cheaper:
         aud = audience_of(g)
         same_unit = [
             p for p in _stocked(catalog, [c for gg in AUDIENCES.get(aud, []) for c in PRODUCT_GROUPS[gg]])
-            if p["price_vnd"] < cur["price_vnd"] and normalize_vn(p["unit"]) == normalize_vn(cur["unit"])
+            if int(p["price_vnd"]) < limit_vnd and normalize_vn(p["unit"]) == normalize_vn(cur["unit"])
         ]
         if not same_unit and _NEXT_GROUP.get(g):
-            same_unit = [p for p in _stocked(catalog, PRODUCT_GROUPS[_NEXT_GROUP[g]]) if p["price_vnd"] < cur["price_vnd"]]
+            same_unit = [p for p in _stocked(catalog, PRODUCT_GROUPS[_NEXT_GROUP[g]]) if int(p["price_vnd"]) < limit_vnd]
         if not same_unit:
+            anchor = ref_p or cur
             return CuratedAnswer(
                 "followup_cheaper",
-                f"Dạ, {short_name(cur)} ({fmt_vnd(cur['price_vnd'])}) đã là loại giá thấp nhất của nhóm này ạ.",
-                product_codes=[cur["product_code"]],
+                f"Dạ, {short_name(anchor)} ({fmt_vnd(anchor['price_vnd'])}) đã là loại giá thấp nhất của nhóm này ạ.",
+                product_codes=[anchor["product_code"]],
             )
-        cheaper = sorted(same_unit, key=lambda p: p["price_vnd"])
-    return _list_answer("followup_cheaper", f"Dạ, rẻ hơn {fmt_vnd(cur['price_vnd'])} có:", cheaper[:4])
+        cheaper = sorted(same_unit, key=lambda p: int(p["price_vnd"]))
+    head = (
+        f"Dạ đúng rồi ạ, ở trên có {short_name(ref_p)} giá {fmt_vnd(mentioned_vnd)}. Rẻ hơn {fmt_vnd(mentioned_vnd)} còn có:"
+        if ref_p is not None and mentioned_vnd is not None
+        else f"Dạ, rẻ hơn {fmt_vnd(limit_vnd)} có:"
+    )
+    return _list_answer("followup_cheaper", head, cheaper[:4])
 
 
 def _order_unit_missing(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
@@ -679,8 +744,12 @@ def match_followup(
     joined = " ".join(words)
     if joined in ("gia bao nhieu", "bao nhieu tien", "gia sao", "gia the nao", "gia nhu the nao", "bao nhieu", "gia bao nhieu vay", "gia bao nhieu a", "bao nhieu 1 hu", "gia sao a"):
         return _family_prices(ctx, catalog)
-    if _has(n, "re hon", "gia thap hon", "mem hon", "loai re", "re nhat") and len(words) <= 9 and not _has(n, "duong phen", "rong nho", "thach", "che", "be"):
-        return _cheaper(ctx, catalog)
+    if (
+        _has(n, "re hon", "gia thap hon", "mem hon", "loai re", "re nhat")
+        and len(words) <= 10
+        and not _has(n, "duong phen", "rong nho", "thach", "che", "be", "bao nhieu", "so voi", "hay re hon", "mac hon", "dat hon")
+    ):
+        return _cheaper(ctx, catalog, n=n)
     if _has(n, "cao hon", "dat hon", "mac hon", "cao cap hon") and len(words) <= 12 and not _has(n, "duong phen", "rong nho", "thach"):
         if hi := _higher_price(n, message, ctx, catalog):
             return hi

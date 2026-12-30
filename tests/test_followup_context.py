@@ -301,3 +301,30 @@ def test_age_does_not_hide_who_it_is_for(message, recipient, child_age):
 async def test_parent_age_still_gets_kids_products(appf):
     r = await _talk(appf, ["chị 30 tuổi mua cho bé 3 tuổi"])
     assert "trẻ em" in r[0]["reply"]
+
+
+@pytest.mark.asyncio
+async def test_gift_cheaper_uses_lowest_shown_price_and_stays_boxed(appf):
+    """Hỏi quà biếu rồi hỏi rẻ hơn phải lấy mốc thấp nhất vừa gợi ý (190k), không rơi sang chén lẻ 110k."""
+    r = await _talk(appf, [
+        "có món nào làm quà khong",
+        "còn loại khác rẻ hơn không",
+    ])
+    assert "190.000đ" in r[0]["reply"]
+    assert "190.000đ" in r[1]["reply"]
+    assert "240.000đ" not in r[1]["reply"]
+    assert "Chè Yến" not in r[1]["reply"]
+    assert any(p in r[1]["reply"] for p in ("70.000đ", "85.000đ", "95.000đ"))
+    assert not r[1]["draft_order"]
+
+    # Đối chứng: hỏi riêng hộp quà yến rẻ hơn vẫn ra KhaNest 240k; phản biện "ở trên có 190 rẻ hơn mà" xác nhận 190k và gợi hộp < 190k
+    r2 = await _talk(appf, [
+        "có món nào làm quà khong",
+        "riêng hộp quà yến có loại nào rẻ hơn không",
+        "ủa thấy ở trên có 190 rẻ hơn mà",
+    ])
+    assert "240.000đ" in r2[1]["reply"]
+    assert "190.000đ" in r2[2]["reply"]
+    assert "Chè Yến" not in r2[2]["reply"]
+    assert any(p in r2[2]["reply"] for p in ("70.000đ", "85.000đ", "95.000đ"))
+    assert not r2[2]["draft_order"]
