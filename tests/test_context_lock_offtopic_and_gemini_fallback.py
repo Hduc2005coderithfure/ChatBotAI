@@ -61,15 +61,15 @@ async def test_conv1_ambiguous_orders_context_lock_colleague_and_cancel_draft(lo
             r_hop = await client.post("/api/v1/chat/messages", json={"message": short_q})
             rep_hop = r_hop.json()["reply"]
             assert "Thạch" in rep_hop, f"Mất ngữ cảnh trên '{short_q}': {rep_hop}"
-            assert "70.000đ" in rep_hop or "216.000đ" in rep_hop
+            assert "77.000đ" in rep_hop or "238.000đ" in rep_hop
             assert "DTNest" not in rep_hop and "Yến chưng" not in rep_hop
 
-        # 4. 'đặt 1 hộp thạch rong nho đi' -> KHÔNG thêm nhầm Rong nho tách nước (DT-RT100), hỏi chọn 70k vs 216k
+        # 4. 'đặt 1 hộp thạch rong nho đi' -> KHÔNG thêm nhầm Rong nho tách nước (DT-RT100), hỏi chọn 77k vs 238k
         r_ord_thach = await client.post("/api/v1/chat/messages", json={"message": "đặt 1 hộp thạch rong nho đi"})
         b_ord_thach = r_ord_thach.json()
         assert b_ord_thach["draft_order"] is None
         assert "Rong nho tách nước" not in b_ord_thach["reply"]
-        assert "70.000đ" in b_ord_thach["reply"] and "216.000đ" in b_ord_thach["reply"]
+        assert "77.000đ" in b_ord_thach["reply"] and "238.000đ" in b_ord_thach["reply"]
 
         # 5. 'Biếu nhân viên' / 'biếu đồng nghiệp' -> hộp 240k-320k, KHÔNG hỏi lại 'ông bà, cha mẹ hay các bé'
         for q_col in ("Biếu nhân viên", "biếu đồng nghiệp"):
@@ -387,7 +387,7 @@ def test_gemini_sees_full_catalog_and_wrong_claims_are_caught():
 
     catalog = _seed_catalog()
     block = full_catalog_block(catalog)
-    assert "(44 mã" in block and "KN-YKC70 |" in block and "BJVVQ" in block and "HẾT HÀNG" in block
+    assert "(45 mã" in block and "KN-YKC70 |" in block and "BJVVQ" in block and "BJH15" in block and "HẾT HÀNG" in block
     assert contradicts_catalog("Dạ KhaNest chỉ có dòng đường phèn ạ.", catalog)
     assert contradicts_catalog("Dạ dòng không đường chưa có loại hũ lẻ ạ.", catalog)
     assert contradicts_catalog("- KhaNest - Yến chưng đường phèn 70ml: 40.000đ", catalog)
@@ -438,7 +438,7 @@ async def test_gemini_wrong_catalog_claim_falls_back_to_local(tmp_path: Path):
             await client.post("/api/v1/sessions", json={"reset": True})
             for text in ("Mình muốn mua mấy xị quà mang về quê biếu nhạc phụ gọn nhẹ", "KhaNest có những loại nào vậy"):
                 if text.startswith("KhaNest"):
-                    assert "DANH MỤC ĐẦY ĐỦ (44 mã" in seen_prompt[-1]
+                    assert "DANH MỤC ĐẦY ĐỦ (45 mã" in seen_prompt[-1]
                 body = (await client.post("/api/v1/chat/messages", json={"message": text})).json()
                 assert "chỉ có dòng yến đường phèn" not in body["reply"], body["reply"]
                 assert body["integration_mode"] != "gemini_direct_api", body

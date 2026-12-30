@@ -253,15 +253,20 @@ def plain_answer(
     if has("may hu|bao nhieu hu") and not has("ngay|tuan|tuoi") and (m := re.search(r"\((\d+) hũ\)", name)):
         return f"Dạ {name.split(' (')[0]} gồm {m[1]} hũ, giá {fmt_vnd(int(about['price_vnd']))} ạ.", ok
     parts: list[str] = []
-    if has("gia|bao nhieu tien|nhieu tien") and has("may hu|tui|to yen"):
+    asks_carry_bag = bool(re.search(r"(?<!\d )\b(?:tui|quai|xach)\b", n))
+    if has("gia|bao nhieu tien|nhieu tien") and (has("may hu|to yen") or asks_carry_bag):
         parts.append(f"giá {fmt_vnd(int(about['price_vnd']))}" + (f", gồm {m[1]} hũ" if (m := re.search(r"\((\d+) hũ\)", name)) else ""))
-    if has("tui|quai|xach") and re.search(r"hop (?:qua|\d|che)", nname):
+    if asks_carry_bag and re.search(r"hop (?:qua|che|[246]\b)", nname):
         parts.append("kèm quai hoặc túi xách nên đem biếu được luôn")
     if parts:
         return f"Dạ {name} {', '.join(parts)} ạ.", ok
     if has("phan tram|ti le|ty le|ham luong|to yen bao nhieu|bao nhieu to yen|bao nhieu yen") and not has("giam|uu dai|khuyen mai"):
-        if share := re.search(r"(\d+)%", str(about.get("ingredients") or "")):
-            return f"Dạ {name} có {share[1]}% tổ yến ạ.", ok
+        if share := re.search(
+            r"tổ yến[^,;.()]{0,35}?\((\d+)\s*%\)|(\d+)\s*%\s*(?:sợi\s+)?tổ yến",
+            str(about.get("ingredients") or ""),
+            re.IGNORECASE,
+        ):
+            return f"Dạ {name} có {share[1] or share[2]}% tổ yến ạ.", ok
         return MISS, missing
     if has("mo (?:nap|ra|hu|roi)|da mo|khui") and has("de|giu|bao quan|thi sao|bao lau|khong het"):
         return f"Dạ mở rồi thì mình giữ lạnh 4–8°C và dùng hết trong {'24 giờ' if code.startswith('KN-') else '24–48 giờ'} ạ." if yen and "che yen" not in nname else f"Dạ {str(about.get('storage_guide') or MISS).strip().rstrip('.')} ạ.", ok

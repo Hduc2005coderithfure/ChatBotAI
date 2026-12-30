@@ -713,10 +713,14 @@ def _r_attributes_and_specs(n: str, raw: str, catalog: CatalogStore) -> CuratedA
         for p in catalog.products:
             if not p.get("in_stock"):
                 continue
-            m = re.search(r"(\d{1,2})\s*%", str(p.get("ingredients") or ""))
+            m = re.search(
+                r"tổ yến[^,;.()]{0,35}?\((\d{1,2})\s*%\)|(\d{1,2})\s*%\s*(?:sợi\s+)?tổ yến",
+                str(p.get("ingredients") or ""),
+                re.IGNORECASE,
+            )
             if not m:
                 continue
-            val = int(m.group(1))
+            val = int(m.group(1) or m.group(2))
             if val > best_pct:
                 best_pct, best_prods = val, [p]
             elif val == best_pct:
@@ -1342,7 +1346,7 @@ def _r_price_list(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | No
             lines.append(f"- {label}: {fmt_vnd(lo)}" + (f" đến {fmt_vnd(hi)}" if hi != lo else ""))
     if not lines:
         return None
-    reply = "Dạ, giá niêm yết ạ:\n" + "\n".join(lines) + "\nAnh/chị muốn xem nhóm nào ạ?"
+    reply = "Dạ giá niêm yết:\n" + "\n".join(lines) + "\nAnh/chị xem nhóm nào ạ?"
     return CuratedAnswer("price_list", reply, product_codes=_in_stock(catalog, ["DT-YDP70", "DT-YDP70HQ", "DT-RT100"]))
 
 
@@ -1967,9 +1971,14 @@ def _r_line_short_list(
         if ok:
             out = [c for c in _BJ_CODES if c not in ok and catalog.get_by_code(c)]
             note = f" Vị {_bj_flavors(catalog, out)} đang tạm hết ạ." if out else ""
+            mix_note = (
+                f" Ngoài ra có hộp 15 túi mix 5 vị ({_price(catalog, 'BJH15')}/hộp)."
+                if _in_stock(catalog, ["BJH15"])
+                else ""
+            )
             return CuratedAnswer(
                 "short_baby_joy",
-                f"Dạ Baby Joy có {len(ok)} vị: {_bj_flavors(catalog, ok)}, cùng giá {_price(catalog, ok[0])}/hộp.{note} Bé nhà mình thích vị nào ạ?",
+                f"Dạ Baby Joy có {len(ok)} vị: {_bj_flavors(catalog, ok)}, cùng giá {_price(catalog, ok[0])}/hộp.{note}{mix_note} Bé nhà mình thích vị nào ạ?",
                 product_codes=ok[:3],
             )
     if (
@@ -2008,6 +2017,54 @@ def _r_product_knowledge(
             f"Giá {_price(catalog, 'DT-YTV70')}/hũ. Anh/chị muốn dùng thử hũ lẻ hay lấy lốc 6 hũ ạ?",
             product_codes=_in_stock(catalog, ["DT-YTV70", "DT-YTV70L6"]),
         )
+    is_order_cmd = "?" not in raw and bool(re.search(r"\b(?:dat|lay|mua|chot)\b", n))
+    if _has(n, "baby joy", "babyjoy", "nuoc trai cay") and _has(n, "15 tui", "hop 15", "mix 5 vi") and not is_order_cmd and stocked("BJH15"):
+        return CuratedAnswer(
+            "baby_joy_15_box",
+            f"Dạ bên em có hộp Baby Joy 15 túi ạ. Baby Joy - Hộp nước trái cây yến sào rong nho (15 Túi/Hộp) giá {_price(catalog, 'BJH15')}/hộp, "
+            "mix sẵn đủ 5 vị (dâu, xoài, vải, dưa lưới, việt quất), có tổ yến tươi (3,5g) và rong nho (500mg) ạ. Anh/chị lấy mấy hộp ạ?",
+            product_codes=["BJH15"],
+        )
+    if _has(n, "thach") and not is_order_cmd and not _has(n, "khac", "so sanh", "chenh"):
+        if (_has(n, "tao xanh", "vi tao xanh") or (_has(n, "vi tao", "tao") and not _has(n, "tao do"))) and stocked("TTRN"):
+            return CuratedAnswer(
+                "thach_tao_xanh",
+                f"Dạ vị táo xanh có trong dòng Thạch thanh rong nho Okinawa 3 vị (mix sẵn dâu, táo xanh, xoài): "
+                f"hộp 15 cây {_price(catalog, 'TTRN')}, túi lưới 500g {_price(catalog, 'TTRN500')}, túi 1kg {_price(catalog, 'TTRN1000')} ạ. Anh/chị chọn hộp hay túi ạ?",
+                product_codes=_in_stock(catalog, ["TTRN", "TTRN500", "TTRN1000"]),
+            )
+        if (_has(n, "vi cam") or (_has(n, "cam") and not _has(n, "mau cam", "hop cam", "cam on"))) and stocked("TM4V"):
+            return CuratedAnswer(
+                "thach_cam",
+                f"Dạ vị cam có trong Okinawa - Thạch mềm rong nho 4 vị (hộp 12 gói mix sẵn dâu, cam, xoài, vải), giá {_price(catalog, 'TM4V')}/hộp ạ. Anh/chị lấy mấy hộp ạ?",
+                product_codes=["TM4V"],
+            )
+        if _has(n, "vi gi", "nhung vi", "may vi", "vi nao", "gom nhung vi", "gom vi gi", "gom nhung gi"):
+            is_stick = _has(n, "thanh", "3 vi", "15 cay", "15 thanh", "500g", "500gr", "1000g", "1000gr", "1kg", "tui luoi")
+            is_soft = _has(n, "mem", "4 vi", "12 goi", "12 tui")
+            if is_stick and not is_soft and stocked("TTRN"):
+                return CuratedAnswer(
+                    "thach_thanh_flavors",
+                    f"Dạ thạch thanh rong nho Okinawa gồm 3 vị trái cây mix sẵn: dâu, táo xanh và xoài (30g/thanh). "
+                    f"Hộp 15 cây giá {_price(catalog, 'TTRN')}, túi lưới 500g {_price(catalog, 'TTRN500')}, túi 1kg {_price(catalog, 'TTRN1000')} ạ. Anh/chị chọn quy cách nào ạ?",
+                    product_codes=_in_stock(catalog, ["TTRN", "TTRN500", "TTRN1000"]),
+                )
+            if is_soft and not is_stick and stocked("TM4V"):
+                return CuratedAnswer(
+                    "thach_mem_flavors",
+                    f"Dạ thạch mềm rong nho Okinawa gồm 4 vị trái cây mix sẵn: dâu, cam, xoài và vải, "
+                    f"hộp 12 gói giá {_price(catalog, 'TM4V')} ạ. Anh/chị lấy mấy hộp ạ?",
+                    product_codes=["TM4V"],
+                )
+            if stocked("TTRN", "TM4V"):
+                return CuratedAnswer(
+                    "thach_all_flavors",
+                    "Dạ thạch rong nho Okinawa có 2 dòng mix sẵn vị trái cây ạ:\n"
+                    f"- Thạch thanh 3 vị (dâu, táo xanh, xoài): hộp 15 cây {_price(catalog, 'TTRN')}, túi 500g {_price(catalog, 'TTRN500')}, túi 1kg {_price(catalog, 'TTRN1000')}\n"
+                    f"- Thạch mềm 4 vị (dâu, cam, xoài, vải): hộp 12 gói {_price(catalog, 'TM4V')}\n"
+                    "Anh/chị muốn xem dạng thạch thanh hay thạch mềm ạ?",
+                    product_codes=["TTRN", "TM4V"],
+                )
     if (
         _has(n, "hu yen", "1 hu", "mot hu") and not other_line
         and _has(n, "nang bao nhieu", "bao nhieu g", "bao nhieu ml", "dung tich", "trong luong")

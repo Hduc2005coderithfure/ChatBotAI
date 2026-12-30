@@ -810,7 +810,10 @@ class CatalogStore:
             nname = p.get("_norm_name", "")
             if len(nname) >= 10 and f" {nname} " in padded:
                 return p
-        # Nhận diện nhanh các vị Baby Joy kể cả khi khách đảo thứ tự chữ ("nước trái cây yến sào Baby Joy vị dâu")
+        # Nhận diện nhanh các vị Baby Joy và hộp Baby Joy 15 túi kể cả khi khách đảo thứ tự chữ
+        if "baby joy" in norm_text or ("nuoc trai cay" in norm_text and "yen" in norm_text):
+            if re.search(r"\b15 tui\b|\bhop 15\b|\bmix 5 vi\b", norm_text):
+                return self.get_by_code("BJH15")
         if "baby joy" in norm_text:
             flavor_map = {
                 "vi dau": "BJVD",
@@ -1837,10 +1840,10 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
             (
                 "Các loại Thạch rong nho Okinawa hiện có",
                 (
-                    ("TTRN500", "Túi lưới 500g tiết kiệm dùng tại nhà"),
-                    ("TTRN", "Hộp 15 cây thạch thanh 3 vị rất được trẻ em yêu thích"),
-                    ("TTRN1000", "Túi lưới lớn 1kg siêu tiết kiệm đãi tiệc / gia đình"),
-                    ("TM4V", "Hộp 12 gói thạch mềm 4 vị trái cây mềm mịn"),
+                    ("TTRN500", "Túi lưới 500g (3 vị dâu, táo xanh, xoài) tiết kiệm dùng tại nhà"),
+                    ("TTRN", "Hộp 15 cây thạch thanh 3 vị (dâu, táo xanh, xoài) rất được trẻ em yêu thích"),
+                    ("TTRN1000", "Túi lưới lớn 1kg (3 vị dâu, táo xanh, xoài) siêu tiết kiệm đãi tiệc / gia đình"),
+                    ("TM4V", "Hộp 12 gói thạch mềm 4 vị (dâu, cam, xoài, vải) mềm mịn"),
                 ),
             ),
         ),
@@ -1874,11 +1877,12 @@ PRODUCT_LINE_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "display_name": "Nước trái cây Yến sào Rong nho Baby Joy",
         "intro": "thức uống giải khát dinh dưỡng kết hợp cốt trái cây tự nhiên cùng tổ yến sào và chiết xuất rong nho biển",
         "triggers": ("baby joy", "nuoc trai cay yen sao"),
-        "exclusions": ("vi dau", "vi dua luoi", "vi xoai", "vi vai", "vi viet quat", "thanh phan", "di ung"),
+        "exclusions": ("vi dau", "vi dua luoi", "vi xoai", "vi vai", "vi viet quat", "15 tui", "hop 15", "thanh phan", "di ung"),
         "groups": (
             (
-                "5 hương vị dòng Baby Joy tại Siêu thị DT",
+                "Các quy cách & hương vị dòng Baby Joy tại Siêu thị DT",
                 (
+                    ("BJH15", "Hộp 15 túi mix đủ 5 vị trái cây tiện lợi"),
                     ("BJVD", "Hương Dâu thơm ngọt"),
                     ("BJVDL", "Hương Dưa lưới thanh mát"),
                     ("BJVX", "Hương Xoài chín nhiệt đới"),
@@ -3466,8 +3470,8 @@ def build_contextual_quick_replies(
 
     if "thach thanh rong nho 3 vi" in norm_rep and "thach mem rong nho 4 vi" in norm_rep and "tui luoi" not in norm_rep:
         return [
-            {"label": "Đặt 1 Hộp 15 cây thạch thanh (70k)", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
-            {"label": "Đặt 1 Hộp 12 gói thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+            {"label": "Đặt 1 Hộp 15 cây thạch thanh (77k)", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
+            {"label": "Đặt 1 Hộp 12 gói thạch mềm 4 vị (238k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
             {"label": "Xem thêm dạng Túi lưới tiết kiệm", "message": "Cho mình xem thạch rong nho túi lưới"},
         ]
 
@@ -3475,7 +3479,7 @@ def build_contextual_quick_replies(
         return [
             {"label": "Đặt 2 Hộp Thạch thanh 3 vị 15 cây", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
             {"label": "Đặt 2 Túi lưới 500g tiết kiệm", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho túi lưới 500gr"},
-            {"label": "Đặt 1 Hộp Thạch mềm 4 vị (216k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+            {"label": "Đặt 1 Hộp Thạch mềm 4 vị (238k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
         ]
 
     if "hu le hay" in norm_rep and "hop qua 6 hu" in norm_rep and "khanest" in norm_rep and "dtnest" in norm_rep:
@@ -3595,8 +3599,19 @@ def _browse_detail_buttons():
     return [{'label': label, 'message': label + ' sản phẩm này'} for label in ('Thành phần', 'Cách dùng')] + [_browse_buttons([])[0]]
 
 def product_flavor_reply(product: dict) -> str:
-    if product["product_code"] == "TM4V":
-        return "Dạ thạch mềm rong nho là hộp 12 gói gồm sẵn 4 vị trái cây ạ. Tên từng vị em xin phép kiểm tra lại với bộ phận kho rồi báo anh/chị ngay ạ."
+    code = product["product_code"]
+    if code in ("TTRN", "TTRN500", "TTRN1000"):
+        return (
+            "Dạ Thạch thanh rong nho Okinawa gồm sẵn 3 vị trái cây mix chung là dâu, táo xanh và xoài "
+            "(30g/thanh, bên em chưa tách bán riêng lẻ từng vị) ạ."
+        )
+    if code == "TM4V":
+        return (
+            "Dạ Thạch mềm rong nho Okinawa là hộp 12 gói gồm sẵn 4 vị trái cây: dâu, cam, xoài và vải "
+            "(mix chung trong hộp, chưa tách bán riêng từng vị) ạ."
+        )
+    if code == "BJH15":
+        return "Dạ Baby Joy hộp 15 túi gồm sẵn 5 vị trái cây: dâu, xoài, vải, dưa lưới và việt quất ạ."
     return f"Dạ về vị của {product['product_name']}, em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ."
 
 

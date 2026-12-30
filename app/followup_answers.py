@@ -18,7 +18,7 @@ from app.curated_answers import CuratedAnswer, _has, _r_rong_nho_prep, fmt_vnd, 
 
 # Nhóm sản phẩm theo đối tượng và quy cách, theo thứ tự hiển thị.
 PRODUCT_GROUPS: dict[str, list[str]] = {
-    "baby_joy": ["BJVD", "BJVDL", "BJVX", "BJVV", "BJVVQ"],
+    "baby_joy": ["BJVD", "BJVDL", "BJVX", "BJVV", "BJVVQ", "BJH15"],
     "kids_single": ["KN-YKT70", "KN-YKC70", "DT-YK70", "DT-STK70", "BJVD"],
     "kids_multi": ["KN-YKT70L6", "KN-YKC70L6", "DT-YK70C", "DT-YK70L6", "DT-YK70HQ", "DT-STK70C4"],
     "adult_single": ["KN-YDP70", "DT-YDP70", "DT-YKD70", "DT-YTV70", "DT-YDT70"],
@@ -1300,8 +1300,8 @@ _NOT_SOLD_NAMES = {"hong sam": "yến hồng sâm", "khong sam": "yến hồng s
 
 
 def clause_quantity(c: str) -> int | None:
-    # "hộp quà 6 hũ", "khay 4 hũ", "hộp 12 gói", "thạch 3 vị": số đi kèm quy cách, không phải số lượng mua.
-    c = re.sub(r"\b((?:hop qua|hop|loc|khay|set|tui)\b(?: \w+){0,5}?) \(?\d{1,2} (?:hu|chen|goi|cay|vi)\b\)?", r"\1", c)
+    # "hộp quà 6 hũ", "khay 4 hũ", "hộp 12 gói", "hộp 15 túi", "thạch 3 vị": số đi kèm quy cách, không phải số lượng mua.
+    c = re.sub(r"\b((?:hop qua|hop|loc|khay|set|tui)\b(?: \w+){0,5}?) \(?\d{1,2} (?:hu|chen|goi|cay|vi|tui|thanh)\b\)?", r"\1", c)
     c = re.sub(r"\b\d (?:vi)\b", " ", c)
     for pat in (_SET_RE, _QTY_RE, _BARE_QTY_RE):
         m = pat.search(c)
@@ -2437,8 +2437,9 @@ def talk_answer(
 
     if len(refs) == 1 and re.fullmatch(r"(?:(?:con|co|cho xem) )?vi (?:nao )?khac(?: nua)?(?: khong)?", n):
         product = catalog.get_by_code(refs[0])
-        if product and "baby joy" not in product["_norm_name"]:
-            return ans("flavor", product_flavor_reply(product), refs, "CONSULT_MISSING_FIELD")
+        if product and ("baby joy" not in product["_norm_name"] or product["product_code"] == "BJH15"):
+            flv_rep = product_flavor_reply(product)
+            return ans("flavor", flv_rep, refs, "CONSULT_MISSING_FIELD" if "kiểm tra lại" in flv_rep else "CONSULTING")
 
     # ----- Đơn đã tới đâu -----
     if items and has(r"(?:don|hang) (?:\w+ ){0,5}?(?:toi dau|den dau|o dau|chot chua|xong chua|giao chua|tinh trang)|tinh trang don|chot chua|da chot|co giao chua|giao chua|dat duoc chua"):
@@ -2996,13 +2997,14 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
         r"|giam bao nhieu|giam duoc|giam con|voucher|ma giam|khuyen mai|uu dai|dtfood|khachmoi"
         r"|brix|chiu nhiet|hop kim|sialic|protein|noi hap|ap suat|chan yen kho|vun yen|dong lon"
         r"|bao nhieu hat|bao nhieu qua|may hat sen|may qua tao|nam trong muc|vua tien|con du|du may k|thua bao nhieu"
+        r"|vi gi|nhung vi|may vi|vi nao|gom nhung"
     ):
         return None
     if (is_price or list_formats or context_price) and re.search(r"\b500\s*g\b", n) and re.search(r"\b1000\s*g\b|\b1\s*kg\b", n):
         return None
 
     # Một số câu hỏi báo giá theo số lượng phải tiếp tục đi qua luồng tính đơn.
-    packs = re.sub(r"(\b(?:khay|loc|hop)\b(?: \w+){0,9}?) (?:2|4|5|6|12|15) (?:hu|goi|chen|cay)\b", r"\1", n)
+    packs = re.sub(r"(\b(?:khay|loc|hop)\b(?: \w+){0,9}?) (?:2|4|5|6|12|15) (?:hu|goi|chen|cay|tui|thanh)\b", r"\1", n)
     if is_price and (asks(r"tong|het tat ca|tinh tien|bao nhieu (?:khau phan|nguoi|lan)|may (?:nguoi|lan|khau phan)") or re.search(r"\b(?:[2-9]|\d{2,3}) (?:hu|hop|khay|loc|goi|tui|chen|tho)\b", packs)):
         return None
     if is_price and (is_percent or is_storage or is_usage or is_unknown_amount):
@@ -3059,10 +3061,14 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
             base_p = catalog.get_by_code(b) or p0
             if base_p["product_code"] in seen_lines:
                 continue
-            m_pct = re.search(r"(\d{1,2})\s*%", str(base_p.get("ingredients") or ""))
+            m_pct = re.search(
+                r"tổ yến[^,;.()]{0,35}?\((\d{1,2})\s*%\)|(\d{1,2})\s*%\s*(?:sợi\s+)?tổ yến",
+                str(base_p.get("ingredients") or ""),
+                re.IGNORECASE,
+            )
             if m_pct:
                 seen_lines.add(base_p["product_code"])
-                cmp_rows.append((base_p, int(m_pct.group(1))))
+                cmp_rows.append((base_p, int(m_pct.group(1) or m_pct.group(2))))
         if len(cmp_rows) >= 2:
             cmp_rows.sort(key=lambda x: x[1], reverse=True)
             top_p, top_pct = cmp_rows[0]
@@ -3476,7 +3482,7 @@ def overview_answer(message: str, catalog: CatalogStore, refs: list[str], *, in_
 # ==================== TÁCH & GHÉP CÂU HỎI NHIỀU Ý ====================
 
 _MULTI_SKU_RE = re.compile(
-    r"\b(?:KN|DT|KS)-[A-Z0-9]+\b|\b(?:CYRN|CYNV|CYH2|CYH4|HCYTT|BJVDL|BJVVQ|BJVD|BJVX|BJVV|TTRN1000|TTRN500|TTRN|TM4V)\b"
+    r"\b(?:KN|DT|KS)-[A-Z0-9]+\b|\b(?:CYRN|CYNV|CYH2|CYH4|HCYTT|BJH15|BJVDL|BJVVQ|BJVD|BJVX|BJVV|TTRN1000|TTRN500|TTRN|TM4V)\b"
 )
 _MULTI_PURE_WEB_RE = re.compile(
     r"^(?:(?:voi|va|con|cho|minh|em|toi|xin|xem|them|gui|dia chi|trang|link|web|website|shop|ben|nha|nhe|luon|hinh|tho|nay|bang gia|du|de|tham khao|a|cua) ?)+$"

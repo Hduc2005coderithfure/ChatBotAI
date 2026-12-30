@@ -151,3 +151,18 @@ Toàn bộ sản phẩm Yến chưng hũ 70ml của D&T Group cam kết sử d�
    - Tuyệt đối không bán, chia sẻ hay cho thuê thông tin cá nhân của khách hàng (*Họ tên, Địa chỉ, Điện thoại, Email, thông tin đơn hàng*) cho bất kỳ bên thứ ba nào khác vì mục đích thương mại.
    - Chỉ sử dụng nội bộ để hỗ trợ khách hàng, xử lý đơn hàng, cung cấp cho đối tác ký hợp đồng thực hiện một phần dịch vụ (như vận chuyển) hoặc khi cơ quan pháp luật yêu cầu.
    - Dữ liệu được lưu trữ bảo mật và khách hàng có quyền yêu cầu tiếp cận, chỉnh sửa hoặc xóa thông tin cá nhân bất cứ lúc nào qua email `info@dtvietnam.com` hoặc hotline `0258.222.6999`.
+
+---
+
+## 8. Quy cách & Hương vị Dòng Thạch Rong Nho Okinawa và Baby Joy Hộp 15 Túi (`sieuthidt.com`)
+
+- **Okinawa – Thạch thanh rong nho 3 vị (`TTRN`, `TTRN500`, `TTRN1000`):**
+  - Gồm **3 vị trái cây mix sẵn** trong mỗi hộp/túi: **vị dâu, vị táo xanh, vị xoài** (`30g/thanh`; không tách bán riêng lẻ từng vị).
+  - Thành phần công bố: Nước, Đường, Rong nho `3g`, Nước cốt trái cây (xoài, táo, dâu `300mg`), Taurine, Lysine, Bột rau câu dẻo, Carrageenan, Canxi, hương trái cây tổng hợp.
+  - Quy cách & giá bán trên `sieuthidt.com`: Hộp 15 cây (`TTRN`): **`77.000đ`**; Túi lưới `500gr` (`TTRN500`): **`66.000đ`**; Túi lưới `1000gr` (`TTRN1000`): **`132.000đ`**.
+- **Okinawa – Thạch mềm rong nho 4 vị (`TM4V`):**
+  - Gồm **4 vị trái cây mix sẵn** trong hộp `12 gói/túi`: **vị dâu, vị cam, vị xoài, vị vải** (giá **`238.000đ/hộp`**, hạn sử dụng `2 năm`, bảo quản nơi khô thoáng dưới `30°C` hoặc bảo quản lạnh).
+  - Thành phần công bố: Nước trái cây từ nước ép trái cây cô đặc (`75%`), chiết xuất rong nho (`5%`), đường phèn (`5%`), Carrageenan (`1%`), bột Konjac (`0,16%`), Canxi (`700mg`), Vitamin D3, hương trái cây tổng hợp.
+- **Baby Joy – Hộp nước trái cây yến sào rong nho 15 Túi/Hộp (`BJH15`):**
+  - Hộp `15 Túi/Hộp` mix sẵn đủ **5 vị**: **vị dâu, vị xoài, vị vải, vị dưa lưới, vị việt quất**, giá **`330.000đ/hộp`**.
+  - Thành phần công bố: Nước, Đường, Tổ yến tươi (`3,5g`), Chiết xuất trái cây tương ứng từng vị (`2,5g`), Rong nho (`500mg`).

@@ -186,7 +186,7 @@ def _read_swap(n: str, ctx: dict, draft: dict | None, catalog: CatalogStore) -> 
     if len(hits) != 1:
         return None
     old_code, new_code, have = source['product_code'], hits[0]['product_code'], cart[source['product_code']]
-    size = re.sub(r'\b(?:[24] chen|5 goi|12 goi|15 cay|6 hu|4 hu)\b', '', after)
+    size = re.sub(r'\b(?:[24] chen|5 goi|12 goi|15 cay|15 tui|15 thanh|6 hu|4 hu)\b', '', after)
     if part and part < have:
         return CartOp('set', old_code, have - part), CartOp('set', new_code, cart.get(new_code, 0) + (clause_quantity(size) or part))
     return CartOp('remove', old_code, None), CartOp('set', new_code, cart.get(new_code, 0) + (clause_quantity(size) or have))
@@ -196,11 +196,11 @@ def _find_products(n: str, raw: str, message: str, ctx: dict, draft: dict | None
     """Món khách đang nói: thuộc tính trong tin trước, rồi món đang nói tới, rồi giỏ."""
     a = phrase_attrs(n, {int(p['price_vnd']) for p in catalog.products})
     # Quy cách đóng gói là thuộc tính của SKU, không phải số lượng đặt.
-    pack = re.search(r"\b(?:hop|loc|khay)(?: \w+){0,5}? (\d+) (hu|goi|cay|chen)\b", raw)
-    if not pack and (pack := re.search(r"\bloai (\d+) (hu|goi|cay|chen)\b", raw)) and not re.search(r"\b(?:lay|mua|them|dat|cho) (?:\w+ )?loai\b", raw):
+    pack = re.search(r"\b(?:hop|loc|khay)(?: \w+){0,5}? (\d+) (hu|goi|cay|chen|tui|thanh)\b", raw)
+    if not pack and (pack := re.search(r"\bloai (\d+) (hu|goi|cay|chen|tui|thanh)\b", raw)) and not re.search(r"\b(?:lay|mua|them|dat|cho) (?:\w+ )?loai\b", raw):
         a['kind'] = None  # "loại 6 hũ": cỡ hộp hay lốc, không phải 6 hũ lẻ
     if not pack and (m := re.search(r"\bhop (2|4|5|12|15)\b(?! *(?:hop|loc|phan|tuoi|k\b))", raw)) and not re.search(r"\b(?:lay|mua|cho|them|dat) (?:\w+ )?hop \d", raw):
-        unit = {'2': 'chen', '4': 'chen', '5': 'goi', '12': 'goi', '15': 'cay'}[m[1]]
+        unit = {'2': 'chen', '4': 'chen', '5': 'goi', '12': 'goi', '15': 'tui' if 'baby joy' in n or 'nuoc trai cay' in n else 'cay'}[m[1]]
         pack = re.match(r"(\d+) (\w+)", f"{m[1]} {unit}")
         a['kind'] = 'hop'
     if pack:
@@ -215,12 +215,12 @@ def _find_products(n: str, raw: str, message: str, ctx: dict, draft: dict | None
     basis = focus or (refs[0] if len(refs) == 1 else None) or (in_cart[0] if not refs and len(in_cart) == 1 else None)
     if basis and product_kind(basis) == 'goi' and re.search(r'\b(?:tui|toi)\b', raw) and not a.get('lines'):
         a['kind'] = 'goi'
-    if not pack and a.get('lines') and (m := re.search(r'\b(\d+) (goi|chen|cay)\b', raw)) and any(f'{m[1]} {m[2]}' in normalize_vn(p['product_name'] + ' ' + p['unit']) and (p in in_cart or product_kind(p) == 'hop') for p in in_cart + refs) and (
+    if not pack and a.get('lines') and (m := re.search(r'\b(\d+) (goi|chen|cay|tui|thanh)\b', raw)) and any(f'{m[1]} {m[2]}' in normalize_vn(p['product_name'] + ' ' + p['unit']) and (p in in_cart or product_kind(p) == 'hop') for p in in_cart + refs) and (
         re.search(r'\b(?:bot|bo|xoa|khong lay|con)\b', n) or len(re.findall(r'\b\d+\b', raw)) > 1
     ):
         pack, a['kind'] = m, 'hop'  # "bỏ chè 2 chén": nói cỡ của hộp đang có trong giỏ
     if not pack and price_question and not re.search(r'\bzip\b', n):
-        pack = re.search(r'\b(\d+) (goi|cay|chen)\b', raw)
+        pack = re.search(r'\b(\d+) (goi|cay|chen|tui|thanh)\b', raw)
         if not pack and a.get('lines') and 'che' in a['lines']:
             pack = re.search(r'\bhop (\d+)\b', raw + ' chen')
             if pack:
