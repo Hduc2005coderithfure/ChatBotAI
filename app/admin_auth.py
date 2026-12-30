@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse, Response
 from app.rate_limit import SlidingWindowRateLimiter
 from app.system_status_api import FORWARDING_HEADERS, LOOPBACK_HOSTS
 
-PROTECTED_PREFIXES = ("/admin", "/api/v1/admin")
+PROTECTED_PREFIXES = ("/admin", "/api/v1/admin", "/docs", "/redoc", "/openapi.json")
 REALM = 'Basic realm="Quan tri Sieu thi DT", charset="UTF-8"'
 
 

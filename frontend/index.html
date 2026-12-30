@@ -7,7 +7,7 @@
   <meta name="description" content="Trợ lý tư vấn và hỗ trợ khách hàng Siêu thị DT – Yến sào, rong nho Okinawa và đặt hàng trực tuyến." />
   <title>Siêu thị DT: yến sào và rong nho Khánh Hòa</title>
   <link rel="icon" href="/static/media/brand/dt-group-logo.png" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=20261229_3" />
+  <link id="main-stylesheet" rel="stylesheet" href="/static/css/styles.css?v=20261229_3" onerror="(function(el){var n=+(el.dataset.r||0);if(n>=3)return;el.dataset.r=n+1;setTimeout(function(){el.href='/static/css/styles.css?v=20261229_3&r='+(n+1);},400*(n+1));})(this)" />
 </head>
 <body>
   <div class="app-shell">
@@ -156,6 +156,17 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=20261230_1"></script>
+  <script>
+    (function loadAppScript(attempt) {
+      var s = document.createElement("script");
+      s.src = "/static/js/app.js?v=20261230_1" + (attempt > 0 ? "&r=" + attempt : "");
+      s.onerror = function () {
+        if (attempt >= 3) return;
+        var delays = [400, 900, 1500];
+        setTimeout(function () { loadAppScript(attempt + 1); }, delays[attempt] || 1500);
+      };
+      document.body.appendChild(s);
+    })(0);
+  </script>
 </body>
 </html>
