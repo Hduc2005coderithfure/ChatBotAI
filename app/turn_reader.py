@@ -914,7 +914,7 @@ _ORDER_TALK = (
     # "…, cái hộp Khasea vẫn để nguyên giúp em": món không đổi thì không đọc thành món cần sửa
     (r"(?<=[^,;]{6})[,;]\s*(?:còn |cái |món )*(?!\s|giỏ|đơn|tên|số|sđt|địa chỉ)[^,;.]{2,40}? (?:vẫn |thì |cứ )*(?:để|giữ) nguyên\b[^,;.]*", ""),
     # "chọn nhầm quy cách rồi: vẫn yến đường phèn DTNest nhưng thay khay bằng 1 hộp quà" -> "đổi khay sang 1 hộp quà"
-    (rf"^.*?\b(?:thay|đổi) ((?:cái |món )?{_UNIT_SAID}(?: [^\W\d_]+){{0,5}}?) (?:bằng|thành|qua) (?=(?:\d+|một) {_UNIT_SAID}\b)", r"đổi \1 sang "),
+    (rf"^(?!.*\b(?:bớt|thêm|bỏ|xóa|xoá|rút|giảm|lấy|đặt|mua)\b[^,.;]*[,;]).*?\b(?:thay|đổi) ((?:cái |món )?{_UNIT_SAID}(?: [^\W\d_]+){{0,5}}?) (?:bằng|thành|qua) (?=(?:\d+|một) {_UNIT_SAID}\b)", r"đổi \1 sang "),
 )
 
 

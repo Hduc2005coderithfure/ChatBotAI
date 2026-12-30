@@ -3606,6 +3606,8 @@ class MvpBusinessEngine:
                 invalid_phone=None, extracted_addr=None, raw_message=message,
             )
             result["reply"] = "Dạ em đã bỏ hết món khỏi giỏ ạ. Khi nào cần mình cứ nhắn em nhé."
+            if not (result.get("draft_order") or {}).get("items"):
+                result["business_state"] = "CONSULTING"
             return result
 
         # "không, loại lốc kia nha" sau khi vừa báo giá lốc: đổi món trong giỏ sang đúng món vừa báo, giữ số lượng
@@ -4555,6 +4557,7 @@ class MvpBusinessEngine:
                     reply = result["reply"] if cart else "Dạ em đã bỏ hết món khỏi giỏ ạ."
                     if not cart:
                         ctx.update(active_product_codes=[], last_product_codes=[], active_product_line=None, talk_focus=None)
+                        result["business_state"] = "CONSULTING"
                 elif cart and not warnings:
                     reply = f"Dạ đơn mình đang có {draft_brief(draft)}. {draft_next_step(draft)}"
                 if warnings:
@@ -4631,9 +4634,15 @@ class MvpBusinessEngine:
         ctx["talk_if"] = [[op.op, op.code, op.qty] for op in reading.cart_ops]
         await self._save_ctx(session_id, ctx)
         if empty:
-            return self._plain_talk(session_id, f"Dạ {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). " + (
+            out = self._plain_talk(session_id, f"Dạ {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao). " + (
                 "Số lượng này bên em có báo giá sỉ riêng, anh/chị cho em số điện thoại để Phòng Kinh doanh gọi lại nhé." if max(row["qty"] for row in rows) >= 20
                 else "Anh/chị muốn em lên đơn vậy không ạ?"), draft)
+            out["images"] = [
+                im for row in rows[:2]
+                if (prod := catalog.get_by_code(row["product_code"]))
+                for im in build_product_gallery_items(prod, max_images=1)
+            ]
+            return out
         return self._plain_talk(session_id, f"Dạ nếu vậy thì đơn là {names}: {format_vnd(ev['subtotal_vnd'])}{cut} (chưa gồm phí giao) ạ. Anh/chị muốn em sửa đơn vậy không ạ?", draft)
 
     async def answer_total(self, session_id: str) -> dict[str, Any] | None:
