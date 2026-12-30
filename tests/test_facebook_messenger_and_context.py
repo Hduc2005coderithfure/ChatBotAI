@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 
 from app.config import Settings
+from app.facebook_messenger import FB_ICE_BREAKERS, setup_messenger_welcome
 from app.main import create_app
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -609,3 +610,111 @@ async def test_staff_reply_in_page_inbox_pauses_bot_but_bot_echo_does_not(fb_app
         n_before = len(sent)
         await post(_fb_event({"sender": {"id": "PSID_B"}, "recipient": {"id": "PAGE_DT_01"}, "message": {"mid": "m_b4", "text": "ok em"}}))
         assert len(sent) == n_before
+
+
+def _get_started_body(psid: str) -> tuple[bytes, dict[str, str]]:
+    return _sign_fb_body(
+        {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": psid},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "postback": {"title": "Bắt đầu", "payload": "GET_STARTED"},
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_started_bot_greets_first_without_fake_customer_message(fb_app):
+    sent = fb_app.state.sent_to_graph_api
+    transport = httpx.ASGITransport(app=fb_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        raw, hdr = _get_started_body("USER_MOI_MO_CHAT")
+        assert (await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)).status_code == 200
+
+        assert len(sent) == 1
+        message = sent[0]["payload"]["message"]
+        assert message["text"].startswith("Siêu thị DT chào anh/chị")
+        assert message["quick_replies"]
+        assert all(len(q["title"]) <= 20 for q in message["quick_replies"])
+
+        # Khách chưa nhắn gì nên lịch sử chỉ có câu chào của bot, và không có giỏ
+        sid = next(s for s, p in fb_app.state.fb_session_psids.items() if p == "USER_MOI_MO_CHAT")
+        history = await fb_app.state.storage.get_session_history(sid)
+        assert [m["role"] for m in history] == ["assistant"]
+        assert await fb_app.state.storage.get_active_draft(sid) is None
+
+
+@pytest.mark.asyncio
+async def test_get_started_stays_silent_when_staff_took_over(fb_app):
+    sent = fb_app.state.sent_to_graph_api
+    transport = httpx.ASGITransport(app=fb_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        raw, hdr = _get_started_body("USER_CO_NHAN_VIEN")
+        await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)
+        sid = next(s for s, p in fb_app.state.fb_session_psids.items() if p == "USER_CO_NHAN_VIEN")
+        await fb_app.state.storage.set_human_takeover(sid, True)
+        sent.clear()
+        await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)
+        assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_setup_messenger_welcome_registers_get_started_button():
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200 if len(calls) == 1 else 400, json={"result": "success"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        real = Settings(FB_PAGE_ACCESS_TOKEN="EAA_gia_lap", FB_GRAPH_API_VERSION="v21.0")
+        assert await setup_messenger_welcome(real, client) is True
+        body = json.loads(calls[0].content)
+        assert calls[0].url.path == "/v21.0/me/messenger_profile"
+        assert body["get_started"] == {"payload": "GET_STARTED"}
+        assert len(body["greeting"][0]["text"]) <= 160
+        questions = body["ice_breakers"][0]["call_to_actions"]
+        assert len(questions) == 3
+        assert all(len(q["question"]) <= 80 and q["payload"] == f"ASK|{q['question']}" for q in questions)
+        # Facebook từ chối thì báo lỗi trong log, không làm hỏng server
+        assert await setup_messenger_welcome(real, client) is False
+        # Token thử không được gọi ra ngoài
+        assert await setup_messenger_welcome(Settings(FB_PAGE_ACCESS_TOKEN="test_token"), client) is False
+        assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,expected", list(zip(FB_ICE_BREAKERS, ("Đường phèn", "Hộp quà", "miễn phí ship"))))
+async def test_ice_breaker_is_answered_directly(fb_app, question, expected):
+    sent = fb_app.state.sent_to_graph_api
+    raw, hdr = _sign_fb_body(
+        {
+            "object": "page",
+            "entry": [
+                {
+                    "id": "PAGE_DT_01",
+                    "messaging": [
+                        {
+                            "sender": {"id": "USER_CHAM_CAU_HOI"},
+                            "recipient": {"id": "PAGE_DT_01"},
+                            "postback": {"title": question, "payload": f"ASK|{question}"},
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fb_app), base_url="http://testserver") as client:
+        assert (await client.post("/api/v1/webhooks/facebook", content=raw, headers=hdr)).status_code == 200
+    assert expected in sent[0]["payload"]["message"]["text"]
+    sid = next(s for s, p in fb_app.state.fb_session_psids.items() if p == "USER_CHAM_CAU_HOI")
+    assert await fb_app.state.storage.get_active_draft(sid) is None

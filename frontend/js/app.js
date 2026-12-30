@@ -355,6 +355,9 @@
     { label: "Quà biếu", message: "Cho mình xem hộp quà yến" },
   ];
 
+  const WELCOME_TEXT =
+    "Siêu thị DT chào anh/chị ạ. Em là trợ lý AI, hỗ trợ anh/chị 24/7. Anh/chị tìm món cho gia đình, cho bé hay làm quà biếu ạ?";
+
   function handleQuickReplyClick(item) {
     if (!item) return;
     if (item.action === "open_image_picker") {
@@ -552,11 +555,7 @@
 
   function renderWelcomeIfEmpty() {
     if (els.chatMessages.children.length === 0) {
-      appendMessageBubble(
-        "assistant",
-        "Dạ em là trợ lý AI của Siêu thị DT, hỗ trợ mình 24/7 ạ. Anh/chị tìm món cho gia đình, cho bé hay làm quà biếu ạ?",
-        { quickReplies: WELCOME_QUICK_REPLIES }
-      );
+      appendMessageBubble("assistant", WELCOME_TEXT, { quickReplies: WELCOME_QUICK_REPLIES });
       renderSmartSuggestions("", "CONSULTING", [], WELCOME_QUICK_REPLIES);
     }
   }
@@ -572,6 +571,10 @@
     els.chatMessages.innerHTML = "";
     document.body.classList.remove("in-chat");
     if (Array.isArray(messages) && messages.length > 0) {
+      // Câu chào chỉ có trên trang, không nằm trong lịch sử: vẽ lại để không biến mất sau tin đầu của khách
+      if (messages[0].role === "user") {
+        appendMessageBubble("assistant", WELCOME_TEXT, { createdAt: messages[0].created_at });
+      }
       messages.forEach(function (m) {
         appendMessageBubble(m.role, m.content, {
           createdAt: m.created_at,

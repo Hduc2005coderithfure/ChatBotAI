@@ -123,6 +123,12 @@ def drop_cached_fb_attachment_id(token: str, image_url: str) -> None:
                 pass
 
 
+# Hiện trên màn hình chờ khi khách mới mở khung chat (Facebook giới hạn 160 ký tự)
+FB_WELCOME_TEXT = "Siêu thị DT chào anh/chị ạ. Bên em có yến chưng sẵn, hộp quà yến và rong nho Khánh Hòa. Anh/chị cần tìm món nào ạ?"
+# Câu khách định hỏi, hiện sẵn để khách chạm là gửi (Facebook cho tối đa 4 câu, mỗi câu 80 ký tự)
+FB_ICE_BREAKERS = ("Shop có những loại yến nào?", "Tư vấn giúp mình hộp quà biếu", "Phí giao hàng thế nào?")
+
+
 def verify_fb_signature(
     raw_body: bytes,
     signature_header: str | None,
@@ -762,6 +768,36 @@ async def send_facebook_messages(
         "attachment_cache_hits": cache_hits,
         "errors": errors,
     }
+
+
+async def setup_messenger_welcome(settings: Settings, http_client: httpx.AsyncClient) -> bool:
+    """Bật lời chào, 3 câu hỏi bấm sẵn và nút "Bắt đầu" của Fanpage cho khách mới mở khung chat."""
+    token = (settings.FB_PAGE_ACCESS_TOKEN or "").strip()
+    if not token.startswith("EAA"):
+        return False
+    try:
+        resp = await http_client.post(
+            f"https://graph.facebook.com/{settings.FB_GRAPH_API_VERSION}/me/messenger_profile",
+            json={
+                "get_started": {"payload": "GET_STARTED"},
+                "greeting": [{"locale": "default", "text": FB_WELCOME_TEXT}],
+                "ice_breakers": [
+                    {
+                        "locale": "default",
+                        "call_to_actions": [{"question": q, "payload": f"ASK|{q}"} for q in FB_ICE_BREAKERS],
+                    }
+                ],
+            },
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Chưa bật được lời chào và câu hỏi bấm sẵn trên Messenger: %s", type(exc).__name__)
+        return False
+    if not 200 <= resp.status_code < 300:
+        logger.warning("Chưa bật được lời chào và câu hỏi bấm sẵn trên Messenger | status=%s body=%s", resp.status_code, resp.text[:300])
+        return False
+    logger.info("Đã bật lời chào và câu hỏi bấm sẵn trên Messenger")
+    return True
 
 
 async def prewarm_facebook_image_attachments(
