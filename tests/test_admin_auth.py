@@ -79,8 +79,19 @@ async def test_no_password_blocks_tunnel(tmp_path: Path):
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://t"
     ) as c:
-        assert (await c.get("/api/v1/admin/sessions", headers=TUNNEL)).status_code == 403
+        for path in ("/api/v1/admin/sessions", "/admin", "/docs", "/redoc", "/openapi.json"):
+            assert (await c.get(path, headers=TUNNEL)).status_code == 403, path
         assert (await c.get("/api/v1/admin/sessions")).status_code == 200
+        assert (await c.get("/docs")).status_code == 200
+        assert (await c.get("/openapi.json")).status_code == 200
+        assert (await c.get("/api/v1/health", headers=TUNNEL)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+async def test_api_docs_protected_over_tunnel_with_password(client_with_pw, path):
+    assert (await client_with_pw.get(path, headers=TUNNEL)).status_code == 401
+    assert (await client_with_pw.get(path, headers={**TUNNEL, **_basic("quanly", "matkhau-test")})).status_code == 200
 
 
 @pytest.mark.smoke
