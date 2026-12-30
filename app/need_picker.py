@@ -855,9 +855,16 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             return say("need_count", f"Dạ {fmt_vnd(int(cap))} lấy được tối đa {count} {_LABEL[unit[1]]} {p['product_name']}: {count} × {fmt_vnd(int(p['price_vnd']))} = {fmt_vnd(count * int(p['price_vnd']))} (chưa gồm phí giao) ạ. Mình lấy mấy {_LABEL[unit[1]]} ạ?", [p])
     if re.search(r"\b(?:may|bao nhieu|bao|bn|so) (?:gam|gram|g)\b", n) and re.search(r"\b(?:duong|ngot|isomalt|iso)\b", n) and shown:
         asked = _hits(_KIND_RES, n)
-        near = [p for p, _ in shown if product_kind(p) in asked] or [p for p, _ in shown]
+        asked_lines = _lines_in(n)
+        if asked_lines:
+            near = [p for p, _ in shown if product_line(p) in asked_lines and (not asked or product_kind(p) in asked)]
+            if not near:
+                near = [p for p in catalog.products if p.get("in_stock") and product_line(p) in asked_lines and (not asked or product_kind(p) in asked)][:1]
+        else:
+            near = [p for p, _ in shown if product_kind(p) in asked] or [p for p, _ in shown]
         sick = " Đang uống thuốc hoặc điều trị thì mình hỏi bác sĩ điều trị trước khi dùng nhé." if re.search(rf"\b(?:{_SICK})\b", n) else ""
-        return CuratedAnswer("need_missing", f"{_MISSING}.{sick}" if sick else _MISSING, [str(p["product_code"]) for p in near][:2], image_mode="products", business_state="CONSULT_MISSING_FIELD")
+        codes_miss = [str(p["product_code"]) for p in near][:2]
+        return CuratedAnswer("need_missing", f"{_MISSING}.{sick}" if sick else _MISSING, codes_miss, image_mode="products" if codes_miss else "none", business_state="CONSULT_MISSING_FIELD")
     colors = _colors_in(message)
     if colors and pointed and re.search(r"\bmay hu\b|\bquai\b|\btui\b", n) and product_kind(pointed[0]) == "hop":
         p = pointed[0]
@@ -928,7 +935,10 @@ def _ask_about_shown(message: str, n: str, old: dict[str, Any], catalog: Catalog
             gap = abs(int(pair[0]["price_vnd"]) - int(pair[1]["price_vnd"]))
             same = pair[0]["price_vnd"] == pair[1]["price_vnd"]
             head = "Dạ hai mẫu cùng giá nhưng khác nhau ạ:" if same else "Dạ hai mẫu khác nhau ạ:"
-            tail = f"\nHai mẫu chênh nhau {fmt_vnd(gap)}." if gap else ""
+            pack_note = ""
+            if product_line(pair[0]) == product_line(pair[1]) and {product_kind(pair[0]), product_kind(pair[1])} == {"loc", "hop"}:
+                pack_note = "\nKhác nhau chủ yếu ở quy cách đóng gói: lốc 6 hũ gọn nhẹ dùng hằng ngày tiết kiệm hơn, còn hộp quà 6 hũ đóng hộp cứng sang trọng hợp đi biếu tặng."
+            tail = (pack_note + f"\nHai mẫu chênh nhau {fmt_vnd(gap)}.") if gap else pack_note
             if old.get("who") == "bau":
                 tail += "\nMẹ bầu nên hỏi bác sĩ sản khoa trước khi dùng ạ."
             keep = " Mình cần loại không đường thì chọn mẫu dùng Isomalt nhé." if "khong_duong" in (old.get("lines") or []) and any(product_line(p) == "khong_duong" for p in pair) else " Mình thích mẫu nào ạ?"
@@ -1152,6 +1162,23 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         )
     ctx["need"] = {**need, "shown": [[str(p["product_code"]), q] for p, q in picks]}
     ans = _render("need_pick", need, picks, say_money=budget, lead=lead)
+    if (cap := need.get("high")) and re.search(r"\b(?:2|hai)\s+hop\b", n):
+        gift_2 = [
+            p for p in catalog.products
+            if p.get("in_stock")
+            and product_kind(p) == "hop"
+            and "hop qua" in normalize_vn(f"{p['product_name']} {p['unit']}")
+            and int(p["price_vnd"]) * 2 <= int(cap)
+            and (need.get("who") != "kieng_ngot" or product_line(p) == "khong_duong")
+        ]
+        if gift_2:
+            best_pair = max(gift_2, key=lambda p: int(p["price_vnd"]))
+            bp_price = int(best_pair["price_vnd"])
+            pair_note = f"Nếu muốn mua 2 hộp quà trong mức {fmt_vnd(int(cap))}, anh/chị chọn 2 {best_pair['product_name']} (2 × {fmt_vnd(bp_price)} = {fmt_vnd(bp_price * 2)}) là vừa tầm ạ."
+            new_reply = ans.reply.replace("\nMình thích mẫu nào ạ?", f"\n{pair_note}\nMình thích mẫu nào ạ?") if "\nMình thích mẫu nào ạ?" in ans.reply else f"{ans.reply}\n{pair_note}"
+            new_codes = list(dict.fromkeys([*ans.product_codes, str(best_pair["product_code"])]))
+            ans = CuratedAnswer(ans.rule, new_reply, new_codes, image_mode=ans.image_mode)
+            ctx["need"]["shown"] = [[c, 1] for c in new_codes]
     if len(picks) == 1 and product_kind(picks[0][0]) == "hu" and re.search(r"\b(?:1|mot) hu\b.*\b(?:2|hai) hu\b", n) and (cap := need.get("high")) and int(picks[0][0]["price_vnd"]) * 2 <= int(cap):
         price = int(picks[0][0]["price_vnd"])
         ans = CuratedAnswer(ans.rule, ans.reply.replace("\nMình xem mẫu này được không ạ?", f"\n1 hũ giá {fmt_vnd(price)}, 2 hũ giá {fmt_vnd(price * 2)} (chưa gồm phí giao) ạ.\nMình xem mẫu này được không ạ?"), ans.product_codes, image_mode=ans.image_mode)

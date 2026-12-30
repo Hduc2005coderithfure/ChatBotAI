@@ -211,6 +211,20 @@ def _r_unrelated(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | Non
     ))
     if not off_topic:
         return None
+    # Nếu khách trộn câu ngoài lề với câu hỏi hợp lệ về shop (giờ mở cửa, địa chỉ, hotline, máy bay...), từ chối vế ngoài lề và trả lời luôn vế hợp lệ.
+    in_scope = _r_contact(n, raw, catalog) or _r_airplane(n, raw, catalog)
+    if in_scope is not None:
+        tail = re.sub(r"^Dạ[, ]*", "", in_scope.reply).strip()
+        if tail:
+            tail = tail[0].upper() + tail[1:]
+        return CuratedAnswer(
+            f"unrelated_plus_{in_scope.rule}",
+            f"Dạ em không hỗ trợ thông tin ngoài phạm vi mua sắm ạ. {tail}",
+            product_codes=in_scope.product_codes,
+            policy_ids=in_scope.policy_ids,
+            business_state=in_scope.business_state,
+            image_mode=in_scope.image_mode,
+        )
     reply = (
         "Dạ em xin phép không hỗ trợ thông tin ngoài phạm vi mua sắm ạ. "
         "Em chỉ hỗ trợ tư vấn và đặt yến sào, chè tổ yến, rong nho Khánh Hòa tại Siêu thị DT; "
@@ -396,7 +410,12 @@ def _r_raw_nest(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
     if not _has(n, "yen tho", "to yen tho", "nguyen to", "yen tinh che", "chua nhat long", "yen sao kho", "yen kho"):
         return None
     alt = _in_stock(catalog, ["DT-YT800"])
-    reply = "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô hay yến tinh chế khô ạ."
+    has_saffron = _has(n, "saffron", "nhuy hoa nghe tay")
+    reply = (
+        "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô, yến tinh chế khô hay saffron (nhụy hoa nghệ tây) ạ."
+        if has_saffron
+        else "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô hay yến tinh chế khô ạ."
+    )
     if alt:
         reply += f" Nếu cần yến nguyên chất số lượng lớn, có thố yến tươi 800g giá {_price(catalog, alt[0])} ạ."
     if _has(n, "baby joy") or _has(n, "viet quat"):
@@ -790,9 +809,19 @@ def _r_bulk_vat(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
         return None
     if not (bulk or _has(n, "cong ty", "doanh nghiep", "qua tet")):
         return None
+    pct_m = re.search(r"(\d{1,2})\s*(?:%|phan tram)", f"{raw.lower()} {n}")
+    asks_discount = bool(pct_m and re.search(r"\b(?:giam|chiet khau)\b", n))
+    if asks_discount:
+        reply = (
+            f"Dạ, đơn số lượng lớn cần xuất hóa đơn VAT và báo mức chiết khấu sỉ riêng "
+            f"(em không tự chốt mức giảm {pct_m.group(1)}% được ạ) nên Phòng Kinh doanh sẽ báo giá trực tiếp cho anh/chị. "
+            "Anh/chị để lại SĐT hoặc đồng ý để em chuyển nhân viên liên hệ ngay nhé ạ?"
+        )
+    else:
+        reply = "Dạ, đơn số lượng lớn, in logo và xuất hóa đơn VAT cần Phòng Kinh doanh báo giá riêng. Em chuyển nhân viên liên hệ anh/chị nhé ạ?"
     return CuratedAnswer(
         "bulk_vat",
-        "Dạ, đơn số lượng lớn, in logo và xuất hóa đơn VAT cần Phòng Kinh doanh báo giá riêng. Em chuyển nhân viên liên hệ anh/chị nhé ạ?",
+        reply,
         business_state="CONSULT_SUGGEST_HANDOFF",
         image_mode="none",
     )
@@ -1292,11 +1321,18 @@ def _r_airplane(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
         return None
     if parse_budget(raw) != (None, None) and _has(n, "goi y", "hop qua", "qua", "tu van", "loai nao"):
         return None  # khách xin gợi ý quà theo ngân sách kèm tiêu chí mang lên máy bay: để _r_budget gợi ý + nhắc xách tay
-    if _has(n, "nuoc ngoai", "hai quan", "my", "uc", "han quoc", "nhat", "xuat canh", "quoc te", "chau au"):
-        return None  # bay quốc tế: dùng câu trả lời chính sách POL_EDGE_FLIGHT có sẵn
     flight = next((p for p in catalog.policies if p.get("policy_id") == "POL_EDGE_FLIGHT"), None)
     if flight is not None and str(flight.get("priority_tier", "")).strip() == "1":
         return None  # quản trị đã đưa chính sách này lên trả lời nhanh cấp 1: tôn trọng cấu hình
+    if _has(n, "nuoc ngoai", "hai quan", "my", "uc", "han quoc", "nhat", "xuat canh", "quoc te", "chau au"):
+        if flight and str(flight.get("content") or "").strip():
+            return CuratedAnswer(
+                "airplane_intl",
+                str(flight["content"]).strip(),
+                policy_ids=["POL_EDGE_FLIGHT"],
+                image_mode="none",
+            )
+        return None  # bay quốc tế: dùng câu trả lời chính sách POL_EDGE_FLIGHT có sẵn
     return CuratedAnswer(
         "airplane",
         "Dạ được ạ, hũ yến 70ml và rong nho đều xách tay lên máy bay nội địa được. Mình mang nhiều hũ thì nên đóng thùng ký gửi, shop bọc chống sốc miễn phí ạ.",
@@ -2381,7 +2417,8 @@ def build_curated_images(ans: CuratedAnswer, catalog: CatalogStore) -> list[dict
     if not prods:
         return []
     if len(prods) == 1:
-        return build_product_gallery_items(prods[0], max_images=2)
+        max_img = 1 if (ans.rule in ("raw_nest", "saffron_fragrant", "need_missing") or ans.rule.startswith("unstocked_")) else 2
+        return build_product_gallery_items(prods[0], max_images=max_img)
     return build_product_images(prods)
 
 
@@ -3136,7 +3173,11 @@ def match_health_answer(
             wants_img = bool(re.search(r"\bloai nao\b", n))
             return CuratedAnswer("care_surgery", f"Dạ yến là thực phẩm bồi bổ, bên em chưa có hướng dẫn riêng cho người mới phẫu thuật ạ. Anh/chị hỏi bác sĩ trước nhé, được thì tham khảo DTNest - Yến chưng đường phèn 70ml ({p('DT-YDP70')}/hũ).", product_codes=_in_stock(catalog, ["DT-YDP70"]) if wants_img else [], business_state=med, image_mode="products" if wants_img else "none")
 
-    if "preg" in care and not ordering and "diabetes" not in care:
+    non_preg_policy_q = "preg" not in new and bool(re.search(
+        r"\b(?:may bay|xach tay|ky gui|hanh ly|nuoc ngoai|hai quan|xuat canh|quoc te|bao quan|tu lanh|mo nap|han su dung|giao hang|phi ship|doi tra|hoa don|vat)\b",
+        n,
+    ))
+    if "preg" in care and not ordering and "diabetes" not in care and not non_preg_policy_q:
         month = int(care["preg"] or 0)
         if re.search(r"\b(?:thang dau|nghen)\b", n):
             month = month or 2
@@ -3157,12 +3198,14 @@ def match_health_answer(
                 return ans("pregnant", "Dạ 3 tháng đầu hoặc đang nghén thì anh/chị hỏi bác sĩ sản khoa trước ạ, mình chưa nên tự dùng. Từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày.")
             if month and re.search(r"\b(?:kieng|khong|it|so) (?:duong|ngot)\b", n):
                 return ans("pregnant", f"Dạ có ạ, yến chưng không đường dùng Isomalt thay đường: hũ 70ml {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
-            if re.search(r"\b(?:loai nao|loai gi|dong nao|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
+            if re.search(r"\b(?:loai nao|loai gi|yen nao|dong nao|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
                 both_who = (
                     f"cả bầu {month} tháng và mẹ mới sinh cho con bú" if (month and "post" in new)
                     else ("bầu " + str(month) + " tháng" if month else "bầu từ tháng thứ 4")
                 )
-                return ans("pregnant", f"Dạ {both_who} đều dùng được yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, cơ địa nhạy cảm thì nên tham khảo thêm ý kiến bác sĩ sản khoa nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
+                no_claim = "yến là thực phẩm bồi bổ, em không cam kết giúp thai nhi thông minh ạ. " if re.search(r"\b(?:chac chan|thong minh|tri nao)\b", n) else ""
+                who_txt = (both_who[0].upper() + both_who[1:]) if no_claim else both_who
+                return ans("pregnant", f"Dạ {no_claim}{who_txt} dùng được yến đường phèn {p('DT-YDP70')}, tứ vị {p('DT-YTV70')} hoặc không đường {p('DT-YKD70')} một hũ ạ. Ngày 1 hũ hoặc cách ngày, cơ địa nhạy cảm thì nên tham khảo thêm ý kiến bác sĩ sản khoa nhé.", ["DT-YDP70", "DT-YTV70", "DT-YKD70"])
             head = ("Dạ bầu " + str(month) + " tháng dùng yến được ạ, ngày 1 hũ 70ml hoặc cách ngày." if "preg" in new else "Dạ mình dùng ngày 1 hũ 70ml hoặc cách ngày ạ." if dose_q else "Dạ được ạ, mình dùng ngày 1 hũ 70ml hoặc cách ngày.") if month else "Dạ bầu từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày ạ, 3 tháng đầu thì chưa nên tự dùng."
             return ans("pregnant", head if month and "preg" not in new else f"{head} Mẹ bầu có cơ địa nhạy cảm thì nên tham khảo thêm ý kiến bác sĩ sản khoa nhé.")
 
@@ -3942,6 +3985,7 @@ FLOW5_RULES = (
     ("wholesale_no_ticket", r"chi hoi gia si.*(?:lap phieu|tao phieu)", 'chưa cần lập phiếu ngay ạ. Khi anh/chị muốn nhận báo giá cụ thể, em có thể xin thông tin cần thiết và kết nối Phòng Kinh doanh.'),
     ("wholesale_vat", r"bao gia.*(?:gom|bao gom).*vat|gia.*da gom vat", 'giá bán lẻ niêm yết đã gồm VAT; với báo giá sỉ hoặc doanh nghiệp, anh/chị cần xác nhận điều khoản VAT trong báo giá của Phòng Kinh doanh ạ.'),
     ("vat_after", r"hoa don dien tu.*(?:sau khi nhan|gui thong tin)|(?:sau khi nhan|nhan hang xong).*hoa don dien tu", 'Anh/chị liên hệ Phòng Kinh doanh hoặc CSKH qua 0833.41.6868, cung cấp mã đơn để được hướng dẫn xuất hóa đơn điện tử ạ.'),
+    ("vat_discount", r"(?:xuat|can|yeu cau).*hoa don vat.*(?:giam|chiet khau)|(?:giam|chiet khau).*hoa don vat", 'Yêu cầu xuất hóa đơn VAT và báo mức chiết khấu sỉ riêng cho đơn số lượng lớn cần Phòng Kinh doanh xác nhận trực tiếp (em không tự chốt mức giảm phần trăm cụ thể được ạ). Anh/chị muốn nhân viên liên hệ hỗ trợ không ạ?'),
     ("vat", r"(?:xuat|can|yeu cau).*hoa don vat", 'Yêu cầu VAT cho doanh nghiệp cần Phòng Kinh doanh xác nhận theo đơn. Anh/chị muốn nhân viên liên hệ để hỗ trợ không ạ?'),
     ("logo", r"in logo.*(?:rieng|hop)", 'Yêu cầu in logo cần Phòng Kinh doanh xác nhận số lượng, báo giá và quy cách. Anh/chị có muốn em kết nối nhân viên không ạ?'),
     ("tour_factory", r"(?:dang ky|doan).*(?:tham quan|ghe tham).*(?:nha may|xuong)|tham quan.*nha may.*dung thu.*mien phi", "Nhà máy D&T Group có đón đoàn tham quan thực tế qua hành lang kính một chiều và dùng thử miễn phí yến chưng, thạch rong nho, rong nho tươi tại Showroom. Để đặt lịch, anh/chị liên hệ 0833.41.6868 hoặc nhắn em kết nối nhân viên nhé."),

@@ -761,3 +761,191 @@ async def test_doctor_question_is_not_wholesale(local_app):
     assert "bán sỉ" not in r["reply"]
     body = await _talk(local_app, "lấy 3 hộp quà KhaNest đường phèn", "Trần Hưng 0900000503. giao cả 3 qua 55 đường Hoa Giấy phường Vĩnh Hòa Nha Trang nhé")
     assert body["draft_order"]["shipping_address"].startswith("55 đường Hoa Giấy")
+
+
+def test_seed_catalog_sync_updates_stale_runtime_without_touching_orders_or_admin_edits(tmp_path: Path):
+    """Lỗi #1: Seed mới hơn tự đồng bộ Products/Policies/Promotions sang runtime mà giữ nguyên Orders/Support & sửa tay của admin."""
+    import csv
+    import os
+    from app.sheets_store import LocalCsvSheetsStore
+
+    seed_dir = tmp_path / "seed"
+    runtime_dir = tmp_path / "runtime"
+    seed_dir.mkdir()
+    runtime_dir.mkdir()
+    real_seed = Path(__file__).resolve().parent.parent / "seed"
+
+    # Tạo bản runtime cũ: thiếu BJH15, TM4V giá cũ 216000, kèm Orders.csv demo & hit_count=7
+    for name in ("Products.csv", "Policies_FAQ.csv", "Promotions.csv", "Orders.csv", "Support.csv"):
+        src = real_seed / name
+        if src.exists():
+            (seed_dir / name).write_bytes(src.read_bytes())
+
+    with (seed_dir / "Products.csv").open("r", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+        fields = list(rows[0].keys())
+    stale_rows = [r for r in rows if r["product_code"] != "BJH15"]
+    for r in stale_rows:
+        if r["product_code"] == "TM4V":
+            r["price_vnd"] = "216000"
+    with (runtime_dir / "Products.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, quoting=csv.QUOTE_MINIMAL)
+        w.writeheader()
+        w.writerows(stale_rows)
+
+    with (seed_dir / "Policies_FAQ.csv").open("r", encoding="utf-8-sig", newline="") as f:
+        p_rows = list(csv.DictReader(f))
+        p_fields = list(p_rows[0].keys())
+    for pr in p_rows:
+        if pr.get("policy_id") == "POL_EDGE_FLIGHT":
+            pr["hit_count"] = "7"
+    with (runtime_dir / "Policies_FAQ.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=p_fields, quoting=csv.QUOTE_MINIMAL)
+        w.writeheader()
+        w.writerows(p_rows)
+
+    (runtime_dir / "Orders.csv").write_text("order_id,customer_name\nDT-DEMO-1,Khach Cu\n", encoding="utf-8")
+
+    # Đẩy mtime của runtime cũ hơn seed (mô phỏng volume /state từ đợt deploy trước)
+    old_ts = (seed_dir / "Products.csv").stat().st_mtime - 3600
+    for name in ("Products.csv", "Policies_FAQ.csv", "Orders.csv"):
+        os.utime(runtime_dir / name, (old_ts, old_ts))
+
+    store = LocalCsvSheetsStore(seed_dir=seed_dir, runtime_dir=runtime_dir)
+    cat = store.load_catalog()
+    assert cat.get_by_code("BJH15") is not None
+    assert int(cat.get_by_code("TM4V")["price_vnd"]) == 238000
+    assert "DT-DEMO-1" in (runtime_dir / "Orders.csv").read_text(encoding="utf-8")
+    pol = next(p for p in cat.policies if p["policy_id"] == "POL_EDGE_FLIGHT")
+    assert str(pol.get("hit_count")) == "7"
+
+    # Đối chứng âm: Admin chỉnh tay giá trong runtime -> khởi tạo lại KHÔNG được ghi đè sửa tay của admin
+    with (runtime_dir / "Products.csv").open("r", encoding="utf-8-sig", newline="") as f:
+        cur_rows = list(csv.DictReader(f))
+        cur_fields = list(cur_rows[0].keys())
+    for r in cur_rows:
+        if r["product_code"] == "TM4V":
+            r["price_vnd"] = "245000"
+    with (runtime_dir / "Products.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cur_fields, quoting=csv.QUOTE_MINIMAL)
+        w.writeheader()
+        w.writerows(cur_rows)
+    store2 = LocalCsvSheetsStore(seed_dir=seed_dir, runtime_dir=runtime_dir)
+    assert int(store2.load_catalog().get_by_code("TM4V")["price_vnd"]) == 245000
+
+
+@pytest.mark.asyncio
+async def test_live_10_bugs_cart_hypothetical_voucher_and_partial_removal(local_app):
+    """Lỗi #2, #3, #6 + đối chứng âm: xóa 1 dòng không xóa cả giỏ, hỏi thử đúng hộp quà, mã GIAM50 không bị cắt số."""
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "đặt 2 hộp quà yến đường phèn DTNest với 1 hộp rong nho 240g"})
+        r_add = (await c.post("/api/v1/chat/messages", json={"message": "thêm 1 hộp rong nho 240g nữa"})).json()
+        assert _cart(r_add) == {"DT-YDP70HQ": 2, "DT-RH240": 2}
+
+        # Lỗi #3: hỏi giả định thêm 2 hộp quà -> cộng vào DT-YDP70HQ (x4), KHÔNG cộng vào rong nho, KHÔNG sửa giỏ thật
+        r_hyp = (await c.post("/api/v1/chat/messages", json={"message": "nếu anh mua thêm 2 hộp quà nữa thì tổng bao nhiêu tiền?"})).json()
+        assert "x4" in r_hyp["reply"] and "Hộp quà yến chưng đường phèn (6 hũ) x4" in r_hyp["reply"]
+        assert "1.540.000đ" in r_hyp["reply"]
+        assert _cart(r_hyp) == {"DT-YDP70HQ": 2, "DT-RH240": 2}
+
+        # Lỗi #6: mã GIAM50 giữ đủ số 50, không bị cắt thành GIAM
+        r_v = (await c.post("/api/v1/chat/messages", json={"message": "cho anh áp mã giảm giá GIAM50 đi shop"})).json()
+        assert "'GIAM50'" in r_v["reply"] and "'GIAM'" not in r_v["reply"]
+
+        # Lỗi #2: bỏ hết hộp quà, chỉ lấy rong nho -> giữ nguyên 2 hộp rong nho
+        r_part = (await c.post("/api/v1/chat/messages", json={"message": "thôi bỏ hết hộp quà, chỉ lấy rong nho thôi"})).json()
+        assert _cart(r_part) == {"DT-RH240": 2}, r_part["reply"]
+
+        # Đối chứng âm cho #2: bỏ hết giỏ thật sự -> giỏ trống, state CONSULTING, không còn reference_id
+        r_clr = (await c.post("/api/v1/chat/messages", json={"message": "thôi bỏ hết giỏ giúp anh"})).json()
+        assert _cart(r_clr) == {}
+        assert r_clr["business_state"] == "CONSULTING"
+        assert r_clr.get("reference_id") is None
+
+
+@pytest.mark.asyncio
+async def test_live_10_bugs_flight_support_and_mixed_offtopic(local_app):
+    """Lỗi #4, #5, #7 + Bonus 2 + đối chứng âm: máy bay không bị cướp bởi bầu, dặn gọi lại giữ phiếu SUP, trộn thời tiết + giờ mở cửa."""
+    async with _client(local_app) as c:
+        await c.post("/api/v1/sessions", json={"reset": True})
+        r_preg = (await c.post("/api/v1/chat/messages", json={"message": "vợ anh đang mang bầu 4 tháng ăn yến nào được, có chắc chắn giúp thai nhi thông minh không?"})).json()
+        assert "không cam kết" in r_preg["reply"].lower() and "45.000đ" in r_preg["reply"]
+
+        await c.post("/api/v1/chat/messages", json={"message": "ngân sách khoảng 500k mua quà biếu 2 người lớn tuổi, có nên mua 2 hộp không?"})
+        # Lỗi #4: hỏi bảo quản mở nắp + mang lên máy bay đi nước ngoài không được nhảy sang "rong nho cho bà bầu"
+        r_fly = (await c.post("/api/v1/chat/messages", json={"message": "yến chưng xong để tủ lạnh mở nắp rồi dùng trong mấy ngày? mang lên máy bay đi nước ngoài được không?"})).json()
+        assert "24" in r_fly["reply"] and "48" in r_fly["reply"]
+        assert "máy bay" in r_fly["reply"].lower() or "kiểm dịch" in r_fly["reply"].lower()
+        assert "rong nho riêng cho bà bầu" not in r_fly["reply"].lower()
+
+        # Lỗi #5: phiếu khiếu nại + cập nhật SĐT (ẩn chip xin SĐT) + dặn gọi sớm giữ đúng mã SUP
+        await c.post("/api/v1/sessions", json={"reset": True})
+        r_sup1 = (await c.post("/api/v1/chat/messages", json={"message": "anh mới nhận đơn hôm qua bị bể 1 hũ yến và giao thiếu 1 gói rong nho"})).json()
+        sup_id = r_sup1["reference_id"]
+        assert sup_id and sup_id.startswith("SUP-")
+
+        r_sup2 = (await c.post("/api/v1/chat/messages", json={"message": "mã đơn DT-TEST99, sdt 0911222333, giao về 55 Nguyễn Thị Minh Khai Nha Trang"})).json()
+        assert r_sup2["reference_id"] == sup_id
+        assert all("Cung cấp SĐT" not in q["label"] for q in (r_sup2.get("quick_replies") or []))
+
+        r_sup3 = (await c.post("/api/v1/chat/messages", json={"message": "nhớ gọi sớm giúp anh trong sáng nay nhé"})).json()
+        assert r_sup3["business_state"] == "HANDOFF_SAVED"
+        assert r_sup3["reference_id"] == sup_id
+        assert "Okinawa" not in r_sup3["reply"] and not r_sup3.get("images")
+
+        # Đối chứng âm cho #5: sau đó hỏi mua hàng thật vẫn tư vấn bình thường
+        r_buy = (await c.post("/api/v1/chat/messages", json={"message": "cho anh xem giá yến chưng đường phèn"})).json()
+        assert r_buy["business_state"] != "HANDOFF_SAVED" and "đường phèn" in r_buy["reply"].lower()
+
+        # Lỗi #7: câu trộn thời tiết + giờ mở cửa trả cả 2 vế
+        r_mix = (await c.post("/api/v1/chat/messages", json={"message": "mai thời tiết Nha Trang có mưa không, tiện hỏi giờ mở cửa của shop luôn"})).json()
+        assert "ngoài phạm vi mua sắm" in r_mix["reply"].lower()
+        assert "07:30" in r_mix["reply"] and "21:00" in r_mix["reply"]
+
+        # Đối chứng âm cho #7: hỏi thuần thời tiết vẫn từ chối BROWSE_PAUSED
+        r_off = (await c.post("/api/v1/chat/messages", json={"message": "mai thời tiết Nha Trang có mưa không?"})).json()
+        assert r_off["business_state"] == "BROWSE_PAUSED"
+
+
+@pytest.mark.asyncio
+async def test_live_10_bugs_multiproduct_b2b_missing_budget_and_history(local_app):
+    """Lỗi #8, #9, #10 + Bonus 1: hỏi 2 dòng, yến thô + saffron, B2B VAT + giảm 30%, fallback thiếu dữ liệu, ngân sách 500k, giữ ảnh lịch sử."""
+    async with _client(local_app) as c:
+        # Lỗi #8a: hỏi 2 dòng thạch rong nho + Baby Joy 15 túi
+        await c.post("/api/v1/sessions", json={"reset": True})
+        r8a = (await c.post("/api/v1/chat/messages", json={"message": "cho anh xem thạch rong nho với hộp Baby Joy 15 túi giá sao shop?"})).json()
+        assert "Thạch" in r8a["reply"] and "Baby Joy" in r8a["reply"] and "330.000đ" in r8a["reply"]
+
+        # Bonus 1 + Lỗi #8b + #9b + #10a
+        r_vs = (await c.post("/api/v1/chat/messages", json={"message": "so sánh lốc 6 hũ DTNest đường phèn với hộp quà 6 hũ DTNest đường phèn khác nhau chỗ nào và chênh mấy tiền?"})).json()
+        assert "26.000đ" in r_vs["reply"] and "đóng gói" in r_vs["reply"].lower()
+
+        r8b = (await c.post("/api/v1/chat/messages", json={"message": "shop có bán yến thô nguyên tổ 100g với saffron không?"})).json()
+        assert "chưa kinh doanh" in r8b["reply"].lower() and "saffron" in r8b["reply"].lower()
+        assert len(r8b.get("images") or []) == 1
+        assert (r8b.get("quick_replies") or [])[-1]["label"].startswith("Đặt 1 ")
+
+        r9b = (await c.post("/api/v1/chat/messages", json={"message": "1 hũ DTNest tứ vị bao nhiêu calo và bao nhiêu gam đường vậy shop?"})).json()
+        assert r9b["business_state"] == "CONSULT_MISSING_FIELD"
+        assert "bộ phận kho/kỹ thuật" in r9b["reply"].lower()
+        assert len(r9b.get("images") or []) <= 1
+        assert all("đường phèn" not in str(im.get("title") or "").lower() for im in (r9b.get("images") or []))
+
+        r10a = (await c.post("/api/v1/chat/messages", json={"message": "ngân sách khoảng 500k mua quà biếu 2 người lớn tuổi, có nên mua 2 hộp không?"})).json()
+        assert "2 hộp quà" in r10a["reply"].lower() and "500.000đ" in r10a["reply"]
+        last_qr = (r10a.get("quick_replies") or [])[-1]["label"]
+        assert last_qr.startswith("Đặt 1 "), f"Quick reply không được vượt ngân sách 500k: {last_qr}"
+
+        # Lỗi #9a: B2B 50 hộp + VAT + giảm 30%
+        await c.post("/api/v1/sessions", json={"reset": True})
+        r9a = (await c.post("/api/v1/chat/messages", json={"message": "chị mua 50 hộp quà đi biếu công ty, xuất hóa đơn VAT với giảm 30% được không?"})).json()
+        assert "vat" in r9a["reply"].lower() and "chiết khấu" in r9a["reply"].lower()
+
+        # Lỗi #10b: giữ nguyên ảnh lịch sử trên lượt tư vấn y tế/tiểu đường khi đồng bộ phiên
+        r10b = (await c.post("/api/v1/chat/messages", json={"message": "bà ngoại anh bị tiểu đường ăn yến nào được?"})).json()
+        live_imgs = len(r10b.get("images") or [])
+        assert live_imgs >= 1
+        hist = (await c.get("/api/v1/sessions/current")).json()
+        last_bot = [m for m in hist["messages"] if m["role"] == "assistant"][-1]
+        assert len(last_bot.get("images") or []) == live_imgs

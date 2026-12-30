@@ -7,7 +7,9 @@ và kiểm đếm dòng thực tế trong kiểm thử tích hợp trước khi 
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -92,13 +94,102 @@ class LocalCsvSheetsStore:
         self.support_sync_enabled = support_sync_enabled
         self._ensure_initialized()
 
+    @staticmethod
+    def _file_sha256(path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    @staticmethod
+    def _sync_policies_preserving_hits(src: Path, dst: Path) -> None:
+        old_hits: dict[str, str] = {}
+        try:
+            with dst.open("r", encoding="utf-8-sig", newline="") as f:
+                for row in csv.DictReader(f):
+                    pid = str(row.get("policy_id") or "").strip()
+                    hc = str(row.get("hit_count") or "").strip()
+                    if pid and hc and hc.isdigit() and int(hc) > 0:
+                        old_hits[pid] = hc
+        except Exception:
+            old_hits = {}
+        if not old_hits:
+            shutil.copyfile(src, dst)
+            return
+        with src.open("r", encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            fieldnames = list(reader.fieldnames or [])
+            rows = list(reader)
+        if not fieldnames:
+            shutil.copyfile(src, dst)
+            return
+        for row in rows:
+            pid = str(row.get("policy_id") or "").strip()
+            if pid in old_hits and "hit_count" in fieldnames:
+                cur = str(row.get("hit_count") or "0").strip()
+                if not cur.isdigit() or int(old_hits[pid]) > int(cur):
+                    row["hit_count"] = old_hits[pid]
+        tmp_path = dst.with_suffix(".csv.tmp")
+        with tmp_path.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=fieldnames, quoting=csv.QUOTE_MINIMAL)
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(tmp_path, dst)
+
     def _ensure_initialized(self) -> None:
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = self.runtime_dir / ".seed_sync_manifest.json"
+        try:
+            manifest: dict[str, str] = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+            if not isinstance(manifest, dict):
+                manifest = {}
+        except Exception:
+            manifest = {}
+        manifest_changed = False
+
+        # Chỉ đồng bộ tự động 3 bảng danh mục/chính sách gốc từ seed khi seed có bản mới hơn;
+        # tuyệt đối không ghi đè dữ liệu vận hành (Orders.csv, Support.csv, Customers.csv) hoặc file admin đã sửa tay.
+        catalog_seed_files = {"Products.csv", "Policies_FAQ.csv", "Promotions.csv"}
         for name in ("Products.csv", "Policies_FAQ.csv", "Orders.csv", "Support.csv", "Promotions.csv", "Customers.csv"):
             src = self.seed_dir / name
             dst = self.runtime_dir / name
-            if not dst.exists() and src.exists():
+            if not src.exists():
+                continue
+            if not dst.exists():
                 shutil.copyfile(src, dst)
+                if name in catalog_seed_files:
+                    manifest[name] = self._file_sha256(src)
+                    manifest_changed = True
+                continue
+            if name not in catalog_seed_files:
+                continue
+            src_sha = self._file_sha256(src)
+            dst_sha = self._file_sha256(dst)
+            prev_seed_sha = manifest.get(name)
+            should_sync = False
+            if prev_seed_sha is not None:
+                if src_sha != prev_seed_sha and dst_sha == prev_seed_sha:
+                    should_sync = True
+            else:
+                if dst_sha == src_sha:
+                    manifest[name] = src_sha
+                    manifest_changed = True
+                elif src.stat().st_mtime_ns > dst.stat().st_mtime_ns:
+                    should_sync = True
+            if should_sync:
+                if name == "Policies_FAQ.csv":
+                    self._sync_policies_preserving_hits(src, dst)
+                else:
+                    shutil.copyfile(src, dst)
+                manifest[name] = src_sha
+                manifest_changed = True
+
+        if manifest_changed:
+            try:
+                manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception:
+                pass
         if not self.customers_path.exists():
             with self.customers_path.open("w", encoding="utf-8", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=CUSTOMERS_HEADERS, quoting=csv.QUOTE_MINIMAL)
