@@ -204,7 +204,9 @@ def reason_of(p: dict[str, Any]) -> str:
     name = normalize_vn(str(p.get("product_name") or ""))
     if product_kind(p) == "hop" and (m := re.search(r"[Hh]ộp quà (?:màu )?(đỏ|cam|xanh hoàng gia)", str(p.get("published_benefits") or ""))):
         parts.append(f"hộp màu {m.group(1)}")
-    if m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")):
+    if line not in ("thach", "thach_mem", "rong_nho") and (
+        m := re.search(r"tổ yến[^,;.()]{0,30}\((\d{2})%\)", str(p.get("ingredients") or ""), re.IGNORECASE)
+    ):
         parts.append(f"{m.group(1)}% tổ yến")
     if line == "khong_duong":
         parts.append("ngọt bằng Isomalt, không đường kính")
@@ -384,7 +386,14 @@ def _read_need(message: str) -> dict[str, Any]:
     lines, kinds = _lines_in(n), _hits(_KIND_RES, n)
     low, high = _amounts(message, n_all)
     lines = _with_plain_yen(lines, n)
-    no_yen = bool(re.search(r"\bkhong (?:dung|an|uong|lay|thich|mua) (?:do |mon )?yen\b(?! (?:duong|khong|tu|dong|tuoi|tre))|\bbo yen (?:nhe|nha|di|ra|luon)\b", n_all))
+    no_yen = bool(
+        re.search(
+            r"\bkhong (?:dung|an|uong|lay|thich|mua) (?:do |mon |mui )?yen\b(?! (?:duong|khong|tu|dong|tuoi|tre))"
+            r"|\b(?:so|ngai) mui yen\b"
+            r"|\bbo yen (?:nhe|nha|di|ra|luon)\b",
+            n_all,
+        )
+    )
     if lines == ["sua_yen"] and _audience(n_all) == "be" and re.search(r"\byen\b", re.sub(r"\bsua yen\b|\byen sua\b", " ", n)):
         lines = ["tre_em", "sua_yen"]  # "hũ yến với hũ sữa yến" cho bé
     if no_yen:
@@ -1174,7 +1183,13 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         more_money = True
     budget = new["low"] is not None or new["high"] is not None
     exact = budget and new["low"] == new["high"] and re.search(r"\b(?:mon|mau|loai|thu|hang) (?:nao|gi)\b|\bco (?:gi|chi)\b", n)
-    about = exact or budget and (new["gift"] or new["snack"] or new["who"] == "chay") or new["lines"] or new["kinds"] or new["six"] or new["yen"] or new["flavors"] or budget and (new["want"] or new["asks_many"]) or new["who"] in ("be", "lon_tuoi") and re.search(r"\b(?:loai|mon|mau|dong) (?:nao|cho|gi)\b", n)
+    about = (
+        exact
+        or budget and (new["gift"] or new["snack"] or new["who"] == "chay" or bool(new["no_brands"] or new["no_lines"] or new["no_kinds"]))
+        or new["lines"] or new["kinds"] or new["six"] or new["yen"] or new["flavors"]
+        or budget and (new["want"] or new["asks_many"])
+        or new["who"] in ("be", "lon_tuoi") and re.search(r"\b(?:loai|mon|mau|dong) (?:nao|cho|gi)\b", n)
+    )
     if not budget and _INFO_RE.search(n) and not (new["want"] or 0) >= 2 and not re.search(r"\bmoi cach\b", n) and not (new["sick"] and new["who"] == "lon_tuoi" and re.search(r"\b(?:loai|mau|mon|dong) nao\b", n)):
         return None
     if not budget and not new["who"] and not new["want"] and re.search(r"\b(?:coi|xem|gui|cho|xin) (?:\w+ )?(?:hinh|anh)\b", n) and re.search(r"\b(?:hình|ảnh)\b", message, re.IGNORECASE):
@@ -1210,16 +1225,39 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         need["flavors"] = [x for x in need["flavors"] if x != "viet quat"]
         need["no_flavors"] = list(dict.fromkeys([*need["no_flavors"], "viet quat"]))
         lead = "Dạ vị Việt quất đang tạm hết hàng ạ. Mình xem vị khác cùng giá nhé:"
-    if budget and need["high"] and re.search(r"\bghep\b|\btong (?:tien )?(?:cho )?(?:2|hai) mon\b", n) and len(set(need["lines"]) & {"rong_nho", "thach", "thach_mem", "che", *_ADULT_YEN}) == 2:
-        la, lb = need["lines"][:2]
-        pool = [p for p in catalog.products if p.get("in_stock")]
-        pairs = sorted(((a, b) for a in pool if product_line(a) == la for b in pool if product_line(b) == lb and int(a["price_vnd"]) + int(b["price_vnd"]) <= need["high"]), key=lambda x: -(int(x[0]["price_vnd"]) + int(x[1]["price_vnd"])))
-        pairs = [x for i, x in enumerate(pairs) if not any(x[0] is y[0] for y in pairs[:i])][:2]
-        if pairs:
-            body = "\n".join(f"- {a['product_name']} ({fmt_vnd(int(a['price_vnd']))}) + {b['product_name']} ({fmt_vnd(int(b['price_vnd']))}) = {fmt_vnd(int(a['price_vnd']) + int(b['price_vnd']))}" for a, b in pairs)
-            codes = list(dict.fromkeys(str(p["product_code"]) for x in pairs for p in x))[:3]
-            ctx["need"] = {**need, "shown": [[c, 1] for c in codes]}
-            return CuratedAnswer("need_combo", f"Dạ {_money_head(need)} thì ghép được:\n{body}\nMình thích cặp nào ạ?", codes, image_mode="products")
+    if budget and need["high"] and re.search(r"\bghep\b|\btong (?:tien )?(?:cho )?(?:2|hai) mon\b", n):
+        combo_lines = [x for x in need["lines"] if x in {"rong_nho", "thach", "thach_mem", "che", *_ADULT_YEN}]
+        adult_in = [x for x in combo_lines if x in _ADULT_YEN]
+        non_adult_in = list(dict.fromkeys(x for x in combo_lines if x not in _ADULT_YEN))
+        combo_groups: list[set[str]] = []
+        if len(set(combo_lines)) == 2:
+            uniq = list(dict.fromkeys(combo_lines))
+            combo_groups = [{uniq[0]}, {uniq[1]}]
+        elif adult_in and len(non_adult_in) == 1:
+            combo_groups = [set(adult_in), {non_adult_in[0]}]
+        if len(combo_groups) == 2:
+            ga, gb = combo_groups
+            pool = [
+                p for p in catalog.products
+                if p.get("in_stock")
+                and product_line(p) not in need["no_lines"]
+                and product_kind(p) not in need["no_kinds"]
+                and not any(b in normalize_vn(str(p.get("product_name") or "")) for b in need.get("no_brands") or [])
+            ]
+            pairs = sorted(
+                (
+                    (a, b)
+                    for a in pool if product_line(a) in ga
+                    for b in pool if product_line(b) in gb and int(a["price_vnd"]) + int(b["price_vnd"]) <= need["high"]
+                ),
+                key=lambda x: -(int(x[0]["price_vnd"]) + int(x[1]["price_vnd"])),
+            )
+            pairs = [x for i, x in enumerate(pairs) if not any(x[0] is y[0] for y in pairs[:i])][:2]
+            if pairs:
+                body = "\n".join(f"- {a['product_name']} ({fmt_vnd(int(a['price_vnd']))}) + {b['product_name']} ({fmt_vnd(int(b['price_vnd']))}) = {fmt_vnd(int(a['price_vnd']) + int(b['price_vnd']))}" for a, b in pairs)
+                codes = list(dict.fromkeys(str(p["product_code"]) for x in pairs for p in x))[:3]
+                ctx["need"] = {**need, "shown": [[c, 1] for c in codes]}
+                return CuratedAnswer("need_combo", f"Dạ {_money_head(need)} thì ghép được:\n{body}\nMình thích cặp nào ạ?", codes, image_mode="products")
     need["fly"] = bool(_FLY_RE.search(unicodedata.normalize("NFC", message).lower())) and not _ABROAD_RE.search(n)
     need["ask_schedule"] = bool(need["sick"] and re.search(r"\b(?:may buoi|moi tuan|lich dung|tinh rieng|theo tuoi)\b", n))
     picks = choose(need, catalog)

@@ -295,10 +295,15 @@ def _yen_jar_products(catalog: CatalogStore, brand: str | None, variant: str | N
 def _multi_price_lines(message: str, catalog: CatalogStore) -> tuple[list[str], list[dict[str, Any]]] | None:
     """Câu hỏi giá nêu từ 2 món trở lên: mỗi món một dòng giá. Có món không nhận ra thì trả None cho tầng sau."""
     norm = _normalize_order_terms(message)
+    asks_exact_one = bool(
+        re.search(r"\b1\s+(?:hop|hu|loc|khay|goi|tui|chen|tho)\s+[a-z]", norm)
+        and not re.search(r"\bbao nhieu\s+1\s+(?:hu|hop|loc|khay|goi|tui|chen|tho)\b|\bco loai nao\b", norm)
+    )
+    qty_block = r"\b(?:[2-9]|\d{2,}) ?(?:hu|hop|loc|khay|goi|tui|chen|tho)\b" if asks_exact_one else r"\b\d+ ?(?:hu|hop|loc|khay|goi|tui|chen|tho)\b"
     if not re.search(r"\bgia\b|\b(?:nhieu|nhiu) tien\b|\b(?:bao nhieu|nhiu)(?: vay| the| a| shop| em)*\W*$", norm) or re.search(
         r"\b(?:calo|calori|kcal|nang luong|phan tram|ham luong|thanh phan|han su dung|hsd|duong huyet|moi ngay|gia dinh|gia tri)\b", norm
     ) or re.search(
-        r"\b(?:lay|dat|mua|chot|them|tong|re nhat|re hon|khac|giam|ship|tang|don)\b|\b\d+ ?(?:hu|hop|loc|khay|goi|tui|chen|tho)\b", norm
+        rf"\b(?:lay|dat|mua|chot|them|tong|re nhat|re hon|khac|giam|ship|tang|don)\b|{qty_block}", norm
     ):
         return None
     # "khay rồi tới lốc đường phèn DTNest": nhiều quy cách, cùng một loại yến → mỗi quy cách một dòng, đúng thứ tự khách nói
@@ -325,6 +330,7 @@ def _multi_price_lines(message: str, catalog: CatalogStore) -> tuple[list[str], 
     for segment in segments:
         text = re.sub(r"\b(?:gia|bao nhieu|nhieu|nhiu|tien|sao|the nao|ca|la|vay|shop|em|oi|cho|minh|hoi|a|ban|cua|xin|bao)\b", " ", normalize_messenger_slang(segment))
         text = re.sub(r"[^a-z0-9 ]", " ", text)
+        text = re.sub(r"\b1 (?=(?:hop|hu|loc|khay|goi|tui|chen|tho)\b)", " ", text)
         text = " ".join(text.split())
         if not text:
             continue
@@ -373,6 +379,9 @@ def _multi_price_lines(message: str, catalog: CatalogStore) -> tuple[list[str], 
         parts = list(dict.fromkeys(f"{str(p['unit'])[0].lower() + str(p['unit'])[1:]} {format_vnd(p['price_vnd'])}" for p in hit))
         lines.append(f"- {label}: " + ", ".join(parts))
         prods.extend(hit)
+    if len(lines) >= 2 and asks_exact_one and len(prods) == len(lines):
+        total = sum(int(p["price_vnd"]) for p in prods)
+        lines.append(f"Tổng 2 món: {format_vnd(total)} (chưa gồm phí giao).")
     return (lines, prods) if len(lines) >= 2 else None
 
 
@@ -4563,6 +4572,7 @@ class MvpBusinessEngine:
                 old = {i["product_code"]: i["qty"] for i in (draft or {}).get("items", [])}
                 cart = old.copy()
                 warnings = []
+                oos_alt_codes: list[str] = []
                 dropped = [old[op.code] for op in reading.cart_ops if op.op == "remove" and op.code in old]
                 swap_qty = dropped[0] if len(dropped) == 1 and len(incoming) == 1 else None
                 for op in reading.cart_ops:
@@ -4572,7 +4582,26 @@ class MvpBusinessEngine:
                     if op.op == "remove":
                         cart.pop(op.code, None)
                     elif not p["in_stock"]:
-                        warnings.append(f"Dạ {p['product_name']} tạm hết hàng ạ.")
+                        oos_msg = f"Dạ {p['product_name']} tạm hết hàng ạ."
+                        if str(p["product_code"]).startswith("BJ"):
+                            bj_alts = [
+                                q for q in catalog.products
+                                if q.get("in_stock") and str(q["product_code"]).startswith("BJ") and q["product_code"] != "BJH15"
+                            ]
+                            bj15 = catalog.get_by_code("BJH15")
+                            if bj_alts:
+                                flavor_names = ", ".join(
+                                    str(q["product_name"]).split("(")[-1].rstrip(")").replace("Vị ", "")
+                                    for q in bj_alts
+                                )
+                                mix_tail = (
+                                    f" hoặc hộp 15 túi mix 5 vị ({format_vnd(bj15['price_vnd'])})"
+                                    if bj15 and bj15.get("in_stock")
+                                    else ""
+                                )
+                                oos_msg += f" Hiện còn các vị: {flavor_names} cùng giá {format_vnd(bj_alts[0]['price_vnd'])}/hộp{mix_tail}. Anh/chị muốn đổi sang vị nào ạ?"
+                                oos_alt_codes.extend(str(q["product_code"]) for q in bj_alts[:3])
+                        warnings.append(oos_msg)
                     elif op.qty is None:
                         if op.code not in cart and swap_qty:
                             cart[op.code] = swap_qty  # đổi món mà không nói số lượng: giữ số lượng cũ
@@ -4602,7 +4631,11 @@ class MvpBusinessEngine:
                     reply = f"Dạ đơn mình đang có {draft_brief(draft)}. {draft_next_step(draft)}"
                 if warnings:
                     reply = " ".join([*warnings, reply]).strip()
-                refs = list(cart)
+                refs = list(cart) or oos_alt_codes
+                if not cart and oos_alt_codes and not images:
+                    for alt_code in oos_alt_codes[:3]:
+                        if alt_p := catalog.get_by_code(alt_code):
+                            images.extend(build_product_gallery_items(alt_p, max_images=1))
             elif refs and set(refs) <= {i["product_code"] for i in (draft or {}).get("items", [])}:
                 reply = f"Dạ đơn mình đang có {draft_brief(draft)}. {draft_next_step(draft)}"
             elif products:
@@ -8767,7 +8800,13 @@ class MvpBusinessEngine:
                 and not re.search(r"\b(?:yen sao|khanest|baby joy|sua yen|khong duong|isomalt|dong trung|duong phen|tu vi)\b", norm)
             )
         ):
-            no_yen = bool(re.search(r"\b(?:ngoai yen|khong lay yen|khong phai yen|khong co yen|khong an yen|khong dung yen)\b", norm))
+            no_yen = bool(
+                re.search(
+                    r"\b(?:ngoai yen|khong lay yen|khong phai yen|khong co yen|khong an yen|khong dung yen|"
+                    r"khong thich (?:mui |an |uong )?yen|so mui yen|ngai mui yen)\b",
+                    norm,
+                )
+            )
             from_rong = bool(re.search(r"\b(?:tu rong nho|ngoai rong nho)\b", norm))
             if want_one_snack and not re.search(r"\b(?:nhung loai nao|co nhung|cac loai|may loai|bao nhieu loai|khac nhau|so sanh)\b", norm):
                 if re.search(r"\b(?:re|tiet kiem) nhat\b", norm):
@@ -9917,7 +9956,8 @@ class MvpBusinessEngine:
         if for_kids:
             for_elderly = False
         for_recovery = bool(re.search(r"\b(?:tham benh|tham nguoi om|nguoi om|moi om day|phau thuat)\b", norm_msg))
-        wants_gift = bool(re.search(r"\b(?:hop qua|qua bieu|bieu tang|di bieu|bieu sep|doi tac|dong nghiep|nhan vien|yen hop)\b", norm_msg))
+        no_gift_cue = bool(re.search(r"\b(?:khong can|khong lay|dung lay|khong mua|khoi|bo) (?:mua |lay )?(?:hop qua|qua bieu|hop dep|hop)\b", norm_msg))
+        wants_gift = bool(re.search(r"\b(?:hop qua|qua bieu|bieu tang|di bieu|bieu sep|doi tac|dong nghiep|nhan vien|yen hop)\b", norm_msg)) and not no_gift_cue
         wants_daily = bool(re.search(r"\b(?:hang ngay|gia dinh|ca nha|tai nha|tiet kiem|dung thu|ban than)\b", norm_msg))
 
         prev_line_codes: list[str] = list(ctx.get("last_product_line_codes") or [])

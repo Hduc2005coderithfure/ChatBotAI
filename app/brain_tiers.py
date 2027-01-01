@@ -854,7 +854,14 @@ async def try_tier1_instant_brain(
             return _build_tier1_payload(session_id=session_id, reply=reply_txt, images=imgs)
 
     # ==================== NHÁNH CẤP 1B-2: TÌM HIỂU DÒNG SẢN PHẨM CỤ THỂ (ĐẦY ĐỦ LOẠI, GIÁ, ẢNH & HỎI NHU CẦU) ====================
-    if not explicit_codes:
+    asks_usage_or_storage_edge = bool(
+        re.search(
+            r"\b(?:khong co tu lanh|khong tu lanh|cam trai|du lich|mang di|dau giam|tron |an kem|"
+            r"co sao khong|co bi |de ngoai|qua dem|bao quan)\b",
+            slang_msg,
+        )
+    )
+    if not explicit_codes and not asks_usage_or_storage_edge:
         showcase = match_product_line_showcase(catalog, message, known_needs=ctx.get("known_needs"))
         if showcase is not None:
             sc_prods = [p for c in showcase["codes"] if (p := catalog.get_by_code(c))]

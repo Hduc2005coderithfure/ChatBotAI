@@ -402,7 +402,7 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
                     parts_p.append(f"gồm {u_m.group(0)}" if u_m else f"quy cách {p.get('unit', '')}")
                 if ask_pct:
                     ing = str(p.get("ingredients") or "")
-                    pct_m = re.search(r"\((\d{1,2})%\)", ing)
+                    pct_m = re.search(r"tổ yến[^,;.()]{0,30}\((\d{1,2})%\)", ing, re.IGNORECASE)
                     if pct_m:
                         parts_p.append(f"{pct_m.group(1)}% tổ yến theo công bố")
                     else:
@@ -502,8 +502,18 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
                 product_codes=["KN-YDP70", "DT-YDP70", "DT-RT100", "KN-YKT70"],
             )
 
-    # "mua cho nhà dùng thôi"
-    if _has(n, "nha dung thoi", "cho nha dung", "nha dung", "gia dinh dung thoi") and not named and not audience and len(words) <= 7:
+    # "mua cho nhà dùng thôi" / "nhà em chỉ mua uống hằng ngày tiết kiệm thôi, không cần hộp quà đẹp"
+    no_gift_box = _has(n, "khong can hop qua", "khong lay hop qua", "dung lay hop qua", "khong mua hop qua", "khong can hop", "khoi hop qua", "bo hop qua")
+    if (
+        (
+            _has(n, "nha dung thoi", "cho nha dung", "nha dung", "gia dinh dung thoi")
+            and len(words) <= 7
+            or (no_gift_box and _has(n, "hang ngay", "tiet kiem", "nha em", "nha dung", "gia dinh") and len(words) <= 18)
+        )
+        and not named
+        and not audience
+        and not has_qty
+    ):
         loc, khay = _vnd(catalog, "KN-YDP70L6"), _vnd(catalog, "DT-YDP70C")
         if loc and khay and not (active and all(group_of(c) in ("rong_nho", "thach", "che", "baby_joy") for c in active)):
             return CuratedAnswer(
@@ -550,7 +560,7 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
         return CuratedAnswer("line_photos", f"Dạ em gửi hình {what} đây ạ. {ask}", product_codes=codes)
 
     # Giá hộp quà chung ("gửi giá hộp quà thôi", "hộp quà yến nào đẹp")
-    if _has(n, "hop qua") and not named and not audience and not order and not has_qty and not _has(n, "khanest", "dtnest"):
+    if _has(n, "hop qua") and not no_gift_box and not named and not audience and not order and not has_qty and not _has(n, "khanest", "dtnest"):
         pretty = _has(n, "dep", "sang", "sang trong")
         red, orange, blue = _vnd(catalog, "KN-YDP70HQ"), _vnd(catalog, "DT-YTV70HQ"), _vnd(catalog, "DT-YDT70HQ")
         if pretty and red and orange and blue:
@@ -736,7 +746,8 @@ def _match(
         return None
     n = _pad(normalize_vn(message))
     words = n.split()
-    if not words or len(words) > 12 or re.search(r"\d{5,}", n):
+    max_words = 18 if _has(n, "khong can hop qua", "khong lay hop qua", "khong mua hop qua") else 12
+    if not words or len(words) > max_words or re.search(r"\d{5,}", n):
         return None
     n = n.replace(" rog ", " rong ").replace(" iens ", " yen ")
     raw = n.strip()
