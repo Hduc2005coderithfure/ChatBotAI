@@ -1806,15 +1806,90 @@ def clean_address(raw: str | None) -> str | None:
     return None if is_chat_not_place(s) else s
 
 
-_WHO_FEMALE = re.compile(r"(?<![\w])(?:chị\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+chị\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+chị\b)", re.IGNORECASE)
-_WHO_MALE = re.compile(r"(?<![\w])(?:anh\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+(?:anh|a)\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+(?:anh|a)\b|^a\s+(?:muốn|mua|lấy|đặt|cần|ở|tên)\b)", re.IGNORECASE)
+_GUEST_TERMS = ("anh", "chị", "bạn", "cô", "chú", "bác")
+_SELF_VERBS = (
+    r"muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|tên|ten|là|la|ở|o|đang|dang|"
+    r"hỏi|hoi|xem|thích|thich|nhờ|nho|chốt|chot|tìm|tim|chọn|chon|dùng|dung|"
+    r"uống|uong|ăn|an|bị|bi|cảm ơn|cam on|biếu|bieu|tặng|tang|ngó|ngo|muốn mua|"
+    r"gửi|gui|định|dinh|tính|tinh|xin|đổi|doi|bỏ|bo|thêm|them|sửa|sua|hủy|huy"
+)
+_SELF_PREP = r"cho|giúp|giup|giùm|gium|nhờ|nho|gửi|gui|tư vấn cho|tu van cho|báo cho|bao cho|tính cho|tinh cho"
+_SELF_POSS = r"tên|ten|nhà|nha|vợ|vo|chồng|chong|mẹ|me|ba|bố|bo|ông|ong|bà|ba|con|bé nhà|be nha|sđt|sdt|địa chỉ|dia chi"
+
+_WHO_FEMALE = re.compile(
+    rf"(?<![\w])(?:(?:chị|chi)\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!bieu\s)(?<!tang\s)(?:{_SELF_PREP})\s+(?:chị|chi)\b(?!\s+[A-ZĐÀ-Ỹ])(?!\s+(?:ấy|ay|gái|gai|dâu|dau))"
+    rf"|(?:{_SELF_POSS})\s+(?:chị|chi)\b)",
+    re.IGNORECASE,
+)
+_WHO_MALE = re.compile(
+    rf"(?<![\w])(?:(?:anh)\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!bieu\s)(?<!tang\s)(?:{_SELF_PREP})\s+(?:anh|a)\b(?!\s+[A-ZĐÀ-Ỹ])(?!\s+(?:ấy|ay|trai|em|chị|chi))"
+    rf"|(?:{_SELF_POSS})\s+(?:anh|a)\b"
+    rf"|^a\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
+    re.IGNORECASE,
+)
+_WHO_CO = re.compile(
+    rf"(?<![\w])(?:cô\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+cô\b(?!\s+(?:giáo|gái|ấy|dâu|chú|[A-ZĐÀ-Ỹ]))"
+    rf"|(?:tên|nhà|ông nhà|cháu nhà|con)\s+cô\b)",
+    re.IGNORECASE,
+)
+_WHO_CHU = re.compile(
+    rf"(?<![\w])(?:chú\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+chú\b(?!\s+(?:ý|thích|ấy|rể|bác|[A-ZĐÀ-Ỹ]))"
+    rf"|(?:tên|nhà|vợ|con)\s+chú\b)",
+    re.IGNORECASE,
+)
+_WHO_BAC = re.compile(
+    rf"(?<![\w])(?:bác\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+bác\b(?!\s+(?:sĩ|sỹ|ấy|gái|trai|[A-ZĐÀ-Ỹ]))"
+    rf"|(?:tên|nhà|con|cháu)\s+bác\b)",
+    re.IGNORECASE,
+)
+# Khách tự xưng "em" -> bot xưng "em", gọi khách "bạn". Tránh nhầm khách gọi bot là "em" ("không em?", "cảm ơn em", "em ơi", "trẻ em", "em bé")
+_WHO_EM_SELF = re.compile(
+    rf"(?<![\w])(?:(?<!trẻ\s)(?<!tre\s)(?<!anh\s)(?<!chị\s)(?<!cảm ơn\s)(?<!cam on\s)(?<!nhé\s)(?<!nha\s)(?<!nhe\s)(?<!không\s)(?<!khong\s)(?:em)\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!trẻ\s)(?<!tre\s)(?:cho|giúp|giup|giùm|gium|gửi|gui|tư vấn cho|tu van cho|báo cho|bao cho|tính cho|tinh cho)\s+em\b(?!\s+(?:bé|be|ơi|oi|xin|gửi|tư vấn|báo))"
+    rf"|(?:tên|nhà|mẹ|me|ba|bố|bo|ông bà|ong ba|bé nhà|be nha|con|vợ|vo|chồng|chong)\s+em\b(?!\s+(?:bé|be))"
+    rf"|^e\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
+    re.IGNORECASE,
+)
 
 
 def guess_address_term(message: str) -> str | None:
-    """Khách tự xưng "anh" hay "chị" thì nhớ để gọi đúng; không chắc thì None."""
+    """Nhận diện đại từ xưng hô khách dùng: anh/chị/cô/chú/bác, hoặc khách tự xưng 'em' -> gọi 'bạn'. Không chắc thì None."""
     text = unicodedata.normalize("NFC", message or "").strip()
-    male, female = bool(_WHO_MALE.search(text)), bool(_WHO_FEMALE.search(text))
-    return "anh" if male and not female else "chị" if female and not male else None
+    if not text:
+        return None
+    # Bỏ cụm "anh chị" / "anh/chị" để tránh bắt nhầm cả hai
+    cleaned = re.sub(r"\banh\s*/?\s*ch[iị]\b", " ", text, flags=re.IGNORECASE)
+    # Bỏ lời gọi bot kiểu "cảm ơn em", "nhờ em", "em ơi", "không em?", "nhé em"
+    cleaned_em = re.sub(
+        r"\b(?:cảm ơn|cam on|nhờ|nho|hỏi|hoi|ơi|oi)\s+em\b|\bem\s+(?:ơi|oi|nhé|nhe|nha|ạ|a)\b|\b(?:không|khong|ko|k|vậy|vay|nhỉ|nhi|gì|gi|sao|đâu|dau)\s+em(?=\s*[?!.,]?$)",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    male = bool(_WHO_MALE.search(cleaned))
+    female = bool(_WHO_FEMALE.search(cleaned))
+    if male and not female:
+        return "anh"
+    if female and not male:
+        return "chị"
+    if not male and not female:
+        co = bool(_WHO_CO.search(cleaned))
+        chu = bool(_WHO_CHU.search(cleaned))
+        bac = bool(_WHO_BAC.search(cleaned))
+        if co and not (chu or bac):
+            return "cô"
+        if chu and not (co or bac):
+            return "chú"
+        if bac and not (co or chu):
+            return "bác"
+        if _WHO_EM_SELF.search(cleaned_em):
+            return "bạn"
+    return None
 
 
 def _drop_repeated_a(text: str) -> str:
@@ -1833,19 +1908,31 @@ def _drop_repeated_a(text: str) -> str:
 
 
 def call_guest(text: str, who: str | None = None) -> str:
-    """Luồng 3, 4 gọi khách là "anh"/"chị", chưa rõ thì "anh/chị", không gọi "mình" (duc chốt 26/12/2026). Giữ nguyên lời dặn khách viết và tên món."""
-    term = who if who in ("anh", "chị") else "anh/chị"
+    """Chuẩn hóa cách gọi khách theo đại từ đã nhận diện (anh/chị/bạn/cô/chú/bác), chưa rõ thì 'anh/chị', không gọi 'mình'. Giữ nguyên lời dặn trong ngoặc kép."""
+    term = who if who in _GUEST_TERMS else "anh/chị"
 
-    def _swap(m: re.Match) -> str:
+    def _swap_minh(m: re.Match) -> str:
         return term[:1].upper() + term[1:] if m[0][0] == "M" else term
 
+    def _swap_ac(m: re.Match) -> str:
+        return term[:1].upper() + term[1:] if m[1] == "Anh" else term
+
     parts = re.split(r"(\"[^\"]*\")", str(text or ""))  # phần trong ngoặc kép là lời khách
-    done = "".join(p if p.startswith("\"") else re.sub(r"(?<!một )(?<!chúng )\b[Mm]ình\b", _swap, p) for p in parts)
-    return re.sub(r"\b(anh/chị|anh|chị) (?=\1\b)", "", done)
+    out_parts = []
+    for p in parts:
+        if p.startswith("\""):
+            out_parts.append(p)
+        else:
+            p2 = re.sub(r"(?<!một )(?<!chúng )(?<!bên )(?<!riêng )\b[Mm]ình\b", _swap_minh, p)
+            if term != "anh/chị":
+                p2 = re.sub(r"\b(Anh|anh)/chị\b", _swap_ac, p2)
+            out_parts.append(p2)
+    done = "".join(out_parts)
+    return re.sub(r"\b(anh/chị|anh|chị|bạn|cô|chú|bác) (?=\1\b)", "", done, flags=re.IGNORECASE)
 
 
 def polish_reply(text: str, who: str | None = None) -> str:
-    """Văn phong CSKH: bỏ gạch dài, "&", ngoặc kép cong, "**", "nhé ạ", dấu "!" cuối câu, "anh/chị" cứng nhắc. Không đổi số, mã, tiền."""
+    """Văn phong CSKH: bỏ gạch dài, "&", ngoặc kép cong, "**", "nhé ạ", dấu "!" cuối câu, đồng nhất đại từ xưng hô. Không đổi số, mã, tiền."""
     s = str(text or "")
     if not s:
         return s
@@ -1857,15 +1944,17 @@ def polish_reply(text: str, who: str | None = None) -> str:
     s = re.sub(r"\b(nhé|nha|nhỉ|nghen) ạ\b", r"\1", s)
     s = re.sub(r"!+(?=\s|$)", ".", s)
     s = re.sub(r"\.\.(?!\.)", ".", s)
-    term = who if who in ("anh", "chị") else None
-    # Trước tên khách: chưa rõ anh hay chị thì giữ "anh/chị Tên" (quy tắc shop gọi anh/chị, không gọi "bạn")
+    term = who if who in _GUEST_TERMS else None
+    is_greet = bool(re.search(r"chào anh/chị", s, re.IGNORECASE))
 
     def _call(m: re.Match) -> str:
         named = bool(m[2]) and m[2].isupper()  # "anh/chị Lan": chữ hoa đầu tên (dải À-Ỹ có cả chữ thường nên xét isupper)
         polite = m.string[max(0, m.start() - 8):m.start()].lower().endswith(("xin lỗi ", "cảm ơn ", "chào "))
-        word = term or ("anh/chị" if named or polite else "mình")
+        word = term or ("anh/chị" if named or polite or is_greet else "mình")
         return (word[:1].upper() + word[1:] if m[1] == "Anh" else word) + (m[0][len(m[1]) + 4:])
     s = re.sub(r"\b(Anh|anh)/chị\b(?: (\w))?", _call, s)
+    if term:
+        s = call_guest(s, term)
     return _drop_repeated_a(s)
 
 

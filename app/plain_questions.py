@@ -251,6 +251,14 @@ def plain_answer(
     if yen and has("thang") and has("chua ro|khong ro|chua biet") and re.search(r"\bbau\b", recent):
         return "Dạ bầu từ tháng thứ 4 mới nên dùng, 3 tháng đầu thì chưa nên tự dùng ạ. Mình hỏi bác sĩ sản khoa trước giúp em nhé.", ok
     if has("may hu|bao nhieu hu") and not has("ngay|tuan|tuoi") and (m := re.search(r"\((\d+) hũ\)", name)):
+        asks_hsd = has("han (?:su )?dung|han dung|hsd|date|de (?:duoc|dc) bao lau|han bao lau")
+        if asks_hsd and yen and code != "DT-YT800":
+            open_h = "24 giờ" if code.startswith("KN-") else "24–48 giờ"
+            return (
+                f"Dạ {name} gồm {m[1]} hũ, giá {fmt_vnd(int(about['price_vnd']))} ạ. "
+                f"Hạn sử dụng 12–24 tháng kể từ ngày sản xuất (in trên nắp/thân hũ); mở nắp thì giữ lạnh 4–8°C và dùng hết trong {open_h} ạ.",
+                ok,
+            )
         return f"Dạ {name.split(' (')[0]} gồm {m[1]} hũ, giá {fmt_vnd(int(about['price_vnd']))} ạ.", ok
     parts: list[str] = []
     asks_carry_bag = bool(re.search(r"(?<!\d )\b(?:tui|quai|xach)\b", n))

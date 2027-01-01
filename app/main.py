@@ -1179,7 +1179,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             try:
                 need_plan = await _plan_need(request, session_id, str(payload["message"]))
                 if need_plan and need_plan[0] is not None and need_plan[0].rule not in ("need_pick", "need_none", "need_infant", "need_early") and covers_message(str(payload["message"]), need_plan[0].reply):
-                    result = await _finish_need(request, session_id, str(payload["message"]), need_plan, None)  # hỏi tiếp về mẫu vừa gợi ý: chỉ luồng 3 biết khách đang nói mẫu nào
+                    finished_need = await _finish_need(request, session_id, str(payload["message"]), need_plan, None)  # hỏi tiếp về mẫu vừa gợi ý: chỉ luồng 3 biết khách đang nói mẫu nào
+                    result = _enrich_bot_result(finished_need, str(payload["message"])) if isinstance(finished_need, dict) else finished_need
                     need_plan = None
             except UpstreamServiceError:
                 raise
@@ -1224,7 +1225,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     result["reply"] = read_back(str(result.get("reply") or ""), said_now, kept, is_new, cart_now)
                     if "đã ghi nhận" in result["reply"] and (left := confirm_less(said_now, cart_now)):
                         result["reply"] = f"Dạ anh/chị lấy {left} đúng không ạ? Tạm tính {fmt_vnd(int((cart_now or {}).get('subtotal_after_discount_vnd') or (cart_now or {}).get('subtotal_vnd') or 0))} (chưa gồm phí giao)."
-                result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+                active_who = who or engine_ctx.get("talk_who")
+                result["reply"] = polish_reply(str(result.get("reply") or ""), active_who)
                 mode_now = str(result.get("integration_mode") or "")
                 seen = [str(c) for c, _ in (engine_ctx.get("need") or {}).get("shown") or []][:2]
                 if not result.get("images") and (
@@ -1236,10 +1238,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     pic_codes = codes_mentioned_in_reply(str(result.get("reply") or ""), cat_now)[:2] or seen
                     if pic_codes:
                         result["images"] = build_curated_images(CuratedAnswer("need_seen", "", pic_codes, image_mode="products"), cat_now)
-                if mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
+                if active_who and not is_mock_reply_passthrough(result):
+                    result["reply"] = call_guest(result["reply"], active_who)
+                elif mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
                     engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
                 ):
-                    result["reply"] = call_guest(result["reply"], who or engine_ctx.get("talk_who"))
+                    result["reply"] = call_guest(result["reply"], active_who)
             except Exception as style_err:
                 logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:

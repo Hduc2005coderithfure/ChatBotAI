@@ -3219,6 +3219,33 @@ def match_product_line_showcase(
         if asks_hop != asks_tui:
             return None
 
+    # Khách đang hỏi/chọn riêng Hũ lẻ 70ml Sữa yến (không hỏi bảng đầy đủ / khay) -> nhường lớp chọn mã đơn lẻ DT-STK70
+    if matched_def["line_id"] == "sua_yen" and not is_explicit_full_showcase:
+        if re.search(r"\b(?:70\s*ml|hu le)\b", slang_norm) and not re.search(r"\b(?:khay|4 hu)\b", slang_norm):
+            return None
+
+    # Khách chỉ hỏi riêng "hộp quà" của 1 dòng yến (VD: "tôi muốn hộp quà yến chưng đường phèn") mà không hỏi bảng đầy đủ
+    # -> lọc chỉ giữ các mã Hộp quà (HQ), tránh đổ tràn cả 7 quy cách (hũ lẻ, lốc, khay)
+    gift_only_filtered = False
+    if (
+        not is_explicit_full_showcase
+        and re.search(r"\bhop qua\b", slang_norm)
+        and not re.search(r"\b(?:hu le|loc|khay|tat ca|cac quy cach)\b", slang_norm)
+        and matched_def["line_id"] in ("yen_duong_phen", "yen_tre_em", "yen_tu_vi", "yen_dong_trung", "yen_khong_duong")
+    ):
+        hq_groups = [
+            (label, [(c, t) for c, t in pairs if c.endswith("HQ")])
+            for label, pairs in matched_def["groups"]
+        ]
+        hq_groups = [(label, pairs) for label, pairs in hq_groups if pairs]
+        if hq_groups:
+            matched_def = {
+                **matched_def,
+                "groups": hq_groups,
+                "purpose_question": "Anh/chị muốn chọn mẫu hộp quà nào ạ?",
+            }
+            gift_only_filtered = True
+
     # Khách nêu đúng một hãng (DTNest / KhaNest): chỉ liệt kê quy cách của hãng đó.
     brand_prefix = None
     if re.search(r"\bdt ?nest\b", slang_norm) and not re.search(r"\bkha ?nest\b", slang_norm):
@@ -3246,6 +3273,10 @@ def match_product_line_showcase(
     elif matched_def["line_id"] == "all_yen_chung_overview":
         lines = [
             f"Dạ các dòng tổ yến chưng sẵn tại Siêu thị DT hiện có {total_variants} nhóm chính:"
+        ]
+    elif gift_only_filtered:
+        lines = [
+            f"Dạ dòng {matched_def['display_name']} dạng hộp quà 6 hũ hiện có {total_variants} mẫu:"
         ]
     else:
         lines = [
@@ -3535,6 +3566,83 @@ def build_contextual_quick_replies(
             {"label": "Xem dòng ít ngọt / không đường", "message": "Ông bà kiêng ngọt, cho mình xem dòng ít ngọt cho người lớn tuổi"},
         ]
 
+    def _compact_label(name: str) -> str:
+        s = str(name or "").strip()
+        s = re.sub(r"\s*-\s*Khay màng co TPBS Sữa yến dành cho trẻ em\s*\(4 hũ\)", " Khay 4 hũ Sữa yến", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*-\s*TPBS Sữa yến dành cho trẻ em\s*70ml", " Hũ 70ml Sữa yến", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*-\s*Hộp quà yến chưng\s+", " Hộp quà ", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*-\s*Hộp quà yến\s+", " Hộp quà ", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*-\s*Yến chưng dành cho trẻ em\s*", " Yến trẻ em ", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*-\s*Yến chưng\s+", " Yến ", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*\(6 hũ\)\s*$", "", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        return _short(s)
+
+    # Khi bot đang hỏi khách chọn giữa 2–3 mẫu/hãng cụ thể (VD: KhaNest vs DTNest, Hũ 70ml vs Khay 4 hũ, hoặc phương án ngân sách):
+    # sinh nút chọn trực tiếp từng mẫu thay vì đổ 5 nút đối tượng chung chung
+    budget_plan_opts: list[dict[str, Any]] = []
+    for line_txt in (reply_text or "").splitlines():
+        m_plan = re.match(
+            r"^\s*-\s+(?:Hoặc chọn tiết kiệm hơn:\s*)?(?:(\d+)\s+(hũ|khay|lốc|hộp|gói|túi|chén)\s+)?([^:=\n]{6,85})(?::\s*(\d+)\s+(hũ|khay|lốc|hộp|gói|túi|chén)\s*[×x])?",
+            line_txt.strip(),
+        )
+        if m_plan and ("×" in line_txt or "tiết kiệm hơn:" in line_txt):
+            qty_s = m_plan.group(1) or m_plan.group(4)
+            unit_s = m_plan.group(2) or m_plan.group(5) or ""
+            prod_s = m_plan.group(3).strip()
+            prod_s = re.sub(r"\s*=\s*\d.*$", "", prod_s).strip()
+            if qty_s and prod_s:
+                budget_plan_opts.append(
+                    {
+                        "label": f"Đặt {qty_s} {unit_s} {_compact_label(prod_s)}".strip(),
+                        "message": f"Cho mình đặt {qty_s} {prod_s}",
+                    }
+                )
+    if len(budget_plan_opts) >= 2:
+        return budget_plan_opts[:3]
+
+    listed_names = list(prod_names)
+    if len(listed_names) < 2:
+        for line_txt in (reply_text or "").splitlines():
+            m_row = re.match(r"^\s*-\s+([^:\n]{6,85}):\s*(?:\d{1,3}(?:\.\d{3})+đ|\d+\s+\w+)", line_txt.strip())
+            if m_row:
+                cand_n = re.sub(r"\s*\((?:Hũ|Hộp|Lốc|Khay|Gói|Túi|Chén)[^)]*\)\s*$", "", m_row.group(1)).strip()
+                if cand_n and cand_n not in listed_names:
+                    listed_names.append(cand_n)
+    asks_pick_choice = bool(
+        re.search(
+            r"\b(?:chon (?:mau|loai|hang|phuong an) nao|lay (?:loai|mau|hang|phuong an) nao|thich (?:mau|loai) nao|muon chon|muon xem mau nao|muon lay hu le|chon hang nao)\b",
+            norm_rep,
+        )
+    )
+    if asks_pick_choice and 2 <= len(listed_names) <= 4:
+        has_budget_cap = bool(
+            re.search(r"\b(?:toi da|duoi|khong qua|trong muc|muc|ngan sach)\s+\d", norm_rep)
+        )
+        if has_budget_cap:
+            return [
+                {"label": f"Đặt 1 {_compact_label(nm)}", "message": f"Cho mình đặt 1 {nm}"}
+                for nm in listed_names[:3]
+            ]
+        return [
+            {"label": f"Chọn {_compact_label(nm)}", "message": f"Cho mình chọn {nm}"}
+            for nm in listed_names[:3]
+        ]
+
+    # Nếu câu trả lời đang tập trung riêng vào dòng Trẻ em / Sữa yến (không lẫn dòng người lớn) -> không đổ nút ông bà/kiêng ngọt
+    if (
+        any(k in norm_rep for k in ("tre em", "sua yen", "cho be"))
+        and not any(k in norm_rep for k in ("ong ba", "nguoi lon tuoi", "kieng ngot", "dong trung", "tu vi"))
+        and prod_names
+    ):
+        opts = [
+            {"label": f"Chọn {_compact_label(nm)}", "message": f"Cho mình chọn {nm}"}
+            for nm in prod_names[:3]
+        ]
+        if "sua yen" not in norm_rep:
+            opts.append({"label": "Xem dòng Sữa yến trẻ em", "message": "Cho mình tìm hiểu sản phẩm sữa yến trẻ em"})
+        return opts
+
     if prod_names or "cho ai" in norm_rep or "ong ba lon tuoi" in norm_rep:
         opts = [
             {"label": "Cho ông bà, cha mẹ lớn tuổi", "message": "Mình muốn mua cho ông bà, cha mẹ lớn tuổi dùng bồi bổ sức khỏe"},
@@ -3668,6 +3776,9 @@ def browse_products(message, catalog, ctx, session_id):
         ctx.update(active_product_line=None, active_format=None, last_product_codes=ctx['active_product_codes'])
         return ('\n'.join(lines), build_product_images(pair), _browse_buttons(rows), [p['product_code'] for p in pair])
     if s in ('gia bao nhieu tien', 'gia bao nhieu', 'bao nhieu tien', 'cach dung', 'thanh phan', 'bao quan', 'quy cach', 'xem anh', 'gia sao') and rows:
+        # Chỉ hỏi tiếp kiểu "sản phẩm số mấy" khi khách đang duyệt browse_page; còn khi đang xem danh sách L2/L3 (VD hộp quà) thì nhường tầng sau trả lời tự nhiên
+        if s in ('gia sao', 'gia bao nhieu', 'gia bao nhieu tien', 'bao nhieu tien') and len(rows) > 1 and not linked:
+            return None
         s += ' san pham nay'
     ref = re.fullmatch(f'(?:(?:cho |xin |gui |xem |tu van |gioi thieu |hoi |ve |cua |{_BROWSE_ASK} ){{1,5}})?(?P<ref>{_BROWSE_REF})(?: {_BROWSE_ASK})?', s)
     if ref and (not s.isdigit()) and re.search('\\b(?:loai|san pham|mon|cai|mau|thu|so|mat hang|dong)\\b', s):

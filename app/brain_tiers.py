@@ -689,6 +689,7 @@ async def try_tier1_instant_brain(
                 "Dạ Siêu thị DT chào anh/chị ạ. Bên em chuyên yến chưng sẵn, hộp quà yến và rong nho chính hãng Nhà máy D&T Khánh Hòa. "
                 "Anh/chị đang tìm sản phẩm dùng cho gia đình, cho bé hay làm quà biếu để em tư vấn nhanh ạ?"
             )
+        ctx["greeted"] = True
         await mvp_engine._save_ctx(session_id, ctx)
         await _record_tier1_hit_and_memory(
             session_id=session_id,

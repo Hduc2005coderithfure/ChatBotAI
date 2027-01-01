@@ -206,11 +206,33 @@ _PRICE_UNITS = {"hop": "hop", "loc": "loc", "khay": "khay", "hu": "hu"}
 
 
 def _match_price_point(message: str, catalog: Any, ctx: dict[str, Any]) -> CuratedAnswer | None:
-    """Khách nêu đúng một mức giá: xác nhận giá, hỏi giá đó là loại nào, hoặc hộp quà dưới mức thấp nhất."""
+    """Khách nêu đúng một mức giá: xác nhận giá, hỏi giá đó là loại nào, chọn tắt theo giá, hoặc hộp quà dưới mức thấp nhất."""
     prices = _PRICE_POINT_RE.findall(message)
     if len(prices) != 1:
         return None
     n, price = _pad(normalize_vn(message)), int(prices[0]) * 1000
+
+    # Chọn tắt theo mức giá trong danh sách đang xem (VD: "cái 240k đi", "loại 290k nha", "hộp 240k")
+    active_p = list(ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])
+    if (
+        len(active_p) >= 2
+        and not _has(n, "duoi", "tren", "tam", "khoang", "khong qua", "toi da", "re hon", "thap hon", "dat hon", "cao hon", "mac hon", "dung khong", "phai khong", "loai nao", "hay")
+        and re.fullmatch(
+            r"(?:(?:lay|chon|chot|cho (?:minh|em|anh|chi|co|chu|bac|toi)) )*(?:cai|loai|mau|mon|hop|hu|loc|khay|goi|tui|chen) (?:gia )?\d{2,4} ?k(?: (?:di|nha|nhe|a|luon|ay|do|nay|thoi))*",
+            n.strip(),
+        )
+    ):
+        price_hits = [
+            p for c in dict.fromkeys(active_p)
+            if (p := catalog.get_by_code(c)) and p.get("in_stock") and int(p["price_vnd"]) == price
+        ]
+        if len(price_hits) == 1:
+            p = price_hits[0]
+            return CuratedAnswer(
+                "line_pick_price",
+                f"Dạ {_short(p)} giá {fmt_vnd(p['price_vnd'])} ạ. Anh/chị muốn lấy mấy {_unit_word(p)} để em ghi đơn ạ?",
+                product_codes=[p["product_code"]],
+            )
 
     if _has(n, "hop qua") and _has(n, "duoi", "khong qua", "toi da") and not _has(n, "rong nho", "thach", "che") and not order_like(n):
         gifts = [p for p in catalog.products if p.get("in_stock") and "HQ" in p["product_code"]]
@@ -339,6 +361,122 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
     has_qty = bool(re.search(r" \d+ (?:hop|hu|loc|khay|goi|tui|chen) ", n))
     words = n.split()
     active_gift = [c for c in active if c.endswith("HQ")]
+
+    # "loại 70ml" / "Sữa yến dành cho trẻ em 70ml" khi đang xem Sữa yến (Hũ 70ml vs Khay 4 hũ): khoanh thẳng Hũ 70ml
+    if (
+        re.search(r"\b70\s*ml\b", n)
+        and (
+            _has(n, "sua yen", "yen sua")
+            or (active and set(active) <= {"DT-STK70", "DT-STK70C4"})
+            or (shown and set(shown[:2]) <= {"DT-STK70", "DT-STK70C4"})
+        )
+        and not _has(n, "khay", "4 hu", "ngan sach", "bao nhieu hu", "may hu", "thanh phan", "phan tram", "cach dung", "du ", "toan bo")
+        and not re.search(r"\b\d{2,4}k\b", n)
+    ):
+        jar = catalog.get_by_code("DT-STK70")
+        if jar and jar.get("in_stock"):
+            return CuratedAnswer(
+                "line_sua_yen_70ml",
+                f"Dạ {_short(jar)} giá {fmt_vnd(jar['price_vnd'])}/hũ ạ. Anh/chị muốn lấy mấy hũ để em ghi đơn ạ?",
+                product_codes=["DT-STK70"],
+            )
+
+    # Đang xem danh sách sản phẩm cụ thể mà khách hỏi tiếp "nó có mấy hũ, % tổ yến bao nhiêu" -> trả lời đúng quy cách & % yến từ catalog
+    if (
+        active
+        and not named
+        and not has_qty
+        and not order
+        and (_has(n, "may hu", "bao nhieu hu", "gom may hu") or _has(n, "phan tram", "ham luong", "ty le") or "%" in n)
+        and (_has(n, "may hu", "bao nhieu hu", "gom may hu") or _has(n, "to yen", "yen", "phan tram", "ham luong"))
+    ):
+        prods_act = [p for c in active[:3] if (p := catalog.get_by_code(c))]
+        if prods_act:
+            ask_count = _has(n, "may hu", "bao nhieu hu", "gom may hu")
+            ask_pct = bool(_has(n, "phan tram", "ham luong", "ty le") or "%" in n or _has(n, "to yen"))
+            rows_fact = []
+            for p in prods_act:
+                parts_p = []
+                if ask_count:
+                    u_m = re.search(r"(\d+)\s*(?:hũ|chén|gói|cây|túi)", f"{p.get('product_name', '')} {p.get('unit', '')}", re.IGNORECASE)
+                    parts_p.append(f"gồm {u_m.group(0)}" if u_m else f"quy cách {p.get('unit', '')}")
+                if ask_pct:
+                    ing = str(p.get("ingredients") or "")
+                    pct_m = re.search(r"\((\d{1,2})%\)", ing)
+                    if pct_m:
+                        parts_p.append(f"{pct_m.group(1)}% tổ yến theo công bố")
+                    else:
+                        parts_p.append("nguồn chưa công bố cụ thể % tổ yến")
+                rows_fact.append(f"- {_short(p)} ({fmt_vnd(p['price_vnd'])}): {', '.join(parts_p)}")
+            if rows_fact:
+                return CuratedAnswer(
+                    "line_active_specs",
+                    "Dạ thông tin các mẫu anh/chị đang xem ạ:\n" + "\n".join(rows_fact) + "\nAnh/chị chọn mẫu nào ạ?",
+                    product_codes=[p["product_code"] for p in prods_act],
+                )
+
+    # Đang xem >= 2 mẫu (VD bảng hộp quà) và hỏi nối tiếp ngắn "giá sao vậy shop" / "giá bao nhiêu" -> nhắc lại giá từng mẫu thay vì rơi vào missing_field/BROWSE_LIST
+    if (
+        len(active) >= 2
+        and not named
+        and not has_qty
+        and not order
+        and re.fullmatch(r"(?:gia|gia ca|bao nhieu|bn)(?: sao| the nao| bao nhieu| tien)?(?: vay| a| shop| em| ad)*", n.strip())
+    ):
+        prods_act = [p for c in active[:4] if (p := catalog.get_by_code(c)) and p.get("in_stock")]
+        if prods_act:
+            return CuratedAnswer(
+                "line_active_prices",
+                "Dạ giá các mẫu anh/chị đang xem:\n" + _lines_text(prods_act) + "\nAnh/chị muốn chọn mẫu nào ạ?",
+                product_codes=[p["product_code"] for p in prods_act],
+            )
+
+    # Đang xem >= 2 mẫu (VD KhaNest 240k vs DTNest 290k hoặc 3 hộp quà biếu) và khách chọn ngắn theo hãng/vị ("dòng DT ấy", "lấy loại tứ vị ấy")
+    if (
+        len(active) >= 2
+        and len(words) <= 6
+        and not has_qty
+        and not _has(
+            n,
+            "may loai", "nhung loai", "cac loai", "co gi", "khac", "so sanh",
+            "thanh phan", "bao quan", "cach dung", "phan tram", "han su dung", "hsd",
+            "ship", "giao", "phi", "uu dai", "khuyen mai", "giam", "bao nhieu", "gia sao", "thi sao", "the nao", "sieu thi dt",
+        )
+    ):
+        pick_dt = bool(re.search(r"\b(?:dtnest|dt)\b", n))
+        pick_kn = bool(re.search(r"\b(?:khanest|kn|kha)\b", n))
+        if pick_dt != pick_kn:
+            pref_code = "DT-" if pick_dt else "KN-"
+            brand_hits = [
+                p for c in dict.fromkeys(active)
+                if (p := catalog.get_by_code(c)) and p.get("in_stock") and p["product_code"].startswith(pref_code)
+            ]
+            if len(brand_hits) == 1:
+                p = brand_hits[0]
+                return CuratedAnswer(
+                    "line_pick_active",
+                    f"Dạ {_short(p)} giá {fmt_vnd(p['price_vnd'])} ạ. Anh/chị muốn lấy mấy {_unit_word(p)} để em ghi đơn ạ?",
+                    product_codes=[p["product_code"]],
+                )
+        # Chọn tắt theo vị trong chính các mẫu đang xem (VD: đang xem 3 hộp quà -> "lấy loại tứ vị ấy" -> khóa đúng Hộp quà tứ vị 320k)
+        if re.search(r"\b(?:lay|chon|chot|loai|mau|cai)\b", n):
+            flav_tokens = [f for f in ("tu vi", "dong trung", "khong duong", "duong phen") if _has(n, f)]
+            if len(flav_tokens) == 1:
+                ft = flav_tokens[0]
+                flav_hits = [
+                    p for c in dict.fromkeys(active)
+                    if (p := catalog.get_by_code(c))
+                    and p.get("in_stock")
+                    and ft in normalize_vn(str(p["product_name"]))
+                    and (ft != "duong phen" or "tu vi" not in normalize_vn(str(p["product_name"])))
+                ]
+                if len(flav_hits) == 1:
+                    p = flav_hits[0]
+                    return CuratedAnswer(
+                        "line_pick_active",
+                        f"Dạ {_short(p)} giá {fmt_vnd(p['price_vnd'])} ạ. Anh/chị muốn lấy mấy {_unit_word(p)} để em ghi đơn ạ?",
+                        product_codes=[p["product_code"]],
+                    )
 
     # "mua cho nhà dùng thôi"
     if _has(n, "nha dung thoi", "cho nha dung", "nha dung", "gia dinh dung thoi") and not named and not audience and len(words) <= 7:
@@ -593,7 +731,8 @@ def _match(
     if ask_price and not any(c in n for c in _ORDER_CUES):
         n = re.sub(r" (?:1|mot) (?=(?:hop|loc|khay|goi|tui|chen|hu) )", " ", n)
         raw = n.strip()
-    if re.search(r"\d", raw) and not re.fullmatch(r"[^\d]*\b\d chen\b[^\d]*", raw) and not has_6hu and not _PACK_RE.search(n):
+    raw_no_70ml = re.sub(r"\b70\s*ml\b", "", raw).strip()
+    if re.search(r"\d", raw_no_70ml) and not re.fullmatch(r"[^\d]*\b\d chen\b[^\d]*", raw) and not has_6hu and not _PACK_RE.search(n):
         return None  # có số lượng/giá: để luồng đặt hàng/ngân sách xử lý
     topic = ctx.get("topic_line")
     recent_codes = [c for c in (ctx.get("active_product_codes") or ctx.get("last_product_codes") or [])]
@@ -941,9 +1080,32 @@ def _match(
             product_codes=[p["product_code"]],
         )
 
+    # Khách đang xem Sữa yến (Hũ 70ml vs Khay 4 hũ) và chọn gọn "loại 70ml" / "Sữa yến dành cho trẻ em 70ml"
+    if (
+        (line == "sua_yen" or (recent_codes and set(recent_codes) <= {"DT-STK70", "DT-STK70C4"}))
+        and re.search(r"\b70\s*ml\b", n)
+        and not _has(n, "khay", "4 hu", "500k", "ngan sach", "du ", "bao nhieu hu", "may hu", "thanh phan", "phan tram", "cach dung")
+        and not re.search(r"\b\d{2,4}k\b", n)
+    ):
+        jar = catalog.get_by_code("DT-STK70")
+        if jar and jar.get("in_stock"):
+            return CuratedAnswer(
+                "line_sua_yen_70ml",
+                f"Dạ {_short(jar)} giá {fmt_vnd(jar['price_vnd'])}/hũ ạ. Anh/chị muốn lấy mấy hũ để em ghi đơn ạ?",
+                product_codes=["DT-STK70"],
+            )
+
     # 4) Hỏi/chọn quy cách: "Khay đi", "co hop 2 chen hok", "Lọc không đường thì sao?"
     if order and re.search(r"\d", raw):
         return None  # "lấy 2 chén": đã có số lượng, để luồng đặt hàng xử lý
+    # Fail-closed: câu hỏi thuộc tính ("% tổ yến", "mấy hũ", "hàm lượng", "thành phần", "cách dùng", "bảo quản")
+    # tuyệt đối không bắt nhầm chữ "hũ" thành báo giá hũ lẻ!
+    asks_attr_fact = bool(
+        "%" in message
+        or _has(n, "may hu", "bao nhieu hu", "gom may", "phan tram", "ham luong", "ty le", "thanh phan", "cach dung", "bao quan", "han su dung", "calo", "kcal")
+    )
+    if asks_attr_fact:
+        return None
     ask = order or _has(n, "co", "khong", "ko", "hok", "k", "hem", "thi sao", "sao", "nao", "may", "a", "chu", "chua") or ask_price
     if unit and named and not ask:
         return None
