@@ -478,6 +478,30 @@ def _match_open_followup(n: str, catalog: Any, ctx: dict[str, Any], allow_bare_f
                         product_codes=[p["product_code"]],
                     )
 
+    # Khách hỏi "cho vài món bán chạy đi" / "món nào bán chạy" / "sản phẩm nổi bật"
+    if not named and not has_qty and _has(n, "ban chay", "noi bat", "pho bien", "duoc mua nhieu", "hot nhat"):
+        kn, dt, kn_hq, dt_hq, rn, kid = (
+            _vnd(catalog, "KN-YDP70"),
+            _vnd(catalog, "DT-YDP70"),
+            _vnd(catalog, "KN-YDP70HQ"),
+            _vnd(catalog, "DT-YDP70HQ"),
+            _vnd(catalog, "DT-RT100"),
+            _vnd(catalog, "KN-YKT70"),
+        )
+        if kn and dt and rn and kid:
+            hq_kn = f" (hộp quà 6 hũ {kn_hq})" if kn_hq else ""
+            hq_dt = f" (hộp quà 6 hũ {dt_hq})" if dt_hq else ""
+            return CuratedAnswer(
+                "line_bestsellers",
+                "Dạ các dòng được khách chọn nhiều tại Siêu thị DT gồm:\n"
+                f"- KhaNest Yến chưng đường phèn 70ml: {kn}/hũ{hq_kn}\n"
+                f"- DTNest Yến chưng đường phèn 70ml: {dt}/hũ{hq_dt}\n"
+                f"- Okinawa Rong nho tách nước (Gói zip 100g): {rn}\n"
+                f"- KhaNest Yến chưng trẻ em 70ml: {kid}/hũ\n"
+                "Anh/chị đang muốn xem nhóm nào ạ?",
+                product_codes=["KN-YDP70", "DT-YDP70", "DT-RT100", "KN-YKT70"],
+            )
+
     # "mua cho nhà dùng thôi"
     if _has(n, "nha dung thoi", "cho nha dung", "nha dung", "gia dinh dung thoi") and not named and not audience and len(words) <= 7:
         loc, khay = _vnd(catalog, "KN-YDP70L6"), _vnd(catalog, "DT-YDP70C")

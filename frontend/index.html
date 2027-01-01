@@ -7,7 +7,7 @@
   <meta name="description" content="Trợ lý tư vấn và hỗ trợ khách hàng Siêu thị DT – Yến sào, rong nho Okinawa và đặt hàng trực tuyến." />
   <title>Siêu thị DT: yến sào và rong nho Khánh Hòa</title>
   <link rel="icon" href="/static/media/brand/dt-group-logo.png" />
-  <link id="main-stylesheet" rel="stylesheet" href="/static/css/styles.css?v=20261229_3" onerror="(function(el){var n=+(el.dataset.r||0);if(n>=3)return;el.dataset.r=n+1;setTimeout(function(){el.href='/static/css/styles.css?v=20261229_3&r='+(n+1);},400*(n+1));})(this)" />
+  <link id="main-stylesheet" rel="stylesheet" href="/static/css/styles.css?v=20270101_1" onerror="(function(el){var n=+(el.dataset.r||0);if(n>=3)return;el.dataset.r=n+1;setTimeout(function(){el.href='/static/css/styles.css?v=20270101_1&r='+(n+1);},400*(n+1));})(this)" />
 </head>
 <body>
   <div class="app-shell">
@@ -81,9 +81,15 @@
         </div>
 
         <section class="draft-card hidden" id="draft-order-card" aria-label="Tóm tắt đơn hàng nháp">
-          <div class="draft-header">
-            <h2>Đơn của anh/chị</h2>
-            <span class="draft-status-badge" id="draft-status-badge">Đang thu thập</span>
+          <div class="draft-header" id="draft-header">
+            <div class="draft-header-main">
+              <h2>Đơn của anh/chị</h2>
+              <span class="draft-status-badge" id="draft-status-badge">Đang thu thập</span>
+            </div>
+            <div class="draft-header-controls">
+              <button type="button" class="draft-icon-btn" id="btn-toggle-draft" aria-label="Thu gọn hoặc mở rộng đơn nháp" title="Thu gọn đơn" aria-expanded="true">▾</button>
+              <button type="button" class="draft-icon-btn draft-close-btn" id="btn-discard-draft" aria-label="Bỏ đơn nháp" title="Bỏ đơn này">×</button>
+            </div>
           </div>
           <div class="draft-body" id="draft-body"></div>
           <div class="draft-actions">
@@ -159,7 +165,7 @@
   <script>
     (function loadAppScript(attempt) {
       var s = document.createElement("script");
-      s.src = "/static/js/app.js?v=20261230_1" + (attempt > 0 ? "&r=" + attempt : "");
+      s.src = "/static/js/app.js?v=20270101_2" + (attempt > 0 ? "&r=" + attempt : "");
       s.onerror = function () {
         if (attempt >= 3) return;
         var delays = [400, 900, 1500];

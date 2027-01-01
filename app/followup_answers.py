@@ -1826,7 +1826,7 @@ _WHO_MALE = re.compile(
     rf"(?<![\w])(?:(?:anh)\s+(?:{_SELF_VERBS})\b"
     rf"|(?<!biếu\s)(?<!tặng\s)(?<!bieu\s)(?<!tang\s)(?:{_SELF_PREP})\s+(?:anh|a)\b(?!\s+[A-ZĐÀ-Ỹ])(?!\s+(?:ấy|ay|trai|em|chị|chi))"
     rf"|(?:{_SELF_POSS})\s+(?:anh|a)\b"
-    rf"|^a\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
+    rf"|(?:^|[,;.!?]\s*|\bch[aà]o\s+(?:shop|em|ad)\s*,?\s*)a\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
     re.IGNORECASE,
 )
 _WHO_CO = re.compile(
@@ -1852,7 +1852,7 @@ _WHO_EM_SELF = re.compile(
     rf"(?<![\w])(?:(?<!trẻ\s)(?<!tre\s)(?<!anh\s)(?<!chị\s)(?<!cảm ơn\s)(?<!cam on\s)(?<!nhé\s)(?<!nha\s)(?<!nhe\s)(?<!không\s)(?<!khong\s)(?:em)\s+(?:{_SELF_VERBS})\b"
     rf"|(?<!trẻ\s)(?<!tre\s)(?:cho|giúp|giup|giùm|gium|gửi|gui|tư vấn cho|tu van cho|báo cho|bao cho|tính cho|tinh cho)\s+em\b(?!\s+(?:bé|be|ơi|oi|xin|gửi|tư vấn|báo))"
     rf"|(?:tên|nhà|mẹ|me|ba|bố|bo|ông bà|ong ba|bé nhà|be nha|con|vợ|vo|chồng|chong)\s+em\b(?!\s+(?:bé|be))"
-    rf"|^e\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
+    rf"|(?:^|[,;.!?]\s*|\bch[aà]o\s+(?:shop|em|ad)\s*,?\s*)e\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
     re.IGNORECASE,
 )
 
@@ -2726,6 +2726,19 @@ def talk_answer(
                 return ans("compare", f"Dạ yến bên trong giống nhau, khác cách đóng gói ạ:\n- {a['product_name']} {_per(a)}: {note.get(ka, _KIND_LABEL[ka])}\n- {b['product_name']} {_per(b)}: {note.get(kb, _KIND_LABEL[kb])}{diff_tail}", [a["product_code"], b["product_code"]])
             same_jar = product_kind(a) == product_kind(b) == "hu" and a["price_vnd"] != b["price_vnd"]
             same_price = int(a["price_vnd"]) == int(b["price_vnd"])
+            if {a["product_code"], b["product_code"]} == {"KN-YDP70", "DT-YDP70"}:
+                kn_hq, dt_hq = catalog.get_by_code("KN-YDP70HQ"), catalog.get_by_code("DT-YDP70HQ")
+                kn_p, dt_p = catalog.get_by_code("KN-YDP70"), catalog.get_by_code("DT-YDP70")
+                if kn_hq and dt_hq and kn_p and dt_p and kn_hq.get("in_stock") and dt_hq.get("in_stock"):
+                    diff_v = abs(int(dt_p["price_vnd"]) - int(kn_p["price_vnd"]))
+                    return ans(
+                        "compare",
+                        f"Dạ khác thành phần, giá chênh {fmt_vnd(diff_v)} ạ:\n"
+                        f"- KhaNest đường phèn: hũ 70ml {fmt_vnd(kn_p['price_vnd'])}, hộp quà {fmt_vnd(kn_hq['price_vnd'])} (sợi yến tuyển chọn)\n"
+                        f"- DTNest đường phèn: hũ 70ml {fmt_vnd(dt_p['price_vnd'])}, hộp quà {fmt_vnd(dt_hq['price_vnd'])} (25% tổ yến nguyên chất)\n"
+                        "Anh/chị chọn hãng nào ạ?",
+                        ["KN-YDP70", "DT-YDP70"],
+                    )
             head = f"Dạ cùng giá {_per(a)}, chỉ khác thành phần ạ:\n" if same_price else f"Dạ khác thành phần, giá chênh {fmt_vnd(abs(int(a['price_vnd']) - int(b['price_vnd'])))} ạ:\n" if same_jar else "Dạ khác nhau ở thành phần và giá ạ:\n"
             same_jar = same_jar or same_price
             return ans("compare", head + "\n".join(f"- {p['product_name']} ({_per(p)}): {_clean_ref(p.get('ingredients'))}" for p in (a, b)) + ("" if same_jar else "\nAnh/chị muốn lấy loại nào ạ?"), [a["product_code"], b["product_code"]])
@@ -3125,13 +3138,18 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     if stock_question and (out := [p for p in products if not p["in_stock"]]) and len(products) == 1:
         product = out[0]
         listed = f" Giá niêm yết {_per(product)} ạ." if is_price else ""
-        alt = next(
-            (p for p in catalog.products if p["in_stock"] and group_of(p["product_code"]) == group_of(product["product_code"]) and p["product_code"] != product["product_code"]),
-            None,
-        )
+        alts = [
+            p for p in catalog.products
+            if p["in_stock"] and group_of(p["product_code"]) == group_of(product["product_code"]) and p["product_code"] != product["product_code"]
+        ]
+        alt = alts[0] if alts else None
         suggest = f" Mình có thể tham khảo {alt['product_name']} ({_per(alt)}) ạ." if alt else ""
-        return CuratedAnswer("product_out_of_stock", f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}{suggest}",
-                             extra_image_codes=[product["product_code"]])
+        return CuratedAnswer(
+            "product_out_of_stock",
+            f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}{suggest}",
+            product_codes=[p["product_code"] for p in alts[:3]],
+            image_mode="products" if alts else "none",
+        )
 
     if list_formats and asks(r"loc") and asks(r"co (?:ban )?loc.*khong") and not any(product_kind(p) == "loc" for p in products):
         return None
@@ -3444,6 +3462,16 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
         return None
     if re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu|khac gi|khac nhau|so voi)\b", n):
         return None
+    # Nếu khách nêu/bấm đúng tên đầy đủ 1 sản phẩm duy nhất (VD: "Cho mình chọn KhaNest - Yến chưng dành cho trẻ em Taurine + Lysine 70ml")
+    # -> khoanh thẳng sản phẩm đó, không đổ lại cả hũ lẫn lốc gây vòng lặp!
+    if len(hits) > 1:
+        exact_single = catalog.match_single_product_by_name(message)
+        if exact_single is not None and any(str(p["product_code"]) == str(exact_single["product_code"]) for p in hits):
+            hits = [exact_single]
+        elif re.search(r"\b70\s*ml\b", n) and not re.search(r"\b(?:loc|khay|hop|6 hu|4 hu)\b", n):
+            jar_only = [p for p in hits if product_kind(p) == "hu"]
+            if len(jar_only) == 1:
+                hits = jar_only
     codes = [str(p["product_code"]) for p in hits]
     if len(hits) == 1:
         p = hits[0]

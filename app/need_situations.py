@@ -209,7 +209,12 @@ def answer_situation(message: str, n: str, ctx: dict[str, Any], catalog: Catalog
         jars = [p for x in lines if x in np._ADULT_YEN for p in _stock(catalog, x, "hu")[:1] if int(p["price_vnd"]) <= high]
         if jars:
             keep(jars)
-            return _say("need_daily", f"Dạ {fmt_vnd(high)} mua hũ lẻ thì được:\n" + "\n".join(_qty_row(p, high // int(p["price_vnd"])) for p in jars[:3]) + "\nAnh/chị thích loại nào ạ?", jars)
+            tail_q = (
+                f"\nAnh/chị muốn đặt {high // int(jars[0]['price_vnd'])} hũ này không ạ?"
+                if len(jars) == 1
+                else "\nAnh/chị thích loại nào ạ?"
+            )
+            return _say("need_daily", f"Dạ {fmt_vnd(high)} mua hũ lẻ thì được:\n" + "\n".join(_qty_row(p, high // int(p["price_vnd"])) for p in jars[:3]) + tail_q, jars)
 
     # Dịp cần quà mà chưa nêu tiền: đưa hộp quà, không đưa hũ lẻ
     if _GIFT_DAY_RE.search(n) and not high and not low and not kid and not need["lines"] and not need["kinds"] and re.search(r"\b(?:mua|tang|bieu|chon|qua|goi y|tu van)\b", n):

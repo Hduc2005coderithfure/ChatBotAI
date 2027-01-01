@@ -3540,10 +3540,11 @@ def build_contextual_quick_replies(
             {"label": "Cách ngâm rong nho giòn không tanh", "message": "Cách ngâm rong nho tách nước không bị tanh thế nào shop?"},
         ]
 
-    if ("tam het hang" in norm_rep or "het hang" in norm_rep) and len(prod_names) >= 2:
+    if ("tam het hang" in norm_rep or "het hang" in norm_rep) and len(prod_names) >= 1:
+        alt_list = prod_names[1:4] if (len(prod_names) >= 2 and normalize_vn(prod_names[0]) in norm_rep.split("tam het hang")[0]) else prod_names[:3]
         opts = [
             {"label": f"Đổi sang {_short(alt_name)}", "message": f"Cho mình đặt 1 {alt_name}"}
-            for alt_name in prod_names[1:4]
+            for alt_name in alt_list
         ]
         opts.append({"label": "Để lại SĐT chờ hàng về", "message": "", "prefill": "Khi nào có hàng nhắn giúp mình qua SĐT: 09"})
         return opts
@@ -3627,6 +3628,33 @@ def build_contextual_quick_replies(
         return [
             {"label": f"Chọn {_compact_label(nm)}", "message": f"Cho mình chọn {nm}"}
             for nm in listed_names[:3]
+        ]
+
+    # Khi bot đã khoanh đúng 1 sản phẩm và đang hỏi số lượng ("lấy mấy hũ/lốc/hộp/khay/gói/túi/chén?")
+    # -> sinh nút chọn số lượng 1 chạm thay vì lặp lại nút "Chọn <chính sản phẩm đó>" gây vòng lặp!
+    # Ngoại lệ: câu giới thiệu dòng/hộp quà lần đầu ("hiện có 1 mẫu" / "ưu đãi hiện có") giữ nút chọn đối tượng.
+    ask_qty_m = re.search(r"\b(?:lay|muon lay) may (hu|loc|hop|khay|goi|tui|chen)\b", norm_rep)
+    if (
+        ask_qty_m
+        and len(prod_names) == 1
+        and not re.search(r"\b(?:hien co \d+ mau|quy cach niem yet|uu dai hien co)\b", norm_rep)
+    ):
+        unit_map = {
+            "hu": "hũ",
+            "loc": "lốc",
+            "hop": "hộp",
+            "khay": "khay",
+            "goi": "gói",
+            "tui": "túi",
+            "chen": "chén",
+        }
+        u_key = ask_qty_m.group(1)
+        u_vi = unit_map.get(u_key, "phần")
+        single_name = prod_names[0]
+        qtys = (2, 6, 10) if u_key == "hu" else (1, 2, 3)
+        return [
+            {"label": f"Đặt {q} {u_vi}", "message": f"Cho mình đặt {q} {single_name}"}
+            for q in qtys
         ]
 
     # Nếu câu trả lời đang tập trung riêng vào dòng Trẻ em / Sữa yến (không lẫn dòng người lớn) -> không đổ nút ông bà/kiêng ngọt

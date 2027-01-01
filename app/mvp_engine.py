@@ -8010,16 +8010,17 @@ class MvpBusinessEngine:
                 await remember([hit])
                 return view(f"Dạ {hit['product_name']} giá {format_vnd(hit['price_vnd'])}/{hit['unit']}. Anh/chị muốn lấy mấy {unit_word(hit)} ạ?", [hit])
             # "không đường nha, cho ba chị", "dòng DT ấy", "DT 2 hộp": tên loại/hãng (kể cả viết tắt dt/kn) kèm số lượng, xưng hô
+            raw_core_abbr = _strip_polite(normalize_vn(message))
             short_brand = said.get("brand")
             if not short_brand:
-                has_dt_abbr = bool(re.search(r"\b(?:dtnest|dt)\b", core))
-                has_kn_abbr = bool(re.search(r"\b(?:khanest|kn|kha)\b", core))
+                has_dt_abbr = bool(re.search(r"\b(?:dtnest|dt)\b", raw_core_abbr))
+                has_kn_abbr = bool(re.search(r"\b(?:khanest|kn|kha)\b", raw_core_abbr))
                 if has_dt_abbr and not has_kn_abbr:
                     short_brand = "dtnest"
                 elif has_kn_abbr and not has_dt_abbr:
                     short_brand = "khanest"
             filler = {"lay", "chon", "cho", "chi", "anh", "em", "minh", "ban", "co", "chu", "bac", "a", "di", "luon", "ca", "hu", "hop", "qua", "loc", "khay", "nha", "nhe", "yen", "chung", "duong", "phen", "khong", "6", "70ml", "dong", "loai", "hang", "cai", "ay", "do", "nay", "dt", "kn", "kha"}
-            spoken = {w for w in core.split() if not w.isdigit()} - filler
+            spoken = {w for w in raw_core_abbr.split() if not w.isdigit()} - filler
             if (short_brand or said.get("variant")) and spoken <= _PICK_TAIL_WORDS:
                 wants = [t for t in (short_brand, said.get("variant")) if t]
                 hits = [
@@ -8107,13 +8108,24 @@ class MvpBusinessEngine:
                     return await save(add=[(catalog.get_by_code(item["product_code"]), int(item["qty"]) - delta)])
                 return view(f"Dạ đơn đang có {item['product_name']} x{item['qty']}. Anh/chị muốn bỏ hẳn món này khỏi đơn ạ?")
 
-        # "đổi qua dtnest": giữ loại, quy cách và số lượng, chỉ đổi hãng
-        swap = re.fullmatch(r"(?:doi|chuyen)(?: (?:sang|qua|thanh))? (?:hang |loai |cua |vi |yen )*(dtnest|khanest|duong phen|khong duong|tu vi|dong trung|canxi|taurine)", core)
+        # "đổi qua dtnest", "đổi sang DT", hoặc nói tắt khi đơn đang có 1 món ("loại DT đi", "dòng DT ấy", "KhaNest đi"): giữ loại, quy cách và số lượng, chỉ đổi hãng/vị
+        # Dùng normalize_vn trước khi slang biến "dt" thành "dien thoai"
+        swap_src = _strip_polite(normalize_vn(message))
+        swap = re.fullmatch(
+            r"(?:(?:doi|chuyen)(?: (?:sang|qua|thanh))? (?:hang |loai |dong |cua |vi |yen )*(dtnest|dt|khanest|kn|kha|duong phen|khong duong|tu vi|dong trung|canxi|taurine)"
+            r"|(?:(?:lay|chon|chot) )?(?:loai|dong|hang|cai|mau) (dtnest|dt|khanest|kn|kha)(?: (?:di|ay|do|nay|nha|nhe|a|luon))*"
+            r"|(dtnest|dt|khanest|kn)(?: (?:di|nha|nhe|luon|ay))+)",
+            swap_src,
+        ) or re.fullmatch(
+            r"(?:doi|chuyen)(?: (?:sang|qua|thanh))? (?:hang |loai |dong |cua |vi |yen )*(dtnest|khanest|duong phen|khong duong|tu vi|dong trung|canxi|taurine)",
+            core,
+        )
         if swap and has_items and len(items) == 1:
             old_code, old_item = next(iter(items.items()))
             old_name = normalize_vn(str(old_item["product_name"]))
             old_variant = next((v for v in ("canxi", "taurine", "tre em", "dong trung", "khong duong", "tu vi", "duong phen") if v in old_name), None)
-            to = swap.group(1)
+            to_raw = swap.group(1) or swap.group(2) or swap.group(3)
+            to = "dtnest" if to_raw in ("dtnest", "dt") else "khanest" if to_raw in ("khanest", "kn", "kha") else to_raw
             if to in ("dtnest", "khanest"):
                 pool = _yen_jar_products(catalog, to, old_variant) if old_variant else []
             else:
@@ -9288,13 +9300,16 @@ class MvpBusinessEngine:
                     recorded.append(f"tên {extracted_name}")
                 if valid_phone:
                     recorded.append(f"SĐT {valid_phone}")
-                elif invalid_phone:
-                    recorded.append(f"SĐT {invalid_phone} chưa hợp lệ")
                 if extracted_addr:
                     recorded.append(f"địa chỉ {extracted_addr}")
-                reply_parts.append(
-                    f"{ship_loc_prefix}Dạ em đã ghi nhận {', '.join(recorded)} ạ. Anh/chị cho em xin {next_missing} ạ."
-                )
+                if recorded:
+                    reply_parts.append(
+                        f"{ship_loc_prefix}Dạ em đã ghi nhận {', '.join(recorded)} ạ. Anh/chị cho em xin {next_missing} ạ."
+                    )
+                else:
+                    reply_parts.append(
+                        f"Anh/chị vui lòng nhập lại {next_missing} hợp lệ ạ."
+                    )
             else:
                 reply_parts.append(
                 f"{decline_prefix}{ship_loc_prefix}{base_head}.{extra_notes}\nAnh/chị cho em xin {next_missing} ạ."

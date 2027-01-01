@@ -1063,12 +1063,17 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         return case
     if not n or len(n.split()) > 45 or _CONTACT_RE.search(n):
         return None
+    cap_inline_m = re.search(
+        r"\b(?:du|tam|khoang|ngan sach|co|voi|het|mua|lay)\s*(\d{2,4})\s*(?:k|nghin|ngan)\b",
+        n,
+    )
+    cap_inline = int(cap_inline_m.group(1)) * 1000 if cap_inline_m else None
     budget_fill_ask = bool(
         re.search(
             r"\b(?:lay (?:toan bo|het|lam sao|sao cho|cho) (?:du )?|mua (?:toan bo|het|lam sao|cho du)|lam sao (?:cho )?du|toan bo|duoc bao nhieu|mua duoc may|lay duoc may)\b",
             n,
         )
-        and (_amounts(message, n)[1] or (old and old.get("high")))
+        and (_amounts(message, n)[1] or cap_inline or (old and old.get("high")))
     )
     if _ORDER_RE.search(n) and not budget_fill_ask and not (_DIFF_RE.search(n) and re.search(r"\b(?:sao|bao nhieu|may|nhieu khong|the nao)\b|\?", n + message[-3:]) or "?" in message and re.search(r"\b(?:con du|vua|vuot|bao nhieu|may|het nhieu|tiet kiem)\b", n)):
         return None
@@ -1076,7 +1081,7 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         return None
     # "500k lấy toàn bộ yến sữa cho anh đi" / "DTNest - TPBS Sữa yến 70ml: 60.000đ lấy làm sao đủ 500k"
     if budget_fill_ask:
-        cap = int(_amounts(message, n)[1] or (old.get("high") if old else 0) or 0)
+        cap = int(_amounts(message, n)[1] or cap_inline or (old.get("high") if old else 0) or 0)
         if cap >= 30_000:
             req_lines = _lines_in(n) or (old.get("lines") if old else []) or (
                 [product_line(p)] if (old and old.get("shown") and (p := catalog.get_by_code(old["shown"][0][0]))) else []
