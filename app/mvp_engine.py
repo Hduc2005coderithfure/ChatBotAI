@@ -418,7 +418,7 @@ def _has_order_verb_signal(message: str, norm_msg: str, *, has_active_draft: boo
     if ("?" in (message or "")) or bool(_INTERROGATIVE_ORDER_GUARD_RE.search(norm_msg)):
         return False
     if re.search(
-        r"\b(?:lay|dat|mua|chot)\s+(?:(?:cho\s+(?:minh|em|anh|chi)|giup\s+(?:minh|em|anh|chi)|them)\s+)*\d+\b",
+        r"\b(?:lay|dat|mua|chot)\s+(?:(?:cho\s+(?:minh|em|anh|chi|co|chu|bac)|giup\s+(?:minh|em|anh|chi|co|chu|bac)|them|truoc)\s+)*\d+\b",
         norm_msg,
     ):
         return True
@@ -2464,7 +2464,12 @@ def _extract_item_requests(
             message,
             re.IGNORECASE,
         )
-        if is_interrogative_only or not (has_order_verb or m_before or m_after or has_active_draft):
+        m_qty_sku = re.search(
+            rf"(?:^|[\s,+]|(?:với|và|đặt|mua|lấy|thêm|voi|va|dat|lay|them)\s+)(\d{{1,3}})\s+{esc}\b",
+            message,
+            re.IGNORECASE,
+        )
+        if is_interrogative_only or not (has_order_verb or m_before or m_after or m_qty_sku or has_active_draft):
             continue
 
         if not prod["in_stock"]:
@@ -2479,6 +2484,8 @@ def _extract_item_requests(
             qty = int(m_after.group(1))
         elif m_before:
             qty = int(m_before.group(1))
+        elif m_qty_sku:
+            qty = int(m_qty_sku.group(1))
         else:
             m_plain = re.search(rf"(?:đặt|mua|lấy)\s+(\d+)\s+[^,\d]{{0,25}}?{esc}", message, re.IGNORECASE)
             if m_plain:
@@ -3672,6 +3679,27 @@ class MvpBusinessEngine:
             # "Có xóa hết giỏ được không?": hỏi lại một lần, chưa xóa
             return self._plain_talk(session_id, f"Dạ được ạ, giỏ mình đang có {draft_brief(draft)}. Anh/chị nhắn \"bỏ hết giỏ\" là em xóa luôn ạ.", draft)
         if not late and items and clear_said and not keeps_or_names_item and not re.search(r"\b(?:dung|khong can|khoi)\b", nr):
+            # "bỏ hết đơn đi, đổi sang lấy 1 lốc yến trẻ em Canxi KhaNest với 1 hộp Baby Joy 15 túi":
+            # nếu có vế đổi sang đặt món mới ngay trong cùng câu -> thay trọn giỏ thay vì chỉ xóa trống
+            swap_m = re.search(
+                r"\b(?:đổi\s+sang|chuyển\s+sang|thay\s+bằng|lấy\s+lại|doi\s+sang|chuyen\s+sang|thay\s+bang|lay\s+lai)\b\s*(.+)$",
+                message,
+                re.IGNORECASE,
+            )
+            if swap_m:
+                new_clause = swap_m.group(1).strip()
+                new_probe = new_clause if re.match(r"^(?:đặt|lấy|mua|dat|lay)\b", new_clause, re.IGNORECASE) else f"lấy {new_clause}"
+                new_items, new_err = _extract_item_requests(
+                    new_probe, catalog, list(ctx.get("last_product_codes") or []), False, ctx.get("active_product_line"),
+                )
+                if new_items and not new_err:
+                    return await self._update_order_draft_from_chat(
+                        session_id=session_id, catalog=catalog, existing_draft=draft,
+                        extracted_items=new_items,
+                        remove_codes={str(i["product_code"]) for i in items},
+                        item_error=None, extracted_name=None, valid_phone=None, invalid_phone=None,
+                        extracted_addr=None, raw_message=message,
+                    )
             result = await self._update_order_draft_from_chat(
                 session_id=session_id, catalog=catalog, existing_draft=draft, extracted_items=[],
                 remove_codes={str(i["product_code"]) for i in items}, item_error=None, extracted_name=None, valid_phone=None,

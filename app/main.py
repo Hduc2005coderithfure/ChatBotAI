@@ -1093,6 +1093,22 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             if declined_handoff and ctx_pre.get("pending_handoff_reason"):
                 ctx_pre["pending_handoff_reason"] = None
                 await request.app.state.mvp_engine._save_ctx(session_id, ctx_pre)
+            # Khách chủ động gác chuyện khiếu nại/phiếu cũ sang một bên để đặt đơn mới
+            # (vd: "thôi chuyện đó để sau, ... đặt 2 hộp quà tứ vị ..."):
+            # xóa cờ pending_support_id/ticket trong phiên để không nuốt tin đặt hàng hoặc SĐT đơn mới vào phiếu cũ.
+            norm_pre = normalize_vn(message)
+            if (
+                (ctx_pre.get("pending_support_id") or (ctx_pre.get("care") or {}).get("ticket"))
+                and re.search(r"\b(?:thoi|de sau|chuyen do de sau|bo qua chuyen do|gac lai)\b", norm_pre)
+                and re.search(r"\b(?:dat|lay|mua|chot)\s+(?:\d{1,2}|mot|hai|ba|bon|nam)\s+(?:hop qua|hop|hu|loc|khay|goi|tui|chen|tho)\b", norm_pre)
+            ):
+                ctx_pre["pending_support_id"] = None
+                care_pre = dict(ctx_pre.get("care") or {})
+                care_pre["ticket"] = None
+                care_pre["await_contact"] = False
+                care_pre["flow5_pending"] = False
+                ctx_pre["care"] = care_pre
+                await request.app.state.mvp_engine._save_ctx(session_id, ctx_pre)
             busy_ctx = any(
                 ctx_pre.get(k)
                 for k in (

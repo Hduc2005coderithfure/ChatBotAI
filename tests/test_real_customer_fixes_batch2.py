@@ -1426,3 +1426,75 @@ async def test_wave3_browser_7_edge_bug_fixes(local_app):
         assert re4["reference_id"] == sup_id and re4["business_state"] == "HANDOFF_SAVED"
         assert "cho em xin sđt" not in re4["reply"].lower()
         assert "0833.41.6868" in re4["reply"] or "gặp nhân viên" in re4["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_wave4_browser_8_edge_bug_fixes(local_app):
+    """Hồi quy trọn 8 lỗi Wave 4 (F2/I4, G4, G5, I2, H5, H3, H2/F5, J4) kèm đối chứng âm."""
+    async with _client(local_app) as c:
+        # 1a (F2): đặt hàng kèm xin STK + đồng kiểm -> ghi đơn + trả đủ cả 2 vế chính sách
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rf2 = (await c.post("/api/v1/chat/messages", json={"message": "vậy lấy cho em 1 hộp quà DTNest đường phèn đi, cho em xin số tài khoản chuyển khoản trước và có được mở kiện đồng kiểm trước khi nhận không?"})).json()
+        assert _cart(rf2) == {"DT-YDP70HQ": 1}
+        assert "56766666678" in rf2["reply"] and "đồng kiểm" in rf2["reply"].lower()
+
+        # 7b (F5): hàng không lỗi mà đổi ý không ưng hỏi phí hoàn -> nêu rõ không thuộc diện lỗi + phí hoàn tương đương phí ship
+        rf5 = (await c.post("/api/v1/chat/messages", json={"message": "hàng không lỗi nhưng lỡ người nhận đổi ý không ưng thì có trả lại được không, phí hoàn thế nào?"})).json()
+        assert "phí hoàn hàng" in rf5["reply"].lower() and "phí ship" in rf5["reply"].lower()
+        assert "không thuộc" in rf5["reply"].lower()
+
+        # 2 (G4) + 3 (G5) + đối chứng âm xóa đơn & hỏi giá SKU không lên đơn
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rg4_neg = (await c.post("/api/v1/chat/messages", json={"message": "2 hũ DT-YDT70 với 1 CYRN bao nhiêu tiền?"})).json()
+        assert _cart(rg4_neg) == {}
+
+        rg4 = (await c.post("/api/v1/chat/messages", json={"message": "thôi lấy trước 2 hũ DT-YDT70 với 1 CYRN đi"})).json()
+        assert _cart(rg4) == {"DT-YDT70": 2, "CYRN": 1}
+
+        rg5 = (await c.post("/api/v1/chat/messages", json={"message": "bỏ hết đơn đi, đổi sang lấy 1 lốc yến trẻ em Canxi KhaNest với 1 hộp Baby Joy 15 túi"})).json()
+        assert _cart(rg5) == {"KN-YKC70L6": 1, "BJH15": 1}
+        assert "528.000đ" in rg5["reply"]
+
+        rg5_neg = (await c.post("/api/v1/chat/messages", json={"message": "bỏ hết đơn đi"})).json()
+        assert _cart(rg5_neg) == {} and rg5_neg["business_state"] == "CONSULTING"
+
+        # 7a (H2) + 6 (H3) + 5 (H5): chống lặp câu kiểm tra kho, dị ứng sữa + hải sản/rong nho, câu tiếng Anh hỏi giá + ship Đà Nẵng
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rh2 = (await c.post("/api/v1/chat/messages", json={"message": "bố chị đang uống thuốc huyết áp với thuốc chống đông máu, uống yến chung lúc với thuốc được không? 1 hũ có bao nhiêu mg natri?"})).json()
+        assert rh2["reply"].lower().count("bộ phận kho/kỹ thuật") == 1
+        assert "natri" in rh2["reply"].lower() and "bác sĩ" in rh2["reply"].lower()
+
+        rh3 = (await c.post("/api/v1/chat/messages", json={"message": "bé 6 tuổi nhà chị bị dị ứng sữa bò và hải sản, cho bé ăn sữa yến hay rong nho có sao không?"})).json()
+        assert "sữa yến" in rh3["reply"].lower() and "rong nho" in rh3["reply"].lower() and "hải sản" in rh3["reply"].lower()
+
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rh5 = (await c.post("/api/v1/chat/messages", json={"message": "how much is 1 box of DTNest sugar free gift box and do you ship to Da Nang?"})).json()
+        assert "290.000đ" in rh5["reply"] and "2 đến 4 ngày" in rh5["reply"]
+
+        # 4 (I2) + đối chứng âm mã ISO + 1b (I4 -> I5): quét mã vạch không bị cướp bởi policy_cert; gác chuyện cũ đặt đơn khách sạn + I5 vào đơn nháp
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "bên shop có giấy chứng nhận ISO HACCP gì không"})
+        ri2 = (await c.post("/api/v1/chat/messages", json={"message": "chú quét mã vạch trên hộp mà không ra thông tin thì có phải hàng giả không?"})).json()
+        assert "mã vạch" in ri2["reply"].lower() and "ha 765" not in ri2["reply"].lower() and "hp 338" not in ri2["reply"].lower()
+
+        ri2_neg = (await c.post("/api/v1/chat/messages", json={"message": "mã ISO 22000 là gì?"})).json()
+        assert "HA 765" in ri2_neg["reply"]
+
+        ri3 = (await c.post("/api/v1/chat/messages", json={"message": "chú mua hộp quà yến chưng mà về mở ra thấy hũ bị nứt nắp chảy nước"})).json()
+        assert (ri3.get("reference_id") or "").startswith("SUP-")
+
+        ri4 = (await c.post("/api/v1/chat/messages", json={"message": "thôi chuyện đó để sau, giờ chú đang ở khách sạn Mường Thanh Nha Trang, đặt 2 hộp quà tứ vị giao tận sảnh trong hôm nay mất mấy tiếng và có freeship không?"})).json()
+        assert _cart(ri4) == {"DT-YTV70HQ": 2}
+        assert "2 giờ" in ri4["reply"] and "300.000đ" in ri4["reply"]
+
+        ri5 = (await c.post("/api/v1/chat/messages", json={"message": "chú tên Nguyễn Văn Nam, 0905123456, phòng 1205 khách sạn Mường Thanh Nha Trang"})).json()
+        assert ri5["business_state"] == "DRAFT_READY"
+        assert (ri5.get("reference_id") or "").startswith("DT-")
+        assert _contact(ri5) == ("Nguyễn Văn Nam", "0905123456", "phòng 1205 khách sạn Mường Thanh Nha Trang")
+
+        # 8 (J4): bảng giá tổng quan hiển thị nút danh mục, không dính 4 nút Chè yến
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rj4 = (await c.post("/api/v1/chat/messages", json={"message": "ok cho mình xem bảng giá các dòng sản phẩm bên shop"})).json()
+        qr_labels = [q["label"] for q in (rj4.get("quick_replies") or [])]
+        assert qr_labels and all("Đặt 2 Chén lẻ" not in lb for lb in qr_labels)
+        assert any("Yến hũ" in lb for lb in qr_labels) and any("Hộp quà" in lb for lb in qr_labels)

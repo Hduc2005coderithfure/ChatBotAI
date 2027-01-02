@@ -169,7 +169,7 @@ def plain_answer(
         from app.curated_answers import _policy_place
         kind, where = _policy_place(message, n)
         place = {"zone": "provincial", "label": where} if kind == "city" and where else None
-    if place and has("may ngay|bao lau|khi nao|cuoc|phi|ship|gui|giao") and not has("nha xe"):
+    if place and has("may ngay|bao lau|khi nao|cuoc|phi|ship|gui|giao") and not has("nha xe|how much|price|cost|gia|bao nhieu tien"):
         label = str(place.get("label") or "").strip()
         if place.get("zone") != "provincial":
             return "Dạ nội thành Nha Trang giao trong 2–4 giờ ạ. Đơn từ 300.000đ được miễn phí trong bán kính 5km.", ok

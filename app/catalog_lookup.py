@@ -3485,10 +3485,19 @@ def build_contextual_quick_replies(
             {"label": "Đặt 1 Hộp quà Yến trẻ em (6 hũ)", "message": "Cho mình đặt 1 DTNest - Hộp quà yến chưng dành cho trẻ em (6 hũ)"},
         ]
 
+    if "gia niem yet" in norm_rep and "yen hu 70ml" in norm_rep:
+        return [
+            {"label": "Xem Yến hũ 70ml", "message": "Cho mình xem giá chi tiết nhóm Yến hũ 70ml"},
+            {"label": "Xem Hộp quà yến", "message": "Cho mình xem giá các mẫu Hộp quà yến 6 hũ"},
+            {"label": "Xem Rong nho", "message": "Cho mình xem bảng giá Rong nho tách nước"},
+            {"label": "Xem Chè yến & Thạch", "message": "Cho mình xem giá Chè tổ yến và Thạch rong nho"},
+        ]
+
     if (
         "che to yen" in norm_rep
         and ("rong nho" in norm_rep or "ngu vi" in norm_rep)
         and "han su dung 12 24 thang" not in norm_rep
+        and "gia niem yet" not in norm_rep
     ):
         return [
             {"label": "Đặt 2 Chén lẻ Chè Yến Rong nho", "message": "Cho mình đặt 2 DTNest - Chè Yến Rong nho (Chén)"},
