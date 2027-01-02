@@ -732,6 +732,9 @@ def english_question(message: str) -> str | None:
     low = message.lower()
     if low != normalize_vn(low) and re.search(r"[à-ỹđ]", low) or not re.search(r"\b(?:can|could|do|does|is|are|what|when|where|how|any|you)\b", low):
         return None
+    # Không đánh tráo câu hỏi giá/sản phẩm tiếng Anh thành 1 câu hỏi phí ship đơn lẻ (Rule 2: Fail-Closed)
+    if re.search(r"\b(?:how much|price|cost|sugar.?free|gift box|bird.?s? nest|dtnest|khanest|sea grape|rong nho|baby joy|jelly)\b", low):
+        return None
     return next((vi for pat, vi in _ENGLISH_QUESTIONS if re.search(pat, low)), None)
 
 

@@ -2886,7 +2886,7 @@ def _policy_question(n: str, catalog: CatalogStore) -> CuratedAnswer | None:
         return ans("policy_free_ship", "Dạ không mất phí ạ, đơn từ 300.000đ giao nội thành Nha Trang trong bán kính 5km được miễn phí giao.")
     if has(r"nha trang") and has(r"mien phi|freeship|free ship") and has(r"bao lau|may ngay|bao nhieu ngay|khi nao") and has(r"ha noi|sai gon|ho chi minh|hcm|da nang|tinh"):
         return ans("policy_ship_both", "Dạ đơn từ 300.000đ được miễn phí giao nội thành Nha Trang trong 5km. Giao đi tỉnh, kể cả Hà Nội, mất 2 đến 4 ngày làm việc, nhân viên báo phí trước khi gửi ạ.")
-    if has(r"khach san|resort") and has(r"bao lau|may gio|may tieng|khi nao|mat may|2 tieng|2 gio") and not has(r"may bay|san bay"):
+    if has(r"khach san|resort") and has(r"bao lau|may gio|may tieng|khi nao|mat may|2 tieng|2 gio") and not has(r"may bay|san bay") and not _ORDER_QTY_RE.search(n):
         return ans("policy_hotel", "Dạ giao tới khách sạn, resort ở Nha Trang khoảng 2 giờ, tận sảnh lễ tân ạ. Đơn từ 300.000đ trong 5km được miễn phí giao.")
     if has(r"cod|tien mat|khi nhan hang") and has(r"chuyen khoan|ck") and has(r"so tai khoan|stk|tai khoan"):
         return ans("policy_pay_both", "Dạ có cả hai ạ. Mình trả tiền mặt khi nhận hàng, hoặc chuyển khoản vào Công ty Cổ phần DT Food, STK 56766666678, Vietcombank CN Khánh Hòa, nội dung ghi số điện thoại hoặc mã đơn.")
@@ -3747,7 +3747,7 @@ def match_policy_answer(
     if "iso" in named and len(named) > 1:
         named.remove("iso")
     cert = named[0] if len(named) == 1 else str(care.get("p_cert") or "") if not named and topic == "cert" else ""
-    if cert and not has("giam gia|uu dai|voucher"):
+    if cert and not has("giam gia|uu dai|voucher|ma vach|quet ma|hang gia|that gia|chinh hang"):
         wants_code = (has("ma") and (plain or "mã" in low)) or has(
             "so (?:dang ky|hieu|chung nhan|giay|may|nao|cu the|bao nhieu)|bao nhieu|chuan (?:nao|gi)|ai cap"
         )
@@ -3986,6 +3986,7 @@ FLOW5_RULES = (
     ("return_invoice", r"mat hoa don.*doi|doi.*mat hoa don", 'chính sách chưa nêu trường hợp mất hóa đơn. Anh/chị có thể cung cấp mã đơn hoặc số điện thoại đặt hàng để CSKH kiểm tra.'),
     ("return_fee", r"(?:phi van chuyen|phi ship).*doi.*(?:nham|sai|loi)|doi.*(?:nham|sai|loi).*phi|(?:giao nham|giao sai).*?(?:phi van chuyen|phi ship)", 'nếu shop giao nhầm, bên em hỗ trợ đổi đúng sản phẩm. Phần phí vận chuyển đổi hàng cần CSKH xác nhận theo đơn cụ thể ạ.'),
     ("return_agent", r"(?:mua|hang).*dai ly.*doi tra", 'chính sách chưa quy định đổi hàng mua tại đại lý. Anh/chị liên hệ nơi mua hoặc hotline 0258.222.6999 để được kiểm tra nhé.'),
+    ("inspect_return_fee", r"\b(?:khong ung|doi y|khong thich)\b.*\b(?:dong kiem|dung don|khong loi|phi hoan)\b|\b(?:khong loi|dung don)\b.*\b(?:doi y|khong ung|khong thich)\b.*\b(?:phi hoan|tra lai|tu choi)\b|\bdong kiem\b.*\b(?:khong ung|doi y|khong thich)\b", "hàng đúng đơn, không lỗi mà đổi ý không ưng thì không thuộc diện đổi trả hàng lỗi theo chính sách; nếu từ chối nhận hàng vì đổi ý, phí hoàn hàng tương đương phí ship ạ."),
     ("return_mind", r"doi y.*(?:vi|doi|tra)|khong thich vi.*doi", 'đổi ý về hương vị không thuộc các trường hợp đổi trả hàng lỗi theo chính sách ạ.'),
     ("return_open", r"(?:da mo|mo mot|mo 1).*hu.*doi.*hop", 'sản phẩm đã mở có thể không đáp ứng điều kiện đổi trả. Nếu phát hiện lỗi khi mở nắp lần đầu, anh/chị báo trong 48 giờ để CSKH kiểm tra nhé.'),
     ("return_accessory", r"(?:thieu phu kien|thieu.*hop qua).*(?:bao|lien he)", 'anh/chị báo qua hotline 0258.222.6999 hoặc 0833.41.6868 trong 48 giờ và cung cấp ảnh, mã đơn để CSKH kiểm tra ạ.'),
@@ -3998,10 +3999,9 @@ FLOW5_RULES = (
     ("complaint_time", r"khieu nai.*(?:bao lau|ket qua|may ngay|bao nhieu ngay|thoi han)|(?:bao lau|may ngay|bao nhieu ngay).*khieu nai", "Theo chính sách, khiếu nại được giải quyết tối đa 03 ngày làm việc, trừ trường hợp bất khả kháng cần thương lượng."),
     ("return_substitute", r"doi.*tuong duong|(?:het hang|het mau).*doi", 'có. Nếu sản phẩm cũ hết hàng, bên em có thể đổi sản phẩm tương đương khi mình đồng ý ạ.'),
     ("return_info", r"doi tra.*(?:thong tin|giay to|can cung cap)|(?:thong tin|giay to).*doi tra", 'anh/chị cho em xin mã đơn hoặc số điện thoại đặt hàng, mô tả lỗi và ảnh sản phẩm nếu có. Vui lòng báo trong 48 giờ kể từ khi nhận hàng ạ.'),
-    ("inspect_return_fee", r"\b(?:khong ung|doi y|khong thich)\b.*\b(?:dong kiem|dung don|khong loi|phi hoan)\b|\bdong kiem\b.*\b(?:khong ung|doi y|khong thich)\b", "Nếu hàng đúng đơn, không lỗi nhưng mình từ chối nhận vì đổi ý, phí hoàn hàng tương đương phí ship."),
     ("inspect_denied", r"^(?!.*(?:chinh sach|quy dinh)).*shipper.*khong cho kiem", 'anh/chị được đồng kiểm trước khi thanh toán COD. Nếu shipper từ chối, gọi ngay 0258.222.6999 để được hỗ trợ ạ.'),
     ("inspect", r"dong kiem|kiem hang.*(?:tra tien|thanh toan)|mo hop.*kiem.*truoc", 'có ạ. Anh/chị được mở kiện đồng kiểm mẫu mã, số lượng và niêm phong trước khi thanh toán; không dùng thử sản phẩm. Nếu shipper từ chối, gọi 0258.222.6999.'),
-    ("ship_hotel", r"^(?!.*(?:\b(?:chot|dat|lay|mua)\b.*\b\d+\s*(?:hop|hu|loc|khay|goi|tui|chen|tho)\b|\b0\d{9}\b)).*(?:(?:khach san|resort).*nha trang.*(?:giao|ship)|(?:giao|ship).*?(?:khach san|resort).*nha trang)", 'bên em hỗ trợ giao tận sảnh khách sạn/resort Nha Trang trong khoảng 2 giờ. Anh/chị cho em xin tên khách sạn để kiểm tra nhé.'),
+    ("ship_hotel", r"^(?!.*(?:\b(?:chot|dat|lay|mua)\b.*\b\d+\s*(?:hop|hu|loc|khay|goi|tui|chen|tho)\b|\b0\d{9}\b|\b(?:freeship|free ship|mien phi|mat may|may tieng)\b)).*(?:(?:khach san|resort).*nha trang.*(?:giao|ship)|(?:giao|ship).*?(?:khach san|resort).*nha trang)", 'bên em hỗ trợ giao tận sảnh khách sạn/resort Nha Trang trong khoảng 2 giờ. Anh/chị cho em xin tên khách sạn để kiểm tra nhé.'),
     ("ship_city", r"giao hang noi thanh nha trang.*(?:bao lau|may gio)|noi thanh nha trang.*mat bao lau", 'Đơn nội thành Nha Trang đặt trước 17:00 dự kiến giao trong 2–4 giờ ạ.'),
     ("ship_island", r"(?:giao|ship).*ra dao", 'bên em giao toàn quốc. Anh/chị cho em xin tên đảo và tỉnh/thành để kiểm tra khả năng giao, thời gian và phí nhé.'),
     ("ship_province_fee", r"phi giao hang.*di tinh.*(?:luc nao|khi nao)|phi ship.*tinh.*bao luc", 'phí giao đi tỉnh được tính theo đơn vị vận chuyển và báo chính xác cho anh/chị trước khi gửi hàng ạ.'),
@@ -4016,7 +4016,7 @@ FLOW5_RULES = (
     ("safety_leak", r"(?:chay nuoc|ro ri).*?(?:kien|hang|san pham)|(?:san pham|hang).*?(?:chay nuoc|ro ri)", 'anh/chị không sử dụng sản phẩm bị rò rỉ. Hãy chụp ảnh kiện hàng và sản phẩm, báo CSKH trong 48 giờ để kiểm tra đổi trả ạ.'),
     ("safety_color", r"\b(?:mau la|mau bat thuong)\b.*?(?:dung|uong|an)|(?:hu|yen).*?\b(?:mau la|mau bat thuong)\b", 'Không nên sử dụng hũ có màu bất thường. Anh/chị giữ sản phẩm, chụp ảnh và thông tin lô/HSD để CSKH kiểm tra ạ.'),
     ("auth_fake", r"(?:nghi|nghi ngo).*hang gia|hang gia.*xac minh", 'anh/chị gửi ảnh tem nhãn, mã lô, nơi mua và hóa đơn nếu có để CSKH đối chiếu với thông tin nhà máy. Chưa xác minh thì không kết luận thật/giả ạ.'),
-    ("auth_barcode", r"(?:nguon goc|chinh hang|that gia).*ma vach|ma vach.*(?:nguon goc|chinh hang|that gia)", 'mã vạch hỗ trợ tra cứu thông tin nhưng không đủ để xác minh chính hãng. Anh/chị gửi tem nhãn, mã lô và nơi mua để CSKH đối chiếu nhé.'),
+    ("auth_barcode", r"(?:nguon goc|chinh hang|that gia|hang gia).*ma vach|ma vach.*(?:nguon goc|chinh hang|that gia|hang gia|khong ra thong tin|khong thay thong tin)", 'mã vạch hỗ trợ tra cứu thông tin nhưng không đủ để xác minh chính hãng. Anh/chị gửi tem nhãn, mã lô và nơi mua để CSKH đối chiếu nhé.'),
     ("auth_lab", r"giay kiem nghiem.*lo hang|kiem nghiem.*dung lo", 'giấy kiểm nghiệm theo lô cần bộ phận kỹ thuật xác nhận. Anh/chị cho em xin mã lô và tên sản phẩm nếu muốn nhờ kiểm tra ạ.'),
     ("complaint_image", r"san pham.*khac hinh.*(?:web|anh)|hang.*khac hinh.*(?:web|anh)", 'anh/chị phản ánh qua hotline 0258.222.6999 hoặc 0833.41.6868, gửi ảnh hàng nhận được và mã đơn để CSKH đối chiếu ạ.'),
     ("complaint_lost", r"(?:that lac|mat).*don.*(?:ho tro|ai)|(?:giao hang|van chuyen).*that lac", 'anh/chị liên hệ CSKH qua 0258.222.6999 hoặc cung cấp mã đơn để bên em phối hợp đơn vị vận chuyển kiểm tra ạ.'),

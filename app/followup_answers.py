@@ -2297,6 +2297,12 @@ def clear_question_answer(message: str, catalog: CatalogStore, *, refs: list[str
         if int(month.group(1)) >= 12:
             return ans("kids_age", f"Dạ bé từ 1 tuổi dùng được ạ, mỗi ngày nửa hũ đến 1 hũ:\n{_price_lines(_KIDS[:3], catalog)}\nAnh/chị lấy loại nào, mấy hũ ạ?", list(_KIDS[:3]))
     if has(r"di ung") and has(r"sua") and "baby joy" not in lines and not has(r"thanh phan|bi di ung (?:sau|khi|roi)|noi man|ngua|uong xong|da uong|sau khi"):
+        if has(r"hai san|rong nho"):
+            return ans(
+                "milk_free",
+                f"Dạ mình tránh Sữa yến vì có bột sữa ạ. Riêng rong nho là rong biển, bên em chưa có dữ liệu an toàn cho người dị ứng hải sản nên chưa dám khuyên. Yến KhaNest Canxi và Taurine + Lysine không ghi sữa ({price('KN-YKC70')}), nhưng bé có cơ địa dị ứng thì mình vẫn nên hỏi bác sĩ trước khi dùng nhé.",
+                ["KN-YKC70", "KN-YKT70"],
+            )
         return ans("milk_free", f"Dạ mình tránh loại Sữa yến vì có bột sữa ạ. Yến KhaNest Canxi và Taurine + Lysine cho bé không ghi sữa trong thành phần, {price('KN-YKC70')}. Bé dị ứng thì mình hỏi bác sĩ trước khi cho dùng nhé.", ["KN-YKC70", "KN-YKT70"])
     milk = re.search(r"\b(canxi|taurine|duong phen|khong duong|dong trung|tu vi)\b(?: \w+){0,3} co sua\b", n)
     if milk and has(r"khong|ha"):
@@ -3710,7 +3716,7 @@ _MULTI_PURE_WEB_RE = re.compile(
 _MULTI_Q_CUE_RE = re.compile(
     r"\b(?:gia|bao nhieu|nhiu|gom|vi gi|vi nao|nhung vi|khac|so sanh|duoc khong|duoc ko|duoc k|dc khong|dc ko|dc k|co duoc|khong$|ko$|k$|"
     r"may (?:hu|lan|nguoi|thang|ngay|gio|tieng|vi|loai)|bao quan|uu dai|khuyen mai|giam|tang|freeship|free ship|mien phi|"
-    r"ham luong|phan tram|calo|kcal|cach ngam|qua dem|con hang|het hang|ship|giao|dong kiem|kiem tra|chung nhan|fda|iso|ghi thiep|thiep|loai nao|mon nao|hop nao|nhom|xem |danh sach|goi y|nen chon|tui xach|isomalt|day thi|loc|khay|hu le|hop qua|voucher|ma giam)\b"
+    r"ham luong|phan tram|calo|kcal|cach ngam|qua dem|con hang|het hang|ship|giao|dong kiem|kiem tra|chung nhan|fda|iso|ghi thiep|thiep|loai nao|mon nao|hop nao|nhom|xem |danh sach|goi y|nen chon|tui xach|isomalt|day thi|loc|khay|hu le|hop qua|voucher|ma giam|so tai khoan|stk|chuyen khoan|cho (?:\w+ )?xin)\b"
 )
 _MULTI_RHETORICAL_RE = re.compile(r"^sao (?:vua nay |luc nay |hoi nay |gio lai |lai )?bao\b")
 _MULTI_TRAILING_Q_RE = re.compile(
@@ -3794,6 +3800,32 @@ def _split_one_sentence(sent: str) -> list[str]:
         if tail_extra and len(tail_extra.split()) >= 3 and _MULTI_Q_CUE_RE.search(normalize_vn(tail_extra)):
             out.append(tail_extra)
         return out
+    # Câu đặt đơn kèm câu hỏi phụ ở sau dấu phẩy hoặc câu hỏi giao/freeship nối tiếp:
+    # VD1: "vậy lấy cho em 1 hộp quà DTNest đường phèn đi, cho em xin số tài khoản chuyển khoản trước và có được mở kiện đồng kiểm không?"
+    # VD2: "thôi chuyện đó để sau, giờ chú đang ở khách sạn Mường Thanh Nha Trang, đặt 2 hộp quà tứ vị giao tận sảnh trong hôm nay mất mấy tiếng và có freeship không?"
+    m_ord_side = re.search(
+        r"^(?P<head>.+?\b(?:đặt|dat|lấy|lay|chốt|chot)\s+(?:(?:cho|giúp|giùm|giup|gium)\s+(?:em|anh|chị|chi|mình|minh|tôi|toi|cô|co|chú|chu|bác|bac)\s+)?(?:\d{1,2}|một|mot|hai|ba|bốn|bon|năm|nam)\s+(?:hộp quà|hop qua|hộp|hop|hũ|hu|lốc|loc|khay|gói|goi|túi|tui|chén|chen|thố|tho)[^,?!]*?),\s*(?P<tail>(?:cho\s+(?:em|anh|chị|chi|mình|minh|cô|co|chú|chu|bác|bac)\s+(?:xin|hỏi)|tiện\s+hỏi|hỏi\s+thêm|số\s+tài\s+khoản|stk|có\s+(?:được|đc|freeship|free\s*ship|miễn\s+phí)|giao\s+|ship\s+|bảo\s+quản).+)$",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_ord_side:
+        head_o = m_ord_side.group("head").strip()
+        tail_o = m_ord_side.group("tail").strip()
+        nh_o, nt_o = normalize_vn(head_o), normalize_vn(tail_o)
+        if not re.search(r"\b(?:neu|khong|chua|dau co)\s+(?:dat|lay|chot)\b", nh_o) and not _MULTI_ORDER_ACT_RE.search(nt_o) and not re.search(r"\b(?:them|bot|doi sang|chuyen sang)\s+\d", nt_o):
+            return ([head_o] + _split_one_sentence(tail_o))[:3]
+    m_ord_ship = re.search(
+        r"^(?P<pre>.*?)(?P<ord>\b(?:đặt|dat|lấy|lay|chốt|chot)\s+(?:(?:cho|giúp|giùm|giup|gium)\s+(?:em|anh|chị|chi|mình|minh|tôi|toi|cô|co|chú|chu|bác|bac)\s+)?(?:\d{1,2}|một|mot|hai|ba|bốn|bon|năm|nam)\s+(?:hộp quà|hop qua|hộp|hop|hũ|hu|lốc|loc|khay|gói|goi|túi|tui|chén|chen|thố|tho)\s+[^,?!]+?)\s+(?P<ship>(?:giao|ship)\s+(?:tận\s+sảnh|tới|đến|về|trong\s+hôm\s+nay).*(?:mất\s+mấy|bao\s+lâu|mấy\s+(?:tiếng|giờ|ngày)|freeship|free\s*ship|miễn\s+phí\s+ship).*)$",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_ord_ship:
+        pre_s = m_ord_ship.group("pre").strip(" ,")
+        ord_s = m_ord_ship.group("ord").strip()
+        ship_s = m_ord_ship.group("ship").strip()
+        if not re.search(r"\b(?:neu|khong|chua|gia su)\b", normalize_vn(pre_s + " " + ord_s)):
+            ship_ctx = f"{pre_s}, {ship_s}" if pre_s and re.search(r"\b(?:khach san|resort|nha trang|tinh|ha noi|da nang|sai gon|hcm)\b", normalize_vn(pre_s)) else ship_s
+            return [ord_s, ship_ctx]
     # Không tách câu hỏi khuyến mãi gộp ("mua 3 hộp quà yến và mua 4 gói rong nho có khuyến mãi gì")
     if re.search(r"\b(?:khuyen mai|uu dai)\b", ns) and re.search(r"\bmua\s+\d+\b", ns) and not re.search(r"\b(?:freeship|free ship|voucher|ma giam|gia bao nhieu|ship|giao|may ngay|kiem tra|dong kiem)\b", ns):
         return [s]
@@ -3841,7 +3873,17 @@ def split_multi_questions(message: str) -> list[str]:
         return []
     cleaned = clean_question_noise(message)
     nc = normalize_vn(cleaned)
-    if _MULTI_ORDER_ACT_RE.search(nc):
+    has_order_plus_side_q = bool(
+        re.search(
+            r"(?<!khong )(?<!chua )(?<!neu )\b(?:dat|lay|chot)\s+(?:(?:cho|giup|gium)\s+(?:em|anh|chi|minh|toi|co|chu|bac)\s+)?(?:\d{1,2}|mot|hai|ba|bon|nam)\s+(?:hop qua|hop|hu|loc|khay|goi|tui|chen|tho)\b",
+            nc,
+        )
+        and re.search(
+            r"(?:,\s*(?:cho (?:em|anh|chi|minh|co|chu|bac) (?:xin|hoi)|tien hoi|hoi them|so tai khoan|stk|co (?:duoc|dc|freeship|free ship|mien phi)|bao quan))|(?:(?:giao|ship) (?:tan sanh|toi|den|ve|trong hom nay).*(?:mat may|bao lau|may (?:tieng|gio|ngay)|freeship|free ship))",
+            nc,
+        )
+    )
+    if _MULTI_ORDER_ACT_RE.search(nc) and not has_order_plus_side_q:
         return []
     # Câu đã có luật gộp đúng 1 hãng DTNest + hỏi thêm trẻ em (giữ nguyên để khớp ngữ cảnh hãng DTNest)
     if "dtnest" in nc and "khanest" not in nc and re.search(r"\b(?:tu vi|dong trung|khong duong)\b", nc) and re.search(r"\bco loai nao cho tre em khong\b", nc):
@@ -3964,6 +4006,17 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
             if "tam het hang" in norm_rep and len(norm_rep.split()) < 25 and any("tam het hang" in normalize_vn(p) for p in parts):
                 continue  # vế trước đã báo tạm hết hàng: không nhắc lại
             prev_joined = " ".join(normalize_vn(p) for p in parts)
+            # Chống lặp nguyên văn câu "xin phép kiểm tra lại với bộ phận kho/kỹ thuật" ở 2 vế thiếu dữ liệu liên tiếp
+            if "kiem tra lai voi bo phan kho" in norm_rep and "kiem tra lai voi bo phan kho" in prev_joined:
+                stripped_r4 = re.sub(
+                    r"(?:Dạ\s+)?[Tt]hông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại [^.\n!?]+ngay ạ\.?\s*",
+                    "",
+                    rep,
+                ).strip()
+                if not stripped_r4:
+                    continue
+                rep = stripped_r4
+                norm_rep = normalize_vn(rep)
             # Chống lặp hướng dẫn ngâm rong nho / bảo quản mở nắp khi vế trước đã nêu đủ
             if (
                 "3 den 5 phut" in norm_rep and "nuoc da" in norm_rep
@@ -3998,9 +4051,12 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
                     seen_img.add(key)
                     images.append(im)
     merged_reply = "\n".join(parts) if parts else str(base.get("reply") or "")
+    has_draft_items = bool((base.get("draft_order") or {}).get("items"))
     final_state = (
         "CONSULT_MEDICAL_DISCLAIMER" if "CONSULT_MEDICAL_DISCLAIMER" in states
         else "CONSULT_MISSING_FIELD" if "CONSULT_MISSING_FIELD" in states
+        else "DRAFT_READY" if has_draft_items and "DRAFT_READY" in states
+        else "DRAFT_COLLECTING" if has_draft_items and "DRAFT_COLLECTING" in states
         else states[-1] if states else "CONSULTING"
     )
     base.update(
