@@ -833,8 +833,15 @@ def _wrong_item_summary(message: str) -> str | None:
 
 
 def _complaint_text(kind: str, message: str) -> str:
-    """Câu xin lỗi theo loại khiếu nại; khách đã nói rõ thiếu mấy hũ/hộp thì không hỏi lại món bị thiếu."""
-    if kind == "missing" and re.search(r"\bthieu (?:mat )?\d+ (?:hu|hop|loc|khay|goi|chai|tui|chen|cay)\b", normalize_vn(message)):
+    """Câu xin lỗi theo loại khiếu nại; khách đã nói rõ thiếu mấy hũ/hộp hoặc báo cả bể + thiếu thì ghi nhận đủ ý."""
+    nm = normalize_vn(message)
+    if kind in ("missing", "broken") and re.search(r"\b(?:bi be|be \d|bi vo|vo \d|nut)\b", nm) and re.search(r"\b(?:giao thieu|thieu \d|thieu mat)\b", nm):
+        return (
+            "Dạ em xin lỗi anh/chị về sự cố hũ bị bể vỡ và giao thiếu hàng ạ, em đã báo nhân viên kiểm tra ngay. "
+            "Hũ vỡ anh/chị đừng dùng, giữ nguyên bao bì và cho em xin mã đơn hoặc số điện thoại (kèm ảnh nếu có) để bên em đổi 1-1 và giao bù nhé. "
+            "Bên em nhận báo trong 48 giờ, gửi trả trong 14 ngày, hoàn tiền trong 07 ngày làm việc ạ."
+        )
+    if kind == "missing" and re.search(r"\bthieu (?:mat )?\d+ (?:hu|hop|loc|khay|goi|chai|tui|chen|cay)\b", nm):
         return _COMPLAINT_REPLIES[kind].replace(" và món bị thiếu", "")
     return _COMPLAINT_REPLIES[kind]
 
@@ -5949,6 +5956,17 @@ class MvpBusinessEngine:
             return await make_ticket("Em ghi nhận cần xác minh số kcal của sản phẩm vừa hỏi. Anh/chị cho em xin SĐT để nhân viên phản hồi nhé.", "USER_REQUEST", "kcal")
         if has(r"(?:can|muon|cho|nho|dong y).*?(?:gap (?:nv|nhan vien|nguoi that|quan ly)|(?:chuyen|ket noi) nhan vien|nhan vien (?:kiem tra|ho tro|lien he))") and not hypothetical and not has(r"khong can|chi hoi"):
             if row:
+                saved_phone = str(row.get("customer_phone") or row.get("customer_contact") or "").strip()
+                if saved_phone:
+                    res = await answer(
+                        f"Em đã lưu phiếu {ticket_id} kèm thông tin liên hệ {saved_phone} và chuyển CSKH ưu tiên liên hệ anh/chị trong giờ trực 07:30–21:00 ạ. "
+                        "Nếu cần trao đổi trực tiếp ngay, anh/chị bấm nút 'Gặp nhân viên' trên màn hình hoặc gọi hotline 0833.41.6868 / 0258.222.6999 nhé",
+                        "staff_request",
+                        ticket_id,
+                    )
+                    res["business_state"] = "HANDOFF_SAVED"
+                    res["handoff"] = {"requested": True, "support_id": ticket_id, "saved_to_queue": True, "staff_notified": False}
+                    return res
                 return await answer(f"Em đã lưu phiếu {ticket_id}. Anh/chị cho em xin SĐT hoặc mã đơn để bổ sung phiếu nhé", "complaint", ticket_id)
             if topic == "kcal":
                 return await make_ticket("Em ghi nhận yêu cầu kiểm tra số kcal của sản phẩm vừa hỏi. Mình cho em xin SĐT liên hệ nhé.", "USER_REQUEST", "kcal")
@@ -6044,7 +6062,7 @@ class MvpBusinessEngine:
             await self._save_ctx(session_id, ctx)
             return None
         phone, bad_phone = _extract_phone_candidate(message)
-        oid_match = ORDER_ID_RE.search(message)
+        oid_match = ORDER_ID_RE.search(message) or re.search(r"\b(DT-[A-Z0-9-]{4,})\b", message, re.IGNORECASE)
         oid = oid_match.group(1).upper() if oid_match else ""
         if not (phone or bad_phone or oid):
             return None

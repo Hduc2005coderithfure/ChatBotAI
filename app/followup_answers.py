@@ -1940,6 +1940,8 @@ def call_guest(text: str, who: str | None = None) -> str:
         else:
             p2 = re.sub(r"(?<!một )(?<!chúng )(?<!bên )(?<!riêng )\b[Mm]ình\b", _swap_minh, p)
             if term != "anh/chị":
+                if term == "bạn":
+                    p2 = re.sub(r"\bcho\s+(?:Anh|anh)/chị\s+(?=(?-i:[A-ZĐÀ-Ỹ]))", "cho người nhận ", p2)
                 p2 = re.sub(r"\b(Anh|anh)(?:/|\s+)chị\b", _swap_ac, p2)
             out_parts.append(p2)
     done = "".join(out_parts)
@@ -1965,7 +1967,7 @@ def polish_reply(text: str, who: str | None = None) -> str:
     def _call(m: re.Match) -> str:
         named = bool(m[2]) and m[2].isupper()  # "anh/chị Lan": chữ hoa đầu tên (dải À-Ỹ có cả chữ thường nên xét isupper)
         polite = m.string[max(0, m.start() - 8):m.start()].lower().endswith(("xin lỗi ", "cảm ơn ", "chào "))
-        word = term or ("anh/chị" if named or polite or is_greet else "mình")
+        word = "người nhận" if (named and term == "bạn") else (term or ("anh/chị" if named or polite or is_greet else "mình"))
         return (word[:1].upper() + word[1:] if m[1] == "Anh" else word) + (m[0][len(m[1]) + 4:])
     s = re.sub(r"\b(Anh|anh)/chị\b(?: (\w))?", _call, s)
     if term:
@@ -2813,6 +2815,12 @@ def talk_answer(
             hrs = re.search(r"(\d+)(?:\s*[-–]\s*(\d+))?\s*giờ", str(about.get("storage_guide") or ""))
             hours = (f"{hrs.group(1)}–{hrs.group(2)} giờ" if hrs.group(2) else f"{hrs.group(1)} giờ") if hrs else "24 giờ"
             if opened:
+                if has(r"ngoai troi|troi nong|nhiet do phong|de ngoai|may tieng|bao nhieu tieng|thi hu|bi hu"):
+                    return ans(
+                        "storage",
+                        f"Dạ bên em chưa có số giờ cụ thể khi để hũ đã mở ngoài trời nóng ạ. Mở nắp rồi thì anh/chị đậy kín, để ngăn mát 4–8°C ngay và dùng hết trong {hours} để tránh hư nhé.",
+                        None,
+                    )
                 return ans("storage", f"Dạ mở nắp rồi thì đậy lại, để ngăn mát 4–8°C và dùng trong {hours} ạ.", None)
             return ans("storage", f"Dạ chưa mở thì để ngoài chỗ khô thoáng, tránh nắng là được, không cần tủ lạnh ạ. Mở nắp rồi thì để ngăn mát và dùng trong {hours} nhé.", None)
         if has(r"(?:an|uong|dung) (?:\w+ )?lanh|uop lanh|an mat|lanh duoc") and is_yen:
@@ -2835,15 +2843,24 @@ def talk_answer(
         return ans("kids_jelly", "Dạ thạch rong nho là món ăn vặt, bé đã biết nhai thì ăn được ạ. Độ tuổi cụ thể bên em chưa có ghi trên sản phẩm, bé nhỏ thì mình cắt nhỏ và trông bé ăn nhé.")
 
     # ----- Ưu đãi của chính đơn này -----
-    if items and has(r"giam (?:\d+|[a-z]+) ?(?:phan tram)?|8 phan tram|\d+ phan tram|giam p\d+|duoc giam|co giam|uu dai|khuyen mai") and asked and not has(r"hom qua"):
+    if items and has(r"giam (?:\d+|[a-z]+) ?(?:phan tram)?|8 phan tram|\d+ phan tram|giam p\d+|duoc giam|co giam|uu dai|khuyen mai|ma giam|voucher") and asked and not has(r"hom qua"):
         sub, total = int(draft.get("subtotal_vnd") or 0), int(draft.get("total_vnd") or 0)
         gift = ", ".join(f"{g.get('product_name')} x{g.get('qty', 1)}" for g in (draft or {}).get("free_gifts") or [] if g.get("product_name"))
+        vc_m = re.search(r"\b([A-Z]{2,}[A-Z0-9]*\d[A-Z0-9]*)\b", message)
+        vc_prefix = ""
+        if vc_m and vc_m.group(1) not in {"DT", "KN", "KS", "HCM"} and not vc_m.group(1).startswith(("DT-", "KN-", "KS-", "SUP-")):
+            vc_prefix = f"Dạ mã '{vc_m.group(1)}' không nằm trong danh sách ưu đãi hiện hành của Siêu thị DT nên chưa áp dụng được ạ. "
+        elif has(r"ma giam|voucher"):
+            vc_prefix = "Dạ hiện bên em áp ưu đãi tự động theo giá trị đơn hàng, không phát mã giảm giá qua chat ạ. "
         if sub <= total and gift:
-            return ans("promo_draft", f"Dạ đơn {fmt_vnd(sub)} được tặng kèm {gift} ạ. {draft_next_step(draft)}")
+            body = f"Đơn {fmt_vnd(sub)} được tặng kèm {gift} ạ. {draft_next_step(draft)}" if vc_prefix else f"Dạ đơn {fmt_vnd(sub)} được tặng kèm {gift} ạ. {draft_next_step(draft)}"
+            return ans("promo_draft", f"{vc_prefix}{body}")
         if sub > total:
             what = "; ".join(str(a.get("title") or "").split(":", 1)[-1].strip() for a in (draft or {}).get("applied_promotions") or [] if a.get("title"))
-            return ans("promo_draft", f"Dạ đơn mình đang giảm {fmt_vnd(sub - total)}{f' ({what})' if what else ''}, từ {fmt_vnd(sub)} còn {fmt_vnd(total)}{', tặng kèm ' + gift if gift else ''} ạ. Các ưu đãi không cộng dồn, em đã áp mức đang có của đơn. {draft_next_step(draft)}")
-        return ans("promo_draft", f"Dạ đơn {fmt_vnd(sub)} chưa có ưu đãi ạ. Đơn từ 500.000đ giảm 30.000đ, từ 1.000.000đ giảm 8% (tối đa 120.000đ). {draft_next_step(draft)}")
+            body = f"Đơn mình đang giảm {fmt_vnd(sub - total)}{f' ({what})' if what else ''}, từ {fmt_vnd(sub)} còn {fmt_vnd(total)}{', tặng kèm ' + gift if gift else ''} ạ. Các ưu đãi không cộng dồn, em đã áp mức đang có của đơn. {draft_next_step(draft)}"
+            return ans("promo_draft", f"{vc_prefix}{body}" if vc_prefix else f"Dạ {body[0].lower()}{body[1:]}")
+        body = f"Đơn {fmt_vnd(sub)} chưa đạt mức ưu đãi ạ. Đơn từ 500.000đ giảm 30.000đ, từ 1.000.000đ giảm 8% (tối đa 120.000đ). {draft_next_step(draft)}"
+        return ans("promo_draft", f"{vc_prefix}{body}" if vc_prefix else f"Dạ đơn {fmt_vnd(sub)} chưa có ưu đãi ạ. Đơn từ 500.000đ giảm 30.000đ, từ 1.000.000đ giảm 8% (tối đa 120.000đ). {draft_next_step(draft)}")
     if has(r"mac (?:qua|the|vay)|dat (?:qua|the|vay)|giam (?:con|xuong)|bot (?:con|chut|cho|gia)|bot khong|co bot|fix") and not items and (said or qty) and not has(r"dat (?:hang|mua)|giam con bao nhieu|sau giam|sau khi giam"):
         return ans("haggle", "Dạ bên em bán đúng giá niêm yết, không bớt lẻ được ạ. " + ("Hộp quà yến mua từ 3 hộp giảm 5%, tặng 1 hũ yến đường phèn." if has("hop") else "Đơn từ 500.000đ giảm 30.000đ, từ 1.000.000đ giảm 8% (tối đa 120.000đ).") + (f" {about['product_name']} vẫn là {_per(about)} nhé." if about else ""))
     return None
@@ -3067,6 +3084,8 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
         return None
     if asks(r"kcal|calo|calories") and asks(r"yen|thach") and not asks(r"eat clean|an chay|giam can|thanh phan") and (not asks(r"rong nho") or asks(r"thach")):
         return missing("Dạ chưa có thông tin calo của sản phẩm này ạ. ")
+    if asks(r"loai nao hop|uong loai nao|an loai nao|dung loai nao|thang(?: thu)?\s*[4-9]"):
+        return None
 
     # Giá khách nêu để xác nhận và các quy định thời hạn ngoài hướng dẫn cất giữ có nhánh riêng.
     if asks(r"p\d+") and asks(r"dung (?:khong|ha|chua)|phai khong") or asks(r"s800g|tho yen|yen tuoi") and asks(r"may ngay|de (?:ngoai )?duoc bao lau"):

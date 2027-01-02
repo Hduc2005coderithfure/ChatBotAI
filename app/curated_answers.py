@@ -411,13 +411,19 @@ def _r_raw_nest(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
         return None
     alt = _in_stock(catalog, ["DT-YT800"])
     has_saffron = _has(n, "saffron", "nhuy hoa nghe tay")
-    reply = (
-        "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô, yến tinh chế khô hay saffron (nhụy hoa nghệ tây) ạ."
-        if has_saffron
-        else "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô hay yến tinh chế khô ạ."
-    )
+    has_dry_cordy = _has(n, "dong trung ha thao say kho", "dong trung say kho", "dong trung kho")
+    if has_saffron and has_dry_cordy:
+        reply = "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô, yến tinh chế khô, saffron hay đông trùng hạ thảo sấy khô ạ."
+    elif has_saffron:
+        reply = "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô, yến tinh chế khô hay saffron (nhụy hoa nghệ tây) ạ."
+    elif has_dry_cordy:
+        reply = "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô, yến tinh chế khô hay đông trùng hạ thảo sấy khô ạ."
+    else:
+        reply = "Dạ, bên em chưa kinh doanh (chưa niêm yết) tổ yến thô hay yến tinh chế khô ạ."
     if alt:
         reply += f" Nếu cần yến nguyên chất số lượng lớn, có thố yến tươi 800g giá {_price(catalog, alt[0])} ạ."
+    if has_dry_cordy and (ydt := catalog.get_by_code("DT-YDT70")) and ydt.get("in_stock"):
+        reply += f" Riêng nhóm đông trùng, shop chỉ có dòng chưng sẵn như {ydt['product_name']} giá {fmt_vnd(ydt['price_vnd'])}/hũ ạ."
     if _has(n, "baby joy") or _has(n, "viet quat"):
         vq = catalog.get_by_code("BJVVQ")
         if vq and not vq.get("in_stock") and _has(n, "viet quat"):
@@ -899,6 +905,17 @@ def _r_compare_brands(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer 
         jars = [p for c in ("KN-YDP70", "KN-YKT70", "KN-YKC70", "DT-YDP70", "DT-YTV70", "DT-YDT70", "DT-YKD70", "DT-YK70", "DT-STK70") if (p := catalog.get_by_code(c)) and p.get("in_stock")]
         lines = "\n".join(f"- {p['product_name']}: {fmt_vnd(p['price_vnd'])}/hũ" for p in jars)
         return CuratedAnswer("compare_brands", f"Dạ yến chưng sẵn hũ 70ml của hai hãng ạ:\n{lines}\nMình dùng cho ai để em gợi ý đúng loại ạ?", product_codes=[str(p["product_code"]) for p in jars])
+    if _has(n, "hop qua"):
+        kn_hq, dt_hq = catalog.get_by_code("KN-YDP70HQ"), catalog.get_by_code("DT-YDP70HQ")
+        if kn_hq and dt_hq and kn_hq.get("in_stock") and dt_hq.get("in_stock"):
+            diff_hq = int(dt_hq["price_vnd"]) - int(kn_hq["price_vnd"])
+            reply_hq = (
+                f"Dạ cả hai đều là hộp quà 6 hũ cùng nhà máy D&T (ISO 22000, HACCP), kèm quai hoặc túi xách đi biếu lịch sự:\n"
+                f"- {kn_hq['product_name']}: {fmt_vnd(kn_hq['price_vnd'])} — hộp màu đỏ, phổ thông tiết kiệm, vừa túi tiền.\n"
+                f"- {dt_hq['product_name']}: {fmt_vnd(dt_hq['price_vnd'])} — dòng cao cấp hơn, công bố 25% tổ yến (chênh {fmt_vnd(diff_hq)}).\n"
+                "Anh/chị muốn chọn hộp nào để em ghi đơn ạ?"
+            )
+            return CuratedAnswer("compare_brands", reply_hq, product_codes=["KN-YDP70HQ", "DT-YDP70HQ"])
     a, b = catalog.get_by_code("KN-YDP70"), catalog.get_by_code("DT-YDP70")
     if not a or not b:
         return None
@@ -1301,8 +1318,8 @@ def _r_ship_fee(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
 def _r_contact(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     if not _has(
         n,
-        "dia chi cua hang", "dia chi shop", "dia chi sieu thi", "hotline",
-        "gio mo cua", "may gio mo", "may gio dong", "co mo cua",
+        "dia chi cua hang", "dia chi shop", "dia chi sieu thi", "dia chi o dau", "hotline",
+        "gio mo cua", "may gio mo", "may gio dong", "mo cua toi may gio", "mo cua den may gio", "mo cua may gio", "co mo cua",
         "mo cua khong", "mo cua ko", "mo cua hok", "mo cua k",
         "showroom", "so dien thoai shop", "cua hang o dau", "shop o dau", "sieu thi o dau", "sieu thi dt o dau", "dt o dau",
     ):
@@ -3210,23 +3227,27 @@ def match_health_answer(
     ))
     if "preg" in care and not ordering and "diabetes" not in care and not non_preg_policy_q:
         month = int(care["preg"] or 0)
-        if re.search(r"\b(?:thang dau|nghen)\b", n):
+        if m_later := re.search(r"\b(?:qua |tu )?thang(?: thu)?\s*([4-9])\b", n):
+            month = int(m_later.group(1))
+            care["preg"] = month
+        elif re.search(r"\b(?:thang dau|nghen)\b", n):
             month = month or 2
         if 0 < month < 4 and re.search(r"\b(?:khong duong|isomalt|khoi can hoi|can hoi bac si)\b", n) and "preg" not in new:
             return ans("pregnant", "Dạ kể cả dòng DTNest không đường (dùng Isomalt), bầu 3 tháng đầu vẫn nên hỏi bác sĩ sản khoa trước khi dùng ạ, bên em không suy ra an toàn thai kỳ được nhé.")
-        ask = "preg" in new or use_q or dose_q or bool(re.search(r"\b(?:thang dau|nghen)\b", n))
+        ask = "preg" in new or use_q or dose_q or bool(re.search(r"\b(?:thang dau|nghen|thang(?: thu)?\s*[4-9]|loai nao)\b", n))
         jars = [c for c in active_codes if (q := catalog.get_by_code(c)) and "hũ" in str(q.get("unit") or "").lower() and "6" not in str(q.get("unit") or "")]
         if price_q and active and not ask:
             if "hu" in n.split() and jars:
                 active, active_codes = catalog.get_by_code(jars[0]), jars[:1]
-            tail = " Bầu từ tháng thứ 4 thì ngày 1 hũ hoặc cách ngày, anh/chị lấy mấy hũ ạ?" if month == 0 or month >= 4 else " 3 tháng đầu thì mình hỏi bác sĩ sản khoa trước nhé."
+            tail = " Bầu từ tháng thứ 4 thì ngày 1 hũ hoặc cách ngày, anh/chị lấy mấy hũ ạ?" if month == 0 or month >= 4 else " 3 tháng đầu thì mẹ bầu hỏi bác sĩ sản khoa trước nhé."
             if len(active_codes) == 1:
                 return ans("pregnant", f"Dạ {active['product_name']} giá {fmt_vnd(active['price_vnd'])} ạ.{tail}", active_codes[:1], "CONSULTING")
         if ask and rong and not says_yen:
             return ans("pregnant", "Dạ bên em chưa có hướng dẫn rong nho riêng cho bà bầu ạ. Anh/chị hỏi bác sĩ sản khoa trước khi dùng nhé.")
         if ask:
             if 0 < month < 4:
-                return ans("pregnant", "Dạ 3 tháng đầu hoặc đang nghén thì anh/chị hỏi bác sĩ sản khoa trước ạ, mình chưa nên tự dùng. Từ tháng thứ 4 dùng được 1 hũ 70ml mỗi ngày hoặc cách ngày.")
+                cordy_note = " Đặc biệt với dòng có đông trùng hạ thảo, mẹ bầu càng nên tham khảo bác sĩ sản khoa trước khi dùng nhé." if "dong trung" in n else ""
+                return ans("pregnant", f"Dạ 3 tháng đầu hoặc đang nghén thì mẹ bầu chưa nên tự dùng, anh/chị hỏi bác sĩ sản khoa trước ạ. Từ tháng thứ 4 mới nên dùng 1 hũ 70ml mỗi ngày hoặc cách ngày.{cordy_note}")
             if month and re.search(r"\b(?:kieng|khong|it|so) (?:duong|ngot)\b", n):
                 return ans("pregnant", f"Dạ có ạ, yến chưng không đường dùng Isomalt thay đường: hũ 70ml {p('DT-YKD70')}, hộp quà 6 hũ {p('DT-YKD70HQ')}.", ["DT-YKD70", "DT-YKD70HQ"], "CONSULTING")
             if re.search(r"\b(?:loai nao|loai gi|yen nao|dong nao|san pham|mon nao|co gi|mua gi|nen (?:dung|mua|chon)|chon)\b", n):
