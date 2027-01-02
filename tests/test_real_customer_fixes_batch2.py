@@ -1363,3 +1363,66 @@ async def test_browser_e2e_7_bug_fixes(local_app):
         assert _cart(k4_4) == {"DT-YDP70HQ": 2}
         assert k4_4.get("integration_mode") != "curated_answer:talk_line_list"
         assert "4 quy cách niêm yết" not in k4_4["reply"].lower()
+
+
+@pytest.mark.asyncio
+async def test_wave3_browser_7_edge_bug_fixes(local_app):
+    """Hồi quy trọn 7 lỗi Wave 3 (E4/E2/E3, E1, A1, B1/B2, C2/D2/A4, A5/A6, A2) kèm đối chứng âm."""
+    async with _client(local_app) as c:
+        # Lỗi #3 (A1) + #7 (A2) + #5 (A4) + #6 (A5/A6)
+        await c.post("/api/v1/sessions", json={"reset": True})
+        ra1 = (await c.post("/api/v1/chat/messages", json={"message": "chào shop, em mới đi làm muốn mua quà biếu bố mẹ lần đầu, đang phân vân hộp quà đường phèn KhaNest với DTNest hộp nào sang hơn mà vừa túi tiền?"})).json()
+        assert "240.000đ" in ra1["reply"] and "290.000đ" in ra1["reply"] and "50.000đ" in ra1["reply"]
+        assert all("hộp quà" in str(im.get("title") or "").lower() for im in (ra1.get("images") or []))
+
+        ra2 = (await c.post("/api/v1/chat/messages", json={"message": "vậy lấy cho em 1 hộp quà DTNest đường phèn đi, tiện hỏi mở nắp để ngoài trời nóng mấy tiếng thì hư?"})).json()
+        assert _cart(ra2) == {"DT-YDP70HQ": 1}
+        assert "chưa có số giờ cụ thể" in ra2["reply"].lower() and "4 đến 8" in ra2["reply"]
+
+        await c.post("/api/v1/chat/messages", json={"message": "à đổi sang hộp quà tứ vị đi em, thêm 2 gói rong nho 100g nữa"})
+        ra4 = (await c.post("/api/v1/chat/messages", json={"message": "shop có mã giảm giá nào không cho em xin với, ví dụ mã GIAM50 dùng được không?"})).json()
+        assert _cart(ra4) == {"DT-YTV70HQ": 1, "DT-RT100": 2}
+        assert "'GIAM50'" in ra4["reply"]
+
+        ra5 = (await c.post("/api/v1/chat/messages", json={"message": "em đặt giao cho mẹ em tên Nguyễn Thị Lan, sđt 0988777666, địa chỉ 45 Lê Thánh Tôn Nha Trang, nhớ gọi trước 30 phút giúp em"})).json()
+        assert "bạn Nguyễn Thị Lan" not in ra5["reply"] and "người nhận Nguyễn Thị Lan" in ra5["reply"]
+
+        # Lỗi #4 (B1, B2): mẹ bầu 2 tháng không bị đổi thành "anh chưa nên tự dùng" + qua tháng 4 gợi đúng yến bầu
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rb1 = (await c.post("/api/v1/chat/messages", json={"message": "vợ anh mới bầu 2 tháng đang nghén nặng, uống yến chưng đông trùng được không em?"})).json()
+        assert "anh chưa nên tự dùng" not in rb1["reply"].lower() and "mẹ bầu chưa nên tự dùng" in rb1["reply"].lower()
+        assert "đông trùng" in rb1["reply"].lower() and "bác sĩ sản khoa" in rb1["reply"].lower()
+
+        rb2 = (await c.post("/api/v1/chat/messages", json={"message": "thế đợi qua tháng thứ 4 thì uống loại nào hợp? giá bao nhiêu?"})).json()
+        assert "45.000đ" in rb2["reply"] and "50.000đ" in rb2["reply"]
+
+        # Lỗi #5 (C2): yến thô + đông trùng hạ thảo sấy khô trả đủ cả 2 vế chưa kinh doanh
+        await c.post("/api/v1/sessions", json={"reset": True})
+        rc2 = (await c.post("/api/v1/chat/messages", json={"message": "thế shop có bán yến thô nguyên tổ 100g với đông trùng hạ thảo sấy khô không?"})).json()
+        assert "đông trùng hạ thảo sấy khô" in rc2["reply"].lower() and "chưa kinh doanh" in rc2["reply"].lower()
+
+        # Lỗi #5 (D2): hỏi gộp 3 ý không dấu (số hũ + túi xách + ship Đà Nẵng) trả đủ cả 3
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "chao shop, co mon nao cho ong ba an kieng duong tam 300k ko"})
+        rd2 = (await c.post("/api/v1/chat/messages", json={"message": "hop qua do bn hu, co tui xach ko, ship ve da nang mat may ngay"})).json()
+        assert "6 hũ" in rd2["reply"] and ("túi xách" in rd2["reply"].lower() or "quai" in rd2["reply"].lower()) and "đà nẵng" in rd2["reply"].lower()
+
+        # Lỗi #2 (E1) + Lỗi #1 (E2, E3, E4): trộn thời tiết + giờ/địa chỉ shop; khiếu nại bể + thiếu -> cập nhật DT-TEST88 + SĐT -> đòi gặp nhân viên KHÔNG hỏi lại SĐT
+        await c.post("/api/v1/sessions", json={"reset": True})
+        re1 = (await c.post("/api/v1/chat/messages", json={"message": "mai Nha Trang có mưa không em, tiện cho cô hỏi shop mở cửa tới mấy giờ và địa chỉ ở đâu?"})).json()
+        assert "ngoài phạm vi mua sắm" in re1["reply"].lower()
+        assert "07:30" in re1["reply"] and "21:00" in re1["reply"] and "đắc lộc" in re1["reply"].lower()
+
+        re2 = (await c.post("/api/v1/chat/messages", json={"message": "cô mới nhận đơn hôm qua bị bể 2 hũ yến và giao thiếu 1 hộp rong nho"})).json()
+        sup_id = re2["reference_id"]
+        assert sup_id and sup_id.startswith("SUP-")
+        assert "bể vỡ" in re2["reply"].lower() and "giao thiếu" in re2["reply"].lower()
+
+        re3 = (await c.post("/api/v1/chat/messages", json={"message": "mã đơn DT-TEST88, sđt cô 0911223344, cô ở 15 Hoàng Hoa Thám Nha Trang"})).json()
+        assert re3["reference_id"] == sup_id and _cart(re3) == {}
+        assert "0911223344" in re3["reply"] and "DT-TEST88" in re3["reply"]
+
+        re4 = (await c.post("/api/v1/chat/messages", json={"message": "cô muốn gặp nhân viên trực tiếp nói chuyện luôn được không?"})).json()
+        assert re4["reference_id"] == sup_id and re4["business_state"] == "HANDOFF_SAVED"
+        assert "cho em xin sđt" not in re4["reply"].lower()
+        assert "0833.41.6868" in re4["reply"] or "gặp nhân viên" in re4["reply"].lower()
