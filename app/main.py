@@ -1240,6 +1240,10 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                         result["images"] = build_curated_images(CuratedAnswer("need_seen", "", pic_codes, image_mode="products"), cat_now)
                 if active_who and not is_mock_reply_passthrough(result):
                     result["reply"] = call_guest(result["reply"], active_who)
+                    if isinstance(result.get("draft_order"), dict):
+                        for hint_key in ("upsell_hint", "promotion_hint", "promo_hint"):
+                            if result["draft_order"].get(hint_key):
+                                result["draft_order"][hint_key] = call_guest(str(result["draft_order"][hint_key]), active_who)
                 elif mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
                     engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
                 ):

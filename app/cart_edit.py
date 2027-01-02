@@ -219,7 +219,10 @@ def read_cart_edit(message: str, draft: dict[str, Any] | None, catalog: CatalogS
         o, c, had = str(old["product_code"]), str(new["product_code"]), have[str(old["product_code"])]
         some = moved if moved and moved < had else None
         after[o] = had - some if some else 0
-        after[c] = after.get(c, 0) + (said.qty or some or had)
+        if said.qty and c in after and after[c] > 0 and not re.search(r"\b(?:them|nua)\b", first):
+            after[c] = said.qty  # "bỏ rong nho, đổi sang lấy 3 hộp quà tứ vị" khi giỏ đã có 1 -> gán thành 3, không cộng thành 4
+        else:
+            after[c] = after.get(c, 0) + (said.qty or some or had)
         last, swaps = new, swaps + 1
         return True
 

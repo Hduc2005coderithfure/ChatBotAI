@@ -547,7 +547,7 @@ def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> Curated
             )
 
     # 3. Câu hỏi 2 ý (giá + túi/quai, giá + khuyến mãi, giá + liều dùng bé, giá + bột sữa)
-    if "hop qua" in n and "khanest" in n and "dtnest" in n and re.search(r"\b(?:quai|tui xach|tui)\b", n):
+    if "hop qua" in n and "khanest" in n and "dtnest" in n and re.search(r"\b(?:quai|tui xach|tui(?!\s*tien\b))\b", n):
         kn, dt = _p("KN-YDP70HQ"), _p("DT-YDP70HQ")
         if kn and dt:
             return CuratedAnswer(
@@ -3133,8 +3133,19 @@ def match_health_answer(
         if "isomalt" in n and not re.search(r"\bduong\b", n):
             return ans("sugar_gram", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", state="CONSULT_MISSING_FIELD")
         sugar_free = "khong duong" in n or "khong duong" in active_name
-        head = "Dạ dòng DTNest không đường dùng Isomalt, không dùng đường kính sucrose. Số gam đường tổng chưa có trong công bố — " if sugar_free else "Dạ số gam đường trong mỗi hũ chưa có trong công bố — "
-        return ans("sugar_gram", f"{head}Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ", state="CONSULT_MISSING_FIELD")
+        asks_calo = bool(re.search(r"\b(?:calo|kcal|calories)\b", n))
+        metric_lbl = "số calo và tổng gam đường" if asks_calo else "số gam đường tổng"
+        if sugar_free:
+            return ans(
+                "sugar_gram",
+                f"Dạ dòng DTNest không đường dùng Isomalt, không dùng đường kính sucrose. Hiện chưa có thông tin công bố về {metric_lbl}. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ",
+                state="CONSULT_MISSING_FIELD",
+            )
+        return ans(
+            "sugar_gram",
+            f"Dạ hiện chưa có thông tin công bố về {metric_lbl} trong mỗi hũ. Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ",
+            state="CONSULT_MISSING_FIELD",
+        )
 
     if re.search(r"\b(?:bao nhieu|bn|ham luong|co ghi|ghi)\b.*\bnatri\b|\bnatri\b.*\b(?:bao nhieu|bn|mg|khong)\b", n):
         return ans("natri_missing", "Dạ thông tin này em xin phép kiểm tra lại với bộ phận kho/kỹ thuật rồi báo lại anh/chị ngay ạ. Với chế độ hạn chế natri và cao huyết áp, anh/chị nên hỏi bác sĩ về giới hạn phù hợp nhé.", state="CONSULT_MISSING_FIELD")

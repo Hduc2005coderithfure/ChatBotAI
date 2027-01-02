@@ -261,10 +261,11 @@ def plain_answer(
             )
         return f"Dạ {name.split(' (')[0]} gồm {m[1]} hũ, giá {fmt_vnd(int(about['price_vnd']))} ạ.", ok
     parts: list[str] = []
-    asks_carry_bag = bool(re.search(r"(?<!\d )\b(?:tui|quai|xach)\b", n))
-    if has("gia|bao nhieu tien|nhieu tien") and (has("may hu|to yen") or asks_carry_bag):
+    asks_carry_bag = bool(re.search(r"(?<!\d )\b(?:tui(?!\s*tien\b)|quai|xach)\b", n))
+    is_brand_compare = bool("khanest" in n and "dtnest" in n) or has("phan van|sang hon|dep hon|nen chon|so sanh")
+    if has("gia|bao nhieu tien|nhieu tien") and (has("may hu|to yen") or asks_carry_bag) and not is_brand_compare:
         parts.append(f"giá {fmt_vnd(int(about['price_vnd']))}" + (f", gồm {m[1]} hũ" if (m := re.search(r"\((\d+) hũ\)", name)) else ""))
-    if asks_carry_bag and re.search(r"hop (?:qua|che|[246]\b)", nname):
+    if asks_carry_bag and not is_brand_compare and re.search(r"hop (?:qua|che|[246]\b)", nname):
         parts.append("kèm quai hoặc túi xách nên đem biếu được luôn")
     if parts:
         return f"Dạ {name} {', '.join(parts)} ạ.", ok

@@ -1772,7 +1772,7 @@ def clean_address(raw: str | None) -> str | None:
     if labels and len(s) - labels[-1].end() >= 5 and (re.search(r"\d", s[labels[-1].end():]) or _ADDR_PLACE_RE.search(normalize_vn(s[labels[-1].end():]))):
         s = s[labels[-1].end():]
     s = re.sub(
-        r"^[^\d,]{0,40}?(?<![^\W\d_])(?:ở|tại|về|tới|đến|là|qua|nhận|giao|sang|thành)\s+(?=(?:s[ốo]\s*(?:nhà\s*)?)?\d|(?:đường|hẻm|ngõ|thôn|xóm|ấp|khách sạn|chung cư)\b)",
+        r"^[^\d,]{0,40}?(?<![^\W\d_])(?:ở|tại|về|tới|đến|là|qua|nhận|giao|sang|thành)\s+(?=(?:s[ốo]\s*(?:nhà\s*)?)?\d|(?:đường|hẻm|ngõ|thôn|xóm|ấp|khách sạn|chung cư|quận|quan|phường|phuong|huyện|huyen|thành phố|tp\.?|tỉnh|tinh|xã|xa)\b)",
         "", s, flags=re.IGNORECASE,
     )
     had_prefix = False
@@ -1819,7 +1819,7 @@ def clean_address(raw: str | None) -> str | None:
 _GUEST_TERMS = ("anh", "chị", "bạn", "cô", "chú", "bác")
 _SELF_VERBS = (
     r"muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|tên|ten|là|la|ở|o|đang|dang|mới|moi|"
-    r"hỏi|hoi|xem|thích|thich|nhờ|nho|chốt|chot|tìm|tim|chọn|chon|dùng|dung|"
+    r"phân vân|phan van|tư vấn|tu van|hỏi|hoi|xem|thích|thich|nhờ|nho|chốt|chot|tìm|tim|chọn|chon|dùng|dung|"
     r"uống|uong|ăn|an|bị|bi|cảm ơn|cam on|biếu|bieu|tặng|tang|ngó|ngo|muốn mua|"
     r"gửi|gui|định|dinh|tính|tinh|xin|đổi|doi|bỏ|bo|thêm|them|sửa|sua|hủy|huy"
 )
@@ -1844,19 +1844,19 @@ _WHO_MALE = re.compile(
     re.IGNORECASE,
 )
 _WHO_CO = re.compile(
-    rf"(?<![\w])(?:cô\s+(?:{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
+    rf"(?<![\w])(?:cô\s+(?:\d{{2}}\s*(?:tuổi|tuoi)|{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
     rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+cô\b(?!\s+(?:giáo|gái|ấy|dâu|chú|(?-i:[A-ZĐÀ-Ỹ])))"
     rf"|(?:tên|nhà|ông nhà|cháu nhà|con)\s+cô\b)",
     re.IGNORECASE,
 )
 _WHO_CHU = re.compile(
-    rf"(?<![\w])(?:chú\s+(?:{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
+    rf"(?<![\w])(?:chú\s+(?:\d{{2}}\s*(?:tuổi|tuoi)|{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
     rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+chú\b(?!\s+(?:ý|thích|ấy|rể|bác|(?-i:[A-ZĐÀ-Ỹ])))"
     rf"|(?:tên|nhà|vợ|con)\s+chú\b)",
     re.IGNORECASE,
 )
 _WHO_BAC = re.compile(
-    rf"(?<![\w])(?:bác\s+(?:{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
+    rf"(?<![\w])(?:bác\s+(?:\d{{2}}\s*(?:tuổi|tuoi)|{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
     rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+bác\b(?!\s+(?:sĩ|sỹ|ấy|gái|trai|(?-i:[A-ZĐÀ-Ỹ])))"
     rf"|(?:tên|nhà|con|cháu)\s+bác\b)",
     re.IGNORECASE,
@@ -1940,7 +1940,7 @@ def call_guest(text: str, who: str | None = None) -> str:
         else:
             p2 = re.sub(r"(?<!một )(?<!chúng )(?<!bên )(?<!riêng )\b[Mm]ình\b", _swap_minh, p)
             if term != "anh/chị":
-                p2 = re.sub(r"\b(Anh|anh)/chị\b", _swap_ac, p2)
+                p2 = re.sub(r"\b(Anh|anh)(?:/|\s+)chị\b", _swap_ac, p2)
             out_parts.append(p2)
     done = "".join(out_parts)
     return re.sub(r"\b(anh/chị|anh|chị|bạn|cô|chú|bác) (?=\1\b)", "", done, flags=re.IGNORECASE)
@@ -3384,6 +3384,9 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     """
     raw = unicodedata.normalize("NFC", spell_money(message))
     raw_norm = normalize_vn(raw)
+    # Fail-closed: khách so sánh 2 hãng (KhaNest vs DTNest) hoặc phân vân chọn hộp sang hơn -> nhường lớp so sánh/AI
+    if ("khanest" in raw_norm and "dtnest" in raw_norm) or re.search(r"\b(?:phan van|sang hon|dep hon|nen chon)\b", raw_norm):
+        return None
     # Fail-closed: khách đặt điều kiện loại trừ hãng/dòng ("không lấy KhaNest, không lấy rong nho") kèm gợi ý/ngân sách -> nhường need_picker lọc đủ no_brands/no_lines
     if re.search(r"\b(?:khong|ko|dung) (?:lay|mua|thich|chon|dung|can)\b", raw_norm) and re.search(
         r"\b(?:ngan sach|goi y|tu van|dung \d{2,4}k)\b", raw_norm
@@ -3619,6 +3622,11 @@ def _line_list(n: str, attrs: dict[str, Any], catalog: CatalogStore) -> CuratedA
                 product_codes=codes,
                 image_mode="products",
             )
+    if re.search(
+        r"\b(?:co sao khong|duoc khong|bao quan|tu lanh|cam trai|du lich|de ngoai|qua dem|mang di|an sao|ngam sao|bi hu|bi hong|hong khong|dau giam)\b",
+        n,
+    ):
+        return None
     if not attrs.get("lines") or not re.search(r"\b(?:vi (?:nao|gi)|may (?:vi|loai)|loai (?:nao|gi)|nhung (?:loai|gi)|co (?:\w+ ){0,5}?khong)\b", n):
         return None
     found = [p for p in find_products({k: v for k, v in attrs.items() if k in ("lines", "brand")}, catalog) if p.get("in_stock")]
