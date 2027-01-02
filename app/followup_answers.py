@@ -398,6 +398,16 @@ def _format(n: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer
     fam = list(dict.fromkeys(v for c in scan_codes for v in family_variants(c, catalog)))
     prods = [p for p in _stocked(catalog, fam) if _unit_matches(p, unit)]
     # 2) cùng đối tượng (trẻ em / người lớn / rong nho, thạch / chè), ưu tiên nhóm đang xem
+    # Riêng Sữa yến DTNest: chỉ có Hũ 70ml và Khay 4 hũ, không nhảy sang lốc/hộp yến trẻ em khác!
+    if set(codes[:2]) <= {"DT-STK70", "DT-STK70C4"} and not prods and unit in ("loc", "6 hu", "hop qua", "hop"):
+        stk_opts = _stocked(catalog, ["DT-STK70", "DT-STK70C4"])
+        if stk_opts:
+            have = ", ".join(f"{p['unit']} ({fmt_vnd(p['price_vnd'])})" for p in stk_opts)
+            return CuratedAnswer(
+                "followup_format",
+                f"Dạ dòng Sữa yến dành cho trẻ em DTNest chưa có loại {_UNIT_LABEL[unit]} ạ. Hiện có: {have}.",
+                product_codes=[p["product_code"] for p in stk_opts],
+            )
     g0 = group_of(codes[0])
     aud = audience_of(g0)
     # Với yến trẻ em khi khách hỏi "loại hộp" (đối lập với hũ lẻ), gom đủ hộp quà + lốc + khay của yến trẻ em (không nhảy sang Baby Joy)
@@ -1806,15 +1816,95 @@ def clean_address(raw: str | None) -> str | None:
     return None if is_chat_not_place(s) else s
 
 
-_WHO_FEMALE = re.compile(r"(?<![\w])(?:chị\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+chị\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+chị\b)", re.IGNORECASE)
-_WHO_MALE = re.compile(r"(?<![\w])(?:anh\s+(?:muốn|mua|lấy|đặt|cần|tên|là|ở|đang|hỏi|xem|thích|nhờ)\b|(?:cho|giúp|nhờ|gửi)\s+(?:anh|a)\b(?!\s+[A-ZĐÀ-Ỹ])|tên\s+(?:anh|a)\b|^a\s+(?:muốn|mua|lấy|đặt|cần|ở|tên)\b)", re.IGNORECASE)
+_GUEST_TERMS = ("anh", "chị", "bạn", "cô", "chú", "bác")
+_SELF_VERBS = (
+    r"muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|tên|ten|là|la|ở|o|đang|dang|mới|moi|"
+    r"hỏi|hoi|xem|thích|thich|nhờ|nho|chốt|chot|tìm|tim|chọn|chon|dùng|dung|"
+    r"uống|uong|ăn|an|bị|bi|cảm ơn|cam on|biếu|bieu|tặng|tang|ngó|ngo|muốn mua|"
+    r"gửi|gui|định|dinh|tính|tinh|xin|đổi|doi|bỏ|bo|thêm|them|sửa|sua|hủy|huy"
+)
+_SELF_PREP = r"cho|giúp|giup|giùm|gium|nhờ|nho|gửi|gui|tư vấn cho|tu van cho|báo cho|bao cho|tính cho|tinh cho"
+_SELF_POSS = (
+    r"tên|ten|nhà|nha|vợ|vo|chồng|chong|mẹ|me|ba|bố|bo|"
+    r"ông nội|ong noi|bà nội|ba noi|ông ngoại|ong ngoai|bà ngoại|ba ngoai|"
+    r"ông|ong|bà|ba|con|bé nhà|be nha|sđt|sdt|địa chỉ|dia chi"
+)
+
+_WHO_FEMALE = re.compile(
+    rf"(?<![\w])(?:(?:chị|chi)\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!bieu\s)(?<!tang\s)(?:{_SELF_PREP})\s+(?:chị|chi)\b(?!\s+(?:(?-i:[A-ZĐÀ-Ỹ])|ấy|ay|gái|gai|dâu|dau))"
+    rf"|(?:{_SELF_POSS})\s+(?:chị|chi)\b)",
+    re.IGNORECASE,
+)
+_WHO_MALE = re.compile(
+    rf"(?<![\w])(?:(?:anh)\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!bieu\s)(?<!tang\s)(?:{_SELF_PREP})\s+(?:anh|a)\b(?!\s+(?:(?-i:[A-ZĐÀ-Ỹ])|ấy|ay|trai|em|chị|chi))"
+    rf"|(?:{_SELF_POSS})\s+(?:anh|a)\b"
+    rf"|(?:^|[,;.!?]\s*|\bch[aà]o\s+(?:shop|em|ad)\s*,?\s*)a\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
+    re.IGNORECASE,
+)
+_WHO_CO = re.compile(
+    rf"(?<![\w])(?:cô\s+(?:{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+cô\b(?!\s+(?:giáo|gái|ấy|dâu|chú|(?-i:[A-ZĐÀ-Ỹ])))"
+    rf"|(?:tên|nhà|ông nhà|cháu nhà|con)\s+cô\b)",
+    re.IGNORECASE,
+)
+_WHO_CHU = re.compile(
+    rf"(?<![\w])(?:chú\s+(?:{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+chú\b(?!\s+(?:ý|thích|ấy|rể|bác|(?-i:[A-ZĐÀ-Ỹ])))"
+    rf"|(?:tên|nhà|vợ|con)\s+chú\b)",
+    re.IGNORECASE,
+)
+_WHO_BAC = re.compile(
+    rf"(?<![\w])(?:bác\s+(?:{_SELF_VERBS}|lớn tuổi|lon tuoi|già|gia)\b"
+    rf"|(?<!biếu\s)(?<!tặng\s)(?<!mua\s)(?:{_SELF_PREP})\s+bác\b(?!\s+(?:sĩ|sỹ|ấy|gái|trai|(?-i:[A-ZĐÀ-Ỹ])))"
+    rf"|(?:tên|nhà|con|cháu)\s+bác\b)",
+    re.IGNORECASE,
+)
+# Khách tự xưng "em" -> bot xưng "em", gọi khách "bạn". Tránh nhầm khách gọi bot là "em" ("không em?", "cảm ơn em", "em ơi", "trẻ em", "em bé")
+_WHO_EM_SELF = re.compile(
+    rf"(?<![\w])(?:(?<!trẻ\s)(?<!tre\s)(?<!anh\s)(?<!chị\s)(?<!cảm ơn\s)(?<!cam on\s)(?<!nhé\s)(?<!nha\s)(?<!nhe\s)(?<!không\s)(?<!khong\s)(?:em)\s+(?:{_SELF_VERBS})\b"
+    rf"|(?<!trẻ\s)(?<!tre\s)(?:cho|giúp|giup|giùm|gium|gửi|gui|tư vấn cho|tu van cho|báo cho|bao cho|tính cho|tinh cho)\s+(?:em|e)\b(?!\s+(?:bé|be|ơi|oi|xin|gửi|tư vấn|báo))"
+    rf"|(?:tên|nhà|mẹ|me|ba|bố|bo|ông bà|ong ba|bé nhà|be nha|con|vợ|vo|chồng|chong)\s+em\b(?!\s+(?:bé|be))"
+    rf"|(?:^|[,;.!?]\s*|\bch[aà]o\s+(?:shop|em|ad)\s*,?\s*)e\s+(?:muốn|muon|mua|lấy|lay|đặt|dat|cần|can|có|co|ở|o|tên|ten|hỏi|hoi|xem|chốt|chot)\b)",
+    re.IGNORECASE,
+)
 
 
 def guess_address_term(message: str) -> str | None:
-    """Khách tự xưng "anh" hay "chị" thì nhớ để gọi đúng; không chắc thì None."""
+    """Nhận diện đại từ xưng hô khách dùng: anh/chị/cô/chú/bác, hoặc khách tự xưng 'em' -> gọi 'bạn'. Không chắc thì None."""
     text = unicodedata.normalize("NFC", message or "").strip()
-    male, female = bool(_WHO_MALE.search(text)), bool(_WHO_FEMALE.search(text))
-    return "anh" if male and not female else "chị" if female and not male else None
+    if not text:
+        return None
+    # Bỏ cụm "anh chị" / "anh/chị" và lời gọi shop ("a ơi", "anh ơi", "chị ơi") để tránh bắt nhầm
+    cleaned = re.sub(r"\banh\s*/?\s*ch[iị]\b", " ", text, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?<![\w])(?:anh|a|ch[iị])\s+(?:ơi|oi|ới)\b", " ", cleaned, flags=re.IGNORECASE)
+    # Bỏ lời gọi bot kiểu "cảm ơn em", "nhờ em", "em ơi", "không em?", "nhé em"
+    cleaned_em = re.sub(
+        r"\b(?:cảm ơn|cam on|nhờ|nho|hỏi|hoi|ơi|oi)\s+em\b|\bem\s+(?:ơi|oi|nhé|nhe|nha|ạ|a)\b|\b(?:không|khong|ko|k|vậy|vay|nhỉ|nhi|gì|gi|sao|đâu|dau)\s+em(?=\s*[?!.,]?$)",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    male = bool(_WHO_MALE.search(cleaned))
+    female = bool(_WHO_FEMALE.search(cleaned))
+    if male and not female:
+        return "anh"
+    if female and not male:
+        return "chị"
+    if not male and not female:
+        co = bool(_WHO_CO.search(cleaned))
+        chu = bool(_WHO_CHU.search(cleaned))
+        bac = bool(_WHO_BAC.search(cleaned))
+        if co and not (chu or bac):
+            return "cô"
+        if chu and not (co or bac):
+            return "chú"
+        if bac and not (co or chu):
+            return "bác"
+        if _WHO_EM_SELF.search(cleaned_em):
+            return "bạn"
+    return None
 
 
 def _drop_repeated_a(text: str) -> str:
@@ -1833,19 +1923,31 @@ def _drop_repeated_a(text: str) -> str:
 
 
 def call_guest(text: str, who: str | None = None) -> str:
-    """Luồng 3, 4 gọi khách là "anh"/"chị", chưa rõ thì "anh/chị", không gọi "mình" (duc chốt 26/12/2026). Giữ nguyên lời dặn khách viết và tên món."""
-    term = who if who in ("anh", "chị") else "anh/chị"
+    """Chuẩn hóa cách gọi khách theo đại từ đã nhận diện (anh/chị/bạn/cô/chú/bác), chưa rõ thì 'anh/chị', không gọi 'mình'. Giữ nguyên lời dặn trong ngoặc kép."""
+    term = who if who in _GUEST_TERMS else "anh/chị"
 
-    def _swap(m: re.Match) -> str:
+    def _swap_minh(m: re.Match) -> str:
         return term[:1].upper() + term[1:] if m[0][0] == "M" else term
 
+    def _swap_ac(m: re.Match) -> str:
+        return term[:1].upper() + term[1:] if m[1] == "Anh" else term
+
     parts = re.split(r"(\"[^\"]*\")", str(text or ""))  # phần trong ngoặc kép là lời khách
-    done = "".join(p if p.startswith("\"") else re.sub(r"(?<!một )(?<!chúng )\b[Mm]ình\b", _swap, p) for p in parts)
-    return re.sub(r"\b(anh/chị|anh|chị) (?=\1\b)", "", done)
+    out_parts = []
+    for p in parts:
+        if p.startswith("\""):
+            out_parts.append(p)
+        else:
+            p2 = re.sub(r"(?<!một )(?<!chúng )(?<!bên )(?<!riêng )\b[Mm]ình\b", _swap_minh, p)
+            if term != "anh/chị":
+                p2 = re.sub(r"\b(Anh|anh)/chị\b", _swap_ac, p2)
+            out_parts.append(p2)
+    done = "".join(out_parts)
+    return re.sub(r"\b(anh/chị|anh|chị|bạn|cô|chú|bác) (?=\1\b)", "", done, flags=re.IGNORECASE)
 
 
 def polish_reply(text: str, who: str | None = None) -> str:
-    """Văn phong CSKH: bỏ gạch dài, "&", ngoặc kép cong, "**", "nhé ạ", dấu "!" cuối câu, "anh/chị" cứng nhắc. Không đổi số, mã, tiền."""
+    """Văn phong CSKH: bỏ gạch dài, "&", ngoặc kép cong, "**", "nhé ạ", dấu "!" cuối câu, đồng nhất đại từ xưng hô. Không đổi số, mã, tiền."""
     s = str(text or "")
     if not s:
         return s
@@ -1857,15 +1959,17 @@ def polish_reply(text: str, who: str | None = None) -> str:
     s = re.sub(r"\b(nhé|nha|nhỉ|nghen) ạ\b", r"\1", s)
     s = re.sub(r"!+(?=\s|$)", ".", s)
     s = re.sub(r"\.\.(?!\.)", ".", s)
-    term = who if who in ("anh", "chị") else None
-    # Trước tên khách: chưa rõ anh hay chị thì giữ "anh/chị Tên" (quy tắc shop gọi anh/chị, không gọi "bạn")
+    term = who if who in _GUEST_TERMS else None
+    is_greet = bool(re.search(r"chào anh/chị", s, re.IGNORECASE))
 
     def _call(m: re.Match) -> str:
         named = bool(m[2]) and m[2].isupper()  # "anh/chị Lan": chữ hoa đầu tên (dải À-Ỹ có cả chữ thường nên xét isupper)
         polite = m.string[max(0, m.start() - 8):m.start()].lower().endswith(("xin lỗi ", "cảm ơn ", "chào "))
-        word = term or ("anh/chị" if named or polite else "mình")
+        word = term or ("anh/chị" if named or polite or is_greet else "mình")
         return (word[:1].upper() + word[1:] if m[1] == "Anh" else word) + (m[0][len(m[1]) + 4:])
     s = re.sub(r"\b(Anh|anh)/chị\b(?: (\w))?", _call, s)
+    if term:
+        s = call_guest(s, term)
     return _drop_repeated_a(s)
 
 
@@ -2637,6 +2741,19 @@ def talk_answer(
                 return ans("compare", f"Dạ yến bên trong giống nhau, khác cách đóng gói ạ:\n- {a['product_name']} {_per(a)}: {note.get(ka, _KIND_LABEL[ka])}\n- {b['product_name']} {_per(b)}: {note.get(kb, _KIND_LABEL[kb])}{diff_tail}", [a["product_code"], b["product_code"]])
             same_jar = product_kind(a) == product_kind(b) == "hu" and a["price_vnd"] != b["price_vnd"]
             same_price = int(a["price_vnd"]) == int(b["price_vnd"])
+            if {a["product_code"], b["product_code"]} == {"KN-YDP70", "DT-YDP70"}:
+                kn_hq, dt_hq = catalog.get_by_code("KN-YDP70HQ"), catalog.get_by_code("DT-YDP70HQ")
+                kn_p, dt_p = catalog.get_by_code("KN-YDP70"), catalog.get_by_code("DT-YDP70")
+                if kn_hq and dt_hq and kn_p and dt_p and kn_hq.get("in_stock") and dt_hq.get("in_stock"):
+                    diff_v = abs(int(dt_p["price_vnd"]) - int(kn_p["price_vnd"]))
+                    return ans(
+                        "compare",
+                        f"Dạ khác thành phần, giá chênh {fmt_vnd(diff_v)} ạ:\n"
+                        f"- KhaNest đường phèn: hũ 70ml {fmt_vnd(kn_p['price_vnd'])}, hộp quà {fmt_vnd(kn_hq['price_vnd'])} (sợi yến tuyển chọn)\n"
+                        f"- DTNest đường phèn: hũ 70ml {fmt_vnd(dt_p['price_vnd'])}, hộp quà {fmt_vnd(dt_hq['price_vnd'])} (25% tổ yến nguyên chất)\n"
+                        "Anh/chị chọn hãng nào ạ?",
+                        ["KN-YDP70", "DT-YDP70"],
+                    )
             head = f"Dạ cùng giá {_per(a)}, chỉ khác thành phần ạ:\n" if same_price else f"Dạ khác thành phần, giá chênh {fmt_vnd(abs(int(a['price_vnd']) - int(b['price_vnd'])))} ạ:\n" if same_jar else "Dạ khác nhau ở thành phần và giá ạ:\n"
             same_jar = same_jar or same_price
             return ans("compare", head + "\n".join(f"- {p['product_name']} ({_per(p)}): {_clean_ref(p.get('ingredients'))}" for p in (a, b)) + ("" if same_jar else "\nAnh/chị muốn lấy loại nào ạ?"), [a["product_code"], b["product_code"]])
@@ -3036,13 +3153,18 @@ def _catalog_consultation(n: str, raw: str, catalog: CatalogStore, refs: list[st
     if stock_question and (out := [p for p in products if not p["in_stock"]]) and len(products) == 1:
         product = out[0]
         listed = f" Giá niêm yết {_per(product)} ạ." if is_price else ""
-        alt = next(
-            (p for p in catalog.products if p["in_stock"] and group_of(p["product_code"]) == group_of(product["product_code"]) and p["product_code"] != product["product_code"]),
-            None,
-        )
+        alts = [
+            p for p in catalog.products
+            if p["in_stock"] and group_of(p["product_code"]) == group_of(product["product_code"]) and p["product_code"] != product["product_code"]
+        ]
+        alt = alts[0] if alts else None
         suggest = f" Mình có thể tham khảo {alt['product_name']} ({_per(alt)}) ạ." if alt else ""
-        return CuratedAnswer("product_out_of_stock", f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}{suggest}",
-                             extra_image_codes=[product["product_code"]])
+        return CuratedAnswer(
+            "product_out_of_stock",
+            f"Dạ {product['product_name']} đang tạm hết hàng ạ.{listed}{suggest}",
+            product_codes=[p["product_code"] for p in alts[:3]],
+            image_mode="products" if alts else "none",
+        )
 
     if list_formats and asks(r"loc") and asks(r"co (?:ban )?loc.*khong") and not any(product_kind(p) == "loc" for p in products):
         return None
@@ -3261,6 +3383,12 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
     Vế bị loại ("chứ không lấy hũ lẻ", "thay vì mua hũ lẻ") không tính là điều kiện; quy cách nói cụt thì lấy dòng đang xem.
     """
     raw = unicodedata.normalize("NFC", spell_money(message))
+    raw_norm = normalize_vn(raw)
+    # Fail-closed: khách đặt điều kiện loại trừ hãng/dòng ("không lấy KhaNest, không lấy rong nho") kèm gợi ý/ngân sách -> nhường need_picker lọc đủ no_brands/no_lines
+    if re.search(r"\b(?:khong|ko|dung) (?:lay|mua|thich|chon|dung|can)\b", raw_norm) and re.search(
+        r"\b(?:ngan sach|goi y|tu van|dung \d{2,4}k)\b", raw_norm
+    ):
+        return None
     cut = re.sub(r"(?i)[,;]?\s*(?:chứ |chu )?(?:không|khong|ko) (?:phải|phai|lấy|lay|mua|muốn|muon)\b[^,.;?!]*|\bthay vì\b[^,.;?!]*", " ", raw)
     n = re.sub(r"\bx[eé] le\b", " ", talk_norm(cut))
     if not n or len(n.split()) > 40 or clause_quantity(re.sub(r"\btong (?:\w+ )?\d+ \w+|\b(?:can |hop |du )?\d{1,2} (?:hu|chen|goi|cay)\b", " ", n)) or _BUY_RE.search(n) and re.search(r"\b(?:lay|mua)(?: (?:cho|giup|gium) (?:minh|em|chi|anh|toi|tui))? \d", n) or re.search(
@@ -3355,6 +3483,16 @@ def pick_answer(message: str, catalog: CatalogStore, refs: list[str]) -> Curated
         return None
     if re.search(r"\b(?:nam trong muc|vua tien|con du|du may k|thua bao nhieu|khac gi|khac nhau|so voi)\b", n):
         return None
+    # Nếu khách nêu/bấm đúng tên đầy đủ 1 sản phẩm duy nhất (VD: "Cho mình chọn KhaNest - Yến chưng dành cho trẻ em Taurine + Lysine 70ml")
+    # -> khoanh thẳng sản phẩm đó, không đổ lại cả hũ lẫn lốc gây vòng lặp!
+    if len(hits) > 1:
+        exact_single = catalog.match_single_product_by_name(message)
+        if exact_single is not None and any(str(p["product_code"]) == str(exact_single["product_code"]) for p in hits):
+            hits = [exact_single]
+        elif re.search(r"\b70\s*ml\b", n) and not re.search(r"\b(?:loc|khay|hop|6 hu|4 hu)\b", n):
+            jar_only = [p for p in hits if product_kind(p) == "hu"]
+            if len(jar_only) == 1:
+                hits = jar_only
     codes = [str(p["product_code"]) for p in hits]
     if len(hits) == 1:
         p = hits[0]
@@ -3376,11 +3514,13 @@ def lines_price_answer(message: str, catalog: CatalogStore) -> CuratedAnswer | N
     attrs = phrase_attrs(n, set())
     lines = list(attrs.get("lines") or [])
     # Câu hỏi xem/báo giá 2+ dòng khác nhau có kèm thạch / Baby Joy / rong nho / chè (vd "thạch rong nho với hộp Baby Joy 15 túi giá sao?")
+    # Nếu khách nêu rõ số lượng + quy cách cụ thể (vd "giá 1 hộp quà tứ vị và 1 hộp rong nho 240g") -> nhường _multi_price_lines báo đúng quy cách & tổng tiền
     if (
         len(lines) >= 2
         and bool(set(lines) & {"thach", "baby joy", "rong nho", "che"})
         and re.search(r"\b(?:gia|bao nhieu|xem|loai (?:nao|gi)|co (?:\w+ ){0,6}?(?:khong|ma))\b", n)
         and not re.search(r"\b(?:so sanh|khac nhau|chenh|dat|mua|them|bot|bo|xoa)\b", n)
+        and not re.search(r"\b1\s*(?:hop|hu|loc|khay|goi|tui|chen|tho)\b|\b(?:s240g|240\s*g|240\s*gr)\b", n)
     ):
         brand = {"brand": attrs["brand"]} if attrs.get("brand") else {}
         groups: list[list[dict[str, Any]]] = []
@@ -3685,6 +3825,13 @@ def split_multi_questions(message: str) -> list[str]:
     # Rong nho hỏi bảo quản + ngăn đá: POL_CTX_RONGNHO_STORAGE đã trả lời đủ cả 2 ý
     if "rong nho" in nc and re.search(r"\b(?:ngan da|tu dong)\b", nc):
         return []
+    # Máy bay nội địa + đi nước ngoài: _r_airplane trả lời gọn trọn cả 2 ý trong một câu
+    if (
+        re.search(r"\b(?:may bay|xach tay|ky gui|hanh ly)\b", nc)
+        and re.search(r"\bnoi dia\b", nc)
+        and re.search(r"\b(?:nuoc ngoai|quoc te|xuat canh|hai quan)\b", nc)
+    ):
+        return []
     # Các cặp cùng một luật curated đã trả lời gọn trọn cả 2 ý (bộ 40 câu đối chiếu)
     if (
         re.search(r"\b(?:thoi tiet|code python|phuong trinh|lap trinh)\b", nc)
@@ -3789,6 +3936,20 @@ def merge_multi_replies(results: list[dict[str, Any]], original_message: str) ->
                 continue
             if "tam het hang" in norm_rep and len(norm_rep.split()) < 25 and any("tam het hang" in normalize_vn(p) for p in parts):
                 continue  # vế trước đã báo tạm hết hàng: không nhắc lại
+            prev_joined = " ".join(normalize_vn(p) for p in parts)
+            # Chống lặp hướng dẫn ngâm rong nho / bảo quản mở nắp khi vế trước đã nêu đủ
+            if (
+                "3 den 5 phut" in norm_rep and "nuoc da" in norm_rep
+                and "3 den 5 phut" in prev_joined and "nuoc da" in prev_joined
+                and not re.search(r"\b(?:250|300g|12 thang|6 thang|ngan da)\b", norm_rep)
+            ):
+                continue
+            if (
+                "4 den 8" in norm_rep and "24" in norm_rep and len(norm_rep.split()) < 35
+                and "4 den 8" in prev_joined and "24" in prev_joined
+                and not re.search(r"\b(?:may bay|hai quan|kiem dich|lan|khau phan|gia )\b", norm_rep)
+            ):
+                continue
             # Rút gọn "Dạ, " / "Dạ " mở đầu vế sau cho tự nhiên
             rep_clean = re.sub(r"^Dạ[,:]?\s+", "", rep)
             if rep_clean and rep_clean[0].islower():

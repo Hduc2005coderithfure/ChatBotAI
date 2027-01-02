@@ -1179,7 +1179,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             try:
                 need_plan = await _plan_need(request, session_id, str(payload["message"]))
                 if need_plan and need_plan[0] is not None and need_plan[0].rule not in ("need_pick", "need_none", "need_infant", "need_early") and covers_message(str(payload["message"]), need_plan[0].reply):
-                    result = await _finish_need(request, session_id, str(payload["message"]), need_plan, None)  # hỏi tiếp về mẫu vừa gợi ý: chỉ luồng 3 biết khách đang nói mẫu nào
+                    finished_need = await _finish_need(request, session_id, str(payload["message"]), need_plan, None)  # hỏi tiếp về mẫu vừa gợi ý: chỉ luồng 3 biết khách đang nói mẫu nào
+                    result = _enrich_bot_result(finished_need, str(payload["message"])) if isinstance(finished_need, dict) else finished_need
                     need_plan = None
             except UpstreamServiceError:
                 raise
@@ -1224,7 +1225,8 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     result["reply"] = read_back(str(result.get("reply") or ""), said_now, kept, is_new, cart_now)
                     if "đã ghi nhận" in result["reply"] and (left := confirm_less(said_now, cart_now)):
                         result["reply"] = f"Dạ anh/chị lấy {left} đúng không ạ? Tạm tính {fmt_vnd(int((cart_now or {}).get('subtotal_after_discount_vnd') or (cart_now or {}).get('subtotal_vnd') or 0))} (chưa gồm phí giao)."
-                result["reply"] = polish_reply(str(result.get("reply") or ""), who or engine_ctx.get("talk_who"))
+                active_who = who or engine_ctx.get("talk_who")
+                result["reply"] = polish_reply(str(result.get("reply") or ""), active_who)
                 mode_now = str(result.get("integration_mode") or "")
                 seen = [str(c) for c, _ in (engine_ctx.get("need") or {}).get("shown") or []][:2]
                 if not result.get("images") and (
@@ -1236,10 +1238,12 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
                     pic_codes = codes_mentioned_in_reply(str(result.get("reply") or ""), cat_now)[:2] or seen
                     if pic_codes:
                         result["images"] = build_curated_images(CuratedAnswer("need_seen", "", pic_codes, image_mode="products"), cat_now)
-                if mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
+                if active_who and not is_mock_reply_passthrough(result):
+                    result["reply"] = call_guest(result["reply"], active_who)
+                elif mode_now.startswith("curated_answer:need_") or not is_mock_reply_passthrough(result) and not re.match(r"tier1_|curated_answer:(?:flow5|care_|l6_|unrelated|missing_field|policy_|certificates|goodbye|thanks)", mode_now) and (
                     engine_ctx.get("need") or whole_need_message(str(payload.get("message") or "")) or str(result.get("business_state") or "").startswith("DRAFT") or (result.get("draft_order") or {}).get("items")
                 ):
-                    result["reply"] = call_guest(result["reply"], who or engine_ctx.get("talk_who"))
+                    result["reply"] = call_guest(result["reply"], active_who)
             except Exception as style_err:
                 logger.warning("Bỏ qua bước chỉnh văn phong: %s", type(style_err).__name__)
             try:
@@ -2456,6 +2460,154 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             response_payload=result,
         )
         return BotActionResponse(**result)
+
+    @app.delete("/api/v1/orders/draft", response_model=BotActionResponse)
+    async def discard_or_remove_draft_item(
+        request: Request,
+        product_code: str | None = Query(default=None),
+        sess: dict[str, Any] = Depends(require_active_session),
+    ):
+        """Khách bấm dấu × trên thẻ Đơn nháp để bỏ toàn bộ đơn nháp hoặc gỡ riêng 1 món mà vẫn giữ nguyên lịch sử chat."""
+        sid = sess["session_id"]
+        storage = request.app.state.storage
+        engine = request.app.state.mvp_engine
+        enforce_rate_limit(request, sid)
+
+        locked, reader_lock = await _wait_chat_lock(request, sid)
+        if not locked:
+            raise HTTPException(status_code=409, detail="Phiên đang xử lý tin nhắn khác, anh/chị thử lại sau vài giây nhé.")
+        try:
+            draft = await storage.get_active_draft(sid)
+            ctx = await engine._load_ctx(sid)
+            who = ctx.get("talk_who")
+            if not draft or not (draft.get("items") or []):
+                reply_txt = polish_reply("Dạ hiện chưa có đơn nháp nào cần bỏ ạ. Anh/chị cần xem sản phẩm nào cứ nhắn em nhé.", who)
+                if who:
+                    reply_txt = call_guest(reply_txt, who)
+                return BotActionResponse(
+                    status="ok",
+                    reply=reply_txt,
+                    business_state="CONSULTING",
+                    session_id=sid,
+                    draft_order=None,
+                    images=[],
+                    quick_replies=[],
+                    integration_mode="local_mvp_engine",
+                )
+
+            target_code = (product_code or "").strip().upper()
+            remaining_items = [
+                it for it in (draft.get("items") or [])
+                if target_code and str(it.get("product_code") or "").strip().upper() != target_code
+            ] if target_code else []
+
+            if not remaining_items:
+                await storage.cancel_active_draft(sid)
+                ctx.pop("pending_pick", None)
+                ctx.pop("pending_pack", None)
+                ctx.pop("pending_cart_choice", None)
+                ctx.pop("pending_delivery_note", None)
+                await engine._save_ctx(sid, ctx)
+                reply_txt = "Dạ em đã bỏ đơn nháp hiện tại ạ. Anh/chị cần xem hoặc chọn món khác cứ nhắn em nhé."
+                reply_txt = polish_reply(reply_txt, who)
+                if who:
+                    reply_txt = call_guest(reply_txt, who)
+                res_payload = {
+                    "status": "ok",
+                    "reply": reply_txt,
+                    "business_state": "CONSULTING",
+                    "reference_id": None,
+                    "session_id": sid,
+                    "draft_order": None,
+                    "images": [],
+                    "quick_replies": build_contextual_quick_replies(reply_txt, "CONSULTING", []),
+                    "integration_mode": "local_mvp_engine",
+                }
+                await storage.append_turn(
+                    session_id=sid,
+                    user_msg=None,
+                    client_msg_id=None,
+                    bot_reply=reply_txt,
+                    business_state="CONSULTING",
+                    reference_id=None,
+                    response_payload=res_payload,
+                )
+                return BotActionResponse(**res_payload)
+
+            # Gỡ riêng 1 món, giữ các món còn lại và tính lại khuyến mãi/phí ship
+            catalog = request.app.state.sheets_store.load_catalog()
+            promotions = request.app.state.sheets_store.load_promotions() if hasattr(request.app.state.sheets_store, "load_promotions") else []
+            promo_eval = evaluate_cart_promotions(
+                items=remaining_items,
+                catalog=catalog,
+                promotions=promotions,
+                voucher_code=draft.get("voucher_code"),
+            )
+            ship_fee, ship_note = compute_shipping_policy(
+                int(promo_eval["subtotal_after_discount_vnd"]),
+                draft.get("shipping_address"),
+            )
+            has_full_contact = bool(
+                (draft.get("customer_name") or "").strip()
+                and (draft.get("customer_phone") or "").strip()
+                and (draft.get("shipping_address") or "").strip()
+            )
+            updated_draft = await storage.save_or_update_draft(
+                sid,
+                items=remaining_items,
+                subtotal_vnd=int(promo_eval["subtotal_vnd"]),
+                discount_vnd=int(promo_eval["discount_vnd"]),
+                total_vnd=int(promo_eval["subtotal_after_discount_vnd"]),
+                voucher_code=promo_eval.get("applied_voucher_code"),
+                promotion_meta={
+                    "promotion_summary": promo_eval.get("promotion_summary"),
+                    "free_gifts": promo_eval.get("free_gifts") or [],
+                    "upsell_hint": promo_eval.get("upsell_hint"),
+                    "applied_promotions": promo_eval.get("applied_promotions") or [],
+                },
+                shipping_fee_vnd=ship_fee,
+                shipping_fee_note=ship_note,
+                customer_name=draft.get("customer_name"),
+                customer_phone=draft.get("customer_phone"),
+                shipping_address=draft.get("shipping_address"),
+                is_ready=has_full_contact,
+            )
+            removed_name = next(
+                (str(it.get("product_name") or target_code) for it in (draft.get("items") or []) if str(it.get("product_code") or "").strip().upper() == target_code),
+                target_code,
+            )
+            reply_txt = f"Dạ em đã bỏ {removed_name} khỏi đơn nháp. Tạm tính còn {format_vnd(int(promo_eval['subtotal_after_discount_vnd']))} (chưa gồm phí giao) ạ."
+            reply_txt = polish_reply(reply_txt, who)
+            if who:
+                reply_txt = call_guest(reply_txt, who)
+            b_state = "DRAFT_READY" if has_full_contact else "DRAFT_COLLECTING"
+            res_payload = {
+                "status": "ok",
+                "reply": reply_txt,
+                "business_state": b_state,
+                "reference_id": None,
+                "session_id": sid,
+                "draft_order": updated_draft,
+                "images": [],
+                "quick_replies": build_contextual_quick_replies(reply_txt, b_state, []),
+                "integration_mode": "local_mvp_engine",
+            }
+            await storage.append_turn(
+                session_id=sid,
+                user_msg=None,
+                client_msg_id=None,
+                bot_reply=reply_txt,
+                business_state=b_state,
+                reference_id=None,
+                response_payload=res_payload,
+            )
+            return BotActionResponse(**res_payload)
+        finally:
+            try:
+                await storage.release_session_lock(sid)
+            finally:
+                if reader_lock is not None:
+                    reader_lock.release()
 
     @app.post("/api/v1/support/handoff", response_model=BotActionResponse)
     async def request_human_handoff(

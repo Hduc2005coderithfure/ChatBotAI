@@ -204,7 +204,9 @@ def reason_of(p: dict[str, Any]) -> str:
     name = normalize_vn(str(p.get("product_name") or ""))
     if product_kind(p) == "hop" and (m := re.search(r"[Hh]ộp quà (?:màu )?(đỏ|cam|xanh hoàng gia)", str(p.get("published_benefits") or ""))):
         parts.append(f"hộp màu {m.group(1)}")
-    if m := re.search(r"\((\d{2})%\)", str(p.get("ingredients") or "")):
+    if line not in ("thach", "thach_mem", "rong_nho") and (
+        m := re.search(r"tổ yến[^,;.()]{0,30}\((\d{2})%\)", str(p.get("ingredients") or ""), re.IGNORECASE)
+    ):
         parts.append(f"{m.group(1)}% tổ yến")
     if line == "khong_duong":
         parts.append("ngọt bằng Isomalt, không đường kính")
@@ -384,7 +386,14 @@ def _read_need(message: str) -> dict[str, Any]:
     lines, kinds = _lines_in(n), _hits(_KIND_RES, n)
     low, high = _amounts(message, n_all)
     lines = _with_plain_yen(lines, n)
-    no_yen = bool(re.search(r"\bkhong (?:dung|an|uong|lay|thich|mua) (?:do |mon )?yen\b(?! (?:duong|khong|tu|dong|tuoi|tre))|\bbo yen (?:nhe|nha|di|ra|luon)\b", n_all))
+    no_yen = bool(
+        re.search(
+            r"\bkhong (?:dung|an|uong|lay|thich|mua) (?:do |mon |mui )?yen\b(?! (?:duong|khong|tu|dong|tuoi|tre))"
+            r"|\b(?:so|ngai) mui yen\b"
+            r"|\bbo yen (?:nhe|nha|di|ra|luon)\b",
+            n_all,
+        )
+    )
     if lines == ["sua_yen"] and _audience(n_all) == "be" and re.search(r"\byen\b", re.sub(r"\bsua yen\b|\byen sua\b", " ", n)):
         lines = ["tre_em", "sua_yen"]  # "hũ yến với hũ sữa yến" cho bé
     if no_yen:
@@ -1061,10 +1070,80 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         if old and ctx.get("need") is old:
             ctx["need"] = {**old, "shown": [[c, 1] for c in case.product_codes]}
         return case
-    if not n or len(n.split()) > 45 or _ORDER_RE.search(n) and not (_DIFF_RE.search(n) and re.search(r"\b(?:sao|bao nhieu|may|nhieu khong|the nao)\b|\?", n + message[-3:]) or "?" in message and re.search(r"\b(?:con du|vua|vuot|bao nhieu|may|het nhieu|tiet kiem)\b", n)) or _CONTACT_RE.search(n):
+    if not n or len(n.split()) > 45 or _CONTACT_RE.search(n):
         return None
-    if _BUY_QTY_RE.search(n) and not _LOOK_RE.search(n) and "?" not in message and _amounts(message, n) == (None, None):
+    cap_inline_m = re.search(
+        r"\b(?:du|tam|khoang|ngan sach|co|voi|het|mua|lay)\s*(\d{2,4})\s*(?:k|nghin|ngan)\b",
+        n,
+    )
+    cap_inline = int(cap_inline_m.group(1)) * 1000 if cap_inline_m else None
+    budget_fill_ask = bool(
+        re.search(
+            r"\b(?:lay (?:toan bo|het|lam sao|sao cho|cho) (?:du )?|mua (?:toan bo|het|lam sao|cho du)|lam sao (?:cho )?du|toan bo|duoc bao nhieu|mua duoc may|lay duoc may)\b",
+            n,
+        )
+        and (_amounts(message, n)[1] or cap_inline or (old and old.get("high")))
+    )
+    if _ORDER_RE.search(n) and not budget_fill_ask and not (_DIFF_RE.search(n) and re.search(r"\b(?:sao|bao nhieu|may|nhieu khong|the nao)\b|\?", n + message[-3:]) or "?" in message and re.search(r"\b(?:con du|vua|vuot|bao nhieu|may|het nhieu|tiet kiem)\b", n)):
         return None
+    if _BUY_QTY_RE.search(n) and not budget_fill_ask and not _LOOK_RE.search(n) and "?" not in message and _amounts(message, n) == (None, None):
+        return None
+    # "500k lấy toàn bộ yến sữa cho anh đi" / "DTNest - TPBS Sữa yến 70ml: 60.000đ lấy làm sao đủ 500k"
+    if budget_fill_ask:
+        cap = int(_amounts(message, n)[1] or cap_inline or (old.get("high") if old else 0) or 0)
+        if cap >= 30_000:
+            req_lines = _lines_in(n) or (old.get("lines") if old else []) or (
+                [product_line(p)] if (old and old.get("shown") and (p := catalog.get_by_code(old["shown"][0][0]))) else []
+            )
+            # Khi khách đã nêu đích danh "sữa yến" (VD: "500k lấy toàn bộ sữa yến cho bé") mà không hỏi thêm "yến chưng"
+            # -> chỉ giữ đúng dòng sua_yen, tránh bị "cho bé" kéo thêm dòng tre_em đè mất sữa yến
+            if "sua_yen" in req_lines and not re.search(r"\byen chung\b|\byen thuong\b", n):
+                req_lines = ["sua_yen"]
+            req_brand = next(iter(_brands_in(n)), None)
+            wants_70ml = bool(re.search(r"\b70\s*ml\b", n)) and not re.search(r"\b(?:khay|loc|hop)\b", n)
+            pool = [
+                p for p in catalog.products
+                if p.get("in_stock")
+                and (not req_lines or product_line(p) in req_lines)
+                and (not req_brand or req_brand in normalize_vn(str(p["product_name"])))
+                and int(p["price_vnd"]) <= cap
+            ]
+            if pool:
+                if wants_70ml:
+                    jar = next((p for p in pool if product_kind(p) == "hu"), pool[0])
+                    cnt_j = cap // int(jar["price_vnd"])
+                    tot_j = cnt_j * int(jar["price_vnd"])
+                    rem_j = cap - tot_j
+                    rem_txt = f" (còn dư {fmt_vnd(rem_j)})" if rem_j else " (vừa đủ)"
+                    pack = next((p for p in pool if product_kind(p) in ("khay", "loc", "hop") and int(p["price_vnd"]) <= cap), None)
+                    lines_out = [
+                        f"Dạ với ngân sách {fmt_vnd(cap)}, em tính số lượng phù hợp ạ:",
+                        f"- {jar['product_name']}: {cnt_j} hũ × {fmt_vnd(int(jar['price_vnd']))} = {fmt_vnd(tot_j)}{rem_txt}",
+                    ]
+                    pics = [jar]
+                    if pack and pack is not jar:
+                        cnt_p = cap // int(pack["price_vnd"])
+                        tot_p = cnt_p * int(pack["price_vnd"])
+                        lines_out.append(
+                            f"- Hoặc chọn tiết kiệm hơn: {cnt_p} {_LABEL[product_kind(pack)]} {pack['product_name']} = {fmt_vnd(tot_p)}"
+                        )
+                        pics.append(pack)
+                    lines_out.append("Anh/chị muốn chọn phương án nào để em ghi đơn ạ?")
+                    base_need = {**(old or read_need(message)), "high": cap, "lines": req_lines}
+                    ctx["need"] = {**base_need, "shown": [[str(p["product_code"]), 1] for p in pics]}
+                    return CuratedAnswer("need_count", "\n".join(lines_out), [str(p["product_code"]) for p in pics], image_mode="products")
+                # Nhóm có nhiều quy cách (VD: Sữa yến có Hũ 60k + Khay 230k): tính sẵn số lượng cho từng quy cách trong mức tiền
+                pool_sorted = sorted(pool, key=lambda p: (product_kind(p) == "hu", -int(p["price_vnd"])))[:3]
+                lines_out = [f"Dạ với ngân sách {fmt_vnd(cap)}, em tính các phương án vừa tầm ạ:"]
+                for p in pool_sorted:
+                    cnt = cap // int(p["price_vnd"])
+                    tot = cnt * int(p["price_vnd"])
+                    unit_lbl = _LABEL.get(product_kind(p), "phần")
+                    lines_out.append(f"- {p['product_name']}: {cnt} {unit_lbl} × {fmt_vnd(int(p['price_vnd']))} = {fmt_vnd(tot)}")
+                lines_out.append("Anh/chị muốn chọn phương án nào để em ghi đơn ạ?")
+                base_need = {**(old or read_need(message)), "high": cap, "lines": req_lines}
+                ctx["need"] = {**base_need, "shown": [[str(p["product_code"]), 1] for p in pool_sorted]}
+                return CuratedAnswer("need_count", "\n".join(lines_out), [str(p["product_code"]) for p in pool_sorted], image_mode="products")
     if old and (more := _ask_about_shown(message, n, old, catalog)) is not None:
         old = _remember_refused(old, message)
         ctx["need"] = {**old, "shown": [[c, 1] for c in more.product_codes]} if more.rule in ("need_within", "need_box", "need_diff", "need_vs", "need_total") else old
@@ -1104,7 +1183,13 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         more_money = True
     budget = new["low"] is not None or new["high"] is not None
     exact = budget and new["low"] == new["high"] and re.search(r"\b(?:mon|mau|loai|thu|hang) (?:nao|gi)\b|\bco (?:gi|chi)\b", n)
-    about = exact or budget and (new["gift"] or new["snack"] or new["who"] == "chay") or new["lines"] or new["kinds"] or new["six"] or new["yen"] or new["flavors"] or budget and (new["want"] or new["asks_many"]) or new["who"] in ("be", "lon_tuoi") and re.search(r"\b(?:loai|mon|mau|dong) (?:nao|cho|gi)\b", n)
+    about = (
+        exact
+        or budget and (new["gift"] or new["snack"] or new["who"] == "chay" or bool(new["no_brands"] or new["no_lines"] or new["no_kinds"]))
+        or new["lines"] or new["kinds"] or new["six"] or new["yen"] or new["flavors"]
+        or budget and (new["want"] or new["asks_many"])
+        or new["who"] in ("be", "lon_tuoi") and re.search(r"\b(?:loai|mon|mau|dong) (?:nao|cho|gi)\b", n)
+    )
     if not budget and _INFO_RE.search(n) and not (new["want"] or 0) >= 2 and not re.search(r"\bmoi cach\b", n) and not (new["sick"] and new["who"] == "lon_tuoi" and re.search(r"\b(?:loai|mau|mon|dong) nao\b", n)):
         return None
     if not budget and not new["who"] and not new["want"] and re.search(r"\b(?:coi|xem|gui|cho|xin) (?:\w+ )?(?:hinh|anh)\b", n) and re.search(r"\b(?:hình|ảnh)\b", message, re.IGNORECASE):
@@ -1127,6 +1212,10 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
     if new["who"] == "bau" and not budget and not new["sick"] and len(new["lines"]) < 2 and not (new["asks_many"] and new["kinds"] and re.search(r"\bthang (?:thu )?(?:[4-9]|tu|nam|sau|bay|tam|chin)\b", n)):
         ctx["need"] = {**new, "shown": []}  # lớp chăm sóc mẹ bầu trả lời; nhớ nhu cầu cho lượt sau
         return None
+    # Nếu khách quay lại hỏi tìm hiểu chung một dòng sản phẩm (VD: "Tôi muốn tìm hiểu sản phẩm yến chưng cho bé")
+    # mà không nêu hãng/ngân sách -> không giữ dính bộ lọc cũ (brand/lines/high) từ lượt trước
+    if re.search(r"\b(?:tim hieu|co nhung loai nao|cac loai|bang gia)\b", n) and not budget and not new["brand"]:
+        return None
     need = _merge(old, new, n) if follow and not (fresh and new["who"] and budget and not (new["who"] == "lon_tuoi" and old.get("who") in (None, "kieng_ngot", "lon_tuoi") and "khong_duong" in (old.get("lines") or []) and not new["lines"])) else new
     lead = ""
     if "viet quat" in need["flavors"] and "nuoc_yen" in need["no_lines"]:
@@ -1136,16 +1225,39 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
         need["flavors"] = [x for x in need["flavors"] if x != "viet quat"]
         need["no_flavors"] = list(dict.fromkeys([*need["no_flavors"], "viet quat"]))
         lead = "Dạ vị Việt quất đang tạm hết hàng ạ. Mình xem vị khác cùng giá nhé:"
-    if budget and need["high"] and re.search(r"\bghep\b|\btong (?:tien )?(?:cho )?(?:2|hai) mon\b", n) and len(set(need["lines"]) & {"rong_nho", "thach", "thach_mem", "che", *_ADULT_YEN}) == 2:
-        la, lb = need["lines"][:2]
-        pool = [p for p in catalog.products if p.get("in_stock")]
-        pairs = sorted(((a, b) for a in pool if product_line(a) == la for b in pool if product_line(b) == lb and int(a["price_vnd"]) + int(b["price_vnd"]) <= need["high"]), key=lambda x: -(int(x[0]["price_vnd"]) + int(x[1]["price_vnd"])))
-        pairs = [x for i, x in enumerate(pairs) if not any(x[0] is y[0] for y in pairs[:i])][:2]
-        if pairs:
-            body = "\n".join(f"- {a['product_name']} ({fmt_vnd(int(a['price_vnd']))}) + {b['product_name']} ({fmt_vnd(int(b['price_vnd']))}) = {fmt_vnd(int(a['price_vnd']) + int(b['price_vnd']))}" for a, b in pairs)
-            codes = list(dict.fromkeys(str(p["product_code"]) for x in pairs for p in x))[:3]
-            ctx["need"] = {**need, "shown": [[c, 1] for c in codes]}
-            return CuratedAnswer("need_combo", f"Dạ {_money_head(need)} thì ghép được:\n{body}\nMình thích cặp nào ạ?", codes, image_mode="products")
+    if budget and need["high"] and re.search(r"\bghep\b|\btong (?:tien )?(?:cho )?(?:2|hai) mon\b", n):
+        combo_lines = [x for x in need["lines"] if x in {"rong_nho", "thach", "thach_mem", "che", *_ADULT_YEN}]
+        adult_in = [x for x in combo_lines if x in _ADULT_YEN]
+        non_adult_in = list(dict.fromkeys(x for x in combo_lines if x not in _ADULT_YEN))
+        combo_groups: list[set[str]] = []
+        if len(set(combo_lines)) == 2:
+            uniq = list(dict.fromkeys(combo_lines))
+            combo_groups = [{uniq[0]}, {uniq[1]}]
+        elif adult_in and len(non_adult_in) == 1:
+            combo_groups = [set(adult_in), {non_adult_in[0]}]
+        if len(combo_groups) == 2:
+            ga, gb = combo_groups
+            pool = [
+                p for p in catalog.products
+                if p.get("in_stock")
+                and product_line(p) not in need["no_lines"]
+                and product_kind(p) not in need["no_kinds"]
+                and not any(b in normalize_vn(str(p.get("product_name") or "")) for b in need.get("no_brands") or [])
+            ]
+            pairs = sorted(
+                (
+                    (a, b)
+                    for a in pool if product_line(a) in ga
+                    for b in pool if product_line(b) in gb and int(a["price_vnd"]) + int(b["price_vnd"]) <= need["high"]
+                ),
+                key=lambda x: -(int(x[0]["price_vnd"]) + int(x[1]["price_vnd"])),
+            )
+            pairs = [x for i, x in enumerate(pairs) if not any(x[0] is y[0] for y in pairs[:i])][:2]
+            if pairs:
+                body = "\n".join(f"- {a['product_name']} ({fmt_vnd(int(a['price_vnd']))}) + {b['product_name']} ({fmt_vnd(int(b['price_vnd']))}) = {fmt_vnd(int(a['price_vnd']) + int(b['price_vnd']))}" for a, b in pairs)
+                codes = list(dict.fromkeys(str(p["product_code"]) for x in pairs for p in x))[:3]
+                ctx["need"] = {**need, "shown": [[c, 1] for c in codes]}
+                return CuratedAnswer("need_combo", f"Dạ {_money_head(need)} thì ghép được:\n{body}\nMình thích cặp nào ạ?", codes, image_mode="products")
     need["fly"] = bool(_FLY_RE.search(unicodedata.normalize("NFC", message).lower())) and not _ABROAD_RE.search(n)
     need["ask_schedule"] = bool(need["sick"] and re.search(r"\b(?:may buoi|moi tuan|lich dung|tinh rieng|theo tuoi)\b", n))
     picks = choose(need, catalog)
@@ -1163,19 +1275,30 @@ def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> Cur
     ctx["need"] = {**need, "shown": [[str(p["product_code"]), q] for p, q in picks]}
     ans = _render("need_pick", need, picks, say_money=budget, lead=lead)
     if (cap := need.get("high")) and re.search(r"\b(?:2|hai)\s+hop\b", n):
+        wants_sugar_free = (
+            need.get("who") == "kieng_ngot"
+            or "khong_duong" in (need.get("lines") or [])
+            or bool(re.search(r"\b(?:kieng ngot|kieng duong|khong duong|it ngot|tieu duong|isomalt)\b", n))
+        )
         gift_2 = [
             p for p in catalog.products
             if p.get("in_stock")
             and product_kind(p) == "hop"
             and "hop qua" in normalize_vn(f"{p['product_name']} {p['unit']}")
             and int(p["price_vnd"]) * 2 <= int(cap)
-            and (need.get("who") != "kieng_ngot" or product_line(p) == "khong_duong")
+            and (not wants_sugar_free or product_line(p) == "khong_duong")
+            and (need.get("who") == "be" or product_line(p) not in ("tre_em", "sua_yen"))
         ]
         if gift_2:
             best_pair = max(gift_2, key=lambda p: int(p["price_vnd"]))
             bp_price = int(best_pair["price_vnd"])
             pair_note = f"Nếu muốn mua 2 hộp quà trong mức {fmt_vnd(int(cap))}, anh/chị chọn 2 {best_pair['product_name']} (2 × {fmt_vnd(bp_price)} = {fmt_vnd(bp_price * 2)}) là vừa tầm ạ."
-            new_reply = ans.reply.replace("\nMình thích mẫu nào ạ?", f"\n{pair_note}\nMình thích mẫu nào ạ?") if "\nMình thích mẫu nào ạ?" in ans.reply else f"{ans.reply}\n{pair_note}"
+            if "\nMình thích mẫu nào ạ?" in ans.reply:
+                new_reply = ans.reply.replace("\nMình thích mẫu nào ạ?", f"\n{pair_note}\nMình thích mẫu nào ạ?")
+            elif "\nMình xem mẫu này được không ạ?" in ans.reply:
+                new_reply = ans.reply.replace("\nMình xem mẫu này được không ạ?", f"\n{pair_note}\nMình xem mẫu này được không ạ?")
+            else:
+                new_reply = f"{ans.reply}\n{pair_note}"
             new_codes = list(dict.fromkeys([*ans.product_codes, str(best_pair["product_code"])]))
             ans = CuratedAnswer(ans.rule, new_reply, new_codes, image_mode=ans.image_mode)
             ctx["need"]["shown"] = [[c, 1] for c in new_codes]

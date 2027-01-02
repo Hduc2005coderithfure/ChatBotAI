@@ -516,6 +516,13 @@ def _r_compare_and_multipart(n: str, raw: str, catalog: CatalogStore) -> Curated
                     f"Dạ bằng nhau ạ: túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])} (đều 120đ/g).",
                     product_codes=[p500["product_code"], p1000["product_code"]],
                 )
+            if re.search(r"\b(?:chenh|lech|hon kem|hon nhau|dat hon bao nhieu|re hon bao nhieu)\b", n):
+                diff = abs(int(p1000["price_vnd"]) - int(p500["price_vnd"]))
+                return CuratedAnswer(
+                    "compare_thach_size",
+                    f"Dạ chênh nhau {fmt_vnd(diff)} ạ: thạch thanh rong nho túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])}.",
+                    product_codes=[p500["product_code"], p1000["product_code"]],
+                )
             return CuratedAnswer(
                 "compare_thach_size",
                 f"Dạ thạch thanh rong nho túi lưới 500g giá {fmt_vnd(p500['price_vnd'])} và túi lưới 1000g giá {fmt_vnd(p1000['price_vnd'])} ạ.",
@@ -1325,6 +1332,13 @@ def _r_airplane(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None
     if flight is not None and str(flight.get("priority_tier", "")).strip() == "1":
         return None  # quản trị đã đưa chính sách này lên trả lời nhanh cấp 1: tôn trọng cấu hình
     if _has(n, "nuoc ngoai", "hai quan", "my", "uc", "han quoc", "nhat", "xuat canh", "quoc te", "chau au"):
+        if _has(n, "noi dia"):
+            return CuratedAnswer(
+                "airplane_both",
+                "Dạ bay nội địa thì hũ yến 70ml và rong nho xách tay được, mang nhiều hũ nên đóng thùng ký gửi (shop bọc chống sốc miễn phí). Còn đi nước ngoài thì tùy quy định kiểm dịch/hải quan của nước nhập cảnh, bên em không dám bảo đảm mang qua được ạ.",
+                policy_ids=["POL_EDGE_FLIGHT"],
+                image_mode="none",
+            )
         if flight and str(flight.get("content") or "").strip():
             return CuratedAnswer(
                 "airplane_intl",
@@ -1666,6 +1680,12 @@ def _r_non_yen(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
 def _r_yen_and_che_prices(n: str, raw: str, catalog: CatalogStore) -> CuratedAnswer | None:
     """Khách hỏi cả yến chưng và chè yến: báo khoảng giá từng nhóm theo danh mục."""
     if not (_has(n, "yen chung") and _has(n, "yen che", "che yen", "che to yen", "che")):
+        return None
+    if _has(
+        n,
+        "tien hon", "de an hon", "de uong hon", "hop hon", "ngon hon", "tot hon",
+        "phan van", "nen chon", "nen mua", "khac gi", "khac nhau", "so sanh", "mang di lam", "buoi xe",
+    ):
         return None
     yen_hu = _range(catalog, lambda p: _is_yen_70ml(p) and not _is_kids(p))
     yen_box = _range(catalog, _is_yen_giftbox6)
@@ -3505,15 +3525,19 @@ def match_policy_answer(
                 policy_ids=["POL_TET_ORDER"], image_mode="none",
             )
         if (
-            has(r"(?:set|gio|hop|hang) (?:qua )?(?:\w+ )?tet|qua tet") and has("chua|co|con|khi nao|bao gio|luc nao|chung nao|san|gia|bao nhieu|xem|ban|nhung|loai|mau")
+            has(r"(?:set|gio|hop|hang) (?:qua )?(?:\w+ )?tet|qua tet") and has("chua|co|con|khi nao|bao gio|luc nao|chung nao|san|gia|bao nhieu|xem|ban|nhung|loai|mau|tim|bieu|tang")
             and parse_budget(message) == (None, None) and not has("sep|doi tac|dong nghiep|ong ba|bo me|ba me|cha me|be|kieng|ruou|banh|mut|hat")
         ):
             from app.line_context import giftbox_price_lines
 
             lines = giftbox_price_lines(catalog)
+            is_adult_recipient = bool(has("thong gia|khach quy|nguoi lon"))
+            if is_adult_recipient:
+                lines = [ln for ln in lines if "trẻ em" not in ln.lower()]
             if lines:
+                tail_q = "Anh/chị dự kiến tầm giá bao nhiêu để em chọn hộp phù hợp ạ?" if is_adult_recipient else "Anh/chị biếu ai để em chọn giúp ạ?"
                 return CuratedAnswer(
-                    "policy_tet", "Dạ set quà Tết bên em có sẵn rồi ạ, hộp yến 6 hũ có:\n" + "\n".join(lines) + "\nAnh/chị biếu ai để em chọn giúp ạ?",
+                    "policy_tet", "Dạ set quà Tết bên em có sẵn rồi ạ, hộp yến 6 hũ có:\n" + "\n".join(lines) + f"\n{tail_q}",
                     policy_ids=["POL_TET_ORDER"],
                     product_codes=_in_stock(catalog, ["KN-YDP70HQ", "DT-YTV70HQ", "DT-YDT70HQ"]),
                 )
@@ -3958,7 +3982,7 @@ FLOW5_RULES = (
     ("safety_lot", r"(?:khong tim thay|khong thay).*ma lo", 'anh/chị gửi ảnh toàn bộ nhãn, đáy và nắp hộp để bộ phận kỹ thuật kiểm tra vị trí mã lô nhé.'),
     ("safety_label", r"tem nhan.*rach.*(?:giao|ho tro)", 'Anh/chị báo trong 48 giờ, giữ bao bì và gửi ảnh tem rách để CSKH xác minh lỗi khi giao ạ.'),
     ("safety_leak", r"(?:chay nuoc|ro ri).*?(?:kien|hang|san pham)|(?:san pham|hang).*?(?:chay nuoc|ro ri)", 'anh/chị không sử dụng sản phẩm bị rò rỉ. Hãy chụp ảnh kiện hàng và sản phẩm, báo CSKH trong 48 giờ để kiểm tra đổi trả ạ.'),
-    ("safety_color", r"(?:mau la|mau bat thuong).*?(?:dung|uong|an)|(?:hu|yen).*?(?:mau la|mau bat thuong)", 'Không nên sử dụng hũ có màu bất thường. Anh/chị giữ sản phẩm, chụp ảnh và thông tin lô/HSD để CSKH kiểm tra ạ.'),
+    ("safety_color", r"\b(?:mau la|mau bat thuong)\b.*?(?:dung|uong|an)|(?:hu|yen).*?\b(?:mau la|mau bat thuong)\b", 'Không nên sử dụng hũ có màu bất thường. Anh/chị giữ sản phẩm, chụp ảnh và thông tin lô/HSD để CSKH kiểm tra ạ.'),
     ("auth_fake", r"(?:nghi|nghi ngo).*hang gia|hang gia.*xac minh", 'anh/chị gửi ảnh tem nhãn, mã lô, nơi mua và hóa đơn nếu có để CSKH đối chiếu với thông tin nhà máy. Chưa xác minh thì không kết luận thật/giả ạ.'),
     ("auth_barcode", r"(?:nguon goc|chinh hang|that gia).*ma vach|ma vach.*(?:nguon goc|chinh hang|that gia)", 'mã vạch hỗ trợ tra cứu thông tin nhưng không đủ để xác minh chính hãng. Anh/chị gửi tem nhãn, mã lô và nơi mua để CSKH đối chiếu nhé.'),
     ("auth_lab", r"giay kiem nghiem.*lo hang|kiem nghiem.*dung lo", 'giấy kiểm nghiệm theo lô cần bộ phận kỹ thuật xác nhận. Anh/chị cho em xin mã lô và tên sản phẩm nếu muốn nhờ kiểm tra ạ.'),

@@ -19,6 +19,8 @@
     draftCard: document.getElementById("draft-order-card"),
     draftStatusBadge: document.getElementById("draft-status-badge"),
     draftBody: document.getElementById("draft-body"),
+    btnToggleDraft: document.getElementById("btn-toggle-draft"),
+    btnDiscardDraft: document.getElementById("btn-discard-draft"),
     btnConfirmOrder: document.getElementById("btn-confirm-order"),
     chatForm: document.getElementById("chat-form"),
     imageFileInput: document.getElementById("image-file-input"),
@@ -605,11 +607,62 @@
     );
   }
 
+  function setDraftCollapsed(collapsed) {
+    state.draftCollapsed = Boolean(collapsed);
+    els.draftCard.classList.toggle("collapsed", state.draftCollapsed);
+    if (els.btnToggleDraft) {
+      els.btnToggleDraft.textContent = state.draftCollapsed ? "▴" : "▾";
+      els.btnToggleDraft.title = state.draftCollapsed ? "Mở xem đơn" : "Thu gọn đơn";
+      els.btnToggleDraft.setAttribute("aria-expanded", state.draftCollapsed ? "false" : "true");
+    }
+    if (state.currentDraft && els.draftStatusBadge) {
+      const itemsCount = (state.currentDraft.items || []).reduce(function (acc, it) {
+        return acc + Number(it.qty || 1);
+      }, 0);
+      const tot = Number(
+        state.currentDraft.total_vnd !== undefined && state.currentDraft.total_vnd !== null
+          ? state.currentDraft.total_vnd
+          : state.currentDraft.subtotal_vnd || 0
+      );
+      if (state.draftCollapsed) {
+        els.draftStatusBadge.textContent = itemsCount + " món · " + formatVnd(tot);
+      } else if (state.draftStatusText) {
+        els.draftStatusBadge.textContent = state.draftStatusText;
+      }
+    }
+  }
+
+  async function discardDraftOrder(productCode) {
+    if (state.isBusy || !state.currentDraft) return;
+    if (!productCode && !window.confirm("Anh/chị muốn bỏ đơn nháp hiện tại không?")) {
+      return;
+    }
+    hideError();
+    setBusy(true, productCode ? "Đang gỡ món khỏi đơn" : "Đang bỏ đơn nháp");
+    try {
+      const qs = productCode ? "?product_code=" + encodeURIComponent(productCode) : "";
+      const res = await apiFetch("/api/v1/orders/draft" + qs, { method: "DELETE" });
+      if (res.reply) {
+        appendMessageBubble("assistant", res.reply, {
+          images: res.images || [],
+          quickReplies: res.quick_replies || [],
+        });
+      }
+      renderDraftOrder(res.draft_order || null, res.business_state);
+      renderSmartSuggestions(res.reply || "", res.business_state || "CONSULTING", res.images || [], res.quick_replies || []);
+    } catch (err) {
+      showError(err.message || "Chưa thể cập nhật đơn nháp lúc này.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function renderDraftOrder(draft, businessState) {
     state.currentDraft = draft || null;
     if (!draft || !(draft.items || []).length || draft.status === "CONFIRMED" || draft.status === "CANCELLED") {
       els.draftCard.classList.add("hidden");
       els.draftCard.classList.remove("price-warning");
+      setDraftCollapsed(false);
       return;
     }
 
@@ -628,7 +681,13 @@
       CONFIRMING: "Đang đặt hàng",
       PENDING_VERIFY: "Đang kiểm tra đơn",
     };
-    els.draftStatusBadge.textContent = statusLabels[draft.status] || draft.status;
+    state.draftStatusText = statusLabels[draft.status] || draft.status;
+    els.draftStatusBadge.textContent = state.draftStatusText;
+    if (draft.status === "READY_TO_CONFIRM" || businessState === "PRICE_CHANGED") {
+      setDraftCollapsed(false);
+    } else if (state.draftCollapsed) {
+      setDraftCollapsed(true);
+    }
 
     const custGridHtml =
       '<div class="draft-customer-grid">' +
@@ -648,7 +707,10 @@
               thumb +
               '<span class="draft-item-name">' + escapeHtml(item.product_name) + " × " + Number(item.qty || 1) + "</span>" +
             "</div>" +
-            '<span class="draft-item-price">' + formatVnd(item.line_total_vnd) + "</span>" +
+            '<div class="draft-item-right">' +
+              '<span class="draft-item-price">' + formatVnd(item.line_total_vnd) + "</span>" +
+              '<button type="button" class="draft-item-remove" data-remove-code="' + escapeHtml(item.product_code || "") + '" aria-label="Bỏ món ' + escapeHtml(item.product_name) + '" title="Bỏ món này">×</button>' +
+            "</div>" +
           "</div>"
         );
       })
@@ -1006,6 +1068,25 @@
   });
 
   els.handoffForm.addEventListener("submit", handleHandoffSubmit);
+
+  if (els.btnToggleDraft) {
+    els.btnToggleDraft.addEventListener("click", function () {
+      setDraftCollapsed(!state.draftCollapsed);
+    });
+  }
+  if (els.btnDiscardDraft) {
+    els.btnDiscardDraft.addEventListener("click", function () {
+      discardDraftOrder(null);
+    });
+  }
+  if (els.draftBody) {
+    els.draftBody.addEventListener("click", function (e) {
+      const btn = e.target.closest(".draft-item-remove");
+      if (!btn) return;
+      const code = btn.getAttribute("data-remove-code");
+      if (code) discardDraftOrder(code);
+    });
+  }
 
   els.btnCloseLightbox.addEventListener("click", closeLightbox);
   els.lightbox.addEventListener("click", function (e) {
