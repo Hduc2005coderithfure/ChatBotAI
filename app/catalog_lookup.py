@@ -3148,7 +3148,8 @@ def match_product_line_showcase(
     if detect_fractional_or_split_request(query):
         return None
     if re.search(
-        r"\b(?:chat tao dong|thuc vat|dong vat|gelatin|thuan chay|an chay|chenh nhau|lech nhau|so voi|khac nhau|thuong hieu con)\b",
+        r"\b(?:chat tao dong|thuc vat|dong vat|gelatin|thuan chay|an chay|chenh nhau|lech nhau|so voi|khac nhau|thuong hieu con"
+        r"|khong co tu lanh|khong tu lanh|cam trai|du lich|mang di|dau giam|co sao khong|de ngoai|qua dem)\b",
         normalize_vn(query),
     ):
         return None
@@ -3512,11 +3513,15 @@ def build_contextual_quick_replies(
         ]
 
     if "thach rong nho" in norm_rep and ("an vat" in norm_rep or "tui luoi" in norm_rep or "tiet kiem" in norm_rep):
-        return [
-            {"label": "Đặt 2 Hộp Thạch thanh 3 vị 15 cây", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
-            {"label": "Đặt 2 Túi lưới 500g tiết kiệm", "message": "Cho mình đặt 2 Okinawa - Thạch thanh rong nho túi lưới 500gr"},
-            {"label": "Đặt 1 Hộp Thạch mềm 4 vị (238k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"},
+        thach_qrs = [
+            {"label": "Đặt 1 Hộp Thạch 77k", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho 3 vị (15 cây/Hộp)"},
+            {"label": "Đặt 1 Túi 500g 66k", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho túi lưới 500gr"},
         ]
+        if "thach mem" in norm_rep:
+            thach_qrs.append({"label": "Đặt 1 Hộp Thạch mềm 4 vị (238k)", "message": "Cho mình đặt 1 Okinawa - Thạch mềm rong nho 4 vị (12 gói/Hộp)"})
+        elif "1000gr" in norm_rep or "1000g" in norm_rep:
+            thach_qrs.append({"label": "Đặt 1 Túi 1kg 132k", "message": "Cho mình đặt 1 Okinawa - Thạch thanh rong nho túi lưới 1000gr"})
+        return thach_qrs
 
     if "hu le hay" in norm_rep and "hop qua 6 hu" in norm_rep and "khanest" in norm_rep and "dtnest" in norm_rep:
         return [

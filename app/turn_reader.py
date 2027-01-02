@@ -1163,9 +1163,14 @@ def read_hypothetical(message: str, ctx: dict, draft: dict | None, catalog: Cata
         return None
     core = _IF.sub(" ", message)
     core = re.sub(r"\s+(?:thì|thi)\b.*$|\s+(?:còn|con|hết|het|là|la)?\s*(?:bao nhiêu|bao nhieu|bao nhiu|nhiêu|nhiu|bn|mấy tiền)\b.*$", "", core, flags=re.IGNORECASE).strip(" ?,. ")
+    core = re.sub(r"^(?:khoan|đợi chút|doi chut|từ từ|tu tu|à|ơ|mà|nhưng|vậy|thế|còn)\s*[,;:\s]+", "", core, flags=re.IGNORECASE).strip(" ?,. ")
     if re.search(r"\b(?:thêm|them|bớt|bot)\b", core, re.IGNORECASE):
         core = re.sub(r"\s+(?:nữa\s+)?(?:thành|thanh|là|la|cho)\s+(?:đủ\s+|tròn\s+)?\d{1,2}\s+\w+\s*$", "", core, flags=re.IGNORECASE).strip(" ?,. ")
     reading = read_locally(core, ctx, draft, catalog) if core else None
+    if (reading is None or not reading.cart_ops) and core:
+        core_alt = re.sub(r"\b(?:anh|chị|em|mình|tôi|bác|cô|chú)?\s*(?:mua|lấy|đặt)\s+thêm\b", "thêm", core, flags=re.IGNORECASE).strip(" ?,. ")
+        if core_alt and core_alt != core:
+            reading = read_locally(core_alt, ctx, draft, catalog)
     return reading if reading and reading.cart_ops else None
 
 

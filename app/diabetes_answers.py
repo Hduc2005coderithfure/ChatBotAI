@@ -61,6 +61,8 @@ def match_diabetes_product_answer(message: str, catalog: Any) -> CuratedAnswer |
             "(dùng chất tạo ngọt ăn kiêng Isomalt, không đường kính):\n"
             f"{lines}\n{NOTE}"
         )
-        if len(avail) == 2:
+        if re.search(r"\b(?:moi ngay|ngay)\s*\d+\s*hu\b|\bco tot hon khong\b", norm):
+            reply += " Về lượng dùng mỗi ngày (1–2 hũ), anh/chị nên hỏi bác sĩ đang theo dõi để chọn mức phù hợp với đường huyết ạ."
+        elif len(avail) == 2:
             reply += " Anh/chị lấy hũ lẻ hay hộp quà ạ?"
     return CuratedAnswer(rule="diabetes_sugar_free", reply=reply, product_codes=codes)

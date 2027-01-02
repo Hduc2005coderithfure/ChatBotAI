@@ -1299,3 +1299,67 @@ async def test_wave2_50_context_audit_fixes(local_app):
         await c.post("/api/v1/sessions", json={"reset": True})
         rai5 = (await c.post("/api/v1/chat/messages", json={"message": "cháu ơi rong nho tách nước mình mang đi cắm trại 2 ngày không có tủ lạnh thì có sao không, rồi tới nơi trộn dầu giấm ăn được không?"})).json()
         assert rai5.get("integration_mode") != "tier1_instant_brain"
+
+
+@pytest.mark.asyncio
+async def test_browser_e2e_7_bug_fixes(local_app):
+    """Hồi quy trọn 7 bộ lỗi bắt được từ đợt test trình duyệt 4 kịch bản Local + AI (kèm đối chứng âm)."""
+    from app.followup_answers import call_guest, guess_address_term
+
+    # Lỗi #7 (xưng hô): nhận "anh phân vân...", "bác 72 tuổi...", và dọn cả "anh chị" -> "anh"
+    assert guess_address_term("anh phân vân quá, mua chè hay yến hũ tiện hơn?") == "anh"
+    assert guess_address_term("bác 72 tuổi bị tiểu đường, uống yến không đường được không?") == "bác"
+    assert "anh ạ" in call_guest("Dạ nhỏ gọn hơn anh chị ạ.", "anh").lower()
+    assert "anh chị" not in call_guest("Dạ nhỏ gọn hơn anh chị ạ.", "anh").lower()
+
+    async with _client(local_app) as c:
+        # Lỗi #4a + #3 + #2 + #7 (địa chỉ): KB1 liên hoàn (so sánh KhaNest vs DTNest không bị "túi tiền" cướp -> đặt 1 hộp + hỏi bảo quản -> đổi hộp tứ vị + thêm 2 rong nho -> hỏi ship quận 1)
+        await c.post("/api/v1/sessions", json={"reset": True})
+        k1 = (await c.post("/api/v1/chat/messages", json={"message": "chào shop, em mới đi làm muốn mua quà biếu bố mẹ lần đầu, đang phân vân hộp quà đường phèn KhaNest với DTNest hộp nào sang hơn mà vừa túi tiền?"})).json()
+        assert k1.get("integration_mode") not in ("curated_answer:plain", "curated_answer:pick_one", "curated_answer:multipart_gift_bag")
+
+        k2 = (await c.post("/api/v1/chat/messages", json={"message": "vậy lấy cho em 1 hộp quà DTNest đường phèn đi, tiện hỏi mở nắp để ngoài trời nóng mấy tiếng thì hư?"})).json()
+        assert _cart(k2) == {"DT-YDP70HQ": 1}
+        assert "24" in k2["reply"] or "4 đến 8" in k2["reply"]
+
+        k3 = (await c.post("/api/v1/chat/messages", json={"message": "à đổi sang hộp quà tứ vị đi em, thêm 2 gói rong nho 100g nữa"})).json()
+        assert _cart(k3) == {"DT-YTV70HQ": 1, "DT-RT100": 2}
+
+        k4 = (await c.post("/api/v1/chat/messages", json={"message": "tổng đơn này có được freeship không? nhà em ở quận 1 TPHCM"})).json()
+        assert _cart(k4) == {"DT-YTV70HQ": 1, "DT-RT100": 2}
+        addr_k4 = str((k4.get("draft_order") or {}).get("shipping_address") or "")
+        assert addr_k4.lower().startswith("quận 1") and not addr_k4.lower().startswith("ở ")
+
+        # Lỗi #5 + #1: KB2 (đặt 2 món -> hỏi giả định "khoan, nếu anh mua thêm 2 hộp quà tứ vị..." KHÔNG sửa giỏ thật & tính đúng 1.102k -> "bỏ rong nho, đổi sang lấy 3 hộp quà tứ vị" gán = 3 hộp chứ không cộng thành 4)
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "chốt hộp quà tứ vị với rong nho 240g mỗi thứ 1 hộp"})
+        k2_hyp = (await c.post("/api/v1/chat/messages", json={"message": "khoan, nếu anh mua thêm 2 hộp quà tứ vị nữa thì tổng bao nhiêu, có được giảm giá không?"})).json()
+        assert _cart(k2_hyp) == {"DT-YTV70HQ": 1, "DT-RH240": 1}
+        assert "x3" in k2_hyp["reply"] and "1.102.000đ" in k2_hyp["reply"]
+
+        k2_set = (await c.post("/api/v1/chat/messages", json={"message": "thôi bỏ rong nho đi, đổi sang lấy 3 hộp quà tứ vị luôn"})).json()
+        assert _cart(k2_set) == {"DT-YTV70HQ": 3}
+        assert "912.000đ" in k2_set["reply"]
+
+        # Lỗi #7 (tiểu đường + calo/gam đường) + Lỗi #6 (ăn vặt không mùi yến dưới 150k không được đưa 238k)
+        await c.post("/api/v1/sessions", json={"reset": True})
+        k3_1 = (await c.post("/api/v1/chat/messages", json={"message": "bác 72 tuổi bị tiểu đường, uống yến không đường mỗi ngày 2 hũ có tốt hơn không cháu?"})).json()
+        assert "bác" in k3_1["reply"].lower() and "bác sĩ" in k3_1["reply"].lower() and "1 đến 2 hũ" in k3_1["reply"].lower()
+
+        k3_2 = (await c.post("/api/v1/chat/messages", json={"message": "1 hũ yến không đường bao nhiêu calo và bao nhiêu gam đường vậy?"})).json()
+        assert "calo" in k3_2["reply"].lower() and "gam đường" in k3_2["reply"].lower()
+        assert "bác" in k3_2["reply"].lower() and " - Dạ" not in k3_2["reply"]
+
+        k3_3 = (await c.post("/api/v1/chat/messages", json={"message": "thôi bác muốn mua cho cháu nội 5 tuổi ăn vặt mà bé không thích mùi yến, ngân sách dưới 150k"})).json()
+        assert "238.000đ" not in k3_3["reply"] and "chè yến" not in k3_3["reply"].lower()
+        assert "66.000đ" in k3_3["reply"] and "77.000đ" in k3_3["reply"]
+        assert all("238" not in q["label"] and "mềm" not in q["label"].lower() for q in (k3_3.get("quick_replies") or []))
+
+        # Lỗi #4b: đang có đơn nháp 2 hộp DTNest, hỏi rong nho cắm trại 2 ngày không tủ lạnh -> KHÔNG bị talk_line_list/showcase bắt bán rong nho và giữ nguyên đơn nháp
+        await c.post("/api/v1/sessions", json={"reset": True})
+        await c.post("/api/v1/chat/messages", json={"message": "chị muốn mua hộp quà yến chưng đường phèn"})
+        await c.post("/api/v1/chat/messages", json={"message": "lấy dòng DT đi, 2 hộp"})
+        k4_4 = (await c.post("/api/v1/chat/messages", json={"message": "tiện hỏi rong nho tách nước mang đi cắm trại 2 ngày không có tủ lạnh có sao không?"})).json()
+        assert _cart(k4_4) == {"DT-YDP70HQ": 2}
+        assert k4_4.get("integration_mode") != "curated_answer:talk_line_list"
+        assert "4 quy cách niêm yết" not in k4_4["reply"].lower()

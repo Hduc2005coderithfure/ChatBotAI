@@ -2373,9 +2373,26 @@ def _extract_item_requests(
         return ([], None)
 
     # Tách các món được liệt kê trong cùng một tin nhắn. Chỉ kích hoạt khi
-    # mỗi vế có số lượng và đơn vị sản phẩm, tránh tách cụm mô tả thông thường.
+    # mỗi vế có số lượng và đơn vị sản phẩm (hoặc vế đổi/lấy rõ đơn vị đứng cạnh vế có số lượng).
     clauses = _item_clauses(message)
     item_unit_re = re.compile(r"\b\d+\s*(?:hop qua|hop|hu|ho|loc|khay|tho|chen|phan|tui|goi|zip)\b")
+    bare_unit_order_re = re.compile(r"\b(?:doi sang|chuyen sang|lay|dat|mua|chot)\b.*\b(hop qua|hop|hu|loc|khay|tho|chen|tui|goi)\b")
+    if len(clauses) > 1 and any(item_unit_re.search(_normalize_order_terms(part)) for part in clauses):
+        patched_clauses: list[str] = []
+        for part in clauses:
+            pn = _normalize_order_terms(part)
+            if not item_unit_re.search(pn) and bare_unit_order_re.search(pn):
+                patched = re.sub(
+                    r"\b(hộp quà|hop qua|hộp|hop|hũ|hu|lốc|loc|khay|thố|tho|chén|chen|túi|tui|gói|goi)\b",
+                    r"1 \1",
+                    part,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                patched_clauses.append(patched)
+            else:
+                patched_clauses.append(part)
+        clauses = patched_clauses
     if len(clauses) > 1 and all(item_unit_re.search(_normalize_order_terms(part)) for part in clauses):
         combined: list[tuple[dict[str, Any], int]] = []
         for clause_index, clause in enumerate(clauses):
@@ -8791,7 +8808,9 @@ class MvpBusinessEngine:
                 norm,
             )
         )
-        is_snack_ask = bool(re.search(r"\b(?:an vui vui|an vat|vui mieng|an choi|buon mieng|dai dai)\b", norm))
+        is_snack_ask = bool(re.search(r"\b(?:an vui vui|an vat|vui mieng|an choi|buon mieng|dai dai)\b", norm)) and not (
+            re.search(r"\b(?:an chay|chay truong|thuan chay)\b", norm) and parse_budget_range(message) != (None, None)
+        )
         if not order and (
             is_snack_ask
             or (
@@ -8839,10 +8858,23 @@ class MvpBusinessEngine:
                         f"Dạ nếu chọn duy nhất 1 món ăn vặt, em gợi ý {p['product_name']} giá {format_vnd(p['price_vnd'])}/{p['unit']} ạ — {reason}. Anh/chị muốn đặt thử món này không ạ?",
                         picked,
                     )
+            min_snack_b, max_snack_b = parse_budget_range(message)
+            under_strict = bool(re.search(r"\b(?:duoi|chua toi|chua den|re hon|nho hon|thap hon)\s*\d", norm))
+
+            def _fit_snack_budget(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                if min_snack_b is None and max_snack_b is None:
+                    return items
+                kept = [
+                    p for p in items
+                    if (min_snack_b is None or int(p["price_vnd"]) >= min_snack_b)
+                    and (max_snack_b is None or (int(p["price_vnd"]) < max_snack_b if under_strict else int(p["price_vnd"]) <= max_snack_b))
+                ]
+                return kept or items
+
             if re.search(r"\b(?:dai dai|thach)\b", norm):
-                prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"])
+                prods = _fit_snack_budget(stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"]))
                 return await offer(prods, "Dạ anh/chị tham khảo thạch rong nho Okinawa ạ:", "Anh/chị thích dạng hộp hay túi ạ?")
-            prods = stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"] if no_yen else ["TTRN500", "TTRN", "TTRN1000", "TM4V", "CYRN"] if from_rong else ["TTRN500", "TTRN", "CYNV", "CYRN"])
+            prods = _fit_snack_budget(stocked(["TTRN500", "TTRN", "TTRN1000", "TM4V"] if no_yen else ["TTRN500", "TTRN", "TTRN1000", "TM4V", "CYRN"] if from_rong else ["TTRN500", "TTRN", "CYNV", "CYRN"]))
             if no_yen:
                 return await offer(prods, "Dạ ngoài yến, bên em có các món thạch rong nho:", "Anh/chị thích dạng túi hay hộp ạ?")
             if from_rong:

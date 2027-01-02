@@ -1057,6 +1057,20 @@ def read_need(message: str) -> dict[str, Any]:
 def answer_need(message: str, ctx: dict[str, Any], catalog: CatalogStore) -> CuratedAnswer | None:
     """Trả lời luồng 3, đồng thời ghi điều kiện vào ctx["need"] để lượt sau dùng tiếp. None: không phải việc của luồng 3."""
     n = _norm(message)
+    # Fail-closed: câu đặt hàng rõ món + số lượng (kể cả có kèm vế hỏi phụ "tiện hỏi...") -> nhường luồng đặt hàng
+    first_raw = re.split(r"[,;.?!]|\btien hoi\b|\bcho hoi\b", message, maxsplit=1, flags=re.IGNORECASE)[0]
+    first_clause = _norm(first_raw)
+    if (
+        re.search(
+            r"\b(?:lay|dat|mua|chot)\b(?:\s+(?:cho|giup|gium))?(?:\s+(?:em|anh|chi|minh|toi|co|chu|bac))?\s+\d{1,2}\s+(?:hop qua|hop|hu|loc|khay|goi|tui|chen|tho)\b",
+            first_clause,
+        )
+        and not re.search(
+            r"\b(?:neu|thi tong|thi het|duoc khong|bao nhieu|ngan sach|tam|khoang|duoi|lech|chenh|sao|so voi|khac|voi nguyen hop|hay )\b",
+            first_clause,
+        )
+    ):
+        return None
     old = ctx.get("need") if isinstance(ctx.get("need"), dict) else None
     if re.search(r"\bmua nhieu\b", n):
         return None  # hỏi mua số lượng nhiều
